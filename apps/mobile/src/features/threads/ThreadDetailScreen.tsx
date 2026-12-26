@@ -100,6 +100,8 @@ import {
   presentProviderGoal,
   providerGoalControls,
 } from "@t3tools/client-runtime/state/thread-execution";
+import { agentDestination, agentCounts } from "./threadAgentsPresentation";
+import { useLinkedThreadReach } from "../../state/linkedThread";
 import { resolveSubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   formatModelSelectionEffort,
@@ -736,6 +738,9 @@ function ThreadDetailBody(
     ? preferences.value.openThreadsAtLastUserMessage === true
     : false;
   const { messagesJoiningQueue, queuedCount } = props;
+  const { themeAppearance, themeVariables, transcriptStyle } = useAppearancePreferences();
+  const minimalStrip = Platform.OS === "android" && transcriptStyle === "minimal";
+  const stripCoverage = minimalStrip ? 48 + FEED_END_GAP : FLOATING_WORKING_CONTROL_COVERAGE;
   const hasSubagents = useThreadHasSubagents(props.selectedThreadDetailRef);
   const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
   // The transcript's own agents link covers a finished turn. The pill is for work still going on,
@@ -746,8 +751,20 @@ function ThreadDetailBody(
     (turnSubagents.turnActive ||
       turnSubagents.liveCount > 0 ||
       turnSubagents.subagents.some((subagent) => subagent.workflow !== undefined));
+  const pillReach = useLinkedThreadReach(
+    props.environmentId,
+    minimalStrip && showsAgentsPill ? turnSubagents.subagents : [],
+  );
   const agentsSegment = showsAgentsPill
-    ? resolveSubagentPillSegment(turnSubagents, messages)
+    ? minimalStrip
+      ? agentCounts(
+          turnSubagents.subagents.map(
+            (agent) =>
+              agentDestination(agent, props.environmentId, pillReach, childThreadInputs).state,
+          ),
+          messages,
+        )
+      : resolveSubagentPillSegment(turnSubagents, messages)
     : null;
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
@@ -987,7 +1004,8 @@ function ThreadDetailBody(
     if (work === null || contentPresentationKind !== "ready") return null;
     return {
       key,
-      icon: key === "user-action" ? "user.exclamation" : work.waiting ? "person.2" : "terminal",
+      icon:
+        key === "user-action" ? "user.exclamation" : work.waiting ? "agent.monitoring" : "terminal",
       label: work.title,
       // The user's title already names its tasks.
       accessibilityLabel:
@@ -1188,8 +1206,11 @@ function ThreadDetailBody(
     }
     return null;
   })();
+  const showScrollToEndButton =
+    !props.draftMode && contentPresentationKind === "ready" && !isAtEnd && leftEnd;
   const showWorkingControl = floatingStatus !== null;
   const showFloatingStatus =
+    (minimalStrip && showScrollToEndButton) ||
     showWorkingControl ||
     queuedCount > 0 ||
     agentsSegment !== null ||
@@ -1454,8 +1475,7 @@ function ThreadDetailBody(
       navigationHeaderHeight,
       // An in-flow question shares the room above it with the floating control.
       composerOverlapHeight:
-        composerBottomInset +
-        (questionInFlow && showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0),
+        composerBottomInset + (questionInFlow && showFloatingStatus ? stripCoverage : 0),
     }),
   );
   // A question pads itself clear of the bottom inset, below the card's own height limit.
@@ -1543,10 +1563,16 @@ function ThreadDetailBody(
   const userInputCardTop = useSharedValue(0);
   const composerPopoverHeight = useSharedValue(0);
   const { freeze, scrollMessageToEnd } = useKeyboardScrollToEnd({ listRef });
-  const floatingCoverageTarget = showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0;
+  const floatingCoverageTarget = showFloatingStatus ? stripCoverage : 0;
   const floatingControlCoverage = useDerivedValue(
-    () => withTiming(floatingCoverageTarget, panelTiming),
-    [floatingCoverageTarget, panelTiming],
+    () =>
+      withTiming(
+        floatingCoverageTarget,
+        minimalStrip
+          ? { duration: reduceMotion ? 0 : 180, easing: MOBILE_EASING.enter }
+          : panelTiming,
+      ),
+    [floatingCoverageTarget, minimalStrip, reduceMotion, panelTiming],
   );
   const userInputCoverageApplies = Platform.OS === "ios" && activeUserInputRequestId !== null;
   const questionStatusSpace = useAnimatedStyle(() => ({ height: floatingControlCoverage.value }));
@@ -1885,9 +1911,6 @@ function ThreadDetailBody(
     });
   };
 
-  const showScrollToEndButton =
-    !props.draftMode && contentPresentationKind === "ready" && !isAtEnd && leftEnd;
-  const { themeAppearance, themeVariables } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
 
   const clearFeedLongPress = () => {
@@ -2012,8 +2035,7 @@ function ThreadDetailBody(
     fitShortFeedToViewport: questionInFlow && !isKeyboardVisible,
     contentBottomInset: questionInFlow
       ? 0
-      : estimatedOverlayHeight +
-        (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP),
+      : estimatedOverlayHeight + (showFloatingStatus ? stripCoverage : FEED_END_GAP),
     contentMaxWidth,
     historyControls: props.historyControls,
     contentSideInsets: deriveContentSideInsets(nativeMetrics),
@@ -2143,7 +2165,7 @@ function ThreadDetailBody(
                           position: "absolute",
                           bottom: controlInsets.bottom,
                           left: controlInsets.left,
-                          paddingTop: FLOATING_WORKING_CONTROL_COVERAGE,
+                          paddingTop: stripCoverage,
                         },
                         columnComposerWidthStyle,
                       ]
@@ -2153,7 +2175,7 @@ function ThreadDetailBody(
                           bottom: controlInsets.bottom,
                           left: controlInsets.left,
                           right: controlInsets.right,
-                          paddingTop: FLOATING_WORKING_CONTROL_COVERAGE,
+                          paddingTop: stripCoverage,
                         },
                         composerWidthStyle,
                       ]
@@ -2174,6 +2196,7 @@ function ThreadDetailBody(
               >
                 <View className="w-full self-center" style={{ maxWidth: contentMaxWidth }}>
                   <FloatingWorkingControl
+                    minimal={minimalStrip}
                     colorScheme={isDarkMode ? "dark" : "light"}
                     status={floatingStatus}
                     extensionStatus={

@@ -93,7 +93,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const { fontScale, width: windowWidth } = useWindowDimensions();
   const inFormSheet = use(RoutedFormSheetContext);
   const { height, paddingTop, paddingBottom } = useToolbarLayout(props.sheet || inFormSheet);
-  const { appearance, themeVariables } = useAppearancePreferences();
+  const { appearance, themeVariables, transcriptStyle } = useAppearancePreferences();
   const inWorkspace = useHasWorkspaceAppBar();
   const sidebarToggle = useSidebarToggle();
   const closeInspector = use(InspectorCloseContext);
@@ -169,6 +169,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const titleSize = resolveScaledTextRole("body", appearance.baseFontSize).fontSize;
   const titleFitsOneLine = props.title.length * titleSize * 0.55 <= windowWidth - 180;
   const titleMenu = props.titleMenu?.items;
+  const minimal = titleMenu !== undefined && transcriptStyle === "minimal";
   // A new thread has no actions until the server knows it. Its title reads the same either way.
   const threadTitle = titleMenu ? (
     <>
@@ -176,21 +177,32 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
         {/* Threads are told apart by the end of their title, so a long one takes a second line.
             Large system text leaves room for one, and so does the larger size. */}
         <AppText
-          numberOfLines={fontScale > 1.15 || titleFitsOneLine ? 1 : 2}
+          numberOfLines={minimal ? 2 : fontScale > 1.15 || titleFitsOneLine ? 1 : 2}
+          style={minimal ? { letterSpacing: -0.08, includeFontPadding: false } : undefined}
           className={cn(
             "shrink font-t3-medium text-foreground",
-            titleFitsOneLine ? "text-base" : "text-sm",
+            minimal ? "text-[14px] leading-[20px]" : titleFitsOneLine ? "text-base" : "text-sm",
           )}
         >
           {props.title}
         </AppText>
         {titleMenu.length > 0 ? (
-          <SymbolView name="chevron.down" size={12} tintColorClassName="accent-icon-muted" />
+          <SymbolView
+            name="chevron.down"
+            size={minimal ? 13 : 12}
+            tintColorClassName="accent-icon-muted"
+          />
         ) : null}
       </View>
       {props.subtitle ? (
         <AppText
           textRole="label"
+          ellipsizeMode={minimal ? "middle" : "tail"}
+          style={
+            minimal
+              ? { fontSize: 13, lineHeight: 18, marginTop: 1, includeFontPadding: false }
+              : undefined
+          }
           numberOfLines={1}
           className={props.subtitleAccent ? "text-primary-text" : "text-foreground-muted"}
         >
@@ -207,6 +219,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
           "items" in item ? [item.id, ...item.items.map((choice) => choice.id)] : item.id,
         )
         .join("/")}
+      className={minimal ? "min-h-[44px] justify-center" : undefined}
       accessibilityLabel={[props.title, props.subtitle].filter(Boolean).join(", ")}
       actions={menuActionsFromAppBarItems(titleMenu)}
       onPressAction={({ nativeEvent }) => selectMenuItem(titleMenu, nativeEvent.event)}
@@ -223,9 +236,18 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       title={menu.status ?? menu.title}
       onPressAction={({ nativeEvent }) => selectMenuItem(menu.items, nativeEvent.event)}
     >
-      {(open) => (
-        <ScreenHeaderButton accessibilityLabel={menu.title} icon={menu.icon} onPress={open} />
-      )}
+      {(open) =>
+        minimal ? (
+          <AndroidHeaderIconButton
+            minimal
+            accessibilityLabel={menu.title}
+            icon={menu.icon}
+            onPress={open}
+          />
+        ) : (
+          <ScreenHeaderButton accessibilityLabel={menu.title} icon={menu.icon} onPress={open} />
+        )
+      }
     </AndroidAnchoredMenu>
   ));
   const confirmButton = props.confirm ? (
@@ -254,6 +276,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     );
   const header = (
     <AndroidScreenHeader
+      minimal={minimal}
       title={props.title}
       titleContent={titleContent}
       subtitle={props.subtitle}
@@ -262,12 +285,14 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       leading={
         (props.onClose ? (
           <AndroidHeaderIconButton
+            minimal={minimal}
             accessibilityLabel={props.closeAccessibilityLabel ?? gt`Close`}
             icon="xmark"
             onPress={props.onClose}
           />
         ) : closeInspectorLeads ? (
           <AndroidHeaderIconButton
+            minimal={minimal}
             accessibilityLabel={gt`Close`}
             icon="xmark"
             onPress={closeInspector}
@@ -277,6 +302,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
         // Only a real button: any leading content takes the bar's navigation slot.
         (sidebarToggle && !props.sheet ? (
           <AndroidHeaderIconButton
+            minimal={minimal}
             accessibilityLabel={sidebarToggle.accessibilityLabel}
             icon={sidebarToggle.icon}
             onPress={sidebarToggle.onPress}
@@ -308,6 +334,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
             {confirmButton}
             {closeInspector && !closeInspectorLeads ? (
               <AndroidHeaderIconButton
+                minimal={minimal}
                 accessibilityLabel={gt`Close inspector`}
                 icon="xmark"
                 onPress={closeInspector}

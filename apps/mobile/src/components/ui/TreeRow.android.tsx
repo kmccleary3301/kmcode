@@ -100,7 +100,7 @@ export function TreeRow(props: TreeRowProps) {
   );
 }
 
-function AndroidCompactStopButton(props: {
+export function AndroidCompactStopButton(props: {
   readonly stop: TreeRowStop;
   readonly buttonSize: number;
 }) {

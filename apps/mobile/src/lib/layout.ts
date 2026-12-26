@@ -18,6 +18,7 @@ export const CHAT_CONTENT_MAX_WIDTH = 960;
 export const ANDROID_READING_MAX_WIDTH = 640;
 // Shared by the press target and the feed's fixed-height estimates.
 export const THREAD_WORK_ROW_MIN_HEIGHT = 38;
+export const MINIMAL_WORK_ROW_HEIGHT = 32;
 
 export function deriveThreadArrangementSizing(input: {
   readonly baseFontSize: number;
@@ -48,19 +49,19 @@ export function deriveTwoLineRowHeight(input: {
 export function deriveThreadWorkLogSizing(input: {
   readonly baseFontSize: number;
   readonly fontScale: number;
+  readonly minimal?: boolean;
 }) {
   const lineHeight = scaledTypographyLineHeight(MOBILE_TYPOGRAPHY.footnote, input.baseFontSize);
+  const minimal = input.minimal === true;
+  const large = minimal && (input.fontScale >= 1.3 || lineHeight * input.fontScale > 28);
+  const minimum = minimal ? (large ? 44 : MINIMAL_WORK_ROW_HEIGHT) : THREAD_WORK_ROW_MIN_HEIGHT;
   return {
+    minimal,
+    large,
+    stack: minimal && input.fontScale >= 1.8,
     textSizeKey: `${input.baseFontSize}:${input.fontScale}`,
-    estimatedRowHeight: Math.max(
-      THREAD_WORK_ROW_MIN_HEIGHT,
-      Math.ceil(lineHeight * input.fontScale),
-    ),
-    // Accessibility scaling can exceed authored line heights; leave those rows measured.
-    fixedRowHeight:
-      input.fontScale <= 1 && lineHeight <= THREAD_WORK_ROW_MIN_HEIGHT
-        ? THREAD_WORK_ROW_MIN_HEIGHT
-        : undefined,
+    estimatedRowHeight: Math.max(minimum, Math.ceil(lineHeight * input.fontScale)),
+    fixedRowHeight: input.fontScale <= 1 && lineHeight <= minimum ? minimum : undefined,
   };
 }
 

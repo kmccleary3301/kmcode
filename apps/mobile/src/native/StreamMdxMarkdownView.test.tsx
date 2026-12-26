@@ -71,6 +71,7 @@ vi.mock("react-native-webview", () => ({
 
 vi.mock("react-native-reanimated", () => ({
   default: { View: ({ children }: { children?: React.ReactNode }) => <div>{children}</div> },
+  ReduceMotion: { Never: "never" },
   Easing: { bezier: () => null },
   cubicBezier: () => null,
   useReducedMotion: () => false,

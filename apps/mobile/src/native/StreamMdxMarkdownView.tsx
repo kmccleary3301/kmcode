@@ -1,3 +1,4 @@
+import { useMinimalThreadMarkdown, threadCodeMetrics } from "./CodeBlockFrame";
 import { useMemo } from "react";
 import { Platform } from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
@@ -69,6 +70,7 @@ export interface StreamMdxMarkdownViewProps extends SelectableMarkdownTextProps 
  * interactive while content streams.
  */
 export function StreamMdxMarkdownView(props: StreamMdxMarkdownViewProps) {
+  const minimal = useMinimalThreadMarkdown();
   const { themeAppearance, themeVariables, mathRenderingEnabled } = useAppearancePreferences();
   const reducedMotion = useReducedMotion();
   const mathEnabled = mathRenderingEnabled && !props.userMessage;
@@ -170,6 +172,7 @@ export function StreamMdxMarkdownView(props: StreamMdxMarkdownViewProps) {
                 fontFamily: props.textStyle.monoFontFamily,
                 fontSize: props.textStyle.fontSize * 0.9,
                 lineHeight: codeLineHeight(props.textStyle.fontSize),
+                ...(minimal ? threadCodeMetrics(props.textStyle.fontSize) : {}),
                 borderRadius: 8,
                 borderColor: props.textStyle.dividerColor,
                 borderWidth: 1,
@@ -187,7 +190,7 @@ export function StreamMdxMarkdownView(props: StreamMdxMarkdownViewProps) {
         );
       },
     }),
-    [props, mathEnabled, themeAppearance],
+    [props, mathEnabled, themeAppearance, minimal],
   );
 
   const engines = useMemo(

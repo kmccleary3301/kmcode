@@ -19,6 +19,7 @@ import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestration
 import {
   isOrchestrationV2WorkActive,
   type OrchestrationV2Subagent,
+  type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
@@ -42,6 +43,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { SheetPane } from "../../components/ui/SheetPane";
 import { AppText as Text } from "../../components/ui/AppText";
+import { AndroidCompactStopButton } from "../../components/ui/TreeRow.android";
 import { TreeBranch, TreeRow } from "../../components/ui/TreeRow";
 import type { TreeRowProps, TreeRowStop } from "../../components/ui/TreeRow.types";
 import { cn } from "../../lib/cn";
@@ -60,12 +62,18 @@ import {
 } from "../../state/threads";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import {
+  MinimalAgentRow,
+  useMinimalTranscript,
   buildSubagentProviderLookup,
   SubagentMetadataSegments,
   type SubagentProviderLookup,
 } from "./SubagentRow";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
-import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
+import {
+  agentDestination,
+  compareAgentLaunches,
+  resolveSubagentRowPresentation,
+} from "./threadAgentsPresentation";
 import { useVisibleElapsedClock } from "./use-visible-second-clock";
 import { useSubagentStop } from "./useSubagentStop";
 import { MetaSeparator, ThreadWorkflowGroup } from "./ThreadWorkflowGroup";
@@ -128,6 +136,7 @@ function nestAgentRows(rows: ReadonlyArray<ThreadSubagentOverviewRow>): AgentNod
 function flattenOverviewToListItems(
   rows: ReadonlyArray<ThreadSubagentOverviewRow>,
   needsUserThreadIds: ReadonlySet<ThreadId>,
+  launchOrder?: ReadonlyMap<string, number>,
 ): AgentsListItem[] {
   const items: AgentsListItem[] = [];
   let pendingCardRows: Array<{
@@ -200,11 +209,19 @@ function flattenOverviewToListItems(
   };
 
   const roots = nestAgentRows(rows);
-  roots.sort(
-    (left, right) =>
-      Number(containsPendingApproval(right, needsUserThreadIds)) -
-      Number(containsPendingApproval(left, needsUserThreadIds)),
-  );
+  if (launchOrder) {
+    // Sort siblings only. A running child stays under its parent when either finishes.
+    const sortFamily = (family: AgentNode[]) => {
+      family.sort((a, b) => compareAgentLaunches(a.row, b.row, launchOrder));
+      for (const node of family) sortFamily(node.children);
+    };
+    sortFamily(roots);
+  } else
+    roots.sort(
+      (left, right) =>
+        Number(containsPendingApproval(right, needsUserThreadIds)) -
+        Number(containsPendingApproval(left, needsUserThreadIds)),
+    );
   for (const node of roots) {
     const { workflowGroup, subagent, rawSubagent } = node.row;
     if (workflowGroup === null || subagent === null) {
@@ -330,6 +347,11 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const target = props.route.params;
   const threadRef = scopeThreadRef(target.environmentId, target.threadId);
   const childRequests = useChildThreadInputs(threadRef);
+  const minimal = useMinimalTranscript();
+  const launches = useAtomValue(environmentThreadDetails.threadAtom(threadRef), (thread) =>
+    minimal ? thread?.projection.visibleTurnItems : undefined,
+  );
+  const [details, setDetails] = useState<Readonly<Record<string, boolean>>>({});
   const isInspector = props.presentation === "inspector";
   const navigation = useNavigation();
   const openInspector = useOpenThreadInspector();
@@ -437,7 +459,20 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     Readonly<Record<string, string | null>>
   >({});
 
+  const launchOrder = new Map<string, number>();
+  const sources = new Map<string, OrchestrationV2ProjectedTurnItem>();
+  for (const source of launches ?? []) {
+    const { item } = source;
+    if (item.type !== "subagent") continue;
+    if (!launchOrder.has(item.subagentId)) launchOrder.set(item.subagentId, launchOrder.size);
+    sources.set(item.subagentId, source);
+  }
   const tree: AgentTreeContext = {
+    minimal,
+    childRequests,
+    details,
+    sources,
+    toggle: (key) => setDetails((previous) => ({ ...previous, [key]: !previous[key] })),
     environmentId: target.environmentId,
     reach,
     tickSeconds: hasLiveAgent,
@@ -449,10 +484,14 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     onOpen: openChildThread,
   };
 
-  const activeRows = overview.rows.filter((row) => row.subtreeActive);
-  const finishedRows = overview.rows.filter((row) => !row.subtreeActive);
+  const activeRows = minimal ? overview.rows : overview.rows.filter((row) => row.subtreeActive);
+  const finishedRows = minimal ? [] : overview.rows.filter((row) => !row.subtreeActive);
   const [showFinished, setShowFinished] = useState(false);
-  const activeListItems = flattenOverviewToListItems(activeRows, needsUserThreadIds);
+  const activeListItems = flattenOverviewToListItems(
+    activeRows,
+    needsUserThreadIds,
+    minimal ? launchOrder : undefined,
+  );
   const finishedListItems = flattenOverviewToListItems(finishedRows, needsUserThreadIds);
   // Finished agents fold away under the ones still working. On their own they are the whole list.
   const listItems: ReadonlyArray<AgentsListItem> =
@@ -466,10 +505,11 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
             ...(showFinished ? finishedListItems : []),
           ];
 
+  const radius = minimal ? 14 : CARD_RADIUS;
   const listMotion = useListMotion({ hasRows: listItems.length > 0 });
   const content = (
     <AnimatedLegendList
-      itemLayoutAnimation={listMotion}
+      itemLayoutAnimation={minimal ? undefined : listMotion}
       renderScrollComponent={NativeScrollView}
       nestedScrollEnabled
       data={listItems}
@@ -546,11 +586,12 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
             className="overflow-hidden border-continuous border-border-subtle bg-raised"
             style={{
               marginTop: item.gapBefore ? 16 : 0,
-              borderTopLeftRadius: item.firstInCard ? CARD_RADIUS : 0,
-              borderTopRightRadius: item.firstInCard ? CARD_RADIUS : 0,
-              borderBottomLeftRadius: item.lastInCard ? CARD_RADIUS : 0,
-              borderBottomRightRadius: item.lastInCard ? CARD_RADIUS : 0,
-              borderTopWidth: item.topDivider ? StyleSheet.hairlineWidth : 0,
+              borderTopLeftRadius: item.firstInCard ? radius : 0,
+              borderTopRightRadius: item.firstInCard ? radius : 0,
+              borderBottomLeftRadius: item.lastInCard ? radius : 0,
+              borderBottomRightRadius: item.lastInCard ? radius : 0,
+              borderTopWidth:
+                item.topDivider || (minimal && !item.firstInCard) ? StyleSheet.hairlineWidth : 0,
             }}
           >
             <AgentRow
@@ -568,9 +609,10 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   );
 
   const count = overview.liveCount;
-  const subtitle = hasLiveAgent
-    ? gt`${plural({ count }, { one: part`${{ count }} running`, other: part`${{ count }} running` })}`
-    : undefined;
+  const subtitle =
+    hasLiveAgent && !minimal
+      ? gt`${plural({ count }, { one: part`${{ count }} running`, other: part`${{ count }} running` })}`
+      : undefined;
 
   if (isInspector) {
     return (
@@ -590,6 +632,11 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 }
 
 type AgentTreeContext = {
+  readonly sources: ReadonlyMap<string, OrchestrationV2ProjectedTurnItem>;
+  readonly minimal: boolean;
+  readonly childRequests: ReturnType<typeof useChildThreadInputs>;
+  readonly details: Readonly<Record<string, boolean>>;
+  readonly toggle: (key: string) => void;
   readonly environmentId: EnvironmentId;
   readonly reach: ReturnType<typeof useLinkedThreadReach>;
   readonly needsUserThreadIds: ReadonlySet<ThreadId>;
@@ -714,6 +761,37 @@ function AgentRowBody(props: {
       : null);
   if (displaySubagent === null) return null;
 
+  if (tree.minimal) {
+    const agent = { ...displaySubagent, startedAt: row.startedAt, completedAt: row.completedAt };
+    const { target, state, offline } = agentDestination(
+      agent,
+      tree.environmentId,
+      tree.reach,
+      tree.childRequests,
+    );
+    return (
+      <View style={{ paddingStart: Math.min(props.level, 2) * 16 }}>
+        <MinimalAgentRow
+          sheet
+          agent={agent}
+          source={row.subagent ? tree.sources.get(row.subagent.id) : undefined}
+          state={state}
+          environmentId={tree.environmentId}
+          parent={props.level > 2 ? tree.shellsById.get(row.parentThreadId)?.title : undefined}
+          offline={offline}
+          open={!!tree.details[row.key]}
+          onToggle={() => tree.toggle(row.key)}
+          hint={
+            target?.linked
+              ? gt`Opens a read-only view of this agent's thread on ${{ label: target.linked.label }}`
+              : gt`Opens this agent's thread`
+          }
+          onOpen={target ? () => tree.onOpen(target, agent.title) : undefined}
+          stop={props.stop ? <AndroidCompactStopButton stop={props.stop} buttonSize={48} /> : null}
+        />
+      </View>
+    );
+  }
   const target: SubagentThreadTarget | null =
     row.subagent !== null
       ? subagentThreadTarget(

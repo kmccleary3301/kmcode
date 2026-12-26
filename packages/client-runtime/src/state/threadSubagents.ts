@@ -44,7 +44,9 @@ export interface SubagentPillSegment {
 }
 
 function orderKey(subagent: Subagent): number {
-  return DateTime.toEpochMillis(subagent.startedAt ?? subagent.updatedAt);
+  return subagent.startedAt === null
+    ? Number.MAX_SAFE_INTEGER
+    : DateTime.toEpochMillis(subagent.startedAt);
 }
 
 function deduplicateSubagentsByThread(subagents: ReadonlyArray<Subagent>): ReadonlyArray<Subagent> {
@@ -119,6 +121,9 @@ export function deriveThreadTurnSubagents(
     eligible.some((subagent) => subagent.runId === latestStartedRun.id);
   const runId =
     activeRun?.id ?? (latestStartedRunHasAgents ? latestStartedRun.id : latestUpdated.runId);
+  // One launch can give all its members the same start. Deduplication separates
+  // local, remote and provider children, so retain their projected order on ties.
+  const launchOrder = new Map(eligible.map((agent, index) => [agent.id, index]));
   const subagents = copySorted(
     deduplicateSubagentsByThread(
       eligible.filter(
@@ -128,7 +133,10 @@ export function deriveThreadTurnSubagents(
           subagent.workflow !== undefined,
       ),
     ),
-    (left, right) => orderKey(left) - orderKey(right) || left.id.localeCompare(right.id),
+    (left, right) =>
+      orderKey(left) - orderKey(right) ||
+      Number(right.runId === runId) - Number(left.runId === runId) ||
+      launchOrder.get(left.id)! - launchOrder.get(right.id)!,
   );
   if (subagents.length === 0) return null;
 

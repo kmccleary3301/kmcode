@@ -11,8 +11,11 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
+import { TodoDetails } from "./ThreadTodoPanel";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import {
+  TranscriptBody,
+  TranscriptCaret,
   WorkLogLabel,
   WorkLogBlock,
   WorkLogIconSlot,
@@ -100,6 +103,7 @@ import {
   type ThreadFeedActivity,
   type ThreadFeedStreamingTextSource,
   type WorkRowCopyRequest,
+  readNativeTodoPlan,
   workEntryStep,
   workEntryRowLabel,
 } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -182,7 +186,7 @@ function WorkLogIcon(props: {
   const colorClassName = props.highlighted ? "accent-foreground" : props.colorClassName;
   if (props.icon === "t3-code") {
     return (
-      <T3Wordmark height={10} {...(colorClassName ? { colorClassName } : { color: props.color })} />
+      <T3Wordmark height={7} {...(colorClassName ? { colorClassName } : { color: props.color })} />
     );
   }
   if (props.icon === "computer") {
@@ -533,6 +537,14 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
           props.renderReasoning(text, { sourceId: MessageId.make(plan.id) })
         }
       />
+    );
+  }
+
+  if (props.rowSizing.minimal) {
+    return (
+      <View style={props.activities[0]?.groupedToolDetail ? { paddingStart: 24 } : undefined}>
+        {props.activities.map(renderRow)}
+      </View>
     );
   }
 
@@ -1007,7 +1019,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   },
 ) {
   const { row, expanded } = props;
-  const { transcriptStyle, density } = useAppearancePreferences();
+  const { transcriptStyle, density, messageFontFamily } = useAppearancePreferences();
+  const { minimal, large, stack } = props.rowSizing;
+  const { reduced } = useMobileMotion();
   const terminal = transcriptStyle === "terminal";
   const gt = useGT();
   const messages = useMessages();
@@ -1146,6 +1160,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       : row.summary;
     const errorRow = (
       <WorkLogPressable
+        rowSizing={props.rowSizing}
         accessibilityLabel={
           warning
             ? label
@@ -1237,7 +1252,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   // Signed in or turned off, the notice is an ordinary row again.
   const opensMcpSignIn = mcpSignInTarget !== null && !mcpSignedIn && !mcpTurnedOff;
   // A sign-in notice opens its sheet instead; a nested button would be out of VoiceOver's reach.
-  const canExpand = row.canExpand && notifiedSubagentThreadId === undefined && !opensMcpSignIn;
+  const todo = minimal ? readNativeTodoPlan(shownItem) : null;
+  const canExpand =
+    (row.canExpand || todo !== null) && notifiedSubagentThreadId === undefined && !opensMcpSignIn;
   const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
   const reasoningText = reasoning
     ? fetchedReasoning !== null
@@ -1322,6 +1339,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     !terminal &&
     fileChange === null &&
     reasoning === null &&
+    !todo &&
+    !(minimal && work) &&
     Boolean(work || call || fullDetail || fetchedOutput || streamsOutput);
   const toolPresentation = resolveWorkEntryToolPresentation(workEntry, undefined, messages);
   const answer = workEntry.questionAnswer;
@@ -1335,6 +1354,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const file = props.file;
   const previewText =
     agentLabel ??
+    (minimal && shownItem.type === "todo_list" ? gt`Updated plan` : undefined) ??
     step?.label ??
     readTitle ??
     row.groupStandIn?.label ??
@@ -1346,11 +1366,16 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const displayText =
     terminal && workEntry.command
       ? `$ ${workEntry.command.trim()}`
-      : expanded && !step
+      : expanded && !step && !minimal
         ? (readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(workEntry, true, messages))
         : previewText;
   const expandedRetry = expanded && notice.type === "error" && notice.retry !== undefined;
-  const accessiblePreview = [previewText, expandedRetry ? displayText : answerPreview]
+  const accessiblePreview = [
+    minimal && shownItem.type === "command_execution"
+      ? [step?.verb, shownItem.input, step?.outcome].filter(Boolean).join(" ")
+      : previewText,
+    expandedRetry ? displayText : answerPreview,
+  ]
     .filter(Boolean)
     .join(": ");
   const commandNotice =
@@ -1367,21 +1392,23 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const failed = step?.failed ?? row.status === "failure";
   const toolIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon ?? serverIcon;
   const icon =
-    failed && step
+    failed && (minimal || step)
       ? "xmark"
-      : reasoning
-        ? "brain"
-        : work
-          ? workRowSymbolName(row.icon)
-          : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
+      : minimal && row.lifecycleStatus === "stopped"
+        ? "stop.fill"
+        : reasoning
+          ? "brain"
+          : work
+            ? workRowSymbolName(row.icon)
+            : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
 
   return (
     <LayoutAnimationConfig skipEntering>
       <View className="overflow-hidden">
         <WorkLogRail
           rowHeight={props.rowSizing.estimatedRowHeight}
-          above={props.railAbove}
-          below={props.railBelow}
+          above={!minimal && props.railAbove}
+          below={!minimal && props.railBelow}
         />
         <WorkLogPressable
           rowSizing={props.rowSizing}
@@ -1468,8 +1495,14 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           }
         >
           {terminal ? null : (
-            <WorkLogIconSlot>
-              {toolIcon && !step?.failed ? (
+            <WorkLogIconSlot minimal={minimal}>
+              {minimal && row.live && !reduced ? (
+                <SymbolView
+                  name="agent.working"
+                  size={14}
+                  tintColorClassName="accent-primary-text"
+                />
+              ) : toolIcon && !step?.failed && !(minimal && (failed || todo || work)) ? (
                 <ToolActivityIconView
                   environmentId={props.environmentId}
                   icon={toolIcon}
@@ -1506,11 +1539,17 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           ) : step && !terminal ? (
             <MotionSwap value={step.verb} style={{ flex: 1, minWidth: 0 }}>
               {(verb) => (
-                <View className="min-w-0 flex-row items-baseline gap-1.5">
+                <View
+                  className={stack ? "min-w-0 gap-1" : "min-w-0 flex-row items-baseline gap-1.5"}
+                >
                   <Text
                     numberOfLines={1}
                     className={cn(
-                      "font-t3-medium text-sm text-foreground-secondary",
+                      minimal
+                        ? row.live
+                          ? "text-sm text-foreground"
+                          : "text-sm text-foreground-secondary"
+                        : "font-t3-medium text-sm text-foreground-secondary",
                       step.object ? "max-w-[65%]" : "shrink",
                     )}
                   >
@@ -1518,14 +1557,14 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                   </Text>
                   {step.object ? (
                     <Text
-                      numberOfLines={1}
+                      numberOfLines={large ? 2 : 1}
                       ellipsizeMode={step.path ? "middle" : "tail"}
                       className="min-w-0 shrink text-sm text-foreground-muted"
                     >
                       {step.path ? fileBaseName(step.path) : step.object}
                     </Text>
                   ) : null}
-                  {file?.folder || step.folder ? (
+                  {!minimal && (file?.folder || step.folder) ? (
                     <Text numberOfLines={1} className="shrink-[100] text-xs text-foreground-muted">
                       · {file?.folder || step.folder}
                     </Text>
@@ -1533,6 +1572,14 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 </View>
               )}
             </MotionSwap>
+          ) : minimal && reasoning ? (
+            <Text
+              numberOfLines={large ? 2 : 1}
+              style={{ fontFamily: messageFontFamily, includeFontPadding: false }}
+              className="min-w-0 flex-1 text-sm leading-[21px] text-foreground-muted"
+            >
+              {displayText}
+            </Text>
           ) : answerPreview ? (
             <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
               <Text numberOfLines={1} className="shrink text-sm text-foreground-muted">
@@ -1584,57 +1631,93 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             </MotionSwap>
           )}
 
-          <View className="shrink-0 flex-row items-center gap-1">
-            {step?.outcome ? (
-              <Text numberOfLines={1} className="text-xs text-foreground-muted">
-                · {step.outcome}
-              </Text>
-            ) : null}
-            {work ? <WorkElapsed work={work} environmentId={props.environmentId} /> : null}
-            {fileChange ? <DiffCounts {...threadFileChangeCounts(fileChange)} /> : null}
-            {props.copied ? (
-              <Text className="pr-1 font-t3-medium text-3xs text-success">
-                <T>Copied</T>
-              </Text>
-            ) : mcpSignInTarget !== null ? (
-              <Text
-                className={cn(
-                  "pr-1 font-t3-medium text-sm",
-                  mcpSignedIn
-                    ? "text-success"
-                    : mcpTurnedOff
-                      ? "text-foreground-muted"
-                      : "text-primary-text",
-                )}
-              >
-                {mcpSignedIn ? <T>Signed in</T> : mcpTurnedOff ? <T>Turned off</T> : <T>Sign in</T>}
-              </Text>
-            ) : null}
-            {failed && !step && toolIcon !== undefined ? (
-              <View
-                className="h-4 w-4 items-center justify-center"
-                accessibilityElementsHidden
-                importantForAccessibility="no-hide-descendants"
-              >
-                <SymbolView
-                  name="xmark"
-                  size={11}
-                  tintColorClassName="accent-danger-foreground/40"
-                  type="monochrome"
-                />
-              </View>
-            ) : null}
-            <View className="h-4 w-4 items-center justify-center">
-              {canExpand ? (
-                <ThreadDisclosureChevron
-                  expanded={expanded}
-                  collapsedDirection="down"
-                  size={11}
-                  tintColor={props.iconSubtleColor}
-                />
+          {!minimal ||
+          step?.outcome ||
+          failed ||
+          work ||
+          fileChange ||
+          props.copied ||
+          mcpSignInTarget !== null ||
+          (canExpand && expanded) ? (
+            <View
+              className={
+                stack ? "max-w-[46%] items-end gap-1" : "shrink-0 flex-row items-center gap-1"
+              }
+            >
+              {step?.outcome ? (
+                <Text
+                  numberOfLines={large ? 2 : 1}
+                  className={
+                    minimal && failed
+                      ? "text-[13px] text-danger-foreground"
+                      : "text-xs text-foreground-muted"
+                  }
+                >
+                  · {step.outcome}
+                </Text>
+              ) : minimal && failed && !step ? (
+                <Text className="text-[13px] text-danger-foreground">
+                  · <T>Failed</T>
+                </Text>
               ) : null}
+              {work ? <WorkElapsed work={work} environmentId={props.environmentId} /> : null}
+              {fileChange ? <DiffCounts {...threadFileChangeCounts(fileChange)} /> : null}
+              {props.copied ? (
+                <Text className="pr-1 font-t3-medium text-3xs text-success">
+                  <T>Copied</T>
+                </Text>
+              ) : mcpSignInTarget !== null ? (
+                <Text
+                  className={cn(
+                    "pr-1 font-t3-medium text-sm",
+                    mcpSignedIn
+                      ? "text-success"
+                      : mcpTurnedOff
+                        ? "text-foreground-muted"
+                        : "text-primary-text",
+                  )}
+                >
+                  {mcpSignedIn ? (
+                    <T>Signed in</T>
+                  ) : mcpTurnedOff ? (
+                    <T>Turned off</T>
+                  ) : (
+                    <T>Sign in</T>
+                  )}
+                </Text>
+              ) : null}
+              {!minimal && failed && !step && toolIcon !== undefined ? (
+                <View
+                  className="h-4 w-4 items-center justify-center"
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                >
+                  <SymbolView
+                    name="xmark"
+                    size={11}
+                    tintColorClassName="accent-danger-foreground/40"
+                    type="monochrome"
+                  />
+                </View>
+              ) : null}
+              {minimal ? (
+                canExpand && expanded ? (
+                  <TranscriptCaret expanded />
+                ) : null
+              ) : (
+                <View className="h-4 w-4 items-center justify-center">
+                  {canExpand ? (
+                    <ThreadDisclosureChevron
+                      expanded={expanded}
+                      collapsedDirection="down"
+                      size={11}
+                      tintColor={props.iconSubtleColor}
+                    />
+                  ) : null}
+                </View>
+              )}
             </View>
-          </View>
+          ) : null}
         </WorkLogPressable>
         {mcpSignInOpen && mcpSignInTarget !== null ? (
           <McpSignInSheet
@@ -1644,230 +1727,250 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           />
         ) : null}
 
-        {expanded &&
-        (reasoning ||
-          work ||
-          fullDetail ||
-          call ||
-          fileChange ||
-          fetchedOutput ||
-          viewedImagePath ||
-          outputImages.length > 0 ||
-          row.workEntry.questionAnswer) ? (
-          <Animated.View
-            entering={DETAIL_IN}
-            exiting={FADE_OUT}
-            className={
-              reasoning
-                ? "ml-7 py-1"
-                : terminal
-                  ? "my-1 rounded-xl bg-user-bubble p-3"
-                  : "px-2 pb-2 pt-0.5"
-            }
-          >
-            {history ? (
-              <QuestionAnswerHistory
-                environmentId={props.environmentId}
-                entries={history.entries}
-              />
-            ) : null}
-            {viewedImagePath ? (
-              <View className="pb-1.5">
-                {props.renderImage(viewedImagePath, workEntryViewedImageDimensions(row.workEntry))}
-              </View>
-            ) : null}
-            <FilePreviewGallery
-              value={outputImages.map((resource) => ({
-                kind: "image",
-                environmentId: props.environmentId,
-                resource,
-              }))}
+        <TranscriptBody open={expanded} enabled={minimal}>
+          {expanded &&
+          (todo ||
+            reasoning ||
+            work ||
+            fullDetail ||
+            call ||
+            fileChange ||
+            fetchedOutput ||
+            viewedImagePath ||
+            outputImages.length > 0 ||
+            row.workEntry.questionAnswer) ? (
+            <Animated.View
+              entering={minimal ? undefined : DETAIL_IN}
+              exiting={minimal ? undefined : FADE_OUT}
+              className={
+                minimal
+                  ? reasoning || todo
+                    ? "ps-[24px] pt-[4px] pb-[8px]"
+                    : "pt-[4px] pb-[8px]"
+                  : reasoning
+                    ? "ml-7 py-1"
+                    : terminal
+                      ? "my-1 rounded-xl bg-user-bubble p-3"
+                      : "px-2 pb-2 pt-0.5"
+              }
             >
-              {outputImages.map((resource) => (
-                <View key={resource.index} className="pb-1.5">
-                  <ThreadMarkdownImage
-                    environmentId={props.environmentId}
-                    resource={resource}
-                    alt={null}
-                    onPressPreview={props.onPressPreview}
-                  />
+              {todo ? <TodoDetails plan={todo} live={row.live === true} /> : null}
+              {history ? (
+                <QuestionAnswerHistory
+                  environmentId={props.environmentId}
+                  entries={history.entries}
+                />
+              ) : null}
+              {viewedImagePath ? (
+                <View className="pb-1.5">
+                  {props.renderImage(
+                    viewedImagePath,
+                    workEntryViewedImageDimensions(row.workEntry),
+                  )}
                 </View>
-              ))}
-            </FilePreviewGallery>
-            {fileChange === null ? null : hasThreadFileChangeContent(fileChange) ? (
-              <ThreadFileChangeDiff item={fileChange} />
-            ) : fetchedDetail.data === null && fetchedDetail.error === null ? (
-              <FileChangeNote>{gt`Loading changes…`}</FileChangeNote>
-            ) : (
-              <ThreadFileTurnDiff
-                item={fileChange}
-                threadRef={
-                  props.detailRef?.threadId === row.projectedItem.sourceThreadId
-                    ? props.detailRef
-                    : null
-                }
-              />
-            )}
-            <View className={onOutputSurface ? "rounded-[14px] bg-subtle px-3 py-2.5" : undefined}>
-              {fileChange ? null : (
-                <ScrollView
-                  nestedScrollEnabled
-                  directionalLockEnabled
-                  showsVerticalScrollIndicator
-                  className="max-h-60"
-                  contentContainerStyle={{ paddingRight: 8 }}
-                >
-                  {work ? (
-                    <JobList
-                      work={work}
+              ) : null}
+              <FilePreviewGallery
+                value={outputImages.map((resource) => ({
+                  kind: "image",
+                  environmentId: props.environmentId,
+                  resource,
+                }))}
+              >
+                {outputImages.map((resource) => (
+                  <View key={resource.index} className="pb-1.5">
+                    <ThreadMarkdownImage
                       environmentId={props.environmentId}
-                      iconColor={props.iconSubtleColor}
+                      resource={resource}
+                      alt={null}
+                      onPressPreview={props.onPressPreview}
                     />
-                  ) : null}
-                  {step?.intent ? (
-                    <Text className="mb-1 text-xs text-foreground-muted">{step.intent}</Text>
-                  ) : null}
-                  {work?.kind === "completion" ||
-                  (work?.kind === "wait" && work.jobs.length > 0) ? null : reasoningText !==
-                    null ? (
-                    <>
-                      {reasoningText
-                        ? props.renderReasoning(reasoningText, {
-                            streaming: liveReasoningText !== null && fetchedReasoning === null,
-                          })
-                        : null}
-                      {reasoningStatus ? (
-                        <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
-                          {reasoningStatus}
-                        </Text>
-                      ) : null}
-                    </>
-                  ) : call ? (
-                    [
-                      call.command ? (
-                        <CommandCodeText
-                          key="command"
-                          command={call.command}
-                          theme={props.themeAppearance}
-                        />
-                      ) : null,
-                      ...(call.args ?? []).map((argument) => {
-                        const { key, text, inlineJson } = argument;
-                        const language = toolArgumentLanguage(
-                          argument,
-                          shownItem.type === "dynamic_tool" ? shownItem : undefined,
-                        );
-                        const value = language ? (
-                          <ToolCodeText
-                            code={text}
-                            language={language}
+                  </View>
+                ))}
+              </FilePreviewGallery>
+              {fileChange === null ? null : hasThreadFileChangeContent(fileChange) ? (
+                <ThreadFileChangeDiff item={fileChange} />
+              ) : fetchedDetail.data === null && fetchedDetail.error === null ? (
+                <FileChangeNote>{gt`Loading changes…`}</FileChangeNote>
+              ) : (
+                <ThreadFileTurnDiff
+                  item={fileChange}
+                  threadRef={
+                    props.detailRef?.threadId === row.projectedItem.sourceThreadId
+                      ? props.detailRef
+                      : null
+                  }
+                />
+              )}
+              <View
+                className={
+                  onOutputSurface
+                    ? minimal
+                      ? "rounded-[8px] bg-subtle px-[12px] py-[10px]"
+                      : "rounded-[14px] bg-subtle px-3 py-2.5"
+                    : undefined
+                }
+              >
+                {fileChange || todo ? null : (
+                  <ScrollView
+                    nestedScrollEnabled
+                    directionalLockEnabled
+                    showsVerticalScrollIndicator
+                    className="max-h-60"
+                    contentContainerStyle={{ paddingRight: 8 }}
+                  >
+                    {work ? (
+                      <JobList
+                        work={work}
+                        minimal={minimal}
+                        environmentId={props.environmentId}
+                        iconColor={props.iconSubtleColor}
+                      />
+                    ) : null}
+                    {step?.intent ? (
+                      <Text className="mb-1 text-xs text-foreground-muted">{step.intent}</Text>
+                    ) : null}
+                    {work?.kind === "completion" ||
+                    (work?.kind === "wait" && work.jobs.length > 0) ? null : reasoningText !==
+                      null ? (
+                      <>
+                        {reasoningText
+                          ? props.renderReasoning(reasoningText, {
+                              streaming: liveReasoningText !== null && fetchedReasoning === null,
+                            })
+                          : null}
+                        {reasoningStatus ? (
+                          <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
+                            {reasoningStatus}
+                          </Text>
+                        ) : null}
+                      </>
+                    ) : call ? (
+                      [
+                        call.command ? (
+                          <CommandCodeText
+                            key="command"
+                            command={call.command}
                             theme={props.themeAppearance}
                           />
-                        ) : (
-                          text
-                        );
-                        return language && !inlineJson ? (
-                          <View key={key}>
-                            <Text className="font-mono text-2xs leading-normal text-foreground-muted">
-                              {key}
-                            </Text>
-                            {value}
-                          </View>
-                        ) : (
-                          <Text
-                            key={key}
-                            selectable
-                            className="font-mono text-2xs leading-normal text-foreground"
-                          >
-                            {key} {value}
-                          </Text>
-                        );
-                      }),
-                      call.argsText,
-                    ]
-                      .filter((line) => Boolean(line))
-                      .map(
-                        (line, index) =>
-                          /* oxlint-disable react/no-array-index-key -- Log lines are stateless positions within this output. */ typeof line ===
-                          "string" ? (
+                        ) : null,
+                        ...(call.args ?? []).map((argument) => {
+                          const { key, text, inlineJson } = argument;
+                          const language = toolArgumentLanguage(
+                            argument,
+                            shownItem.type === "dynamic_tool" ? shownItem : undefined,
+                          );
+                          const value = language ? (
+                            <ToolCodeText
+                              code={text}
+                              language={language}
+                              theme={props.themeAppearance}
+                            />
+                          ) : (
+                            text
+                          );
+                          return language && !inlineJson ? (
+                            <View key={key}>
+                              <Text className="font-mono text-2xs leading-normal text-foreground-muted">
+                                {key}
+                              </Text>
+                              {value}
+                            </View>
+                          ) : (
                             <Text
-                              key={`${index}:${line}`}
+                              key={key}
                               selectable
                               className="font-mono text-2xs leading-normal text-foreground"
                             >
-                              {isJsonToolText(line) ? (
-                                <ToolCodeText
-                                  code={line}
-                                  language="json"
-                                  theme={props.themeAppearance}
-                                />
-                              ) : (
-                                line
-                              )}
+                              {key} {value}
                             </Text>
-                          ) : (
-                            line
-                          ) /* oxlint-enable react/no-array-index-key */,
-                      )
-                  ) : fullDetail ? (
-                    <Text
-                      selectable
-                      className="font-mono text-2xs leading-normal text-foreground-muted"
-                    >
-                      {isJsonToolText(fullDetail) ? (
-                        <ToolCodeText
-                          code={fullDetail}
-                          language="json"
-                          theme={props.themeAppearance}
-                        />
-                      ) : (
-                        fullDetail
-                      )}
-                    </Text>
-                  ) : null}
-                  {fetchedOutput &&
-                  !(work?.kind === "wait" && work.jobs.length > 0 && !fetchedDetail.error) ? (
-                    <Text
-                      selectable
-                      className={cn(
-                        "font-mono text-2xs leading-normal text-foreground-muted",
-                        (!call || call.command || call.args || call.argsText) && "mt-1.5",
-                      )}
-                    >
-                      {isJsonToolText(fetchedOutput) ? (
-                        <ToolCodeText
-                          code={fetchedOutput}
-                          language="json"
-                          theme={props.themeAppearance}
-                        />
-                      ) : (
-                        fetchedOutput
-                      )}
-                    </Text>
-                  ) : null}
-                  {streamsOutput ? null : exitLine}
-                </ScrollView>
-              )}
-              {!streamsOutput &&
-              shownItem.type === "command_execution" &&
-              shownItem.savedOutputPath !== undefined ? (
-                <CommandOutputNotice path={shownItem.savedOutputPath} />
-              ) : null}
-              {streamsOutput ? (
-                <>
-                  <ThreadCommandOutput
-                    environmentId={props.environmentId}
-                    threadId={row.projectedItem.sourceThreadId}
-                    itemId={row.projectedItem.sourceItemId}
-                    running={row.lifecycleStatus === "inProgress"}
-                    themeAppearance={props.themeAppearance}
-                  />
-                  {exitLine}
-                </>
-              ) : null}
-            </View>
-          </Animated.View>
-        ) : null}
+                          );
+                        }),
+                        call.argsText,
+                      ]
+                        .filter((line) => Boolean(line))
+                        .map(
+                          (line, index) =>
+                            /* oxlint-disable react/no-array-index-key -- Log lines are stateless positions within this output. */ typeof line ===
+                            "string" ? (
+                              <Text
+                                key={`${index}:${line}`}
+                                selectable
+                                className="font-mono text-2xs leading-normal text-foreground"
+                              >
+                                {isJsonToolText(line) ? (
+                                  <ToolCodeText
+                                    code={line}
+                                    language="json"
+                                    theme={props.themeAppearance}
+                                  />
+                                ) : (
+                                  line
+                                )}
+                              </Text>
+                            ) : (
+                              line
+                            ) /* oxlint-enable react/no-array-index-key */,
+                        )
+                    ) : fullDetail ? (
+                      <Text
+                        selectable
+                        className="font-mono text-2xs leading-normal text-foreground-muted"
+                      >
+                        {isJsonToolText(fullDetail) ? (
+                          <ToolCodeText
+                            code={fullDetail}
+                            language="json"
+                            theme={props.themeAppearance}
+                          />
+                        ) : (
+                          fullDetail
+                        )}
+                      </Text>
+                    ) : null}
+                    {fetchedOutput &&
+                    !(work?.kind === "wait" && work.jobs.length > 0 && !fetchedDetail.error) ? (
+                      <Text
+                        selectable
+                        className={cn(
+                          "font-mono text-2xs leading-normal text-foreground-muted",
+                          (!call || call.command || call.args || call.argsText) && "mt-1.5",
+                        )}
+                      >
+                        {isJsonToolText(fetchedOutput) ? (
+                          <ToolCodeText
+                            code={fetchedOutput}
+                            language="json"
+                            theme={props.themeAppearance}
+                          />
+                        ) : (
+                          fetchedOutput
+                        )}
+                      </Text>
+                    ) : null}
+                    {streamsOutput ? null : exitLine}
+                  </ScrollView>
+                )}
+                {!streamsOutput &&
+                shownItem.type === "command_execution" &&
+                shownItem.savedOutputPath !== undefined ? (
+                  <CommandOutputNotice path={shownItem.savedOutputPath} />
+                ) : null}
+                {streamsOutput ? (
+                  <>
+                    <ThreadCommandOutput
+                      environmentId={props.environmentId}
+                      threadId={row.projectedItem.sourceThreadId}
+                      itemId={row.projectedItem.sourceItemId}
+                      running={row.lifecycleStatus === "inProgress"}
+                      themeAppearance={props.themeAppearance}
+                    />
+                    {exitLine}
+                  </>
+                ) : null}
+              </View>
+            </Animated.View>
+          ) : null}
+        </TranscriptBody>
       </View>
     </LayoutAnimationConfig>
   );
@@ -1964,7 +2067,14 @@ export function ThreadWorkGroupToggle(props: {
               void Haptics.selectionAsync();
               props.onToggle();
             }}
-            rowSizing={props.rowSizing}
+            rowSizing={
+              props.rowSizing.minimal
+                ? {
+                    ...props.rowSizing,
+                    estimatedRowHeight: Math.max(44, props.rowSizing.estimatedRowHeight),
+                  }
+                : props.rowSizing
+            }
           >
             {props.shimmer ? (
               <ShimmeringWorkContent
@@ -1978,7 +2088,7 @@ export function ThreadWorkGroupToggle(props: {
               />
             ) : (
               <>
-                <WorkLogIconSlot>
+                <WorkLogIconSlot minimal={props.rowSizing.minimal}>
                   <ToolActivityIconView
                     environmentId={props.environmentId}
                     icon={toolIcon}
@@ -1987,15 +2097,19 @@ export function ThreadWorkGroupToggle(props: {
                     themeAppearance={props.themeAppearance}
                   />
                 </WorkLogIconSlot>
-                <WorkLogLabel>{props.summary}</WorkLogLabel>
+                <WorkLogLabel fill={!props.rowSizing.minimal}>{props.summary}</WorkLogLabel>
               </>
             )}
-            <ThreadDisclosureChevron
-              expanded={props.expanded}
-              collapsedDirection="down"
-              size={11}
-              tintColor={props.iconSubtleColor}
-            />
+            {props.rowSizing.minimal ? (
+              <TranscriptCaret expanded={props.expanded} right />
+            ) : (
+              <ThreadDisclosureChevron
+                expanded={props.expanded}
+                collapsedDirection="down"
+                size={11}
+                tintColor={props.iconSubtleColor}
+              />
+            )}
           </WorkLogPressable>
         </View>
       </View>
@@ -2029,6 +2143,36 @@ export function ThreadThinkingRow(props: {
   const liveLabel = liveText !== null ? formatLiveThoughtPreview(liveText) || undefined : undefined;
   const label = props.providerStartingLabel ?? liveLabel ?? props.label ?? gt`Thinking`;
   const driver = props.providerStartingDriver;
+  const { reduced } = useMobileMotion();
+  const { messageFontFamily } = useAppearancePreferences();
+  if (props.rowSizing.minimal)
+    return (
+      <View
+        accessible
+        accessibilityLabel={label}
+        className="flex-row items-center gap-[8px]"
+        style={{ minHeight: props.rowSizing.estimatedRowHeight }}
+      >
+        <WorkLogIconSlot minimal>
+          {driver ? (
+            <ProviderIcon provider={driver} size={14} />
+          ) : (
+            <SymbolView
+              name={reduced ? "brain" : "agent.working"}
+              size={14}
+              tintColorClassName="accent-primary-text"
+            />
+          )}
+        </WorkLogIconSlot>
+        <Text
+          numberOfLines={props.rowSizing.large ? 2 : 1}
+          className="min-w-0 flex-1 text-sm leading-[21px] text-foreground-muted"
+          style={{ fontFamily: messageFontFamily, includeFontPadding: false }}
+        >
+          {label}
+        </Text>
+      </View>
+    );
   return (
     <View
       accessible
@@ -2223,6 +2367,7 @@ function WorkElapsed({
 }
 
 function JobList({
+  minimal,
   work,
   environmentId,
   iconColor,
@@ -2230,13 +2375,17 @@ function JobList({
   readonly work: WorkJobs;
   readonly environmentId: EnvironmentId;
   readonly iconColor: ColorValue;
+  readonly minimal: boolean;
 }) {
   const m = useMessages();
   if (!work.jobs.length) return null;
   return (
     <View className="gap-2 py-1">
       {work.jobs.map((job) => (
-        <View key={job.id} className="gap-0.5">
+        <View
+          key={job.id}
+          className={minimal ? "min-h-[44px] justify-center gap-0.5 ps-[12px]" : "gap-0.5"}
+        >
           <View className="flex-row items-center gap-1.5">
             <WorkLogIcon
               icon={
@@ -2253,7 +2402,15 @@ function JobList({
               color={iconColor}
               colorClassName={job.status === "failed" ? "accent-danger-foreground" : undefined}
             />
-            <Text selectable numberOfLines={2} className="min-w-0 flex-1 text-xs text-foreground">
+            <Text
+              selectable
+              numberOfLines={2}
+              className={
+                minimal
+                  ? "min-w-0 flex-1 text-sm text-foreground"
+                  : "min-w-0 flex-1 text-xs text-foreground"
+              }
+            >
               {job.label ?? job.id}
             </Text>
             <Text

@@ -25,10 +25,16 @@ import { TREE_TEXT_INSET, TreeRow } from "../../components/ui/TreeRow";
 import type { TreeRowProps } from "../../components/ui/TreeRow.types";
 import { cn } from "../../lib/cn";
 import { useThreadShell } from "../../state/entities";
-import { SubagentProviderSegment, useSubagentProvider, type SubagentProvider } from "./SubagentRow";
-import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
-import type { SubagentRowTone } from "./threadAgentsPresentation";
 import {
+  useMinimalTranscript,
+  SubagentProviderSegment,
+  useSubagentProvider,
+  type SubagentProvider,
+} from "./SubagentRow";
+import { AgentGlyph, SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
+import {
+  minimalAgentState,
+  type SubagentRowTone,
   nextWorkflowSelection,
   resolveSubagentRowPresentation,
   workflowMemberDetail,
@@ -202,6 +208,7 @@ function WorkflowMemberRow(props: {
   readonly onOpen: (threadId: ThreadId) => void;
 }) {
   const { member } = props;
+  const minimal = useMinimalTranscript();
   const gt = useGT();
   const m = useMessages();
   const threadId = member.childThreadId === null ? null : ThreadId.make(member.childThreadId);
@@ -230,7 +237,13 @@ function WorkflowMemberRow(props: {
     <TreeRow
       level={0}
       stem={props.stem}
-      leading={<SubagentStatusDot tone={presentation.tone} />}
+      leading={
+        minimal ? (
+          <AgentGlyph state={minimalAgentState(member)} />
+        ) : (
+          <SubagentStatusDot tone={presentation.tone} />
+        )
+      }
       title={presentation.title}
       meta={
         <>
@@ -245,7 +258,7 @@ function WorkflowMemberRow(props: {
               </Text>
             </>
           )}
-          {providerName !== null || labels.length > 0 ? (
+          {minimal ? null : providerName !== null || labels.length > 0 ? (
             <>
               <MetaSeparator />
               <SubagentProviderSegment provider={props.provider} labels={labels} />
@@ -271,15 +284,24 @@ function WorkflowMemberRow(props: {
         </>
       }
       footer={
-        detail || error ? (
+        detail || error || (minimal && labels.length > 0) ? (
           <View className="gap-1">
+            {minimal && labels.length > 0 ? (
+              <Text className="text-[13px] leading-[18px] text-foreground-muted">
+                {labels.join(" · ")}
+              </Text>
+            ) : null}
             {detail ? (
               <Text textRole="label" numberOfLines={1} className="text-foreground-muted">
                 {detail}
               </Text>
             ) : null}
             {error ? (
-              <Text textRole="label" numberOfLines={1} className={SUBAGENT_TONE_TEXT_CLASS.failed}>
+              <Text
+                textRole="label"
+                numberOfLines={minimal ? undefined : 1}
+                className={SUBAGENT_TONE_TEXT_CLASS.failed}
+              >
                 {error}
               </Text>
             ) : null}

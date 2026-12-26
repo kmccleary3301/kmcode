@@ -1,3 +1,6 @@
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { useMinimalTranscript } from "./SubagentRow";
 import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
 import { FADE_IN, FADE_OUT, MotionStage, MotionSwap } from "../../components/ui/Motion";
 import { Button, type ButtonProps } from "../../components/ui/Button";
@@ -68,6 +71,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const m = useMessages();
   const canRememberApproval = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
   const locale = useFormattingLocale();
+  const minimal = useMinimalTranscript();
   const { fontScale, width } = useWindowDimensions();
   const selection = useThreadSelection();
   const threadRef =
@@ -147,6 +151,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const stackedActions =
     fontScale >= 1.3 ||
     width < 360 ||
+    (minimal && declineOption !== undefined && decisionLabel(declineOption).length > 14) ||
     (allowOnceOption !== undefined && decisionLabel(allowOnceOption).length > 16);
   const respond = async (option: ProviderApprovalOption) => {
     if (disabled || !props.canOperateThread) return;
@@ -158,23 +163,80 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       .onRespond(props.approval.requestId, option.decision)
       .finally(() => setSendingDecision(null));
   };
-  const decisionButton = (option: ProviderApprovalOption, tone: ButtonProps["tone"]) => (
-    <Button
-      key={option.decision}
-      label={decisionLabel(option)}
-      tone={tone}
-      disabled={disabled || !props.canOperateThread}
-      loading={sendingDecision === option.decision}
-      onPress={() => void respond(option)}
-      fullWidth
-    />
-  );
+  const decisionButton = (option: ProviderApprovalOption, tone: ButtonProps["tone"]) =>
+    minimal ? (
+      <PressScale
+        key={option.decision}
+        accessibilityRole="button"
+        accessibilityLabel={decisionLabel(option)}
+        accessibilityState={{
+          busy: sendingDecision === option.decision,
+          disabled: disabled || !props.canOperateThread,
+        }}
+        disabled={disabled || !props.canOperateThread}
+        onPress={() => void respond(option)}
+        className={cn(
+          "rounded-xl",
+          tone === "primary"
+            ? "bg-primary"
+            : tone === "secondary"
+              ? "bg-secondary"
+              : "bg-transparent",
+          (disabled || !props.canOperateThread) && "opacity-60",
+        )}
+        contentClassName="min-h-[48px] items-center justify-center px-3 py-2"
+      >
+        {sendingDecision === option.decision ? (
+          <AppActivityIndicator />
+        ) : (
+          <Text
+            className={cn(
+              "text-center font-t3-medium text-[14px] leading-[20px]",
+              tone === "primary"
+                ? "text-primary-foreground"
+                : tone === "secondary"
+                  ? "text-secondary-foreground"
+                  : "text-foreground-secondary",
+            )}
+          >
+            {decisionLabel(option)}
+          </Text>
+        )}
+      </PressScale>
+    ) : (
+      <Button
+        key={option.decision}
+        label={decisionLabel(option)}
+        tone={tone}
+        disabled={disabled || !props.canOperateThread}
+        loading={sendingDecision === option.decision}
+        onPress={() => void respond(option)}
+        fullWidth
+      />
+    );
   return (
     <LayoutAnimationConfig skipEntering>
       <MotionStage phase={props.approval.requestId}>
-        <RaisedSurface floating className="gap-3 px-5 pb-3 pt-5">
+        <RaisedSurface
+          floating={!minimal}
+          className={minimal ? "gap-2.5 rounded-2xl p-3.5" : "gap-3 px-5 pb-3 pt-5"}
+          style={minimal ? { boxShadow: "none", borderWidth: 1 } : undefined}
+        >
           <View className="flex-row items-baseline gap-3">
-            <Text className="min-w-0 flex-1 font-t3-medium text-lg text-foreground">
+            {minimal ? (
+              <SymbolView
+                name="exclamationmark.shield"
+                size={16}
+                tintColorClassName="accent-warning-foreground"
+              />
+            ) : null}
+            <Text
+              className={
+                minimal
+                  ? "min-w-0 flex-1 font-t3-medium text-[16px] leading-[22px]"
+                  : "min-w-0 flex-1 font-t3-medium text-lg text-foreground"
+              }
+            >
               {pushHooks
                 ? m(PUSH_HOOKS_APPROVAL_QUESTION)
                 : question === null
@@ -295,11 +357,11 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
               </Text>
             </Animated.View>
           ) : null}
-          <View className="gap-1 pt-1">
+          <View className={minimal ? "gap-2" : "gap-1 pt-1"}>
             {allowOnceOption !== undefined && declineOption !== undefined && !stackedActions ? (
               <View className="flex-row items-center gap-2">
                 <View className="min-w-0 flex-1">{decisionButton(declineOption, "secondary")}</View>
-                <View className="min-w-0 flex-[1.5]">
+                <View className={minimal ? "min-w-0 flex-1" : "min-w-0 flex-[1.5]"}>
                   {decisionButton(allowOnceOption, "primary")}
                 </View>
               </View>

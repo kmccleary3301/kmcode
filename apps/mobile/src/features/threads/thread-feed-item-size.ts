@@ -8,14 +8,33 @@ const WORK_GROUP_TOGGLE_HEIGHT = THREAD_WORK_ROW_MIN_HEIGHT;
 
 export function resolveThreadFeedFixedItemSize(
   entryType: ThreadFeedEntry["type"],
+  minimal = false,
 ): number | undefined {
   switch (entryType) {
     case "run-fold":
-      return TURN_FOLD_HEIGHT;
+      return minimal ? 44 : TURN_FOLD_HEIGHT;
     case "work-toggle":
-      return WORK_GROUP_TOGGLE_HEIGHT;
+      return minimal ? 44 : WORK_GROUP_TOGGLE_HEIGHT;
     case "activity-group":
     case "message":
       return undefined;
   }
+}
+
+// A long fold recycles the entire area below the opener. Holding all the new
+// cells at zero opacity while the list measures would leave that area blank.
+export function foldFillsViewport(
+  rows: readonly { readonly id: string }[],
+  anchorIndex: number,
+  before: ReadonlyMap<string, number>,
+  availableHeight: number,
+  rowHeight: number,
+): boolean {
+  if (availableHeight <= 0 || rowHeight <= 0) return false;
+  const count = Math.ceil(availableHeight / rowHeight);
+  if (anchorIndex + count >= rows.length) return false;
+  for (let index = anchorIndex + 1; index <= anchorIndex + count; index++) {
+    if (before.has(rows[index]!.id)) return false;
+  }
+  return true;
 }

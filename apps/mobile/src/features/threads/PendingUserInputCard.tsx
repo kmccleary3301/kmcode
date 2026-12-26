@@ -1,3 +1,4 @@
+import { useMinimalTranscript } from "./SubagentRow";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { fadeStyle, MotionStage, useMobileMotion } from "../../components/ui/Motion";
 import { Button } from "../../components/ui/Button";
@@ -140,6 +141,7 @@ function QuestionText(props: {
 export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const gt = useGT();
   const { colorScheme } = useControlTheme();
+  const minimal = useMinimalTranscript();
   const count = props.pendingUserInput.questions.length;
   const canRespond = props.pendingUserInput.responseCapability !== "not_resumable";
   const isResponding = props.respondingUserInputId === props.pendingUserInput.requestId;
@@ -261,7 +263,11 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       className="gap-3"
       style={cardAnimatedStyle}
     >
-      <RaisedSurface floating className="gap-3 p-5">
+      <RaisedSurface
+        floating={!minimal}
+        className={minimal ? "min-h-0 shrink gap-2.5 rounded-2xl p-3.5" : "gap-3 p-5"}
+        style={minimal ? { boxShadow: "none", borderWidth: 1 } : undefined}
+      >
         <MotionStage phase={question?.id ?? ""} className="min-h-0 shrink">
           <ScrollView
             bounces={false}
@@ -335,8 +341,8 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                         accessibilityRole={question.multiSelect ? "checkbox" : "radio"}
                         accessibilityState={{ checked: selected, disabled: responseDisabled }}
                         disabled={responseDisabled}
-                        className="rounded-[14px]"
-                        contentClassName="rounded-[14px]"
+                        className={minimal ? "rounded-[10px]" : "rounded-[14px]"}
+                        contentClassName={minimal ? "rounded-[10px]" : "rounded-[14px]"}
                         onPress={() => {
                           void Haptics.selectionAsync();
                           props.onSelectOption(
@@ -348,19 +354,28 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                       >
                         <View
                           className={cn(
-                            "min-h-14 flex-row items-center gap-3 rounded-[14px] px-4 py-3",
+                            minimal
+                              ? "min-h-12 flex-row items-center gap-2 rounded-[10px] px-3 py-2.5"
+                              : "min-h-14 flex-row items-center gap-3 rounded-[14px] px-4 py-3",
                             "bg-subtle",
                             responseDisabled && !(isResponding && selected) && "opacity-45",
                           )}
                         >
                           <Animated.View
                             pointerEvents="none"
-                            className="absolute inset-0 rounded-[14px] bg-primary/15"
+                            className={
+                              minimal
+                                ? "absolute inset-0 rounded-[10px] border border-focus bg-primary/15"
+                                : "absolute inset-0 rounded-[14px] bg-primary/15"
+                            }
                             style={fadeStyle(selected)}
                           />
                           <View className="min-w-0 flex-1 gap-0.5">
                             <Text
                               textRole="body"
+                              className={
+                                minimal ? "font-t3-medium text-[14px] leading-5" : undefined
+                              }
                               style={proseDirectionStyle(option.label, setDirection)}
                             >
                               {option.label}
@@ -368,7 +383,11 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                             {description ? (
                               <Text
                                 textRole="footnote"
-                                className="text-foreground-secondary"
+                                className={
+                                  minimal
+                                    ? "text-[13px] leading-[18px] text-foreground-secondary"
+                                    : "text-foreground-secondary"
+                                }
                                 style={proseDirectionStyle(description, setDirection)}
                               >
                                 {description}

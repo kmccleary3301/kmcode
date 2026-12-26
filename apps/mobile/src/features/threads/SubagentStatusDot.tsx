@@ -1,9 +1,9 @@
 import { View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { MotionSwap } from "../../components/ui/Motion";
+import { MotionSwap, useMobileMotion } from "../../components/ui/Motion";
 import { cn } from "../../lib/cn";
-import type { SubagentRowTone } from "./threadAgentsPresentation";
+import type { MinimalAgentState, SubagentRowTone } from "./threadAgentsPresentation";
 
 const TONE_CLASS = {
   completed: "bg-foreground-muted",
@@ -30,5 +30,37 @@ export function SubagentStatusDot({ tone }: { readonly tone: SubagentRowTone }) 
         )
       }
     </MotionSwap>
+  );
+}
+
+const GLYPH = {
+  working: "agent.working",
+  completed: "checkmark",
+  pending: "clock",
+  waiting: "pause",
+  idle: "circle.dashed",
+  stopped: "stop.fill",
+  failed: "xmark",
+  disconnected: "wifi.slash",
+  input: "text.bubble",
+  approval: "checkmark.shield",
+} as const;
+
+export function AgentGlyph({ state }: { readonly state: MinimalAgentState }) {
+  const { reduced } = useMobileMotion();
+  return (
+    <View className="size-[16px] shrink-0 items-center justify-center" aria-hidden>
+      <SymbolView
+        name={reduced && state === "working" ? "circle.dashed" : GLYPH[state]}
+        size={14}
+        tintColorClassName={
+          state === "failed"
+            ? "accent-danger-foreground"
+            : state === "approval" || state === "input"
+              ? "accent-warning-foreground"
+              : "accent-icon-muted"
+        }
+      />
+    </View>
   );
 }

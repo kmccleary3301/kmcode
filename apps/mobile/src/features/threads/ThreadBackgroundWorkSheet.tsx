@@ -1,3 +1,4 @@
+import { useMinimalTranscript } from "./SubagentRow";
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -47,9 +48,12 @@ import { useChildThreadInputs } from "../../state/entities";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { threadEnvironment } from "../../state/threads";
 import { useReconciledThreadPullRequests } from "../../state/pull-request-observations";
-import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
+import {
+  threadEnvironment,
+  environmentThreadDetails,
+  environmentThreadShells,
+} from "../../state/threads";
 import { PullRequestDiffStats } from "../pull-requests/PullRequestPresentation";
 import { pullRequestListReviewStatus } from "../pull-requests/pullRequestList";
 import {
@@ -61,9 +65,12 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { useSubagentElapsed } from "./ThreadAgentsSheet";
 import {
   resolveSubagentRowPresentation,
+  agentDestination,
+  agentStateLabel,
+  type MinimalAgentState,
   type SubagentRowPresentation,
 } from "./threadAgentsPresentation";
-import { SubagentStatusDot } from "./SubagentStatusDot";
+import { AgentGlyph, SubagentStatusDot } from "./SubagentStatusDot";
 import { useSubagentStop } from "./useSubagentStop";
 import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
 import { CommandCodeText } from "./thread-work-log";
@@ -84,6 +91,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   const insets = useSafeAreaInsets();
   const gt = useGT();
   const m = useMessages();
+  const minimal = useMinimalTranscript();
   const target = route.params;
   const threadRef = scopeThreadRef(target.environmentId, target.threadId);
   const thread = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
@@ -179,29 +187,45 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
             </Text>
           ) : null}
           {agents.length > 0 ? (
-            <View className="pb-2">
+            <View className={minimal ? "mb-2 overflow-hidden rounded-[14px] bg-raised" : "pb-2"}>
               <Text
                 accessibilityRole="header"
-                className="py-1.5 font-t3-medium text-sm"
+                className={
+                  minimal
+                    ? "min-h-[44px] px-3 py-3 font-t3-medium text-sm"
+                    : "py-1.5 font-t3-medium text-sm"
+                }
               >{gt`Subagents`}</Text>
               {agents.map((row) => {
                 const { agent, request, item } = row;
-                const child = subagentThreadTarget(
-                  row,
-                  target.environmentId,
-                  reach.ownConnection,
-                  reach.isLinked,
+                const liveAgent = detail?.projection.subagents.find(
+                  (candidate) => candidate.id === agent?.subagentId,
                 );
-                const info = agent ? resolveSubagentRowPresentation(agent, !!child, m) : null;
-                const title = agent?.title ? info?.title : item.label;
-                const progress = subagentCardDetail(info?.detail || agent?.prompt.slice(0, 500));
+                const source = minimal ? (liveAgent ?? agent) : agent;
+                const destination =
+                  minimal && source
+                    ? agentDestination(source, target.environmentId, reach, requests)
+                    : null;
+                const child = destination
+                  ? destination.target
+                  : subagentThreadTarget(
+                      row,
+                      target.environmentId,
+                      reach.ownConnection,
+                      reach.isLinked,
+                    );
+                const info = source ? resolveSubagentRowPresentation(source, !!child, m) : null;
+                const title = source?.title ? info?.title : item.label;
+                const progress = subagentCardDetail(info?.detail || source?.prompt.slice(0, 500));
                 const needsUserAction = request !== undefined && child !== null;
                 const status =
                   request && child
                     ? request.hasPendingApprovals
                       ? gt`Open approval`
                       : gt`Open question`
-                    : info?.statusLabel;
+                    : destination
+                      ? agentStateLabel(destination.state, m)
+                      : info?.statusLabel;
                 return (
                   <BackgroundAgentCard
                     key={item.taskId}
@@ -209,9 +233,8 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                     child={child}
                     childThreadId={row.childThreadId}
                     info={info}
-                    agent={detail?.projection.subagents.find(
-                      (candidate) => candidate.id === agent?.subagentId,
-                    )}
+                    agent={liveAgent}
+                    state={destination?.state}
                     needsUserAction={needsUserAction}
                     onOpen={() => {
                       if (child) openThread(child, item.label);
@@ -227,11 +250,11 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
           {work.length ? (
             <View
               className={cn(
-                "gap-3 py-3",
-                agents.length > 0 && "border-t-hairline border-border-subtle",
+                minimal ? "my-2 overflow-hidden rounded-[14px] bg-raised" : "gap-3 py-3",
+                !minimal && agents.length > 0 && "border-t-hairline border-border-subtle",
               )}
             >
-              {work.map(({ item, pending, turnItem }) => {
+              {work.map(({ item, pending, turnItem }, index) => {
                 const execution = turnItem?.type === "command_execution" ? turnItem : null;
                 const command = commandDisplayText(pending?.command ?? execution?.input ?? "");
                 const title =
@@ -241,7 +264,15 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                 const elapsed = turnItem?.startedAt ? <AgentElapsed subagent={turnItem} /> : null;
                 const showStop = execution?.status === "running";
                 return (
-                  <RaisedSurface key={item.taskId} className="gap-3 overflow-hidden p-3.5">
+                  <RaisedSurface
+                    key={item.taskId}
+                    className={minimal ? "gap-2 rounded-none p-3" : "gap-3 overflow-hidden p-3.5"}
+                    style={
+                      minimal
+                        ? { boxShadow: "none", borderWidth: 0, borderTopWidth: index ? 0.5 : 0 }
+                        : undefined
+                    }
+                  >
                     <View className="flex-row items-center gap-2">
                       <View
                         className={cn(
@@ -265,7 +296,13 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                       {elapsed}
                     </View>
                     {command || execution ? (
-                      <View className="overflow-hidden rounded-xl bg-subtle">
+                      <View
+                        className={
+                          minimal
+                            ? "overflow-hidden rounded-lg bg-md-code-bg"
+                            : "overflow-hidden rounded-xl bg-subtle"
+                        }
+                      >
                         {command ? (
                           <BackgroundCommand command={command} theme={themeAppearance} />
                         ) : null}
@@ -339,6 +376,7 @@ function BackgroundAgentCard(props: {
   readonly childThreadId: ThreadId | null;
   readonly info: SubagentRowPresentation | null;
   readonly agent: OrchestrationV2Subagent | undefined;
+  readonly state: MinimalAgentState | undefined;
   readonly needsUserAction: boolean;
   readonly onOpen: () => void;
   readonly progress: string | null;
@@ -346,6 +384,7 @@ function BackgroundAgentCard(props: {
   readonly title: string;
 }) {
   const gt = useGT();
+  const minimal = useMinimalTranscript();
   const stop = useSubagentStop({
     environmentId: props.environmentId,
     subagent: props.agent ?? null,
@@ -353,10 +392,17 @@ function BackgroundAgentCard(props: {
     active: true,
   });
   return (
-    <RaisedSurface className="gap-3 overflow-hidden px-4 py-3.5">
+    <RaisedSurface
+      className={minimal ? "gap-2 rounded-none p-3" : "gap-3 overflow-hidden px-4 py-3.5"}
+      style={minimal ? { boxShadow: "none", borderWidth: 0, borderTopWidth: 0.5 } : undefined}
+    >
       <View className="flex-row items-start gap-3">
         <View className="mt-1.5">
-          <SubagentStatusDot tone={props.info?.tone ?? "stopped"} />
+          {props.state ? (
+            <AgentGlyph state={props.state} />
+          ) : (
+            <SubagentStatusDot tone={props.info?.tone ?? "stopped"} />
+          )}
         </View>
         <Pressable
           accessibilityRole={props.child ? "link" : "text"}
@@ -365,7 +411,7 @@ function BackgroundAgentCard(props: {
             .join(", ")}
           disabled={!props.child}
           onPress={props.onOpen}
-          className="min-w-0 flex-1 gap-1"
+          className={minimal ? "min-h-[44px] min-w-0 flex-1 gap-0.5" : "min-w-0 flex-1 gap-1"}
         >
           <View className="flex-row items-center gap-2">
             <Text numberOfLines={2} className="min-w-0 flex-1 font-t3-medium text-sm">
@@ -373,12 +419,15 @@ function BackgroundAgentCard(props: {
             </Text>
             {props.agent?.startedAt ? <AgentElapsed subagent={props.agent} /> : null}
           </View>
+          {minimal && props.status && !props.needsUserAction ? (
+            <Text className="text-[13px] leading-[18px] text-foreground-muted">{props.status}</Text>
+          ) : null}
           {props.progress ? (
             <Text numberOfLines={2} className="text-xs text-foreground-muted">
               {props.progress}
             </Text>
           ) : null}
-          {props.agent?.model ? (
+          {!minimal && props.agent?.model ? (
             <Text numberOfLines={1} className="text-xs text-foreground-muted">
               {props.agent.model}
             </Text>
@@ -409,7 +458,7 @@ function BackgroundAgentCard(props: {
             />
           ) : null}
         </View>
-      ) : props.status ? (
+      ) : !minimal && props.status ? (
         <Text className="text-xs text-foreground-muted">{props.status}</Text>
       ) : null}
     </RaisedSurface>
@@ -468,6 +517,7 @@ function BackgroundWorkStopButton(props: {
 function BackgroundCommand({ command, theme }: { command: string; theme: "light" | "dark" }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
+  const minimal = useMinimalTranscript();
   const [clipped, setClipped] = useState(false);
   const toggleLabel = expanded ? gt`Show less` : gt`Show more`;
   return (
@@ -483,6 +533,7 @@ function BackgroundCommand({ command, theme }: { command: string; theme: "light"
         <Text className="font-mono text-2xs leading-normal text-foreground-muted">$</Text>
         <View className="min-w-0 flex-1">
           <CommandCodeText
+            className={minimal ? "font-mono text-[13px] leading-[19px]" : undefined}
             command={command}
             theme={theme}
             numberOfLines={clipped && !expanded ? 4 : undefined}

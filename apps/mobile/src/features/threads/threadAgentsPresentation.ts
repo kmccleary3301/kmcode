@@ -1,3 +1,5 @@
+import { subagentThreadTarget } from "@t3tools/client-runtime/state/thread-subagents";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   formatSubagentDisplayTitle,
   resolveSubagentMetadata,
@@ -17,7 +19,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveSelectableModel } from "@t3tools/shared/model";
-import { mSource, msg } from "gt-react-native";
+import { mSource, msg, part, plural } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -217,4 +219,205 @@ export function workflowMemberDetail(
     detail: subagentCardPreview(member),
     error: member.status === "failed" ? subagentCardDetail(member.error) : null,
   };
+}
+
+export type AgentAttention = "approval" | "input" | "disconnected";
+export type MinimalAgentState = SubagentRowTone | AgentAttention | "waiting" | "idle" | "pending";
+
+export function minimalAgentState(
+  agent: Pick<OrchestrationV2Subagent, "status" | "parked">,
+  attention?: AgentAttention,
+): MinimalAgentState {
+  const status = orchestrationV2SubagentDisplayStatus(agent);
+  if (status === "failed" || status === "completed") return status;
+  if (status === "cancelled" || status === "interrupted") return "stopped";
+  return attention ?? (status === "running" ? "working" : status);
+}
+
+export function agentDestination(
+  agent: Pick<OrchestrationV2Subagent, "childThreadId" | "remoteChild" | "status" | "parked">,
+  environmentId: EnvironmentId,
+  reach: {
+    ownConnection: Parameters<typeof subagentThreadTarget>[2];
+    isLinked: Parameters<typeof subagentThreadTarget>[3];
+  },
+  requests: readonly { id: ThreadId; environmentId: EnvironmentId; hasPendingApprovals: boolean }[],
+) {
+  const remote = agent.remoteChild;
+  const offline =
+    remote !== undefined &&
+    agent.childThreadId === null &&
+    remote.environmentId !== environmentId &&
+    !reach.ownConnection(remote.environmentId)?.connected &&
+    !reach.isLinked(remote.environmentId);
+  const target = offline
+    ? null
+    : subagentThreadTarget(agent, environmentId, reach.ownConnection, reach.isLinked);
+  const input =
+    target &&
+    requests.find((r) => r.id === target.threadId && r.environmentId === target.environmentId);
+  return {
+    target,
+    offline,
+    state: minimalAgentState(
+      agent,
+      offline
+        ? "disconnected"
+        : input
+          ? input.hasPendingApprovals
+            ? "approval"
+            : "input"
+          : undefined,
+    ),
+  };
+}
+
+/** Keep the feed preview in launch order. A child can fail before its turn item catches up. */
+export function agentPreview(
+  members: readonly { activity: { id: string }; state: MinimalAgentState }[],
+  ids: readonly string[] | undefined,
+) {
+  const initial = new Set(ids);
+  const visible = members.map(
+    ({ activity, state }) =>
+      !ids ||
+      initial.has(activity.id) ||
+      state === "approval" ||
+      state === "input" ||
+      state === "failed" ||
+      state === "waiting" ||
+      state === "disconnected",
+  );
+  return { visible, remaining: visible.filter((shown) => !shown).length };
+}
+
+export function agentStateLabel(state: MinimalAgentState, resolve: MessageResolver) {
+  switch (state) {
+    case "working":
+      return rowStatusLabel("running", resolve);
+    case "approval":
+      return resolve(msg("Needs approval"));
+    case "input":
+      return resolve(msg("Needs input"));
+    case "disconnected":
+      return resolve(msg("Disconnected"));
+    case "pending":
+      return resolve(msg("Queued"));
+    case "stopped":
+      return resolve(msg("Stopped"));
+    default:
+      return rowStatusLabel(state, resolve);
+  }
+}
+
+/** A task waiting for the user is live on the server, but is not working. */
+export function agentCounts(
+  states: readonly MinimalAgentState[],
+  resolve: MessageResolver = mSource,
+) {
+  const total = states.length;
+  const counts = {
+    working: 0,
+    completed: 0,
+    failed: 0,
+    stopped: 0,
+    waiting: 0,
+    approval: 0,
+    input: 0,
+    disconnected: 0,
+    pending: 0,
+    idle: 0,
+  };
+  for (const state of states) counts[state] += 1;
+  const {
+    working,
+    completed,
+    failed,
+    stopped,
+    waiting,
+    approval,
+    input,
+    disconnected,
+    pending,
+    idle,
+  } = counts;
+  const alerts = [
+    failed && resolve(msg`${{ count: failed }} failed`),
+    approval &&
+      resolve(
+        msg`${plural({ count: approval }, { one: part`${{ count: approval }} needs approval`, other: part`${{ count: approval }} need approval` })}`,
+      ),
+    input &&
+      resolve(
+        msg`${plural({ count: input }, { one: part`${{ count: input }} needs input`, other: part`${{ count: input }} need input` })}`,
+      ),
+    disconnected && resolve(msg`${{ count: disconnected }} disconnected`),
+    waiting && resolve(msg`${{ count: waiting }} waiting`),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const other = [
+    stopped && resolve(msg`${{ count: stopped }} stopped`),
+    pending && resolve(msg`${{ count: pending }} queued`),
+    idle && resolve(msg`${{ count: idle }} idle`),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const done = completed ? resolve(msg`${{ count: completed }} done`) : "";
+  const active = working ? resolve(msg`${{ live: working }}/${{ total }} working`) : "";
+  const spoken = working
+    ? resolve(
+        msg`${plural(
+          { total },
+          {
+            one: part`${{ live: working }} of ${{ total }} agent working`,
+            other: part`${{ live: working }} of ${{ total }} agents working`,
+          },
+        )}`,
+      )
+    : "";
+  return {
+    ...counts,
+    alerts,
+    label: [alerts, active, other].filter(Boolean).join(" · ") || done,
+    accessibilityLabel: [alerts, spoken, other, done].filter(Boolean).join(", "),
+  };
+}
+
+export function agentDetailLines(
+  agent: Pick<OrchestrationV2Subagent, "prompt" | "progress" | "result">,
+) {
+  const seen = new Set<string>();
+  return [agent.prompt, agent.progress, agent.result].filter((line): line is string => {
+    const key = line?.trim();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** The compact slot holds one unit. The detail keeps the precise duration. */
+export function agentClock(elapsedMs: number, resolve: MessageResolver = mSource) {
+  const seconds = Math.max(0, Math.floor(elapsedMs / 1000));
+  if (seconds < 60) return resolve(msg`${{ seconds }}s`);
+  if (seconds < 3600) return resolve(msg`${{ minutes: Math.floor(seconds / 60) }}m`);
+  return resolve(msg`${{ hours: Math.floor(seconds / 3600) }}h`);
+}
+
+/** Only the original launch position orders siblings. Activity and completion can change. */
+export function compareAgentLaunches(
+  a: {
+    key: string;
+    startedAt: { epochMilliseconds: number } | null;
+    subagent: { id: string } | null;
+  },
+  b: typeof a,
+  position: ReadonlyMap<string, number>,
+) {
+  const rank = (row: typeof a) => position.get(row.subagent?.id ?? "") ?? Number.MAX_SAFE_INTEGER;
+  return (
+    rank(a) - rank(b) ||
+    (a.startedAt?.epochMilliseconds ?? 0) - (b.startedAt?.epochMilliseconds ?? 0) ||
+    a.key.localeCompare(b.key)
+  );
 }

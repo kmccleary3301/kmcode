@@ -1,4 +1,5 @@
 import {
+  PlanId,
   CheckpointId,
   CheckpointScopeId,
   EnvironmentId,
@@ -18,6 +19,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { turnItemsInDisplayOrder } from "../state/turnItemPresentation.ts";
 import { v2Projection } from "../state/orchestrationV2TestFixtures.ts";
 import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts";
 import {
@@ -34,6 +36,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   buildThreadFeed,
+  threadFeedPlans,
+  foldedMessageSummary,
   createWorkRowCopyCoordinator,
   formatItemCopyText,
   resolveWorkRowCopyText,
@@ -2343,6 +2347,18 @@ describe("buildThreadFeed", () => {
       "answer",
       "thinking:step",
     ]);
+    expect(rows([user, step, passed, steer], "zen", running)).toEqual([
+      "user",
+      "steer",
+      "thinking:",
+    ]);
+    const pending = { ...steer, status: "pending" as const };
+    expect(rows([user, pending, answer, step], "zen", running)).toEqual([
+      "user",
+      "steer",
+      "answer",
+      "thinking:step",
+    ]);
     expect(rows([user, step, passed], "zen", running)).toEqual(["user", "thinking:step"]);
     const commandNotice: OrchestrationV2TurnItem = {
       ...base("command-notice", at(4), 4),
@@ -2552,6 +2568,42 @@ describe("retained v2 feed presentation", () => {
         : [],
     );
     expect(groups.map((entry) => entry.activities.length)).toEqual([2, 1, 1]);
+    const launches = buildThreadFeed([
+      agent("a", 1),
+      agent("b", 2),
+      agent("c", 3),
+      projected(command("2026-06-20T00:00:04.000Z"), 4),
+      agent("d", 5),
+      agent("e", 6),
+      agent("f", 7),
+    ]);
+    const cards = (expanded = new Set<string>()) =>
+      deriveThreadFeedPresentation(
+        launches,
+        null,
+        new Set([runId]),
+        expanded,
+        null,
+        false,
+        undefined,
+        {
+          minimal: true,
+          hasSubagents: true,
+          toolCallVisibility: "showAll",
+          revealedMessageId: null,
+        },
+      ).flatMap((row) => (row.type === "activity-group" && row.agentLaunch ? [row] : []));
+    const folded = cards();
+    expect(folded.map((card) => card.agentToggle?.count)).toEqual([1, 1]);
+    expect(folded.map((card) => card.agentLaunch?.length)).toEqual([3, 3]);
+    const opened = cards(new Set([folded[0]!.agentToggle!.groupId]));
+    expect(opened.map((card) => card.activities.map((step) => step.projectedItem.item.id))).toEqual(
+      [
+        ["a", "b", "c"],
+        ["d", "e"],
+      ],
+    );
+    expect(opened[0]?.agentPreviewIds).toEqual(folded[0]?.agentPreviewIds);
     expect(groups[0]?.activities.map((activity) => activity.projectedItem.item)).toMatchObject([
       { childThreadId: "child-a" },
       { childThreadId: "child-b" },
@@ -2680,6 +2732,71 @@ describe("subagent continued by a later turn", () => {
     expect(foldIndex).toBeGreaterThan(1);
     expect(ids(true).indexOf(`run-fold:${run2}`)).toBe(foldIndex);
   });
+});
+
+it("keeps a delayed parallel batch in order across two steers and respects turn boundaries", () => {
+  const at = (second: number) => `2026-06-20T00:00:0${second}.000Z`;
+  const opener = projected(userMessage(at(1)), 0);
+  const steer = (ordinal: number, sent: number) =>
+    projected(
+      {
+        ...userMessage(at(sent)),
+        ordinal,
+        inputIntent: "steer",
+        id: TurnItemId.make(`steer-${ordinal}`),
+        messageId: MessageId.make(`steer-${ordinal}`),
+      },
+      ordinal,
+    );
+  const first = steer(1, 3);
+  const second = steer(2, 5);
+  const step = (ordinal: number, started: number) =>
+    projected(
+      {
+        ...command(at(started)),
+        ordinal,
+        id: TurnItemId.make(`step-${ordinal}`),
+        completedAt: DateTime.makeUnsafe(at(8)),
+        updatedAt: DateTime.makeUnsafe(at(8)),
+      },
+      ordinal,
+    );
+  const a = step(3, 2),
+    b = step(4, 2),
+    between = step(5, 4),
+    after = step(6, 6);
+  const unrelated = projected({ ...assistantMessage(at(2)), runId: RunId.make("later") }, 7);
+  const rows = [opener, first, second, a, b, between, after, unrelated];
+  const ordered = turnItemsInDisplayOrder(rows);
+  expect(ordered).toEqual([opener, a, b, first, between, second, after, unrelated]);
+  expect(turnItemsInDisplayOrder(ordered)).toBe(ordered);
+  expect(rows[1]).toBe(first);
+});
+
+it("puts a late first thought update above Send now and keeps it there while streaming", () => {
+  const sent = "2026-06-20T00:00:05.000Z";
+  const steer = { ...userMessage(sent), inputIntent: "promoted_queued_to_steer" as const };
+  const thought = {
+    ...base("thought", "2026-06-20T00:00:04.000Z", 1),
+    type: "reasoning" as const,
+    status: "running" as const,
+    streaming: true,
+    completedAt: null,
+    updatedAt: DateTime.makeUnsafe("2026-06-20T00:00:06.000Z"),
+  };
+  const cache = createThreadFeedCache();
+  const prompt = projected(steer, 0);
+  buildThreadFeed([prompt], { cache });
+  for (const text of ["First", "First check the logs"]) {
+    const items = [prompt, projected({ ...thought, text }, 1), projected(command(sent), 2)];
+    for (const feed of [buildThreadFeed(items, { cache }), buildThreadFeed(items)]) {
+      expect(
+        feed.map((entry) =>
+          entry.type === "activity-group" ? entry.activities[0]?.projectedItem.item.id : entry.id,
+        ),
+      ).toEqual(["thought", "message-user", "item-command"]);
+    }
+  }
 });
 
 it("stops stranded thinking after a steer and follows the next thought or tool", () => {
@@ -4502,6 +4619,15 @@ describe("compact transcript steps", () => {
     expect(label({ ...command(), status: "pending" })).toBe("Queued vp check");
   });
 
+  it("keeps provider identifiers out of tool headlines, including older single separators", () => {
+    expect(label(tool("manage_task", { action: "update" }))).toBe("Managed task");
+    expect(label(tool("Run manage_task", { name: "Docs" }))).toBe("Managed task Docs");
+    expect(label(tool("mcp_t3-code_tool_search", {}))).not.toMatch(/mcp_|tool_search/u);
+    expect(label(tool("mcp__other__show_files", {}))).toBe("Ran show files");
+    expect(label(tool("Run mcp_other_show_files", {}))).toBe("Ran show files");
+    expect(label({ ...command(), input: "mcp__other__show_files" })).toBe("Ran show files");
+  });
+
   it("uses the action, target and tense of the tool", () => {
     expect(label(tool("read", { path: "src/a.ts" }))).toBe("Read src/a.ts");
     expect(label(tool("edit", { path: "src/a.ts" }))).toBe("Edited src/a.ts");
@@ -4527,12 +4653,12 @@ describe("compact transcript steps", () => {
     ).toBe("Searched retry in src · No matches");
     expect(
       label({ ...tool("mcp__t3-code__t3_thread_read", { threadId: "target" }), status: "failed" }),
-    ).toBe("Failed to read a T3 thread");
+    ).toBe("Failed to read a thread");
     expect(label(tool("mcp__t3-code__t3_thread_read", { threadId: "target" }))).toBe(
-      "Read a T3 thread",
+      "Read a thread",
     );
     expect(label(tool("t3-code.t3_thread_send", { threadId: "target", message: "Go" }))).toBe(
-      "Sent to a T3 thread Go",
+      "Sent to a thread Go",
     );
     expect(
       workEntryStep(
@@ -4752,4 +4878,174 @@ describe("compact transcript steps", () => {
       "Stopped",
     );
   });
+});
+
+it("freezes a prompt's own list at a steer and never lends it to another run", () => {
+  const at = "2026-06-20T00:00:02.000Z";
+  const update = (ordinal: number, status: "running" | "completed") =>
+    projected(
+      {
+        ...base("todo-" + ordinal, at, ordinal),
+        type: "todo_list",
+        planId: PlanId.make("plan"),
+        steps: [{ id: "a", text: "Test", status }],
+      },
+      ordinal,
+    );
+  const first = [projected(userMessage(), 0), update(1, "running")];
+  const steer = projected(
+    {
+      ...userMessage(at),
+      id: TurnItemId.make("steer"),
+      messageId: MessageId.make("steer"),
+      inputIntent: "steer",
+    },
+    2,
+  );
+  const live = threadFeedPlans(buildThreadFeed([...first, steer]), runId, false);
+  expect(live.prompts.get("message-user")?.live).toBe(false);
+  expect(live.prompts.get("steer")).toMatchObject({
+    live: true,
+    plan: { tasks: [{ status: "current" }] },
+  });
+  const other = RunId.make("no-list");
+  const feed = buildThreadFeed([
+    ...first,
+    steer,
+    update(3, "completed"),
+    projected(
+      {
+        ...userMessage(at),
+        id: TurnItemId.make("other"),
+        messageId: MessageId.make("other"),
+        runId: other,
+      },
+      4,
+    ),
+  ]);
+  const { prompts, recaps } = threadFeedPlans(feed, other, false);
+  expect(prompts.get("message-user")?.plan.tasks[0]?.status).toBe("current");
+  expect(prompts.get("steer")).toMatchObject({
+    live: false,
+    plan: { tasks: [{ status: "completed" }] },
+  });
+  expect(prompts.has("other")).toBe(false);
+  expect(recaps.size).toBe(0);
+  expect(deriveThreadFeedPresentation(feed, null, new Set()).map((row) => row.id)).toEqual([
+    "message-user",
+    "steer",
+    "other",
+  ]);
+});
+
+it("keeps the last reported phase through pending and failed updates and uses a recap only without a prompt", () => {
+  const at = "2026-06-20T00:00:02.000Z";
+  const update = (ordinal: number, status: "completed" | "running" | "failed") =>
+    projected(
+      {
+        ...base("todo" + ordinal, at, ordinal),
+        type: "dynamic_tool",
+        toolName: "todo",
+        status,
+        input: { op: "done" },
+        details: {
+          phases: [
+            {
+              name: "Prepare",
+              tasks: [
+                {
+                  content: "Review",
+                  status: ordinal === 1 ? "blocked" : "completed",
+                  blocker: "Access",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      ordinal,
+    );
+  const updates = [update(1, "completed"), update(2, "running"), update(3, "failed")];
+  const withUser = threadFeedPlans(
+    buildThreadFeed([projected(userMessage(), 0), ...updates]),
+    runId,
+    false,
+  );
+  expect(withUser.prompts.get("message-user")).toMatchObject({
+    live: true,
+    plan: { phases: [{ name: "Prepare", tasks: [{ status: "blocked", blocker: "Access" }] }] },
+  });
+  expect(withUser.recaps.size).toBe(0);
+  const withoutUser = threadFeedPlans(buildThreadFeed(updates), null, false);
+  expect(withoutUser.recaps.get(runId)).toEqual(withUser.prompts.get("message-user")?.plan);
+});
+
+it("folds compatible reads around a thought without swallowing the next command, failure or live tail", () => {
+  const at = "2026-06-20T00:00:02.000Z";
+  const read = (n: number) => ({
+    ...base("read-" + n, at, n),
+    type: "dynamic_tool" as const,
+    toolName: "read",
+    input: { path: "file" + n },
+    output: "done",
+  });
+  const thought = (n: number) => ({
+    ...base("thought-" + n, at, n),
+    type: "reasoning" as const,
+    text: "Thinking",
+    streaming: false,
+  });
+  const items = [
+    userMessage(),
+    thought(1),
+    read(2),
+    thought(3),
+    read(4),
+    thought(5),
+    command(at),
+    { ...read(7), status: "failed" as const },
+    read(8),
+  ];
+  const feed = buildThreadFeed(items.map((item, index) => projected(item, index)));
+  const rows = (open = new Set<string>(), live = false) =>
+    deriveThreadFeedPresentation(
+      feed,
+      live ? { runId, status: "running", startedAt: at, completedAt: null } : null,
+      new Set([runId]),
+      open,
+      live ? at : null,
+      false,
+      undefined,
+      { minimal: true, toolCallVisibility: "showAll", revealedMessageId: null },
+    );
+  const names = (entries: readonly ThreadFeedEntry[]) =>
+    entries.flatMap<string | number>((row) =>
+      row.type === "activity-group"
+        ? row.activities.map((a) => String(a.projectedItem.item.id))
+        : row.type === "work-toggle"
+          ? [row.hiddenCount]
+          : [],
+    );
+  const folded = rows();
+  expect(names(folded)).toEqual(["thought-1", 3, "thought-5", "item-command", "read-7", "read-8"]);
+  const header = folded.find((row) => row.type === "work-toggle")!;
+  expect(names(rows(new Set([header.groupId])))).toEqual([
+    "thought-1",
+    3,
+    "read-2",
+    "thought-3",
+    "read-4",
+    "thought-5",
+    "item-command",
+    "read-7",
+    "read-8",
+  ]);
+  expect(names(rows(new Set(), true))).toEqual(items.slice(1).map((item) => item.id));
+});
+
+it("keeps tool payloads out of incoming message summaries", () => {
+  expect(
+    foldedMessageSummary('\n```json\n{"job":"compile"}\n```\nRead the report {"taskId":"a"}'),
+  ).toBe("Read the report");
+  expect(foldedMessageSummary('{"taskId":"a"}')).toBe("");
 });

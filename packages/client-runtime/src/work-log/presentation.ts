@@ -612,6 +612,30 @@ export function workEntryFileLabel(
   return undefined;
 }
 
+export type ToolCoalesceCategory = "explore" | "edit" | "other" | "individual";
+
+const STANDALONE_DYNAMIC_TOOLS = new Set(["eval", "task", "todo", "web_search"]);
+
+const EXPLORE_ACTIONS = new Set<ToolGroupAction>(["read", "code-search", "file-search"]);
+
+export function workEntryCoalesceCategory(entry: WorkLogPresentationEntry): ToolCoalesceCategory {
+  if (entry.itemType === "file_search") return "explore";
+  if (entry.itemType === "web_search" || entry.itemType === "command_execution")
+    return "individual";
+  const action = toolGroupAction(entry);
+  if (EXPLORE_ACTIONS.has(action)) return "explore";
+  if (action === "edit" && entry.itemType === "file_change") return "edit";
+  if (action === "command" || action === "search") return "individual";
+  const payload = entry.structuredPayload;
+  if (
+    payload?.type === "dynamic_tool" &&
+    STANDALONE_DYNAMIC_TOOLS.has((payload.toolName ?? "").trim().toLowerCase())
+  ) {
+    return "individual";
+  }
+  return "other";
+}
+
 export function toolGroupAction(entry: WorkLogPresentationEntry): ToolGroupAction {
   return (checksFor(entry).action ??= computeToolGroupAction(entry));
 }

@@ -1,10 +1,24 @@
-import type { ReactNode } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
+import { createContext, use, type ReactNode } from "react";
+import { Platform, StyleSheet, Text, View } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../components/ui/AppSymbol";
 import { PressScale } from "../components/ui/PressScale";
 import { themeColorWithAlpha } from "../lib/mobileTheme";
 import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
+
+export const MarkdownImageAvailableWidthContext = createContext(0);
+
+// The thread supplies its measured column to all Markdown blocks. File and PR viewers do not.
+export function useMinimalThreadMarkdown() {
+  const width = use(MarkdownImageAvailableWidthContext);
+  const { transcriptStyle } = useAppearancePreferences();
+  return Platform.OS === "android" && width > 0 && transcriptStyle === "minimal";
+}
+
+export function threadCodeMetrics(fontSize: number) {
+  return { fontSize: (fontSize * 13) / 16, lineHeight: Math.round((fontSize * 19) / 16) };
+}
 
 /**
  * The native code block's border and header, for a fence drawn in React once it closes.
@@ -17,6 +31,7 @@ export function CodeBlockFrame(props: {
   readonly children: ReactNode;
 }) {
   const { textStyle } = props;
+  const minimal = useMinimalThreadMarkdown();
   return (
     <View
       style={[
@@ -30,14 +45,16 @@ export function CodeBlockFrame(props: {
       <View
         style={[
           styles.header,
+          minimal && { minHeight: 44 },
           { borderBottomColor: themeColorWithAlpha(textStyle.codeColor, 0.2) },
         ]}
       >
         <Text
           style={[
             styles.label,
+            minimal && { flexShrink: 1 },
             {
-              color: themeColorWithAlpha(textStyle.codeColor, 0.6),
+              color: minimal ? textStyle.mutedColor : themeColorWithAlpha(textStyle.codeColor, 0.6),
               fontSize: textStyle.fontSize * 0.9 * 0.85,
             },
           ]}
@@ -59,16 +76,18 @@ export function CodeBlockHeaderButton(props: {
   readonly active?: boolean;
   readonly onPress: () => void;
 }) {
+  const minimal = useMinimalThreadMarkdown();
   return (
     <PressScale
       accessibilityRole="button"
       accessibilityLabel={props.label}
-      hitSlop={10}
+      hitSlop={minimal ? 0 : 10}
+      className={minimal ? "size-[44px] items-center justify-center" : undefined}
       onPress={props.onPress}
     >
       <SymbolView
         name={props.icon}
-        size={14}
+        size={minimal ? 16 : 14}
         tintColor={
           props.active
             ? props.textStyle.codeColor

@@ -1,3 +1,4 @@
+import { useMinimalTranscript } from "./SubagentRow";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2GetNativeChildWorkResult,
@@ -78,6 +79,7 @@ export function NativeChildWorkSheet(props: {
 function NativeChild(props: { readonly child: OrchestrationV2NativeChildWork }) {
   const gt = useGT();
   const { child } = props;
+  const minimal = useMinimalTranscript();
   return (
     <View className="gap-2">
       <Text className="font-t3-medium text-sm text-foreground">{child.role || gt`Subagent`}</Text>
@@ -94,7 +96,13 @@ function NativeChild(props: { readonly child: OrchestrationV2NativeChildWork }) 
           <T>No transcript yet.</T>
         </Text>
       ) : (
-        <View className="gap-2 border-l border-border ps-3">
+        <View
+          className={
+            minimal
+              ? "gap-2 rounded-xl border border-border p-3"
+              : "gap-2 border-l border-border ps-3"
+          }
+        >
           {child.steps.map((step) => (
             <View key={step.index} className="gap-1">
               <Text className="font-t3-medium text-xs text-foreground-secondary">
@@ -104,12 +112,26 @@ function NativeChild(props: { readonly child: OrchestrationV2NativeChildWork }) 
                   : ""}
               </Text>
               {step.toolCalls.length === 0 ? null : (
-                <Text selectable className="font-mono text-xs text-foreground">
+                <Text
+                  selectable
+                  className={
+                    minimal
+                      ? "font-mono text-[13px] leading-[19px] text-foreground"
+                      : "font-mono text-xs text-foreground"
+                  }
+                >
                   {step.toolCalls.map((call) => `${call.name} ${call.input}`).join("\n")}
                 </Text>
               )}
               {step.text === null ? null : (
-                <Text selectable className="font-mono text-xs text-foreground">
+                <Text
+                  selectable
+                  className={
+                    minimal
+                      ? "font-mono text-[13px] leading-[19px] text-foreground"
+                      : "font-mono text-xs text-foreground"
+                  }
+                >
                   {step.text}
                 </Text>
               )}

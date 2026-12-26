@@ -1,0 +1,228 @@
+import {
+  nativeTodoPlanTasks,
+  todoPageAround,
+  type NativeTodoPlan,
+  type NativeTodoTask,
+  type PromptPlan,
+} from "@t3tools/client-runtime/work-log/thread-feed";
+import { useGT } from "gt-react-native";
+import { useState } from "react";
+import { type ColorValue, Pressable, View } from "react-native";
+import Svg, { Circle } from "react-native-svg";
+import { AppText as Text } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { useMobileMotion } from "../../components/ui/Motion";
+
+import { TranscriptBody, TranscriptCaret } from "./work-log-layout";
+
+export function useTodoProgress(tasks: readonly NativeTodoTask[]) {
+  const gt = useGT();
+  const completed = tasks.filter((task) => task.status === "completed").length;
+  const current =
+    tasks.find((task) => task.status === "current") ??
+    tasks.find((task) => task.status === "pending");
+  const total = tasks.length;
+  const label =
+    total === 1
+      ? gt`${{ completed }} of ${{ total }} to-do`
+      : gt`${{ completed }} of ${{ total }} to-dos`;
+  return { completed, current, label };
+}
+
+function TodoRows({ tasks, live }: { tasks: readonly NativeTodoTask[]; live: boolean }) {
+  const { reduced } = useMobileMotion();
+  const gt = useGT();
+  const statuses = {
+    current: gt`In progress`,
+    pending: gt`Pending`,
+    completed: gt`Completed`,
+    blocked: gt`Blocked`,
+    abandoned: gt`Dropped`,
+  };
+  const marks = {
+    current: live && !reduced ? "agent.working" : "circle.fill",
+    pending: "circle",
+    completed: "checkmark.circle",
+    blocked: "exclamationmark.circle.fill",
+    abandoned: "xmark.circle",
+  } as const;
+  const occurrences = new Map<string, number>();
+  return (
+    <View className="gap-1.5">
+      {tasks.map((task) => {
+        const count = occurrences.get(task.content) ?? 0;
+        occurrences.set(task.content, count + 1);
+        return (
+          <View key={JSON.stringify([task.content, count])} className="flex-row gap-2">
+            <View className="h-[20px] justify-center">
+              <SymbolView
+                name={marks[task.status]}
+                size={14}
+                tintColorClassName={
+                  task.status === "blocked"
+                    ? "accent-warning-foreground"
+                    : "accent-foreground-muted"
+                }
+              />
+            </View>
+            <View className="min-w-0 flex-1">
+              <Text
+                selectable
+                accessibilityLabel={statuses[task.status] + ", " + task.content}
+                className={
+                  task.status === "current"
+                    ? "text-[13px] leading-[20px] text-foreground"
+                    : "text-[13px] leading-[20px] text-foreground-muted"
+                }
+                style={
+                  task.status === "completed" ? { textDecorationLine: "line-through" } : undefined
+                }
+              >
+                {task.content}
+              </Text>
+              {task.status === "blocked" && task.blocker ? (
+                <Text selectable className="text-xs text-foreground-muted">
+                  {task.blocker}
+                </Text>
+              ) : null}
+            </View>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+function Phase({ phase, live }: { phase: NativeTodoPlan["phases"][number]; live: boolean }) {
+  const [choice, choose] = useState<boolean>();
+  const open = choice ?? phase.tasks.some((task) => task.status === "current");
+  return (
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        onPress={() => choose(!open)}
+        className="min-h-[44px] flex-row items-center gap-2 active:bg-subtle"
+      >
+        <TranscriptCaret expanded={open} right />
+        <Text className="flex-1 font-t3-medium text-sm">{phase.name}</Text>
+        <Text className="text-xs tabular-nums text-foreground-muted">
+          {phase.tasks.filter((task) => task.status === "completed").length} / {phase.tasks.length}
+        </Text>
+      </Pressable>
+      <TranscriptBody open={open}>
+        <TodoRows tasks={phase.tasks} live={live} />
+      </TranscriptBody>
+    </View>
+  );
+}
+
+export function TodoDetails({ plan, live }: PromptPlan) {
+  return (
+    <View className="gap-1.5">
+      {plan.explanation ? (
+        <Text selectable className="text-xs text-foreground-secondary">
+          {plan.explanation}
+        </Text>
+      ) : null}
+      {plan.kind === "flat" ? (
+        <TodoRows tasks={plan.tasks} live={live} />
+      ) : (
+        plan.phases.map((phase, i) => (
+          <Phase
+            key={JSON.stringify([
+              phase.name,
+              plan.phases.slice(0, i).filter((p) => p.name === phase.name).length,
+            ])}
+            phase={phase}
+            live={live}
+          />
+        ))
+      )}
+    </View>
+  );
+}
+
+export function ThreadTodoPanel({
+  plan,
+  live,
+  open,
+  onToggle,
+  width,
+  ink,
+}: PromptPlan & { open: boolean; onToggle: () => void; width: number; ink: ColorValue }) {
+  const tasks = nativeTodoPlanTasks(plan);
+  const { completed, current, label } = useTodoProgress(tasks);
+  const [all, setAll] = useState(false);
+  const gt = useGT();
+
+  if (!tasks.length) return null;
+  const page = all || plan.kind === "phased" ? null : todoPageAround(tasks);
+  return (
+    <View
+      className="mt-[6px] overflow-hidden rounded-[14px] border border-border bg-card/70"
+      style={{ width: width < 480 ? width : Math.min(432, width * 0.8) }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        onPress={onToggle}
+        className="min-h-[44px] flex-row items-center gap-2 px-[12px] active:bg-subtle"
+      >
+        {completed === tasks.length ? (
+          <SymbolView name="checkmark.circle" size={16} tintColor={ink} />
+        ) : (
+          <Svg width={16} height={16} viewBox="0 0 16 16">
+            <Circle cx={8} cy={8} r={6} fill="none" stroke={ink} strokeWidth={1.5} opacity={0.32} />
+            {completed > 0 ? (
+              <Circle
+                cx={8}
+                cy={8}
+                r={6}
+                fill="none"
+                stroke={ink}
+                strokeWidth={1.5}
+                strokeDasharray={[(12 * Math.PI * completed) / tasks.length, 12 * Math.PI]}
+                transform="rotate(-90 8 8)"
+              />
+            ) : null}
+          </Svg>
+        )}
+        <Text className="shrink font-t3-medium text-[13px] tabular-nums text-foreground-secondary">
+          {label}
+        </Text>
+        <Text numberOfLines={1} className="min-w-0 flex-1 text-[13px] text-foreground-muted">
+          {open ? null : current?.content}
+        </Text>
+        <TranscriptCaret expanded={open} />
+      </Pressable>
+      <TranscriptBody open={open}>
+        <View className="px-[12px] pb-[12px]">
+          {page && page.start > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setAll(true)}
+              className="min-h-[44px] justify-center active:bg-subtle"
+            >
+              <Text className="text-xs text-foreground-muted">{gt`${{ count: page.start }} earlier`}</Text>
+            </Pressable>
+          ) : null}
+          {plan.kind === "phased" ? (
+            <TodoDetails plan={plan} live={live} />
+          ) : (
+            <TodoRows live={live} tasks={page ? tasks.slice(page.start, page.end) : tasks} />
+          )}
+          {page && page.end < tasks.length ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setAll(true)}
+              className="min-h-[44px] justify-center active:bg-subtle"
+            >
+              <Text className="text-xs text-foreground-muted">{gt`${{ count: tasks.length - page.end }} more`}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </TranscriptBody>
+    </View>
+  );
+}

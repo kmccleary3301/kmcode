@@ -1,3 +1,4 @@
+import { useMinimalThreadMarkdown, threadCodeMetrics } from "./CodeBlockFrame";
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { useMarkdownReveal } from "./markdownReveal";
 import { nativeMarkdown } from "../lib/nativeMarkdownStream";
@@ -44,6 +45,7 @@ function enrichedStyle(
   style: SelectableMarkdownTextProps["textStyle"],
   dark: boolean,
   fontScale: number,
+  tableFonts: { regular: string; semibold: string } | null,
 ): MarkdownStyle {
   const monospace = style.monoFontFamily;
   // The system family bolds only by weight, and Android bolds fallback glyphs only at a bold weight (app.config.ts).
@@ -107,7 +109,7 @@ function enrichedStyle(
       color: style.inlineCodeColor,
       backgroundColor: "transparent",
       borderColor: "transparent",
-      fontSize: style.fontSize * 0.9,
+      fontSize: style.fontSize * (tableFonts ? 14 / 16 : 0.9),
     },
     codeBlock: {
       ...body,
@@ -117,6 +119,7 @@ function enrichedStyle(
       fontSize: style.fontSize * 0.9,
       ...block,
       lineHeight: codeLineHeight(style.fontSize),
+      ...(tableFonts ? threadCodeMetrics(style.fontSize) : {}),
       padding: 12,
       syntaxColors: dark
         ? {
@@ -169,13 +172,20 @@ function enrichedStyle(
     table: {
       ...body,
       ...block,
-      headerFontFamily: style.boldFontFamily,
+      ...(tableFonts
+        ? {
+            fontFamily: tableFonts.regular,
+            fontSize: (style.fontSize * 14) / 16,
+            lineHeight: Math.round((style.fontSize * 20) / 16),
+          }
+        : {}),
+      headerFontFamily: tableFonts?.semibold ?? style.boldFontFamily,
       headerTextColor: style.strongColor,
       headerBackgroundColor: style.codeBlockBackgroundColor,
       rowEvenBackgroundColor: "transparent",
       rowOddBackgroundColor: "transparent",
-      cellPaddingHorizontal: 12,
-      cellPaddingVertical: 9,
+      cellPaddingHorizontal: tableFonts ? 10 : 12,
+      cellPaddingVertical: tableFonts ? 8 : 9,
     },
     taskList: {
       checkedColor: style.linkColor,
@@ -242,7 +252,8 @@ function codeBlockElement(
 export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { renderImage, resolveImageSource, fileEmbedLabel } = props;
   const gt = useGT();
-  const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
+  const { themeAppearance, mathRenderingEnabled, fontFamilies } = useAppearancePreferences();
+  const tableFonts = useMinimalThreadMarkdown() ? fontFamilies : null;
   const { reduced: reducedMotion } = useMobileMotion();
   const onStreamingEnd = useMarkdownReveal(!!props.streaming);
   const mathEnabled = mathRenderingEnabled && !props.userMessage;
@@ -387,14 +398,14 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   };
   const { fontScale } = useWindowDimensions();
   const baseMarkdownStyle = useMemo(() => {
-    const style = enrichedStyle(props.textStyle, themeAppearance === "dark", fontScale);
+    const style = enrichedStyle(props.textStyle, themeAppearance === "dark", fontScale, tableFonts);
     return {
       ...style,
       paragraph: props.textAlign
         ? { ...style.paragraph, textAlign: props.textAlign }
         : style.paragraph,
     };
-  }, [props.textStyle, props.textAlign, themeAppearance, fontScale]);
+  }, [props.textStyle, props.textAlign, themeAppearance, fontScale, tableFonts]);
   // Link variants change as a message streams. The code renderer reads only the base style, so
   // it stays the same function and the library keeps its rendered blocks.
   const markdownStyle = useMemo(

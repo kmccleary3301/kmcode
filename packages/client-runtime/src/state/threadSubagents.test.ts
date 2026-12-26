@@ -84,6 +84,21 @@ describe("deriveThreadTurnSubagents", () => {
     expect(resolveSubagentPillSegment(turn)).not.toBeNull();
   });
 
+  it("preserves launch order when simultaneous children settle out of order", () => {
+    const first = subagent({ id: "z", childThreadId: null });
+    const second = subagent({ id: "a" });
+    for (const last of [
+      second,
+      { ...second, status: "completed" as const, updatedAt: at("2026-06-20T00:00:09.000Z") },
+    ]) {
+      expect(
+        deriveThreadTurnSubagents({ runs: [activeRun], subagents: [first, last] })?.subagents.map(
+          (agent) => agent.id,
+        ),
+      ).toEqual(["z", "a"]);
+    }
+  });
+
   it("scopes the roster to the active run and orders it by start time", () => {
     const turn = deriveThreadTurnSubagents({
       runs: [run("run-0", "completed"), activeRun],

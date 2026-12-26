@@ -2,7 +2,13 @@ import type { SubagentPillSegment } from "@t3tools/client-runtime/state/thread-s
 import { GlassContainer, GlassView } from "expo-glass-effect";
 import { useGT, plural, part } from "gt-react-native";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
-import { type LayoutChangeEvent, Pressable, useWindowDimensions, View } from "react-native";
+import {
+  type LayoutChangeEvent,
+  Pressable,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import Animated, {
   LayoutAnimationConfig,
   ReduceMotion,
@@ -51,6 +57,7 @@ const CONTROL_OVERLAY_OFFSET = CONTROL_HEIGHT + CONTROL_GAP - COMPOSER_CAPSULE_I
 export const FLOATING_WORKING_CONTROL_COVERAGE = CONTROL_OVERLAY_OFFSET + CONTROL_GAP;
 
 type FloatingWorkingControlProps = {
+  readonly minimal?: boolean;
   readonly colorScheme: "light" | "dark";
   readonly status: FloatingWorkingStatus | null;
   readonly extensionStatus?: { readonly label: string; readonly onPress: () => void } | null;
@@ -77,7 +84,8 @@ export function FloatingWorkingControl(props: FloatingWorkingControlProps) {
 
 function WorkingControl(props: FloatingWorkingControlProps) {
   const gt = useGT();
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const minimal = props.minimal;
   const { reduced, enter, exit } = useMobileMotion();
   const [overlayWidth, setOverlayWidth] = useState(windowWidth);
   const [queueWidth, setQueueWidth] = useState(0);
@@ -110,7 +118,7 @@ function WorkingControl(props: FloatingWorkingControlProps) {
       (hasPreview ? previewWidth : 0),
   );
   const labelWidth = Math.max(
-    0,
+    minimal ? 100 : 0,
     availableLabelWidth - (extensionStatus === null ? 0 : extensionWidth),
   );
   const separationProgress = useSharedValue(props.showScrollToEnd ? 1 : 0);
@@ -299,12 +307,31 @@ function WorkingControl(props: FloatingWorkingControlProps) {
           accessibilityLabel={gt`Open agents, ${{ agents: agents.accessibilityLabel }}`}
           accessibilityHint={gt`Opens this turn's subagents`}
           onPress={props.onOpenAgents}
+          style={
+            minimal
+              ? {
+                  minHeight: 44,
+                  maxWidth: Math.max(140, overlayWidth - (props.showScrollToEnd ? 80 : 32)),
+                }
+              : undefined
+          }
           onLayout={(event) => setAgentsWidth(settleWidth(event.nativeEvent.layout.width))}
           className="h-12 flex-row items-center gap-1.5 px-3 active:opacity-70"
         >
           {hasStatus || hasPreview ? <View className="absolute left-0 h-4 w-px bg-border" /> : null}
-          <SymbolView name="person.2" size={13} tintColorClassName="accent-foreground" />
-          <Text className="font-t3-medium text-xs tabular-nums" numberOfLines={1}>
+          <SymbolView
+            name="person.2"
+            size={minimal ? 15 : 13}
+            tintColorClassName="accent-foreground"
+          />
+          <Text
+            className={
+              minimal
+                ? "shrink font-t3-medium text-[13px] leading-[18px] tabular-nums"
+                : "font-t3-medium text-xs tabular-nums"
+            }
+            numberOfLines={1}
+          >
             {agents.label}
           </Text>
         </Pressable>
@@ -323,7 +350,10 @@ function WorkingControl(props: FloatingWorkingControlProps) {
             accessibilityHint={gt`Opens queued messages to send now, edit, or remove`}
             onPress={props.onOpenQueue}
             onLayout={(event) => setQueueWidth(settleWidth(event.nativeEvent.layout.width))}
-            style={{ maxWidth: Math.min(overlayWidth, windowWidth) * 0.45 }}
+            style={{
+              minHeight: minimal ? 44 : undefined,
+              maxWidth: Math.min(overlayWidth, windowWidth) * 0.45,
+            }}
             className="h-12 flex-row items-center gap-2 px-3 active:opacity-70"
           >
             {hasStatus || hasPreview || hasAgents ? (
@@ -344,6 +374,52 @@ function WorkingControl(props: FloatingWorkingControlProps) {
     </View>
   );
 
+  if (minimal) {
+    // The backing occupies the same inset as the strip. Keep jump independent
+    // of the horizontally scrollable actions, even with a large system font.
+    return (
+      <Animated.View
+        pointerEvents="box-none"
+        className="absolute inset-x-0 z-20 flex-row items-center justify-center gap-1 bg-screen px-3"
+        style={[{ top: -48, height: 48 }, liftStyle]}
+        onLayout={(e) => setOverlayWidth(e.nativeEvent.layout.width)}
+      >
+        {hasCapsule ? (
+          <View className="h-[48px] min-w-0 shrink justify-center">
+            <View
+              pointerEvents="none"
+              className="absolute inset-x-0 rounded-full border border-raised-border bg-raised"
+              style={{ height: Math.min(48, Math.max(34, Math.ceil(20 * fontScale) + 10)) }}
+            />
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              bounces={false}
+              contentContainerStyle={{ alignItems: "center" }}
+            >
+              {capsuleContent}
+            </ScrollView>
+          </View>
+        ) : null}
+        {props.showScrollToEnd ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Scroll to end`}
+            onPress={props.onScrollToEnd}
+            className="size-[44px] items-center justify-center active:opacity-70"
+          >
+            <View className="size-[34px] items-center justify-center rounded-full border border-raised-border bg-raised">
+              <SymbolView
+                name="chevron.down"
+                size={15}
+                tintColorClassName="accent-foreground-secondary"
+              />
+            </View>
+          </Pressable>
+        ) : null}
+      </Animated.View>
+    );
+  }
   return (
     <Animated.View
       pointerEvents="box-none"

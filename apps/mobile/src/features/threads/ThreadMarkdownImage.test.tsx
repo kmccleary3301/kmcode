@@ -8,6 +8,7 @@ type GestureHandlers = Record<string, (event: unknown, manager?: unknown) => voi
 type Transform = [{ translateX: number }, { translateY: number }, { scale: number }];
 
 const harness = vi.hoisted(() => ({
+  minimal: false,
   failImage: () => {},
   loadImage: (_event: { source: { width: number; height: number } }) => {},
   Passthrough: ({ children }: { children?: unknown }) => children,
@@ -86,6 +87,10 @@ vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("react-native-svg", () => ({ parse: vi.fn(), SvgAst: () => null }));
 // The published build of the CSS middleware requires React Native itself; its source runs on the mocks.
 vi.mock("react-native-svg/css", () => vi.importActual("react-native-svg/src/css/css.tsx"));
+vi.mock("../../native/CodeBlockFrame", async () => ({
+  MarkdownImageAvailableWidthContext: (await import("react")).createContext(0),
+  useMinimalThreadMarkdown: () => harness.minimal,
+}));
 vi.mock("../../components/ui/Motion", () => ({ WAIT_IN: undefined }));
 vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
@@ -144,6 +149,36 @@ it("keeps the frame size when the same image reports a different decoded width",
     await act(async () => harness.loadImage({ source: { width: 969, height: 567 } }));
     expect(frameSize()).toEqual(first);
   } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("retries a failed bitmap in the Minimal thread without losing the caption", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  harness.minimal = true;
+  try {
+    await act(async () =>
+      root.render(
+        <MarkdownImageAvailableWidthContext value={320}>
+          <ThreadMarkdownImageView
+            uri="https://example.test/a.png"
+            sourceKey="attachment:a"
+            unavailable={false}
+            alt="Diagram"
+            onPressPreview={() => {}}
+          />
+        </MarkdownImageAvailableWidthContext>,
+      ),
+    );
+    await act(async () => harness.failImage());
+    expect(container.textContent).toContain("Tap to retry");
+    await act(async () => harness.pressable.onPress?.({}));
+    expect(container.querySelector("img")).not.toBeNull();
+    expect(container.textContent).toContain("Diagram");
+  } finally {
+    harness.minimal = false;
     await act(async () => root.unmount());
   }
 });

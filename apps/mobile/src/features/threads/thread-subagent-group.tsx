@@ -1,14 +1,19 @@
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { useChildThreadInputs } from "../../state/entities";
 import { useAtomValue } from "@effect/atom-react";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import * as DateTime from "effect/DateTime";
 import { part, plural, useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { useState, type ComponentProps } from "react";
+import { Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2TurnItem,
+  OrchestrationV2Subagent,
+} from "@t3tools/contracts/orchestrationV2";
 import Animated, {
   FadeIn,
   FadeOut,
@@ -24,13 +29,27 @@ import { AppText as Text } from "../../components/ui/AppText";
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
 import { environmentThreadDetails } from "../../state/threads";
 import { subagentCardElapsed } from "./subagent-card-presentation";
-import { SubagentProviderMark, useSubagentProvider } from "./SubagentRow";
-import { SubagentStatusDot } from "./SubagentStatusDot";
-import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
+import {
+  AgentCaret,
+  MinimalAgentRow,
+  useMinimalTranscript,
+  SubagentProviderMark,
+  useSubagentProvider,
+} from "./SubagentRow";
+import { AgentGlyph, SubagentStatusDot } from "./SubagentStatusDot";
+import {
+  agentCounts,
+  agentDestination,
+  agentPreview,
+  resolveSubagentRowPresentation,
+} from "./threadAgentsPresentation";
 import { useVisibleElapsedClock } from "./use-visible-second-clock";
-import { subagentThreadTarget } from "@t3tools/client-runtime/state/thread-subagents";
+import {
+  subagentThreadTarget,
+  type SubagentThreadTarget,
+} from "@t3tools/client-runtime/state/thread-subagents";
 import { useLinkedThreadReach } from "../../state/linkedThread";
-import { WorkLogBlock, WorkLogIconSlot, WorkLogPressable } from "./work-log-layout";
+import { TranscriptBody, WorkLogBlock, WorkLogIconSlot, WorkLogPressable } from "./work-log-layout";
 
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
@@ -87,17 +106,20 @@ function AgentElapsed({ agent }: { agent: SubagentItem }) {
   ) : null;
 }
 
-export function ThreadSubagentGroup(props: {
+type GroupProps = {
   readonly entry: Extract<ThreadFeedEntry, { type: "activity-group" }>;
+  readonly expandedRows: Readonly<Record<string, boolean>>;
+  readonly onToggleRow: (id: string, anchorKey: string) => void;
+  readonly contentWidth: number;
   readonly onToggle: (groupId: string, anchorKey: string) => void;
   readonly environmentId: EnvironmentId;
-}) {
-  const gt = useGT();
-  const messages = useMessages();
+};
+export function ThreadSubagentGroup(props: GroupProps) {
+  const minimal = useMinimalTranscript();
   const navigation = useNavigation();
   const openInspector = useOpenThreadInspector();
   const openLinkedRead = useOpenLinkedThreadRead();
-  const { agentToggle: toggle, activities } = props.entry;
+  const { activities } = props.entry;
   const members = activities.flatMap(({ projectedItem }) =>
     projectedItem.item.type === "subagent" ? [projectedItem.item] : [],
   );
@@ -105,6 +127,52 @@ export function ThreadSubagentGroup(props: {
     environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, members[0]!.threadId)),
     (thread) => thread?.projection.subagents,
   );
+  const navigate = (target: SubagentThreadTarget, title: string | null) => {
+    if (target.linked !== undefined) {
+      openLinkedRead(target, target.linked, title, {
+        source: {
+          environmentId: props.environmentId,
+          threadId: members[0]!.threadId,
+        },
+      });
+      return;
+    }
+    if (
+      openInspector(
+        { environmentId: props.environmentId, threadId: members[0]!.threadId },
+        {
+          type: "thread",
+          environmentId: target.environmentId,
+          threadId: target.threadId,
+        },
+      )
+    )
+      return;
+    navigation.dispatch(
+      StackActions.push("Thread", {
+        environmentId: String(target.environmentId),
+        threadId: String(target.threadId),
+      }),
+    );
+  };
+  if (minimal)
+    return <Launch key={props.entry.id} {...props} liveAgents={liveAgents} navigate={navigate} />;
+  return <ClassicAgents {...props} members={members} liveAgents={liveAgents} navigate={navigate} />;
+}
+
+type ResolvedGroupProps = GroupProps & {
+  readonly navigate: (target: SubagentThreadTarget, title: string | null) => void;
+  readonly liveAgents: readonly OrchestrationV2Subagent[] | undefined;
+};
+function ClassicAgents(props: ResolvedGroupProps & { members: SubagentItem[] }) {
+  const {
+    members,
+    liveAgents,
+    navigate,
+    entry: { agentToggle: toggle },
+  } = props;
+  const gt = useGT();
+  const messages = useMessages();
   const agents = members.map((item) => {
     const live = liveAgents?.find((agent) => agent.id === item.subagentId);
     return {
@@ -156,32 +224,7 @@ export function ThreadSubagentGroup(props: {
                 disabled={target === null}
                 onPress={() => {
                   if (target === null) return;
-                  if (target.linked !== undefined) {
-                    openLinkedRead(target, target.linked, agent.title, {
-                      source: {
-                        environmentId: props.environmentId,
-                        threadId: members[0]!.threadId,
-                      },
-                    });
-                    return;
-                  }
-                  if (
-                    openInspector(
-                      { environmentId: props.environmentId, threadId: members[0]!.threadId },
-                      {
-                        type: "thread",
-                        environmentId: target.environmentId,
-                        threadId: target.threadId,
-                      },
-                    )
-                  )
-                    return;
-                  navigation.dispatch(
-                    StackActions.push("Thread", {
-                      environmentId: String(target.environmentId),
-                      threadId: String(target.threadId),
-                    }),
-                  );
+                  navigate(target, agent.title);
                 }}
               >
                 <WorkLogIconSlot>
@@ -234,4 +277,174 @@ export function ThreadSubagentGroup(props: {
       </LayoutAnimationConfig>
     </WorkLogBlock>
   );
+}
+
+function Launch({
+  entry,
+  liveAgents,
+  navigate,
+  environmentId,
+  onToggle,
+  expandedRows,
+  onToggleRow,
+  contentWidth,
+}: ResolvedGroupProps) {
+  const gt = useGT();
+  const messages = useMessages();
+  const { fontScale } = useWindowDimensions();
+  const { agentToggle: toggle } = entry;
+  const expanded = expandedRows;
+  const toggleRow = (id: string) => onToggleRow(id, entry.id);
+  const seen = new Set<string>();
+  const latest = new Map(liveAgents?.map((agent) => [agent.id, agent]));
+  const rows = (entry.agentLaunch ?? entry.activities).flatMap((activity) => {
+    const item = activity.projectedItem.item;
+    if (item.type !== "subagent" || seen.has(item.subagentId)) return [];
+    seen.add(item.subagentId);
+    const live = latest.get(item.subagentId);
+    // Keep the launch identity and restore only bodies that were omitted in the fresher record.
+    const agent = {
+      ...item,
+      model: null,
+      ...live,
+      title: live?.title?.trim() || item.title,
+      prompt: live?.prompt || item.prompt,
+      result: live && !live.resultOmitted ? live.result : live?.result || item.result,
+      progress: live ? live.progress : item.progress,
+    };
+    return [{ activity, agent }];
+  });
+  const first = rows[0]!.agent;
+  const reach = useLinkedThreadReach(
+    environmentId,
+    rows.map((r) => r.agent),
+  );
+  const requests = useChildThreadInputs(scopeThreadRef(environmentId, first.threadId));
+  const members = rows.map((row) => ({
+    ...row,
+    ...agentDestination(row.agent, environmentId, reach, requests),
+  }));
+  const counts = agentCounts(
+    members.map((member) => member.state),
+    messages,
+  );
+  const mixed = members.some(
+    ({ agent }) =>
+      agent.providerInstanceId !== first.providerInstanceId ||
+      agent.remoteChild?.environmentId !== first.remoteChild?.environmentId,
+  );
+  const live =
+    counts.working + counts.pending + counts.waiting + counts.approval + counts.input > 0;
+  const groupKey = `agent-collapse:${entry.id}`;
+  const open = expanded[groupKey] !== true;
+  const count = members.length;
+  const label = gt`${plural({ count }, { one: part`${{ count }} agent`, other: part`${{ count }} agents` })}`;
+  const verb = live ? gt`Delegating to` : gt`Delegated to`;
+  const { visible, remaining: hidden } = agentPreview(members, entry.agentPreviewIds);
+  const remaining = entry.agentPreviewIds ? hidden : (toggle?.count ?? 0);
+  const more = entry.agentPreviewExpanded ?? toggle?.expanded;
+  const wide = contentWidth >= 350;
+  const alert = counts.alerts;
+  return (
+    <View className="pb-1.5">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel={[verb, label, counts.accessibilityLabel].filter(Boolean).join(", ")}
+        onPress={() => toggleRow(groupKey)}
+        className="min-h-[44px] flex-row items-center gap-2 active:bg-foreground/5"
+      >
+        <View className="size-[16px] items-center justify-center" aria-hidden>
+          {open ? (
+            <SymbolView name="person.2" size={16} tintColorClassName="accent-icon-muted" />
+          ) : counts.working ? (
+            <AgentGlyph state="working" />
+          ) : (
+            <SymbolView name="robot" size={15} tintColorClassName="accent-icon-muted" />
+          )}
+        </View>
+        <View className="min-w-0 shrink flex-row flex-wrap items-center gap-x-1.5">
+          <Text className="text-[14px] leading-[20px] text-foreground-muted">{verb}</Text>
+          <View className="flex-row items-center gap-1.5">
+            {!mixed ? (
+              <SubagentProviderMarkWithLookup agent={first} environmentId={environmentId} />
+            ) : null}
+            <Text className="text-[14px] leading-[20px] text-foreground-secondary">{label}</Text>
+          </View>
+          {alert ? (
+            <Text
+              className={
+                counts.failed
+                  ? "text-[13px] leading-[18px] text-danger-foreground"
+                  : "text-[13px] leading-[18px] text-warning-foreground"
+              }
+            >
+              {alert}
+            </Text>
+          ) : null}
+          <AgentCaret open={open} side />
+        </View>
+      </Pressable>
+      <TranscriptBody open={open}>
+        <View
+          className="overflow-hidden rounded-[12px] border border-raised-border"
+          style={{ marginStart: wide && fontScale < 1.3 ? 18 : 0 }}
+        >
+          {members.map(({ agent, activity, state, offline, target }, index) => {
+            const key = `agent-detail:${agent.subagentId}`;
+            const shown = more || visible[index];
+            return (
+              <TranscriptBody key={agent.subagentId} open={!!shown}>
+                <View
+                  className="border-border-subtle"
+                  style={{ borderTopWidth: index ? StyleSheet.hairlineWidth : 0 }}
+                >
+                  <MinimalAgentRow
+                    agent={agent}
+                    source={activity.projectedItem}
+                    mixed={mixed}
+                    state={state}
+                    offline={offline}
+                    open={!!expanded[key]}
+                    environmentId={environmentId}
+                    onToggle={() => toggleRow(key)}
+                    onOpen={target ? () => navigate(target, agent.title) : undefined}
+                    hint={
+                      target?.linked
+                        ? gt`Opens a read-only view of this agent's thread on ${{ label: target.linked.label }}`
+                        : gt`Opens this agent's thread`
+                    }
+                  />
+                </View>
+              </TranscriptBody>
+            );
+          })}
+          {toggle && remaining > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: toggle.expanded }}
+              accessibilityValue={{ text: counts.accessibilityLabel }}
+              onPress={() => onToggle(toggle.groupId, entry.id)}
+              className="min-h-[44px] flex-row items-center gap-1.5 border-border-subtle active:bg-foreground/5"
+              style={{ paddingStart: mixed ? 55 : 35, borderTopWidth: StyleSheet.hairlineWidth }}
+            >
+              <Text className="shrink text-[13px] leading-[18px] text-foreground-secondary">
+                {toggle.expanded
+                  ? gt`Show less`
+                  : gt`${plural({ count: remaining }, { one: part`Show ${{ count: remaining }} more`, other: part`Show ${{ count: remaining }} more` })}`}
+              </Text>
+              <AgentCaret open={toggle.expanded} />
+            </Pressable>
+          ) : null}
+        </View>
+      </TranscriptBody>
+    </View>
+  );
+}
+
+function SubagentProviderMarkWithLookup({
+  agent,
+  environmentId,
+}: Pick<ComponentProps<typeof MinimalAgentRow>, "agent" | "environmentId">) {
+  return <SubagentProviderMark provider={useSubagentProvider(environmentId, agent)} size={16} />;
 }

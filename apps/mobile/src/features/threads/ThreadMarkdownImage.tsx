@@ -11,11 +11,15 @@ import { MOBILE_MOTION } from "../../lib/designTokens";
 import Animated from "react-native-reanimated";
 import { WAIT_IN } from "../../components/ui/Motion";
 import { T, useGT } from "gt-react-native";
-import { createContext, useContext, useId, useState, type ReactElement } from "react";
+import { useContext, useId, useState, type ReactElement } from "react";
 import { fetch } from "expo/fetch";
 import { parse, SvgAst, type JsxAST, type Middleware } from "react-native-svg";
 import { Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 
+import {
+  MarkdownImageAvailableWidthContext,
+  useMinimalThreadMarkdown,
+} from "../../native/CodeBlockFrame";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useFilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -41,7 +45,7 @@ import {
 } from "./markdownImageSize";
 
 /** Use known feed width immediately; later image measurement would move already-positioned rows. */
-export const MarkdownImageAvailableWidthContext = createContext(0);
+export { MarkdownImageAvailableWidthContext };
 
 type ImageSize = { readonly width: number; readonly height: number };
 
@@ -132,6 +136,7 @@ export function ThreadMarkdownImageView(props: {
   const withGallery = useFilePreviewGallery();
   const sourceIdentifier = useId();
   const mediaActions = useMediaActions(props.actionsSource);
+  const minimal = useMinimalThreadMarkdown();
   const contextWidth = useContext(MarkdownImageAvailableWidthContext);
   const [measuredWidth, setMeasuredWidth] = useState(0);
   const availableWidth =
@@ -165,7 +170,13 @@ export function ThreadMarkdownImageView(props: {
     AsyncResult.isFailure(svg);
   const placeholderWidth: ViewStyle["width"] =
     availableWidth > 0 ? Math.min(availableWidth, MARKDOWN_IMAGE_MAX_WIDTH) : "100%";
-  const frameStyle: ViewStyle = displaySize ?? { width: placeholderWidth, aspectRatio: 16 / 9 };
+  const frameStyle: ViewStyle = {
+    ...(displaySize ?? { width: placeholderWidth, aspectRatio: 16 / 9 }),
+    ...(minimal ? { minWidth: 44, minHeight: 44 } : {}),
+  };
+  // A missing grant or an invalid SVG needs a different source. A failed bitmap can be requested again.
+  const retry =
+    minimal && !props.unavailable && props.uri !== null && failure.failed && props.format !== "svg";
 
   return (
     <View
@@ -177,8 +188,13 @@ export function ThreadMarkdownImageView(props: {
           <Pressable
             accessibilityRole="imagebutton"
             accessibilityLabel={props.alt ?? gt`Markdown image`}
+            onPress={retry ? () => setFailure({ uri: props.uri, failed: false }) : undefined}
             accessibilityHint={
-              mediaActions.actions.length > 0 ? gt`Touch and hold for media actions` : undefined
+              retry
+                ? gt`Retry loading image`
+                : mediaActions.actions.length > 0
+                  ? gt`Touch and hold for media actions`
+                  : undefined
             }
             className="items-center justify-center rounded-[10px] border border-border-subtle bg-md-code-bg"
             style={frameStyle}
@@ -187,7 +203,9 @@ export function ThreadMarkdownImageView(props: {
               <Text className="px-3 text-center text-xs text-foreground-muted">
                 {props.unavailableDetail
                   ? gt`Image unavailable. ${{ detail: props.unavailableDetail }}`
-                  : gt`Image unavailable`}
+                  : retry
+                    ? gt`Image unavailable. Tap to retry.`
+                    : gt`Image unavailable`}
               </Text>
             ) : (
               <AppActivityIndicator />

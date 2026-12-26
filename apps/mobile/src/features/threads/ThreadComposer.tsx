@@ -40,7 +40,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { Keyboard, View } from "react-native";
+import { Keyboard, Platform, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -303,7 +303,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const messages = useMessages();
   const project = useProject(scopeProjectRef(props.environmentId, props.selectedThread.projectId));
   const projects = useProjects();
-  const { themeVariables: materialTheme, motion } = useAppearancePreferences();
+  const { themeVariables: materialTheme, motion, transcriptStyle } = useAppearancePreferences();
+  const fadeHeight = Platform.OS === "android" && transcriptStyle === "minimal" ? 12 : 24;
   const composerPanel = materialTheme["--color-composer-panel"];
   const navigation = useNavigation();
   const themeColors = useUniwindTheme();
@@ -858,7 +859,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     armAgentAwarenessLiveActivityForLocalWork({
       environmentId: props.environmentId,
       threadTitle: props.selectedThread.title,
-      projectTitle: props.environmentLabel ?? "T3 Code",
+      projectTitle: props.environmentLabel ?? "KM Code",
     });
   };
 
@@ -993,7 +994,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       <EdgeFade
         edge="bottom"
         color={screenColor}
-        style={{ position: "absolute", top: -18, left: 0, right: 0, height: 24 }}
+        style={{ position: "absolute", top: 6 - fadeHeight, left: 0, right: 0, height: fadeHeight }}
       />
       {/* The transcript ends here, so no line shows beside or under the field. */}
       <View

@@ -1,7 +1,7 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { part, plural, T, useGT } from "gt-react-native";
 import { useMemo, useState } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import { Platform, ScrollView, StyleSheet, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { EdgeFade } from "../../components/ui/EdgeFade";
@@ -32,6 +32,9 @@ export function ThreadFileChangeDiff(props: {
   readonly accessibilityLabel?: string;
 }) {
   const gt = useGT();
+  const { transcriptStyle } = useAppearancePreferences();
+  const minimal = Platform.OS === "android" && transcriptStyle === "minimal";
+  const fadeHeight = minimal ? 20 : FADE_HEIGHT;
   const [limit, setLimit] = useState(PREVIEW_LINES);
   const content = useMemo(() => buildThreadFileChangeContent(props.item), [props.item]);
   const folders = useMemo(
@@ -81,12 +84,22 @@ export function ThreadFileChangeDiff(props: {
   return (
     <View
       accessibilityLabel={props.accessibilityLabel}
-      className="overflow-hidden rounded-[14px] bg-subtle"
+      className={
+        minimal
+          ? "overflow-hidden rounded-lg border border-border-subtle bg-md-code-bg"
+          : "overflow-hidden rounded-[14px] bg-subtle"
+      }
     >
       {sections.map(({ section, blocks, folder }) => (
         <View key={section.path}>
           {content.sections.length > 1 ? (
-            <View className="flex-row items-baseline gap-1.5 px-3 pb-1 pt-3">
+            <View
+              className={
+                minimal
+                  ? "min-h-[44px] flex-row flex-wrap items-center gap-1.5 px-3"
+                  : "flex-row items-baseline gap-1.5 px-3 pb-1 pt-3"
+              }
+            >
               <Text numberOfLines={1} className="shrink font-t3-medium text-sm text-foreground">
                 {fileBaseName(section.path)}
               </Text>
@@ -98,7 +111,7 @@ export function ThreadFileChangeDiff(props: {
               <DiffCounts additions={section.additions} deletions={section.deletions} />
             </View>
           ) : null}
-          <DiffBlocks blocks={blocks} />
+          <DiffBlocks blocks={blocks} minimal={minimal} />
         </View>
       ))}
       {hidden > 0 ? (
@@ -106,14 +119,18 @@ export function ThreadFileChangeDiff(props: {
           <View
             pointerEvents="none"
             className="absolute inset-x-0"
-            style={{ top: -FADE_HEIGHT, height: FADE_HEIGHT }}
+            style={{ top: -fadeHeight, height: fadeHeight }}
           >
             <BottomFade />
           </View>
           <RowPressable
             accessibilityRole="button"
             onPress={() => setLimit((current) => current + MORE_LINES)}
-            className="min-h-12 items-center justify-center px-3"
+            className={
+              minimal
+                ? "min-h-[44px] items-center justify-center px-3"
+                : "min-h-12 items-center justify-center px-3"
+            }
           >
             <Text className="font-t3-medium text-sm text-foreground-secondary">
               {hidden <= MORE_LINES
@@ -156,10 +173,23 @@ export function DiffCounts(props: {
   );
 }
 
-function DiffBlocks({ blocks }: { readonly blocks: ReadonlyArray<ThreadDiffBlock> }) {
+function DiffBlocks({
+  blocks,
+  minimal,
+}: {
+  readonly minimal: boolean;
+  readonly blocks: ReadonlyArray<ThreadDiffBlock>;
+}) {
   const { codeSurface } = useAppearanceCodeSurface();
-  const code = { fontSize: codeSurface.fontSize, lineHeight: codeSurface.rowHeight };
-  const gutter = { fontSize: codeSurface.lineNumberFontSize, lineHeight: codeSurface.rowHeight };
+  const lineHeight = minimal ? Math.round((codeSurface.fontSize * 19) / 12) : codeSurface.rowHeight;
+  const code = {
+    fontSize: minimal ? (codeSurface.fontSize * 13) / 12 : codeSurface.fontSize,
+    lineHeight,
+  };
+  const gutter = {
+    fontSize: minimal ? codeSurface.fontSize : codeSurface.lineNumberFontSize,
+    lineHeight,
+  };
   // Every block lines its code up on the widest line number in the edit.
   const digits = blocks.reduce(
     (width, block) => (block.kind === "lines" ? Math.max(width, block.numberWidth) : width),
@@ -232,11 +262,18 @@ function DiffBlocks({ blocks }: { readonly blocks: ReadonlyArray<ThreadDiffBlock
 }
 
 function BottomFade() {
-  const { themeVariables: theme } = useAppearancePreferences();
+  const { themeVariables: theme, transcriptStyle } = useAppearancePreferences();
   return (
     <EdgeFade
       edge="bottom"
-      color={flattenThemeColor(theme["--color-subtle"], theme["--color-screen"])}
+      color={flattenThemeColor(
+        theme[
+          Platform.OS === "android" && transcriptStyle === "minimal"
+            ? "--color-md-code-bg"
+            : "--color-subtle"
+        ],
+        theme["--color-screen"],
+      )}
       className="flex-1"
     />
   );

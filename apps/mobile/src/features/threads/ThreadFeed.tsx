@@ -2662,6 +2662,8 @@ function renderFeedEntry(
       <AfterSend
         sentAt={entry.createdAt}
         wait
+        reveals={props.reveals}
+        runId={entry.runId}
         {...(EASES_ROWS ? { onShown: () => props.arrivals.showWait(info.index, entry) } : {})}
       >
         <ThreadThinkingRow
@@ -5056,11 +5058,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     draining ||
     lastRow?.type === "thinking" ||
     (lastRow?.type === "message" && lastRow.pendingMessage !== undefined);
-  // A run without steps takes its "Working" row with it when it ends, above the reply.
-  const [runEnds, setRunEnds] = useState({ running: runShown, count: 0 });
-  if (runEnds.running !== runShown) {
-    setRunEnds({ running: runShown, count: runEnds.count + (runShown ? 0 : 1) });
-  }
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;
   const jumpRunId =
@@ -5777,7 +5774,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     switch (entry.type) {
       case "run-fold":
-        if (entry.agents || entry.agentsOnly || entry.deferredWorkItemIds?.length) return undefined;
+        // A live fold already has the taller button and bottom margin. Measure
+        // it from the start so the first agent doesn't shift all the rows below.
+        if (
+          entry.workingSince ||
+          entry.runId === unsettledTurnId ||
+          entry.agents ||
+          entry.agentsOnly ||
+          entry.deferredWorkItemIds?.length
+        )
+          return undefined;
         return resolveThreadFeedFixedItemSize(entry.type);
       case "work-toggle":
         return entry.thought || entry.streamingThoughtItemId ? undefined : WORK_GROUP_TOGGLE_HEIGHT;
@@ -6042,13 +6048,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             cue={
               settling || reduceMotion
                 ? null
-                : `${props.overlayCard ?? "none"}:${disclosureMoves}:${toggles}:${runEnds.count}`
+                : `${props.overlayCard ?? "none"}:${disclosureMoves}:${toggles}`
             }
             pinned={anchoredEndSpace !== undefined}
             crossToEnd={props.crossToEnd}
             topInset={anchorTopInset}
             following={props.followingEnd && !jumpReady}
-            live={runShown}
           >
             {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- ThreadFeedScrollView is passed through the iOS-only spread below; the prop rejects undefined. */}
             <KeyboardAwareLegendList

@@ -160,12 +160,25 @@ internal class RowEase(private val rows: Rows) {
       if (abs(jump) <= ROW_JUMP_DP * density || abs(jump) > height * LONGEST_JUMP) continue
       val before = row.top + move - rows.scroll + rows.scrolled
       if (before + row.previousHeight < 0 || before >= height) continue
-      row.held = left(row, now) + jump
+      // An invisible slot has no old position to preserve. Let it take the new
+      // height now, so it neither clips the new line nor passes a phantom
+      // offset to the first visible step that replaces it.
+      row.held = if (view.hasVisibleContent()) left(row, now) + jump else 0f
       row.since = now
       jumped = true
     }
     if (jumped) lead()
     return jumped
+  }
+
+  // Only inspect rows that just moved relative to the anchor, never the steady list.
+  private fun View.hasVisibleContent(): Boolean {
+    if (alpha <= 0f || visibility != View.VISIBLE) return false
+    if (this !is ViewGroup) return true
+    for (index in 0 until childCount) {
+      if (getChildAt(index).hasVisibleContent()) return true
+    }
+    return false
   }
 
   /** Holds every row that jumped where it was. Returns whether one did. */

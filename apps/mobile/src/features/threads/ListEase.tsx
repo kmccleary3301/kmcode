@@ -8,7 +8,6 @@ export interface ListEaseProps {
   readonly cue: string | null;
   /** The first message holds the top while the thread is short, so new rows move nothing. */
   readonly pinned: boolean;
-  readonly live: boolean;
   readonly following: boolean;
   readonly topInset: number;
   /** Capture the old viewport before the virtualizer removes it on a distant send. */

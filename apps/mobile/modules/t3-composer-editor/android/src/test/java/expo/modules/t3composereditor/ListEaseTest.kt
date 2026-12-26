@@ -2,8 +2,11 @@ package expo.modules.t3composereditor
 
 import android.view.View
 import android.widget.FrameLayout
+import java.time.Duration
+import org.robolectric.shadows.ShadowSystemClock
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -38,6 +41,63 @@ class ListEaseTest {
     area.offsetTopAndBottom(top - area.top)
     rows.note(content, scroll)
     assertFalse(space.step(content, 1f, watching = following, following = following))
+  }
+
+  @Test
+  fun distantSendHandsOffAtLowContrast() {
+    assertEquals(1f, viewportInk(1f))
+    var previous = 1f
+    for (time in 0..250) {
+      val old = viewportInk((90f - time) / 90)
+      val incoming = viewportInk((time - 90f) / 160)
+      assertFalse(old > 0.07f && incoming > 0.07f)
+      assertFalse(old + incoming < 0.05f)
+      assertFalse(old > previous)
+      previous = old
+    }
+    assertEquals(0f, previous)
+  }
+
+  @Test
+  fun burstRetargetsOneBoundedGlideAndStopsWithoutReversing() {
+    rows.note(content, 0)
+    var scroll = 1708
+    var shown = 0f
+    val steps = mutableListOf<Float>()
+    var moving = true
+    for (frame in 0..100) {
+      if (frame == 12) scroll += 400
+      if (frame == 20) scroll -= 120
+      ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+      rows.note(content, scroll)
+      moving = space.step(content, 2.625f, watching = true, following = true)
+      val next = scroll - content.translationY
+      steps += next - shown
+      assertTrue(next in shown..scroll.toFloat())
+      assertTrue(next - shown <= 42.01f)
+      shown = next
+      if (!moving) break
+    }
+    assertEquals(0f, steps.first())
+    assertTrue(steps[1] < steps[2])
+    assertEquals(steps[11], steps[12], 0.01f)
+    assertTrue(steps[12] > 40f)
+    assertTrue(steps.last() < 1f)
+    assertEquals(scroll.toFloat(), shown)
+    assertFalse(moving)
+  }
+
+  @Test
+  fun oneLineStillFollowsTheOriginalSpring() {
+    rows.note(content, 0)
+    rows.note(content, 64)
+    assertTrue(space.step(content, 2.625f, watching = true, following = true))
+    repeat(10) {
+      ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+      rows.note(content, 64)
+      space.step(content, 2.625f, watching = true, following = true)
+      assertEquals(64f * settle((it + 1) * 16L), 64f - content.translationY, 0.01f)
+    }
   }
 
   @Test
@@ -144,6 +204,29 @@ class ListEaseTest {
     spare.offsetTopAndBottom(-1030)
     follow(210)
     assertEquals(-40f, content.translationY)
+  }
+
+  @Test
+  fun aHiddenWaitDoesNotClipASecondLineOrPassItsMotionToTheNextStep() {
+    val ease = RowEase(rows)
+    containers.removeView(reply)
+    val wait = FrameLayout(context)
+    wait.addView(View(context).apply { alpha = 0f })
+    containers.addView(wait)
+    wait.layout(0, 100, 300, 180)
+    rows.note(content, 0)
+    ease.step(800, 1f, 100L, watching = false, anchor = 0)
+    prompt.layout(0, 0, 300, 170)
+    wait.offsetTopAndBottom(70)
+    rows.note(content, 0)
+    assertFalse(ease.step(800, 1f, 120L, watching = false, anchor = 0))
+    assertEquals(null, prompt.clipBounds)
+    containers.removeView(wait)
+    containers.addView(reply)
+    reply.offsetTopAndBottom(70)
+    rows.note(content, 0)
+    assertFalse(ease.step(800, 1f, 136L, watching = false, anchor = 0))
+    assertEquals(170f, reply.y)
   }
 
   @Test

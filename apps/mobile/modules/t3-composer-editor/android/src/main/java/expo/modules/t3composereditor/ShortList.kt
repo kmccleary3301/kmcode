@@ -157,7 +157,8 @@ internal class SpaceEase(private val rows: Rows) {
   }
 
   private companion object {
-    const val TOP_SPEED_DP = 600f
+    // About 44 px/frame at 60 Hz on a 420 dpi phone. A line stays below the cap.
+    const val TOP_SPEED_DP = 1000f
     const val SPEED_UP_DP = 6000f
     const val LONGEST_FRAME_MS = 34L
     const val REST_PX = 0.5f

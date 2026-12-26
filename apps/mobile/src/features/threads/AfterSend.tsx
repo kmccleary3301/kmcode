@@ -1,10 +1,13 @@
-import { useLayoutEffect, useEffect, useState, type ReactNode } from "react";
+import { useLayoutEffect, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { MarkdownReveals } from "../../native/markdownReveal";
 import Animated from "react-native-reanimated";
 
 import { FADE_OUT, useMobileMotion } from "../../components/ui/Motion";
 import { MOBILE_TRANSITION } from "../../lib/easing";
 import { MOBILE_MOTION } from "../../lib/designTokens";
 
+const noReveals = () => () => {};
 const JUST_SENT_MS = 1_500;
 
 const FADE_BEHIND_BUBBLE = {
@@ -19,15 +22,24 @@ export function AfterSend(props: {
   readonly className?: string;
   /** Fades in late after a step too, so a wait that ends at once does not flash. */
   readonly wait?: boolean;
+  readonly runId?: RunId | null;
+  readonly reveals?: MarkdownReveals | null;
   readonly onShown?: () => void;
   readonly children: ReactNode;
 }) {
-  const { onShown } = props;
+  const { onShown, reveals, runId } = props;
   const { reduced } = useMobileMotion();
   const [late] = useState(() => props.wait || Date.now() - Date.parse(props.sentAt) < JUST_SENT_MS);
   const [shown, setShown] = useState(!late);
+  // Measure the wait immediately. A paragraph can still gain lines while the native
+  // renderer drains it. Only show this slot once those lines have their final height.
+  const opening = useSyncExternalStore(
+    reveals?.subscribe ?? noReveals,
+    () => !shown && !!reveals?.active(runId ?? null),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The fade starts from one zero-opacity commit so the new send does not flash.
   useEffect(() => {
+    if (shown || opening) return;
     if (!late || reduced) {
       // oxlint-disable-next-line react/set-state-in-effect -- Start the reduced fade from its committed hidden state.
       setShown(true);
@@ -36,7 +48,7 @@ export function AfterSend(props: {
     // A thinking row may vanish in the next packet. Give it an exit only once visible.
     const timer = setTimeout(() => setShown(true), MOBILE_MOTION.exit);
     return () => clearTimeout(timer);
-  }, [late, reduced]);
+  }, [late, reduced, opening, shown]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Only waits which actually made it to the screen have a label to hand off.
   useLayoutEffect(() => {
     if (shown) onShown?.();

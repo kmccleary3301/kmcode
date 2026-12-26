@@ -2,6 +2,8 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { AfterSend } from "../../features/threads/AfterSend";
+import { MarkdownReveals } from "../../native/markdownReveal";
 import { MOBILE_MOTION } from "../../lib/designTokens";
 import { ListCell, useListArrivals } from "./ListMotion";
 import { Arrive, MotionSwap, useMobileMotion } from "./Motion";
@@ -232,4 +234,35 @@ it("keeps short fades in Immediate and system reduced motion", () => {
     act(() => root.render(<Probe />));
     expect(container.textContent).toBe(expected);
   }
+});
+
+it("reserves a wait slot without handing it off until the preceding text finishes", () => {
+  vi.useFakeTimers();
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  using _dispose = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  const reveals = new MarkdownReveals();
+  const shown = vi.fn();
+  act(() =>
+    root.render(
+      <AfterSend sentAt="" wait onShown={shown} reveals={reveals} runId={null}>
+        Thinking
+      </AfterSend>,
+    ),
+  );
+  let finish = () => {};
+  act(() => {
+    vi.advanceTimersByTime(50);
+    finish = reveals.begin(null);
+  });
+  act(() => {
+    vi.advanceTimersByTime(500);
+  });
+  expect(host.textContent).toBe("Thinking");
+  expect(shown).not.toHaveBeenCalled();
+  act(finish);
+  act(() => {
+    vi.advanceTimersByTime(MOBILE_MOTION.exit);
+  });
+  expect(shown).toHaveBeenCalledTimes(1);
 });

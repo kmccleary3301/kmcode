@@ -12,7 +12,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.animation.AnimationUtils
-import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import android.widget.ImageView
 import android.widget.ScrollView
 import androidx.core.view.ViewCompat
@@ -32,10 +32,9 @@ class T3ListEaseModule : Module() {
     View(T3ListEaseView::class) {
       Prop("cue") { view: T3ListEaseView, value: String? -> view.setCue(value) }
       Prop("pinned") { view: T3ListEaseView, value: Boolean -> view.pinned = value }
-      Prop("live") { view: T3ListEaseView, value: Boolean -> view.live = value }
       Prop("following") { view: T3ListEaseView, value: Boolean -> view.following = value }
-      AsyncFunction("crossToEnd") { view: T3ListEaseView, inset: Double, duration: Int, travel: Double, promise: Promise ->
-        view.crossToEnd(inset.toFloat(), duration.toLong(), travel.toFloat(), promise)
+      AsyncFunction("crossToEnd") { view: T3ListEaseView, inset: Double, leave: Int, enter: Int, travel: Double, promise: Promise ->
+        view.crossToEnd(inset.toFloat(), leave, enter, travel.toFloat(), promise)
       }
       AsyncFunction("holdEnd") { view: T3ListEaseView, block: Int, duration: Int ->
         view.holdEnd(block, duration)
@@ -66,7 +65,6 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
 
   /** The first message has its own space below it, so that it can sit at the top of the screen. */
   var pinned = false
-  var live = false
   var following = false
   private var previous: ImageView? = null
   private var generation = 0
@@ -112,6 +110,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   }
 
   private fun follow(next: ScrollView?) {
+    clearPrevious()
     list?.removeOnLayoutChangeListener(listResized)
     list = next
     next?.addOnLayoutChangeListener(listResized)
@@ -123,7 +122,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
 
   // Once all the cells in the old viewport have been recycled there is nothing
   // to translate. Keep only that viewport, never the full thread or the composer.
-  fun crossToEnd(inset: Float, duration: Long, travel: Float, promise: Promise) {
+  fun crossToEnd(inset: Float, leave: Int, enter: Int, travel: Float, promise: Promise) {
     val list = list
     val window = appContext.currentActivity?.window
     val density = resources.displayMetrics.density
@@ -148,9 +147,18 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
         image.layout(0, top, width, bottom)
         previous = image
         overlay.add(image)
+        list.alpha = 0f
         list.toEnd()
-        image.animate().alpha(0f).translationY(-travel * density)
-          .setInterpolator(DecelerateInterpolator(1.5f)).setDuration(duration)
+        // The old viewport covers the new layout while the virtualizer mounts it.
+        // One clock switches the ink at low contrast, without a blank frame.
+        val duration = leave + enter
+        image.animate().translationY(-travel * density)
+          .setInterpolator(LinearInterpolator()).setDuration(duration.toLong())
+          .setUpdateListener {
+            val time = it.animatedFraction * duration
+            image.alpha = viewportInk((leave - time) / leave)
+            list.alpha = viewportInk((time - leave) / enter)
+          }
           .withEndAction { if (previous === image) clearPrevious() }.start()
         promise.resolve(true)
       }
@@ -161,7 +169,8 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     generation++
     val image = previous ?: return
     previous = null
-    image.animate().cancel()
+    list?.alpha = 1f
+    image.animate().setUpdateListener(null).cancel()
     overlay.remove(image)
     image.setImageDrawable(null)
   }
@@ -217,7 +226,9 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     val busy = keyboard.running || flying
     val follows = !busy && !watching && held == null && glides()
     if (reading && !dragging && (list.fromEnd() ?: 0) <= AT_END_PX) reading = false
-    val keepTail = (live && following || flying) && !reading && !keyboard.running &&
+    // Follow belongs to the viewport. Server completion, the last text remeasure
+    // and the buttons can arrive on different frames of the same movement.
+    val keepTail = (following || flying) && !reading && !keyboard.running &&
       !watching && held == null && glides() && previous == null
     if (!following || reading) spaceEase.releaseRoom(list)
     val followed = endFollow.step(list, content, follows && !reading, keepTail && !list.heldAtTop())
@@ -394,19 +405,19 @@ private class EndFollow {
    * be too tall for a frame or two, until it is measured. The list then falls back by itself, and
    * this returns by how much, below 0.
    */
-  fun step(list: ScrollView, content: View, follows: Boolean, live: Boolean): Int {
+  fun step(list: ScrollView, content: View, follows: Boolean, tracksEnd: Boolean): Int {
     val left = list.fromEnd() ?: return 0
     val target = list.smoothScrollTarget()
     if (target == null && list.scrollY != scroll) atEnd = false
     var taken = 0
-    if (follows && atEnd && left in 1..list.height / 2) {
-      // Layout can precede the scroll command by the entire final paragraph.
-      // Start on the height change while we still have the previous viewport.
-      val grew = live && content.height > height && scroll == list.scrollY
-      if (grew || (target != null && abs(target - list.scrollY - left) <= ROUNDING_PX)) {
-        list.toEnd()
-        taken = left
-      }
+    val targetsEnd = target != null && abs(target - list.scrollY - left) <= ROUNDING_PX
+    // A single commit can add more than a screen. Read the actual end on each
+    // remeasure and cancel the library's independent, fixed-duration animator.
+    val take = if (tracksEnd) content.height != height || targetsEnd
+      else atEnd && left <= list.height / 2 && targetsEnd
+    if (follows && left > 0 && take) {
+      list.toEnd()
+      taken = left
     } else if (follows && content.height < height && left == 0 && list.scrollY < scroll) {
       taken = list.scrollY - scroll
     }

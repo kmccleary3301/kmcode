@@ -8,6 +8,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { MotionSwap } from "../../components/ui/Motion";
 import { AppText as Text } from "../../components/ui/AppText";
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
 import { environmentThreadDetails } from "../../state/threads";
@@ -36,7 +37,9 @@ function AgentElapsed({ agent }: { agent: SubagentItem }) {
   );
   const elapsed = subagentCardElapsed([agent], nowMs, useMessages(), useFormattingLocale());
   return elapsed ? (
-    <Text className="text-xs tabular-nums text-foreground-muted">{elapsed}</Text>
+    <MotionSwap value={elapsed} roll>
+      {(value) => <Text className="text-xs tabular-nums text-foreground-muted">{value}</Text>}
+    </MotionSwap>
   ) : null;
 }
 
@@ -62,6 +65,7 @@ export function ThreadSubagentGroup(props: {
     const live = liveAgents?.find((agent) => agent.id === item.subagentId);
     return {
       ...item,
+      title: live?.title?.trim() || item.title,
       status: live?.status ?? item.status,
       startedAt: live?.startedAt ?? item.startedAt,
       completedAt: live?.completedAt ?? item.completedAt,
@@ -134,7 +138,9 @@ export function ThreadSubagentGroup(props: {
               {presentation.title}
             </Text>
             <AgentElapsed agent={agent} />
-            <Text className="text-xs text-foreground-muted">{presentation.statusLabel}</Text>
+            <MotionSwap value={presentation.statusLabel}>
+              {(label) => <Text className="text-xs text-foreground-muted">{label}</Text>}
+            </MotionSwap>
             <SubagentStatusDot tone={presentation.tone} />
           </WorkLogPressable>
         );

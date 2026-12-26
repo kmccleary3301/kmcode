@@ -3,7 +3,8 @@ import { nativeMarkdown } from "../lib/nativeMarkdownStream";
 import { useGT } from "gt-react-native";
 import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
-import { useReducedMotion } from "react-native-reanimated";
+import { useMobileMotion } from "../components/ui/Motion";
+import { MOBILE_MOTION } from "../lib/designTokens";
 import {
   EnrichedMarkdownText,
   type AccessibilityLabels,
@@ -240,8 +241,8 @@ function codeBlockElement(
 export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { renderImage, resolveImageSource, fileEmbedLabel } = props;
   const gt = useGT();
-  const { themeAppearance, mathRenderingEnabled, transcriptStyle } = useAppearancePreferences();
-  const reducedMotion = useReducedMotion();
+  const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
+  const { reduced: reducedMotion } = useMobileMotion();
   const mathEnabled = mathRenderingEnabled && !props.userMessage;
   // The library fills in {n}, {content} and {speech} itself when VoiceOver or TalkBack speaks.
   const accessibilityLabels = useMemo<AccessibilityLabels>(
@@ -452,7 +453,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           streaming={props.streaming ?? false}
           streamingConfig={{
             smooth: !reducedMotion,
-            animation: reducedMotion || transcriptStyle === "terminal" ? "none" : "fade",
+            animation: reducedMotion ? "none" : { type: "fade", duration: MOBILE_MOTION.enter },
           }}
           markdownStyle={markdownStyle}
           writingDirection={props.writingDirection}

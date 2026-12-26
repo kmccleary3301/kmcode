@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
-import { View, type ViewProps } from "react-native";
+import { Platform, View, type ViewProps } from "react-native";
 import Animated, {
   FadeIn,
   FadeOut,
@@ -42,30 +42,75 @@ const PAGE_FADE_MS = 200;
 const INSTANT = { duration: 0, reduceMotion: ReduceMotion.Never } as const;
 
 // Stationary feedback is safe when the system disables movement.
-export const FADE_IN = FadeIn.duration(MOBILE_MOTION.adjust)
-  .easing(MOBILE_EASING.enter)
+export const SHORT_FADE_IN = FadeIn.duration(MOBILE_MOTION.adjust)
+  .easing(MOBILE_EASING.arrive)
+  .reduceMotion(ReduceMotion.Never);
+export const FADE_IN = FadeIn.duration(MOBILE_MOTION.enter)
+  .easing(MOBILE_EASING.arrive)
   .reduceMotion(ReduceMotion.Never);
 // Details inside a transcript row: the rows below start moving two frames later.
-export const DETAIL_IN = FadeIn.duration(MOBILE_MOTION.adjust)
-  .delay(80)
-  .easing(MOBILE_EASING.enter)
+export const DETAIL_IN = FadeIn.duration(MOBILE_MOTION.enter)
+  .delay(MOBILE_MOTION.stagger)
+  .easing(MOBILE_EASING.arrive)
   .reduceMotion(ReduceMotion.Never);
 // A wait that ends before this shows no spinner at all, instead of a flash of one.
 export const WAIT_IN = FadeIn.duration(MOBILE_MOTION.adjust)
   .delay(150)
-  .easing(MOBILE_EASING.enter)
+  .easing(MOBILE_EASING.arrive)
   .reduceMotion(ReduceMotion.Never);
-export const FADE_OUT = FadeOut.duration(MOBILE_MOTION.press)
-  .easing(MOBILE_EASING.enter)
+export const FADE_OUT = FadeOut.duration(MOBILE_MOTION.exit)
+  .easing(MOBILE_EASING.arrive)
   .reduceMotion(ReduceMotion.Never);
 // A bar that gives way to another in the same place. The new one gets two frames to lay itself out
 // underneath, then its title shows through.
 export const BAR_OUT = FadeOut.duration(MOBILE_MOTION.adjust)
   .delay(40)
-  .easing(MOBILE_EASING.enter)
+  .easing(MOBILE_EASING.arrive)
   .reduceMotion(ReduceMotion.Never);
 
-const PANEL_FALL = 8;
+export function arrivalDelay(index: number) {
+  return Math.min(index, MOBILE_MOTION.staggerLimit) * MOBILE_MOTION.stagger;
+}
+
+const canBlur = Platform.OS === "android" && Number(Platform.Version) >= 31;
+
+function softMask(progress: number, reduced: boolean) {
+  "worklet";
+  return canBlur && !reduced && progress > 0 && progress < 1
+    ? [{ blur: (1 - progress) * MOBILE_MOTION.blur }]
+    : [];
+}
+
+export function arrivalStyle(alpha: number, reduced: boolean) {
+  "worklet";
+  return {
+    opacity: alpha,
+    filter: softMask(alpha, reduced),
+    transform: reduced || alpha === 1 ? [] : [{ translateY: (1 - alpha) * MOBILE_MOTION.travel }],
+  };
+}
+
+// Only mounted for fresh insertions. Offscreen and recycled rows have no animation to replay.
+export function Arrive({ index, children }: { index: number; children: ReactNode }) {
+  const { reduced } = useMobileMotion();
+  const progress = useSharedValue(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Start on the first committed frame. No JS ticks.
+  useLayoutEffect(() => {
+    progress.set(
+      withDelay(
+        reduced ? 0 : arrivalDelay(index),
+        withTiming(1, {
+          duration: reduced ? MOBILE_MOTION.adjust : MOBILE_MOTION.enter,
+          easing: MOBILE_EASING.arrive,
+          reduceMotion: ReduceMotion.Never,
+        }),
+        ReduceMotion.Never,
+      ),
+    );
+  }, [index, progress, reduced]);
+  const style = useAnimatedStyle(() => arrivalStyle(progress.get(), reduced));
+  return <Animated.View style={style}>{children}</Animated.View>;
+}
 
 /**
  * The panels hang from the composer, so when one goes they shrink from the top and would carry it
@@ -80,7 +125,7 @@ export function panelExit(values: ExitAnimationsValues, composerHeight: number) 
     initialValues: { opacity: 1, transform: [{ translateY: rest }] },
     animations: {
       opacity: withTiming(0, timing),
-      transform: [{ translateY: withTiming(rest + PANEL_FALL, timing) }],
+      transform: [{ translateY: withTiming(rest + MOBILE_MOTION.travel, timing) }],
     },
   };
 }
@@ -104,8 +149,8 @@ export function fadeStyle(visible: boolean) {
   return {
     opacity: visible ? 1 : 0,
     transitionProperty: "opacity",
-    transitionDuration: visible ? MOBILE_MOTION.adjust : MOBILE_MOTION.press,
-    transitionTimingFunction: MOBILE_TRANSITION.enter,
+    transitionDuration: visible ? MOBILE_MOTION.enter : MOBILE_MOTION.exit,
+    transitionTimingFunction: MOBILE_TRANSITION.arrive,
   } as const;
 }
 
@@ -161,10 +206,10 @@ export function MotionStage({
       style={[
         style,
         {
-          opacity: changing ? 0.55 : 1,
+          opacity: changing ? 0.32 : 1,
           transitionProperty: "opacity",
-          transitionDuration: changing ? 0 : MOBILE_MOTION.adjust,
-          transitionTimingFunction: MOBILE_TRANSITION.enter,
+          transitionDuration: changing ? 0 : MOBILE_MOTION.swap,
+          transitionTimingFunction: MOBILE_TRANSITION.arrive,
         },
       ]}
     />
@@ -183,11 +228,13 @@ export function MotionSwap<T extends ContentValue>({
   value,
   children,
   icon = false,
+  roll = false,
   ...props
 }: Omit<ViewProps, "children"> & {
   readonly value: T;
   readonly children: (value: T) => ReactNode;
   readonly icon?: boolean;
+  readonly roll?: boolean;
 }) {
   const [pair, setPair] = useState<{ current: T; previous?: T }>({ current: value });
   if (contentKey(pair.current) !== contentKey(value))
@@ -209,6 +256,7 @@ export function MotionSwap<T extends ContentValue>({
           current={contentKey(key) === contentKey(value)}
           initial={pair.previous === undefined}
           icon={icon}
+          roll={roll}
           finish={finish}
         >
           {children(key)}
@@ -223,6 +271,7 @@ function SwapLayer({
   current,
   initial,
   icon,
+  roll,
   finish,
   children,
 }: {
@@ -230,6 +279,7 @@ function SwapLayer({
   readonly current: boolean;
   readonly initial: boolean;
   readonly icon: boolean;
+  readonly roll: boolean;
   readonly finish: (id: ContentKey) => void;
   readonly children: ReactNode;
 }) {
@@ -242,8 +292,8 @@ function SwapLayer({
       withTiming(
         current ? 1 : 0,
         {
-          duration: current ? MOBILE_MOTION.adjust : MOBILE_MOTION.press,
-          easing: MOBILE_EASING.enter,
+          duration: reduced ? MOBILE_MOTION.adjust : MOBILE_MOTION.swap,
+          easing: MOBILE_EASING.arrive,
           reduceMotion: ReduceMotion.Never,
         },
         (done) => {
@@ -251,10 +301,17 @@ function SwapLayer({
         },
       ),
     );
-  }, [current, finish, id, initial, progress]);
+  }, [current, finish, id, initial, progress, reduced]);
   const style = useAnimatedStyle(() => ({
     opacity: progress.get(),
-    transform: icon && !reduced ? [{ scale: 0.68 + progress.get() * 0.32 }] : [],
+    filter: softMask(progress.get(), reduced),
+    transform: reduced
+      ? []
+      : icon
+        ? [{ scale: 0.94 + progress.get() * 0.06 }]
+        : roll
+          ? [{ translateY: (current ? 1 : -1) * (1 - progress.get()) * MOBILE_MOTION.travel }]
+          : [],
   }));
   return (
     <Animated.View

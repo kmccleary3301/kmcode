@@ -267,16 +267,19 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
   const [glassReady, setGlassReady] = useState(Platform.OS !== "ios");
   const finishEntering = useCallback(() => setGlassReady(true), []);
   // UIKit can skip glass on a moving host; remount the surface after entry so its blur installs.
-  const { reduced, enter } = useMobileMotion();
+  const { reduced } = useMobileMotion();
   const toastEntering = () => {
     "worklet";
     const timing = {
-      duration: enter,
-      easing: MOBILE_EASING.enter,
+      duration: reduced ? MOBILE_MOTION.adjust : MOBILE_MOTION.enter,
+      easing: MOBILE_EASING.arrive,
       reduceMotion: ReduceMotion.Never,
     };
     return {
-      initialValues: { opacity: 0, transform: [{ translateY: reduced ? 0 : 8 }] },
+      initialValues: {
+        opacity: 0,
+        transform: [{ translateY: reduced ? 0 : MOBILE_MOTION.travel }],
+      },
       animations: {
         opacity: withTiming(1, timing),
         transform: [{ translateY: withTiming(0, timing) }],

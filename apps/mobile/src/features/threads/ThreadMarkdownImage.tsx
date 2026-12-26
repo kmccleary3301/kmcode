@@ -7,6 +7,9 @@ import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { Image } from "expo-image";
+import { MOBILE_MOTION } from "../../lib/designTokens";
+import Animated from "react-native-reanimated";
+import { WAIT_IN } from "../../components/ui/Motion";
 import { T, useGT } from "gt-react-native";
 import { createContext, useContext, useId, useState, type ReactElement } from "react";
 import { fetch } from "expo/fetch";
@@ -277,6 +280,7 @@ function ThreadMarkdownImageRequest(props: {
       <Image
         source={{ uri: props.uri, cacheKey: props.cacheKey }}
         contentFit="contain"
+        transition={MOBILE_MOTION.swap}
         cachePolicy="memory-disk"
         accessible={false}
         onLoad={(event) => {
@@ -284,7 +288,7 @@ function ThreadMarkdownImageRequest(props: {
           props.onLoad(event.source);
         }}
         onError={props.onError}
-        style={{ width: "100%", height: "100%", opacity: loaded ? 1 : 0 }}
+        style={{ width: "100%", height: "100%" }}
       />
       {loaded ? null : <ThreadMarkdownImageLoading />}
     </>
@@ -293,14 +297,15 @@ function ThreadMarkdownImageRequest(props: {
 
 function ThreadMarkdownImageLoading() {
   return (
-    <View
+    <Animated.View
+      entering={WAIT_IN}
       pointerEvents="none"
       style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center" }]}
     >
       <Text className="text-xs text-foreground-muted">
         <T>Loading image…</T>
       </Text>
-    </View>
+    </Animated.View>
   );
 }
 

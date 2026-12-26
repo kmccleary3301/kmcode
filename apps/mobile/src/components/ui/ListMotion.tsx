@@ -11,7 +11,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { MOBILE_MOTION } from "../../lib/designTokens";
 import { MOBILE_EASING } from "../../lib/easing";
-import { useMobileMotion } from "./Motion";
+import { arrivalDelay, arrivalStyle, useMobileMotion } from "./Motion";
 
 // Existing clipped cards and option sections need the frame to follow its contents.
 export function useDisclosureLayout() {
@@ -81,14 +81,14 @@ export function useListMotion({
 const CELL_WAIT_MS = 100;
 
 // The rows below are still gliding clear of the gap, so the new one waits for them.
-function arrive(opacity: SharedValue<number>) {
+function arrive(opacity: SharedValue<number>, index: number, reduced: boolean) {
   opacity.set(0);
   opacity.set(
     withDelay(
-      MOBILE_MOTION.enter - MOBILE_MOTION.adjust,
+      reduced ? 0 : MOBILE_MOTION.stagger + arrivalDelay(index),
       withTiming(1, {
-        duration: MOBILE_MOTION.adjust,
-        easing: MOBILE_EASING.enter,
+        duration: reduced ? MOBILE_MOTION.adjust : MOBILE_MOTION.enter,
+        easing: MOBILE_EASING.arrive,
         reduceMotion: ReduceMotion.Never,
       }),
       ReduceMotion.Never,
@@ -99,16 +99,18 @@ function arrive(opacity: SharedValue<number>) {
 class Arrivals {
   private readonly cells = new Map<string, SharedValue<number>>();
   /** Rows the last insertion added that had no cell yet, and when it was. */
-  private waiting = { keys: new Set<string>(), since: 0 };
+  private waiting = { keys: new Map<string, number>(), since: 0, reduced: false };
 
-  add(keys: Iterable<string>) {
-    const waiting = new Set<string>();
+  add(keys: Iterable<string>, reduced: boolean) {
+    const waiting = new Map<string, number>();
+    let index = 0;
     for (const key of keys) {
       const opacity = this.cells.get(key);
-      if (opacity) arrive(opacity);
-      else waiting.add(key);
+      if (opacity) arrive(opacity, index, reduced);
+      else waiting.set(key, index);
+      index++;
     }
-    if (waiting.size > 0) this.waiting = { keys: waiting, since: performance.now() };
+    if (waiting.size > 0) this.waiting = { keys: waiting, since: performance.now(), reduced };
   }
 
   awaits(key: string) {
@@ -118,7 +120,7 @@ class Arrivals {
   /** [hidden] is a cell made for a new row. It still has to show if the row came too late to fade. */
   bind(key: string, opacity: SharedValue<number>, hidden: boolean) {
     this.cells.set(key, opacity);
-    if (this.awaits(key)) arrive(opacity);
+    if (this.awaits(key)) arrive(opacity, this.waiting.keys.get(key) ?? 0, this.waiting.reduced);
     else if (hidden) opacity.set(1);
     this.waiting.keys.delete(key);
     return () => {
@@ -131,6 +133,7 @@ class Arrivals {
 // Only a data commit can start a fade. Rows outside the rendered window get no cell in time,
 // so scrolling to an inserted item later cannot replay its arrival.
 export function useListArrivals(items: readonly { readonly key: string }[], enabled: boolean) {
+  const { reduced } = useMobileMotion();
   const [arrivals] = useState(() => new Arrivals());
   const previous = useRef<Set<string> | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends insertions to the UI thread once the list has committed the new data
@@ -138,8 +141,12 @@ export function useListArrivals(items: readonly { readonly key: string }[], enab
     const before = previous.current;
     const keys = new Set(items.map((item) => item.key));
     previous.current = enabled ? keys : null;
-    if (enabled && before?.size) arrivals.add([...keys].filter((key) => !before.has(key)));
-  }, [arrivals, items, enabled]);
+    if (enabled && before?.size)
+      arrivals.add(
+        [...keys].filter((key) => !before.has(key)),
+        reduced,
+      );
+  }, [arrivals, items, enabled, reduced]);
   return arrivals;
 }
 
@@ -160,6 +167,7 @@ export function ListCell({
     () => arrivals.bind(id, opacity, initial === 0),
     [arrivals, id, initial, opacity],
   );
-  const style = useAnimatedStyle(() => ({ opacity: opacity.get() }));
+  const { reduced } = useMobileMotion();
+  const style = useAnimatedStyle(() => arrivalStyle(opacity.get(), reduced));
   return <Animated.View style={style}>{children}</Animated.View>;
 }

@@ -149,7 +149,13 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
-import { FADE_IN, PANEL_EXITING, panelExit, useMobileMotion } from "../../components/ui/Motion";
+import {
+  SHORT_FADE_IN,
+  FADE_IN,
+  PANEL_EXITING,
+  panelExit,
+  useMobileMotion,
+} from "../../components/ui/Motion";
 import { MOBILE_MOTION } from "../../lib/designTokens";
 import { MOBILE_EASING } from "../../lib/easing";
 import { scheduleOnUI } from "react-native-worklets";
@@ -441,8 +447,8 @@ const LEFT_END_AFTER_MS = 250;
 
 // A card that needs an answer rises out of the composer. Notices only fade.
 const CARD_ENTERING = FadeInDown.duration(MOBILE_MOTION.enter)
-  .easing(MOBILE_EASING.enter)
-  .withInitialValues({ opacity: 0, transform: [{ translateY: 12 }] })
+  .easing(MOBILE_EASING.arrive)
+  .withInitialValues({ opacity: 0, transform: [{ translateY: MOBILE_MOTION.travel }] })
   .reduceMotion(ReduceMotion.System);
 
 // A scheduled wake can happen without a newer server update, so the tracker
@@ -2300,7 +2306,7 @@ function ThreadDetailBody(
                         style={{ paddingBottom: USAGE_LIMITS_PANEL_GAP }}
                         onLayout={handleUsageLimitsLayout}
                         needsOffscreenAlphaCompositing
-                        entering={CARD_ENTERING}
+                        entering={reduceMotion ? SHORT_FADE_IN : CARD_ENTERING}
                         exiting={PANEL_EXITING}
                       >
                         <ComposerUsageLimits
@@ -2316,7 +2322,7 @@ function ThreadDetailBody(
                         className="shrink-0 px-4"
                         style={{ paddingBottom: composerBottomInset }}
                         needsOffscreenAlphaCompositing
-                        entering={CARD_ENTERING}
+                        entering={reduceMotion ? SHORT_FADE_IN : CARD_ENTERING}
                         exiting={PANEL_EXITING}
                       >
                         <ThreadCreationFailedCard
@@ -2343,7 +2349,7 @@ function ThreadDetailBody(
                             : undefined
                         }
                         needsOffscreenAlphaCompositing
-                        entering={CARD_ENTERING}
+                        entering={reduceMotion ? SHORT_FADE_IN : CARD_ENTERING}
                         exiting={
                           activeUserInputRequestId === null ? PANEL_EXITING : questionExiting
                         }

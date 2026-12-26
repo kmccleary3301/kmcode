@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
 import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
-import { FADE_IN } from "../../../components/ui/Motion";
+import { SHORT_FADE_IN } from "../../../components/ui/Motion";
 import { cn } from "../../../lib/cn";
 import { MOBILE_MOTION } from "../../../lib/designTokens";
 import { MOBILE_TRANSITION } from "../../../lib/easing";
@@ -59,7 +59,7 @@ function paneFade(active: boolean, covers: boolean) {
     transitionProperty: "opacity",
     transitionDuration: covers ? MOBILE_MOTION.adjust : 0,
     transitionDelay: active || covers ? 0 : MOBILE_MOTION.adjust,
-    transitionTimingFunction: MOBILE_TRANSITION.enter,
+    transitionTimingFunction: MOBILE_TRANSITION.arrive,
   } as const;
 }
 
@@ -82,7 +82,7 @@ function WorkspaceTabPane<Tab extends string>(props: {
   return (
     <NativeWorkspaceTabActivityContext value={activity}>
       <Animated.View
-        entering={props.covers ? FADE_IN : undefined}
+        entering={props.covers ? SHORT_FADE_IN : undefined}
         className={cn("bg-screen", props.className)}
         style={[StyleSheet.absoluteFill, paneFade(props.active, props.covers)]}
         // Android otherwise fades every child by itself, and the lower pane shows through them all.

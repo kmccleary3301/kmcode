@@ -1,4 +1,6 @@
 import { useGT } from "gt-react-native";
+import Animated from "react-native-reanimated";
+import { fadeStyle, MotionSwap, FADE_IN, FADE_OUT } from "../../../../components/ui/Motion";
 import { useEffect, useState } from "react";
 import { ScrollView, type StyleProp, type TextStyle, View } from "react-native";
 import { useReduceMotionEnabled } from "../../../../lib/appState";
@@ -108,31 +110,43 @@ export function ConversationAppearancePreview(props: {
       style={{ gap: density === "generous" ? 16 : density === "compact" ? 8 : 12 }}
     >
       <AppTextLabel text={gt`Why did the build fail?`} size={props.fontSize} />
-      <Text
-        className="text-foreground-muted"
-        textRole="footnote"
-        style={{ opacity: visible >= 1 ? 1 : 0 }}
-      >
-        {visible === 1 ? gt`Thinking…` : gt`Checked the build log`}
-      </Text>
-      <View
-        style={{ opacity: visible >= 2 ? 1 : 0 }}
+      <Animated.View aria-hidden={visible < 1} style={fadeStyle(visible >= 1)}>
+        <MotionSwap value={visible <= 1 ? gt`Thinking…` : gt`Checked the build log`}>
+          {(label) => (
+            <Text className="text-foreground-muted" textRole="footnote">
+              {label}
+            </Text>
+          )}
+        </MotionSwap>
+      </Animated.View>
+      <Animated.View
+        aria-hidden={visible < 2}
+        style={fadeStyle(visible >= 2)}
         className={
           terminal || props.transcriptStyle === "km" ? "gap-1 rounded-xl bg-subtle p-3" : "gap-1"
         }
       >
-        <Text className="text-foreground-muted" style={code}>
-          {/* oxlint-disable-next-line t3code/no-untranslated-copy -- This is sample command text inside an appearance preview, not UI copy. */}
-          {terminal ? "$ pnpm build" : visible === 2 ? gt`Running pnpm build…` : gt`Ran pnpm build`}
-        </Text>
+        <MotionSwap
+          value={
+            terminal ? "$ pnpm build" : visible <= 2 ? gt`Running pnpm build…` : gt`Ran pnpm build`
+          }
+        >
+          {(label) => (
+            <Text className="text-foreground-muted" style={code}>
+              {label}
+            </Text>
+          )}
+        </MotionSwap>
         {open ? (
-          <Text style={code} className="text-foreground">
-            {/* oxlint-disable-next-line t3code/no-untranslated-copy -- This is sample diagnostic text inside an appearance preview, not UI copy. */}
-            TS2304: Cannot find name 'draft'.
-          </Text>
+          <Animated.View entering={FADE_IN} exiting={FADE_OUT}>
+            <Text style={code} className="text-foreground">
+              {/* oxlint-disable-next-line t3code/no-untranslated-copy -- This is sample diagnostic text inside an appearance preview, not UI copy. */}
+              TS2304: Cannot find name 'draft'.
+            </Text>
+          </Animated.View>
         ) : null}
-      </View>
-      <View className="gap-2" style={{ opacity: visible === 3 ? 1 : 0 }}>
+      </Animated.View>
+      <Animated.View aria-hidden={visible !== 3} className="gap-2" style={fadeStyle(visible === 3)}>
         <Text
           style={body}
         >{gt`The editor was missing an import. I added it and the build passed.`}</Text>
@@ -140,7 +154,7 @@ export function ConversationAppearancePreview(props: {
           {/* oxlint-disable-next-line t3code/no-untranslated-copy -- This is sample code inside an appearance preview, not UI copy. */}
           {'import { draft } from "./state";'}
         </Text>
-      </View>
+      </Animated.View>
     </View>
   );
 }

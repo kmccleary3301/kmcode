@@ -40,7 +40,7 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
-import { FADE_OUT } from "../../components/ui/Motion";
+import { FADE_IN, FADE_OUT } from "../../components/ui/Motion";
 import { useDisclosureLayout } from "../../components/ui/ListMotion";
 import Animated from "react-native-reanimated";
 import { ScreenContent } from "../../components/ui/ScreenContent";
@@ -343,6 +343,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           <Animated.View
             key={run.id}
             layout={rowLayout}
+            entering={FADE_IN}
             exiting={FADE_OUT}
             className="flex-row items-center bg-sheet"
           >

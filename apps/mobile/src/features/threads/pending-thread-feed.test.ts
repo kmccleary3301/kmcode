@@ -15,6 +15,7 @@ import {
   appendPendingThreadMessages,
   createPendingTurnAppender,
   createThreadFeedGrouping,
+  TranscriptArrivals,
   selectMessagesJoiningQueue,
   selectPendingAcknowledgedMessages,
 } from "./pending-thread-feed";
@@ -45,6 +46,54 @@ describe("selectMessagesJoiningQueue", () => {
     ["the queue already lists it", { queuedRuns: [{ message: { id: "queued" } }] }],
   ])("leaves the message alone when %s", (_, change) => {
     expect(selectMessagesJoiningQueue([queued], { ...thread, ...change })).toEqual([]);
+  });
+});
+
+describe("transcript insertions", () => {
+  const group = createThreadFeedGrouping();
+  const rows = (...ordinals: number[]) =>
+    group(
+      ordinals.map((ordinal) => ({
+        type: "run-fold" as const,
+        id: String(ordinal),
+        runId: RunId.make(String(ordinal)),
+        label: "Worked",
+        expanded: false,
+        createdAt: "2026-09-06T10:00:00.000Z",
+        historyEndOrdinal: ordinal,
+      })),
+      {},
+    );
+
+  it("never animates first paint, paged-in history, remounts, or a reopened fold", () => {
+    const feed = new TranscriptArrivals();
+    const initial = rows(4, 5);
+    feed.commit(initial, true);
+    expect(feed.index(initial, 1)).toBeNull();
+    const next = rows(3, 4, 5, 6, 7);
+    expect(feed.index(next, 0)).toBeNull();
+    expect(feed.index(next, 4)).toBe(1);
+    feed.mounted("7");
+    feed.commit(next, true);
+    expect(feed.index(next, 0)).toBeNull();
+    expect(feed.index(next, 3)).toBe(0);
+    expect(feed.index(next, 4)).toBeNull();
+    feed.mounted("6");
+    feed.commit(initial, true);
+    feed.commit(next, true);
+    expect(feed.index(next, 3)).toBeNull();
+  });
+
+  it("reveals a final packet arriving with the end of a run exactly once", () => {
+    const feed = new TranscriptArrivals();
+    feed.commit(rows(1), true);
+    const finished = rows(1, 2);
+    feed.commit(finished, false);
+    expect(feed.index(finished, 1)).toBe(0);
+    feed.mounted("2");
+    expect(feed.index(finished, 1)).toBeNull();
+    feed.commit(rows(1, 2, 3), false);
+    expect(feed.index(rows(1, 2, 3), 2)).toBeNull();
   });
 });
 

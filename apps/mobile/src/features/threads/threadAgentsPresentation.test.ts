@@ -6,7 +6,11 @@ import {
 import type { OrchestrationV2SubagentWorkflow } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 
-import { resolveSubagentRowPresentation, workflowRail } from "./threadAgentsPresentation";
+import {
+  subagentNotificationLabel,
+  resolveSubagentRowPresentation,
+  workflowRail,
+} from "./threadAgentsPresentation";
 
 const base = {
   title: null,
@@ -15,6 +19,16 @@ const base = {
   result: null,
   childThreadId: "thread-child" as never,
 };
+
+describe("subagentNotificationLabel", () => {
+  it("uses a named task and keeps its outcome even if the agent has resumed", () => {
+    expect(subagentNotificationLabel({ ...base, title: "/root/map_rows" }, "completed")).toBe(
+      "Map Rows · Completed",
+    );
+    expect(subagentNotificationLabel(base, "failed")).toBe("Audit the timestamps · Failed");
+    expect(subagentNotificationLabel(null, "completed")).toBe("Subagent · Completed");
+  });
+});
 
 describe("resolveSubagentRowPresentation", () => {
   it("leads with the result once the agent has settled", () => {

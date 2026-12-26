@@ -75,6 +75,18 @@ function rowStatusLabel(
   }
 }
 
+/** The server summary may contain a provider id. Use the name of the task this notice belongs to. */
+export function subagentNotificationLabel(
+  agent: Pick<OrchestrationV2Subagent, "title" | "prompt"> | null,
+  outcome: "completed" | "failed" | "cancelled" | "updated" | "unknown",
+  resolve: MessageResolver = mSource,
+) {
+  const title = agent ? rowTitle(agent, resolve) : resolve(msg("Subagent"));
+  return outcome === "updated" || outcome === "unknown"
+    ? title
+    : [title, rowStatusLabel(outcome, resolve)].join(" · ");
+}
+
 export function resolveSubagentRowPresentation(
   subagent: Pick<
     OrchestrationV2Subagent,

@@ -87,6 +87,7 @@ import {
   type ThreadFeedActivity,
   type ThreadFeedStreamingTextSource,
   type WorkRowCopyRequest,
+  workEntryCommandFolder,
   workEntryRowLabel,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
@@ -132,7 +133,14 @@ import { useLinkedEnvironments } from "../../state/peerLinks";
 import { WorkShimmer } from "./WorkShimmer";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { DETAIL_IN, DisclosureTurn, useMobileMotion, FADE_OUT } from "../../components/ui/Motion";
+import { subagentNotificationLabel } from "./threadAgentsPresentation";
+import {
+  DETAIL_IN,
+  DisclosureTurn,
+  useMobileMotion,
+  FADE_OUT,
+  MotionSwap,
+} from "../../components/ui/Motion";
 import { MOBILE_MOTION } from "../../lib/designTokens";
 import { DiffCounts, ThreadFileChangeDiff } from "./thread-file-change-diff";
 import { FileChangeNote, ThreadFileTurnDiff } from "./thread-file-turn-diff";
@@ -471,6 +479,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       key={row.id}
       row={row}
       file={fileRows.get(row.id)}
+      commandFolder={workEntryCommandFolder(row.workEntry, props.workspaceRoot)}
       railAbove={!terminal && row.id !== props.activities[0]?.id}
       railBelow={!terminal && row.id !== props.activities.at(-1)?.id}
       anchorKey={props.anchorKey}
@@ -970,6 +979,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     readonly file:
       | { readonly verb: string; readonly path: string; readonly folder: string }
       | undefined;
+    readonly commandFolder: string | undefined;
     readonly copied: boolean;
     readonly expanded: boolean;
     readonly onCopyRow: (request: Omit<WorkRowCopyRequest, "fetchTurnItem">) => void;
@@ -1007,6 +1017,31 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     readShellTitle ||
     (typeof lookedUpTitle === "string" ? lookedUpTitle.trim() : "") ||
     readTarget?.title;
+
+  // A follow-up can reuse the same child thread. Match this task first, as on desktop.
+  const item = row.projectedItem.item;
+  const notifiedSubagentThreadId =
+    item.type === "notification" ? notificationChildThreadId(item.source) : undefined;
+  const taskIds =
+    item.type === "notification" && item.source.kind === "delegated_task"
+      ? item.source.taskIds
+      : undefined;
+  const hasAgentTarget = notifiedSubagentThreadId !== undefined || !!taskIds?.length;
+  const notifiedAgent = useAtomValue(
+    !hasAgentTarget
+      ? NO_TARGET
+      : environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, item.threadId)),
+    (thread) =>
+      thread?.projection.subagents.find((agent) =>
+        taskIds?.length
+          ? taskIds.includes(agent.id)
+          : agent.childThreadId === notifiedSubagentThreadId,
+      ) ?? null,
+  );
+  const agentLabel =
+    !hasAgentTarget || item.type !== "notification"
+      ? null
+      : subagentNotificationLabel(notifiedAgent, item.outcome, messages);
 
   const canSignInToMcp = useAtomValue(
     threadEnvironment.mcpSignInStart.permissionAtom(props.environmentId),
@@ -1147,10 +1182,6 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       </View>
     );
   }
-  const notifiedSubagentThreadId =
-    row.projectedItem.item.type === "notification"
-      ? notificationChildThreadId(row.projectedItem.item.source)
-      : undefined;
   const notice = row.projectedItem.item;
   const mcpSignInTarget: McpSignInTarget | null =
     canSignInToMcp &&
@@ -1252,8 +1283,12 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     Boolean(call || fullDetail || fetchedOutput || streamsOutput);
   const toolPresentation = resolveWorkEntryToolPresentation(workEntry, undefined, messages);
   const answer = workEntry.questionAnswer;
+  const file = props.file;
   const previewText =
-    readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(workEntry, false, messages);
+    agentLabel ??
+    readTitle ??
+    row.groupStandIn?.label ??
+    workEntryRowLabel(workEntry, false, messages);
   const history = answer
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(row.projectedItem.item), messages)
     : null;
@@ -1270,7 +1305,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             : workEntryRowLabel(workEntry, true, messages)))
         : previewText;
   const expandedRetry = expanded && notice.type === "error" && notice.retry !== undefined;
-  const accessiblePreview = [previewText, expandedRetry ? displayText : answerPreview]
+  const accessiblePreview = [
+    previewText,
+    expandedRetry ? displayText : (answerPreview ?? props.commandFolder),
+  ]
     .filter(Boolean)
     .join(": ");
   const commandNotice =
@@ -1416,30 +1454,34 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 {commandNotice.suffix}
               </Text>
             </View>
-          ) : props.file && !terminal ? (
-            <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
-              <Text
-                numberOfLines={1}
-                className={cn(
-                  "shrink-0 text-sm",
-                  failed ? "text-danger-foreground" : "text-foreground-muted",
-                )}
-              >
-                {props.file.verb}
-              </Text>
-              <Text
-                numberOfLines={1}
-                ellipsizeMode="middle"
-                className="shrink text-sm text-foreground-secondary"
-              >
-                {fileBaseName(props.file.path)}
-              </Text>
-              {props.file.folder ? (
-                <Text numberOfLines={1} className="shrink-[100] text-xs text-foreground-muted">
-                  {props.file.folder}
-                </Text>
-              ) : null}
-            </View>
+          ) : file && !terminal ? (
+            <MotionSwap value={file.verb} style={{ flex: 1, minWidth: 0 }}>
+              {(verb) => (
+                <View className="min-w-0 flex-row items-baseline gap-1.5">
+                  <Text
+                    numberOfLines={1}
+                    className={cn(
+                      "shrink-0 text-sm",
+                      failed ? "text-danger-foreground" : "text-foreground-muted",
+                    )}
+                  >
+                    {verb}
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    ellipsizeMode="middle"
+                    className="shrink text-sm text-foreground-secondary"
+                  >
+                    {fileBaseName(file.path)}
+                  </Text>
+                  {file.folder ? (
+                    <Text numberOfLines={1} className="shrink-[100] text-xs text-foreground-muted">
+                      {file.folder}
+                    </Text>
+                  ) : null}
+                </View>
+              )}
+            </MotionSwap>
           ) : answerPreview ? (
             <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
               <Text numberOfLines={1} className="shrink text-sm text-foreground-muted">
@@ -1470,12 +1512,26 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               {displayText}
             </Text>
           ) : (
-            <WorkLogLabel
-              tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}
-              wrap={expandedRetry}
-            >
-              {displayText}
-            </WorkLogLabel>
+            <MotionSwap value={displayText} style={{ flex: 1, minWidth: 0 }}>
+              {(label) => (
+                <View className="min-w-0 flex-row items-baseline gap-1.5">
+                  <View className="min-w-0 shrink">
+                    <WorkLogLabel
+                      fill={false}
+                      tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}
+                      wrap={expandedRetry}
+                    >
+                      {label}
+                    </WorkLogLabel>
+                  </View>
+                  {props.commandFolder && !expanded ? (
+                    <Text numberOfLines={1} className="shrink-[100] text-xs text-foreground-muted">
+                      {props.commandFolder}
+                    </Text>
+                  ) : null}
+                </View>
+              )}
+            </MotionSwap>
           )}
 
           <View className="shrink-0 flex-row items-center gap-1">

@@ -18,7 +18,7 @@ export function ComposerSlot({ hidden, children }: { hidden: boolean; children: 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- takes the composer out of the layout once it has faded
   useEffect(() => {
     if (!hidden) return;
-    const timer = setTimeout(() => setGone(true), CARD_DRAWS_MS + MOBILE_MOTION.adjust);
+    const timer = setTimeout(() => setGone(true), CARD_DRAWS_MS + MOBILE_MOTION.exit);
     return () => clearTimeout(timer);
   }, [hidden]);
   const fades = Platform.OS === "android" && !gone;
@@ -34,8 +34,8 @@ export function ComposerSlot({ hidden, children }: { hidden: boolean; children: 
           opacity: hidden ? 0 : 1,
           transitionProperty: "opacity",
           transitionDelay: hidden ? CARD_DRAWS_MS : 0,
-          transitionDuration: hidden ? MOBILE_MOTION.adjust : 0,
-          transitionTimingFunction: MOBILE_TRANSITION.enter,
+          transitionDuration: hidden ? MOBILE_MOTION.exit : MOBILE_MOTION.enter,
+          transitionTimingFunction: MOBILE_TRANSITION.arrive,
         },
         !hidden
           ? undefined

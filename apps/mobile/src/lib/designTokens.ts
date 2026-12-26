@@ -12,6 +12,11 @@ export const MOBILE_MOTION = {
   press: 100,
   settle: 400,
   adjust: 120,
-  enter: 200,
-  exit: 150,
+  enter: 250,
+  exit: 160,
+  swap: 180,
+  stagger: 36,
+  staggerLimit: 4,
+  travel: 3,
+  blur: 2,
 } as const;

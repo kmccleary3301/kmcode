@@ -98,10 +98,12 @@ export function WorkLogLabel({
   children,
   tone = "default",
   wrap = false,
+  fill = true,
 }: {
   children: ReactNode;
   tone?: "default" | "danger" | "warning";
   wrap?: boolean;
+  fill?: boolean;
 }) {
   return (
     <Text
@@ -109,7 +111,8 @@ export function WorkLogLabel({
       numberOfLines={wrap ? 0 : 1}
       ellipsizeMode="tail"
       className={cn(
-        "min-w-0 flex-1 text-sm text-foreground-muted",
+        "min-w-0 text-sm text-foreground-muted",
+        fill && "flex-1",
         tone === "danger" && "font-t3-medium text-danger-foreground",
         tone === "warning" && "font-t3-medium text-warning-foreground",
       )}

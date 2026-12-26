@@ -266,13 +266,18 @@ vi.mock("@legendapp/list/react-native", () => ({
     useEffect(() => callback({ sizeVisible: 1 }), [callback]),
 }));
 vi.mock("react-native-reanimated", () => {
-  const transition = { delay: () => transition, duration: () => transition };
+  const transition = {
+    delay: () => transition,
+    duration: () => transition,
+    easing: () => transition,
+  };
   return {
     default: { View: ({ children }: { children?: ReactNode }) => children },
     LayoutAnimationConfig: ({ children }: { children?: ReactNode }) => children,
     FadeIn: transition,
     FadeInDown: transition,
     FadeInUp: transition,
+    LinearTransition: transition,
   };
 });
 vi.mock("react-native-safe-area-context", () => ({
@@ -288,6 +293,7 @@ vi.mock("../components/ui/Motion", () => ({
   useMobileMotion: () => ({ reduced: true, enter: 0, exit: 0 }),
   FADE_IN: undefined,
   FADE_OUT: undefined,
+  WAIT_IN: undefined,
   fadeStyle: (visible: boolean) => ({ opacity: visible ? 1 : 0 }),
 }));
 vi.mock("../components/ui/Dialog", () => ({}));

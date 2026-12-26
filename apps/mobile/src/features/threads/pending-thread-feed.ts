@@ -2,10 +2,12 @@ import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadGuestMessage, ThreadGuestShare } from "@t3tools/contracts/guestShare";
 import { isCompactionCommandMessage } from "@t3tools/contracts/orchestrationV2";
 import {
+  feedEntryHistoryEndOrdinal,
   LIVE_ACTIVITY_ROW_ID,
   terminalAnswerIds,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
+import { MOBILE_MOTION } from "../../lib/designTokens";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { threadHasCaughtUpTo } from "@t3tools/client-runtime/state/threads";
 import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
@@ -104,6 +106,65 @@ export type GroupedThreadFeedRow = ThreadFeedRow & {
   /** A user message under a reply without a footer, whose margin would otherwise separate them. */
   readonly interruptsReply: boolean;
 };
+
+// LegendList can mount an inserted cell either in the data commit or just after it.
+// A cell consumes its arrival once. Scrolling, a fold reopening or a thread switch
+// must never restart a reply that is already on screen.
+export class TranscriptArrivals {
+  private readonly known = new Set<string>();
+  private readonly pending = new Map<string, { index: number; at: number }>();
+  private live = false;
+  private initialized = false;
+  private lastOrdinal = -1;
+
+  private ordinal(row: GroupedThreadFeedRow) {
+    return row.type === "guest-pending" || row.type === "pending-fold"
+      ? undefined
+      : feedEntryHistoryEndOrdinal(row);
+  }
+
+  private fresh(row: GroupedThreadFeedRow) {
+    const ordinal = this.ordinal(row);
+    return !this.known.has(row.id) && (ordinal === undefined || ordinal > this.lastOrdinal);
+  }
+
+  commit(rows: readonly GroupedThreadFeedRow[], live: boolean) {
+    const now = performance.now();
+    let index = 0;
+    let lastOrdinal = this.lastOrdinal;
+    for (const row of rows) {
+      if (this.initialized && (this.live || live) && this.fresh(row)) {
+        this.pending.set(row.id, { index: index++, at: now });
+      }
+      this.known.add(row.id);
+      lastOrdinal = Math.max(lastOrdinal, this.ordinal(row) ?? -1);
+    }
+    this.lastOrdinal = lastOrdinal;
+    this.initialized = true;
+    this.live = live;
+    for (const [key, arrival] of this.pending) {
+      if (now - arrival.at > MOBILE_MOTION.enter) this.pending.delete(key);
+    }
+  }
+
+  index(rows: readonly GroupedThreadFeedRow[], index: number) {
+    const row = rows[index];
+    if (!row) return null;
+    if (this.live && this.fresh(row)) {
+      let earlier = 0;
+      while (index > 0 && earlier < MOBILE_MOTION.staggerLimit && this.fresh(rows[--index]!))
+        earlier++;
+      return earlier;
+    }
+    const arrival = this.pending.get(row.id);
+    return arrival && performance.now() - arrival.at <= MOBILE_MOTION.enter ? arrival.index : null;
+  }
+
+  mounted(id: string) {
+    this.known.add(id);
+    this.pending.delete(id);
+  }
+}
 
 export function createThreadFeedGrouping() {
   const rows = new WeakMap<ThreadFeedRow, GroupedThreadFeedRow>();

@@ -170,6 +170,7 @@ import { useStableCallback } from "../../lib/useStableCallback";
 import { isDuoDevice } from "../../lib/device-type";
 import {
   memo,
+  createContext,
   useCallback,
   useContext,
   useEffect,
@@ -204,9 +205,17 @@ import {
 } from "react-native";
 import { Image as ExpoImage } from "expo-image";
 import { useResolveClassNames } from "uniwind";
-import { FADE_IN, fadeStyle, useMobileMotion } from "../../components/ui/Motion";
+import {
+  Arrive,
+  DETAIL_IN,
+  FADE_IN,
+  FADE_OUT,
+  MotionSwap,
+  fadeStyle,
+  useMobileMotion,
+} from "../../components/ui/Motion";
 import { MOBILE_MOTION, SCROLL_EDGE_FADE } from "../../lib/designTokens";
-import { MOBILE_TRANSITION } from "../../lib/easing";
+import { MOBILE_EASING, MOBILE_TRANSITION } from "../../lib/easing";
 import { useFilePreviewGallery, FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { assetImageSource } from "../../lib/assetImageSource";
 import {
@@ -232,7 +241,11 @@ import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
 import { flattenThemeColor, themeColorWithContrast } from "../../lib/mobileTheme";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
-import Animated, { LayoutAnimationConfig, type SharedValue } from "react-native-reanimated";
+import Animated, {
+  LayoutAnimationConfig,
+  LinearTransition,
+  type SharedValue,
+} from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
@@ -371,6 +384,7 @@ import {
   createPendingTurnAppender,
   createThreadFeedGrouping,
   isCompactionCommandFeedEntry,
+  TranscriptArrivals,
   type GroupedThreadFeedRow,
   type ThreadFeedRow,
 } from "./pending-thread-feed";
@@ -761,6 +775,7 @@ function MessageImage(props: {
         contentFit={contentFit}
         placeholder={props.handoff ? { uri: props.handoff.uri } : undefined}
         placeholderContentFit={contentFit}
+        transition={props.handoff ? 0 : MOBILE_MOTION.swap}
         onLoad={(event) => {
           if (props.maxWidth !== undefined) setSize(event.source);
           props.onLoad?.(event.source);
@@ -2136,25 +2151,45 @@ function compactionLabel(
   return text.replace(/ (→|tokens)/g, "\u00A0$1").replace(/→ /g, "→\u00A0");
 }
 
+// Only the few inline parts of the live timer ease their widths. Row geometry belongs to ListEase.
+const CLOCK_LAYOUT = LinearTransition.duration(MOBILE_MOTION.swap).easing(MOBILE_EASING.arrive);
+
 function RunFoldWorking(props: {
   environmentId: EnvironmentId;
   startedAt: string;
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
 }) {
+  const { reduced } = useMobileMotion();
   const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(true));
   const seconds = Math.floor((nowMs - Date.parse(props.startedAt)) / 1_000);
   const gt = useGT();
   const messages = useMessages();
+  const label = gt`Working for ${{
+    duration: seconds > 0 ? formatDuration(seconds * 1_000, messages) : gt`${{ seconds: 0 }}s`,
+  }}`;
   return (
-    <Text
+    <View
       key={props.rowSizing.textSizeKey}
-      numberOfLines={1}
-      className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
+      accessible
+      accessibilityLabel={label}
+      className="shrink flex-row overflow-hidden"
     >
-      {gt`Working for ${{
-        duration: seconds > 0 ? formatDuration(seconds * 1_000, messages) : gt`${{ seconds: 0 }}s`,
-      }}`}
-    </Text>
+      {label.split(/(\d+)/u).map((part, index) => (
+        // oxlint-disable-next-line react/no-array-index-key -- The place in the clock is stable while the number changes.
+        <Animated.View key={index} layout={reduced ? undefined : CLOCK_LAYOUT}>
+          <MotionSwap value={part} roll={index % 2 === 1}>
+            {(value) => (
+              <Text
+                numberOfLines={1}
+                className="font-t3-medium text-sm tabular-nums text-foreground-muted"
+              >
+                {value}
+              </Text>
+            )}
+          </MotionSwap>
+        </Animated.View>
+      ))}
+    </View>
   );
 }
 
@@ -2177,6 +2212,8 @@ function RunFoldButton({
   const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
   const anchorsKey = entry.deferredWorkItemIds?.join("\n") ?? "";
   const [failed, setFailed] = useState(false);
+  const [wasWorking] = useState(entry.workingSince);
+  const passive = !!entry.workingSince && !entry.agents;
   const load = () => {
     if (!anchorsKey) return;
     void Promise.all(
@@ -2202,43 +2239,57 @@ function RunFoldButton({
     else onToggle(entry.runId);
   };
 
-  return (
-    <View className="min-w-0 flex-1">
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded: entry.expanded, busy: loading }}
-        onPress={toggle}
-        hitSlop={4}
-        className="min-w-0 flex-1 flex-row items-center gap-2"
-        style={{
-          minHeight: Math.max(
-            entry.agents ? 44 : TURN_FOLD_HEIGHT - 3.5,
-            rowSizing.estimatedRowHeight,
-          ),
-        }}
-      >
-        {entry.workingSince ? (
-          <RunFoldWorking
-            environmentId={environmentId}
-            startedAt={entry.workingSince}
-            rowSizing={rowSizing}
-          />
-        ) : (
-          <Text
-            key={rowSizing.textSizeKey}
-            numberOfLines={1}
-            className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
-          >
-            {entry.label}
-            {error ? ` · ${error}` : ""}
-          </Text>
-        )}
+  const settled = error ? [entry.label, error].join(" · ") : entry.label;
+  const content = (startedAt: string | undefined) => (
+    <View className="min-w-0 flex-row items-center gap-2">
+      {startedAt ? (
+        <RunFoldWorking environmentId={environmentId} startedAt={startedAt} rowSizing={rowSizing} />
+      ) : (
+        <Text
+          key={rowSizing.textSizeKey}
+          numberOfLines={1}
+          className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
+        >
+          {settled}
+        </Text>
+      )}
+      {!startedAt || entry.agents ? (
         <ThreadDisclosureChevron
           expanded={entry.expanded}
           collapsedDirection="right"
           size={15}
           tintColor={iconColor}
         />
+      ) : null}
+    </View>
+  );
+
+  return (
+    <View className="min-w-0 flex-1">
+      <Pressable
+        accessible={!passive}
+        accessibilityLabel={entry.workingSince ? undefined : settled}
+        accessibilityRole={passive ? "text" : "button"}
+        accessibilityState={passive ? undefined : { expanded: entry.expanded, busy: loading }}
+        disabled={passive}
+        onPress={passive ? undefined : toggle}
+        hitSlop={4}
+        className="min-w-0 flex-1 justify-center"
+        style={{
+          minHeight: Math.max(
+            entry.agents || passive ? 44 : TURN_FOLD_HEIGHT - 3.5,
+            rowSizing.estimatedRowHeight,
+          ),
+        }}
+      >
+        {/* A shorter past tense must not ellipsize the outgoing clock. */}
+        {wasWorking ? (
+          <MotionSwap value={entry.workingSince ?? ""} style={{ minWidth: 0 }}>
+            {content}
+          </MotionSwap>
+        ) : (
+          content(entry.workingSince)
+        )}
       </Pressable>
       {loading ? (
         <View
@@ -2304,6 +2355,21 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       : EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM,
   );
   const renderedText = liveText ?? message.text;
+  const bornLive = useContext(LiveReply);
+  // A packet can contain a whole message. Give the native pacer a stream to drain even
+  // in that case. An existing stream opened mid-answer starts at its current text.
+  const [initialText] = useState(() =>
+    EASES_ROWS && !bornLive && message.streaming ? renderedText : null,
+  );
+  const [firstPacket, setFirstPacket] = useState(bornLive && !message.streaming);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The native view must commit the live packet before the end-of-stream flag.
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- Only once for a row born complete, never on word updates.
+    if (firstPacket) setFirstPacket(false);
+  }, [firstPacket]);
+  const streaming =
+    firstPacket ||
+    (message.streaming && initialText !== renderedText && (bornLive || liveText !== null));
   // Only an agent's reply holds a Codex question block; plans and reasoning stay as written.
   const shownMarkdown = useMemo(() => blankCodexQuestionFences(renderedText), [renderedText]);
   if (renderedText.trim().length === 0 && attachments.length === 0) {
@@ -2327,7 +2393,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
             markdown={shownMarkdown}
-            streaming={message.streaming && liveText !== null}
+            streaming={streaming}
             environmentId={props.environmentId}
             citationSource={{ threadId: props.threadId, messageId: message.id }}
             onCiteAssistantText={props.onCiteAssistantText}
@@ -2350,7 +2416,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       />
       {showAssistantMeta ? (
         <Animated.View
-          entering={mountedWithMeta ? undefined : FADE_IN}
+          entering={mountedWithMeta && !bornLive ? undefined : FADE_IN}
           className="mt-1 flex-row items-center"
           // The first glyph lines up with the text above it, not its touch target.
           style={{
@@ -2534,15 +2600,7 @@ function renderFeedEntry(
             );
     return (
       <View className="mx-1 mb-1 flex-row items-center border-b-hairline border-border-subtle">
-        {entry.agentsOnly ? null : entry.workingSince && !entry.agents ? (
-          <View className="min-h-11 min-w-0 flex-1 flex-row items-center">
-            <RunFoldWorking
-              environmentId={props.environmentId}
-              startedAt={entry.workingSince}
-              rowSizing={props.workRowSizing}
-            />
-          </View>
-        ) : (
+        {entry.agentsOnly ? null : (
           <RunFoldButton
             key={entry.id}
             entry={entry}
@@ -2561,9 +2619,13 @@ function renderFeedEntry(
             onPress={props.onOpenAgents}
             className="min-h-[44px] max-w-[52%] flex-row items-center gap-1 pl-2 active:opacity-70"
           >
-            <Text numberOfLines={1} className="shrink font-t3-medium text-sm text-foreground-muted">
-              {agentsLabel}
-            </Text>
+            <MotionSwap value={agentsLabel} style={{ flexShrink: 1 }}>
+              {(label) => (
+                <Text numberOfLines={1} className="font-t3-medium text-sm text-foreground-muted">
+                  {label}
+                </Text>
+              )}
+            </MotionSwap>
             <SymbolView name="chevron.right" size={12} tintColor={iconSubtleColor} />
           </Pressable>
         ) : null}
@@ -3737,14 +3799,28 @@ const CARD_LEAST = 24;
 // An opened thread stays hidden until its rows reach their place, then fades in.
 const FEED_HIDDEN = { opacity: 0, transitionDuration: 0 } as const;
 
+const LiveReply = createContext(false);
+
 function DisclosureRow(props: {
+  arrivals: TranscriptArrivals;
+  rows: readonly GroupedThreadFeedRow[];
+  kind: "reply" | "step" | "thinking" | "other";
+  foldMotion: "open" | "close" | undefined;
+  reduced: boolean;
   itemKey: string;
   index: number;
   layout: DisclosureLayout | null;
   dimmed: boolean;
   children: ReactNode;
 }) {
-  const { itemKey, layout } = props;
+  const { itemKey, layout, arrivals } = props;
+  const [insertion] = useState(() =>
+    props.kind === "other" || props.kind === "thinking"
+      ? null
+      : arrivals.index(props.rows, props.index),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Retire the insertion even if this cell immediately leaves the render window.
+  useLayoutEffect(() => arrivals.mounted(itemKey), [arrivals, itemKey]);
   const previous = layout?.positions.get(itemKey);
   const subscribe = useCallback(
     (notify: () => void) => {
@@ -3783,10 +3859,12 @@ function DisclosureRow(props: {
   const offset = useSyncExternalStore(subscribe, getOffset, getOffset);
   const entering = !!layout && previous === undefined;
   return (
-    // A step that goes with its whole run does not fade out alone.
-    <LayoutAnimationConfig skipExiting>
+    // Only a fold gesture arms row exits. A cell recycled by scrolling never leaves a ghost.
+    <LayoutAnimationConfig skipExiting={props.kind !== "thinking" && props.foldMotion !== "close"}>
       <Animated.View
         collapsable={false}
+        entering={props.foldMotion === "open" ? DETAIL_IN : undefined}
+        exiting={props.foldMotion === "close" ? FADE_OUT : undefined}
         style={
           layout
             ? {
@@ -3805,7 +3883,13 @@ function DisclosureRow(props: {
               : undefined
         }
       >
-        {props.children}
+        {insertion === null ? (
+          props.children
+        ) : props.kind === "reply" && !props.reduced ? (
+          <LiveReply value={true}>{props.children}</LiveReply>
+        ) : (
+          <Arrive index={insertion}>{props.children}</Arrive>
+        )}
       </Animated.View>
     </LayoutAnimationConfig>
   );
@@ -3919,6 +4003,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const viewportWidth =
     settledPaneWidth !== null ? Math.round(settledPaneWidth) : measuredViewportWidth;
   const [viewportHeight, setViewportHeight] = useState(() => initialSplitViewport?.height ?? 0);
+  const [foldMotion, setFoldMotion] = useState<{ runId: RunId; action: "open" | "close" } | null>(
+    null,
+  );
   const [disclosureLayout, setDisclosureLayout] = useState<DisclosureLayout | null>(null);
   const disclosureMotionRef = useRef<DisclosureLayout | null>(null);
   const disclosureMotionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -4751,6 +4838,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     syncing: props.syncing,
     setupDetailsOpen,
     disclosureLayout,
+    foldMotion,
     canCiteInThread: props.canCiteInThread,
     onCiteAssistantText: props.onCiteAssistantText,
     formatMessageTime,
@@ -4949,6 +5037,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       failedRunIds,
     ],
   );
+  const [arrivals] = useState(() => new TranscriptArrivals());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Note only live changes to the data, independent of the virtualized render window.
+  useLayoutEffect(() => {
+    arrivals.commit(groupedFeed, EASES_ROWS && runShown && !settling && !props.syncing);
+  }, [arrivals, groupedFeed, runShown, settling, props.syncing]);
   const gapSeamsByRow = useMemo(
     () =>
       historyGapSeamsByRow(
@@ -5547,12 +5640,32 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onToggleWorkRow(rowId, anchorKey);
   });
 
-  const onToggleTurnFold = (runId: RunId) => {
+  const toggleTurn = useStableCallback((runId: RunId) => {
     preserveDisclosurePosition(`run-fold:${runId}`);
     setInteractionState((current) => ({
       ...current,
       runFolds: toggleRunFold(current.runFolds, runId),
     }));
+  });
+  // Reanimated must receive the exit on the mounted cells before LegendList removes them.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Arm one committed frame on collapse, then let native RowEase carry the space.
+  useEffect(() => {
+    if (!foldMotion) return;
+    if (foldMotion.action === "open") {
+      const timer = setTimeout(() => setFoldMotion(null), MOBILE_MOTION.enter);
+      return () => clearTimeout(timer);
+    }
+    const frame = requestAnimationFrame(() => {
+      toggleTurn(foldMotion.runId);
+      setFoldMotion(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [foldMotion, toggleTurn]);
+  const onToggleTurnFold = (runId: RunId) => {
+    if (!EASES_ROWS || reduceMotion) return toggleTurn(runId);
+    const closing = expandedTurnIds.has(runId);
+    setFoldMotion({ runId, action: closing ? "close" : "open" });
+    if (!closing) toggleTurn(runId);
   };
 
   const onPressPreview = useStableCallback((source: FilePreviewSource) => {
@@ -5683,6 +5796,29 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     <DisclosureRow
       key={info.item.id}
       itemKey={info.item.id}
+      arrivals={arrivals}
+      rows={groupedFeed}
+      foldMotion={
+        foldMotion &&
+        info.item.type !== "guest-pending" &&
+        info.item.type !== "pending-fold" &&
+        (info.item.type === "message" ? info.item.message.runId : info.item.runId) ===
+          foldMotion.runId
+          ? foldMotion.action
+          : undefined
+      }
+      reduced={reduceMotion}
+      kind={
+        info.item.type === "message"
+          ? info.item.message.role === "assistant"
+            ? "reply"
+            : "other"
+          : info.item.type === "thinking"
+            ? "thinking"
+            : info.item.type === "pending-fold"
+              ? "other"
+              : "step"
+      }
       index={info.index}
       layout={disclosureLayout}
       // Messages waiting to send are this device's own, so they stay clear.

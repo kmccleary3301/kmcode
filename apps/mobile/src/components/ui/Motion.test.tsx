@@ -4,12 +4,13 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { MOBILE_MOTION } from "../../lib/designTokens";
 import { ListCell, useListArrivals } from "./ListMotion";
-import { MotionSwap, useMobileMotion } from "./Motion";
+import { Arrive, MotionSwap, useMobileMotion } from "./Motion";
 
 const motion = vi.hoisted(() => ({
   duration: 200,
   reduced: false,
   timings: [] as number[],
+  delays: [] as number[],
   exits: [] as (() => void)[],
 }));
 vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
@@ -17,7 +18,7 @@ vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () =
 }));
 vi.mock("../../lib/appState", () => ({ useReduceMotionEnabled: () => motion.reduced }));
 vi.mock("../../lib/easing", () => ({ MOBILE_EASING: {}, MOBILE_TRANSITION: {} }));
-vi.mock("react-native", () => ({ View: "div" }));
+vi.mock("react-native", () => ({ View: "div", Platform: { OS: "android", Version: 36 } }));
 vi.mock("react-native-worklets", () => ({
   scheduleOnRN: (fn: (id: string) => void, id: string) => fn(id),
 }));
@@ -53,7 +54,10 @@ vi.mock("react-native-reanimated", async () => {
           },
         };
       })[0],
-    withDelay: (_delay: number, animation: number) => animation,
+    withDelay: (delay: number, animation: number) => {
+      motion.delays.push(delay);
+      return animation;
+    },
     withTiming: (
       value: number,
       config: { duration: number },
@@ -70,7 +74,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   motion.duration = MOBILE_MOTION.enter;
   motion.reduced = false;
-  motion.timings.length = motion.exits.length = 0;
+  motion.delays.length = motion.timings.length = motion.exits.length = 0;
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -106,7 +110,7 @@ it("fades only a visible insertion, never first paint, recycling, reorder or sea
   render("dabc", "d");
   render("dabc", "a");
   render("dabc", "d");
-  expect(motion.timings).toEqual([MOBILE_MOTION.adjust]);
+  expect(motion.timings).toEqual([MOBILE_MOTION.enter]);
 });
 
 it("fades an insertion whose cell the list assigns after the commit", () => {
@@ -127,7 +131,32 @@ it("fades an insertion whose cell the list assigns after the commit", () => {
   act(() => root.render(<Late ids="abc" visible="a" />));
   expect(motion.timings).toEqual([]);
   act(() => root.render(<Late ids="abc" visible="c" />));
-  expect(motion.timings).toEqual([MOBILE_MOTION.adjust]);
+  expect(motion.timings).toEqual([MOBILE_MOTION.enter]);
+});
+
+it("caps stagger and never delays a reduced-motion insertion", () => {
+  const root = createRoot(document.createElement("div"));
+  using _dispose = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  const insert = (index: number) =>
+    act(() =>
+      root.render(
+        <Arrive key={index} index={index}>
+          Step
+        </Arrive>,
+      ),
+    );
+  insert(0);
+  insert(1);
+  insert(10);
+  motion.reduced = true;
+  insert(11);
+  expect(motion.delays).toEqual([
+    0,
+    MOBILE_MOTION.stagger,
+    MOBILE_MOTION.stagger * MOBILE_MOTION.staggerLimit,
+    0,
+  ]);
+  expect(motion.timings.at(-1)).toBe(MOBILE_MOTION.adjust);
 });
 
 it("keeps one accessible value when a late exit callback races a reversal", () => {
@@ -159,8 +188,8 @@ it("keeps short fades in Immediate and system reduced motion", () => {
     );
   }
   for (const [duration, reduced, expected] of [
-    [200, false, "false 200 150"],
-    [150, false, "false 150 120"],
+    [MOBILE_MOTION.enter, false, "false 250 160"],
+    [MOBILE_MOTION.exit, false, "false 160 120"],
     [0, false, "true 120 100"],
     [200, true, "true 120 100"],
   ] as const) {

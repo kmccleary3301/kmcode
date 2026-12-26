@@ -4,6 +4,9 @@ import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
 import { Image } from "expo-image";
+import Animated from "react-native-reanimated";
+import { FADE_OUT } from "../../components/ui/Motion";
+import { MOBILE_MOTION } from "../../lib/designTokens";
 import { T, useGT } from "gt-react-native";
 import { ScrollView, View } from "react-native";
 
@@ -88,7 +91,8 @@ function QueuedEditAttachmentChip(props: {
   const url = useAssetUrl(props.environmentId, isImage ? resource : null);
 
   return (
-    <View
+    <Animated.View
+      exiting={FADE_OUT}
       className={
         duration !== null
           ? "flex-row items-center gap-2 pr-2"
@@ -104,6 +108,7 @@ function QueuedEditAttachmentChip(props: {
       ) : isImage && url !== null ? (
         <Image
           source={assetImageSource(props.environmentId, resource, url)}
+          transition={MOBILE_MOTION.swap}
           cachePolicy="memory-disk"
           contentFit="cover"
           style={{ width: 24, height: 24, borderRadius: 6 }}
@@ -134,6 +139,6 @@ function QueuedEditAttachmentChip(props: {
       >
         <SymbolView name="xmark.circle.fill" size={14} tintColorClassName="accent-icon-subtle" />
       </PressScale>
-    </View>
+    </Animated.View>
   );
 }

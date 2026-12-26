@@ -86,6 +86,7 @@ vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("react-native-svg", () => ({ parse: vi.fn(), SvgAst: () => null }));
 // The published build of the CSS middleware requires React Native itself; its source runs on the mocks.
 vi.mock("react-native-svg/css", () => vi.importActual("react-native-svg/src/css/css.tsx"));
+vi.mock("../../components/ui/Motion", () => ({ WAIT_IN: undefined }));
 vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,

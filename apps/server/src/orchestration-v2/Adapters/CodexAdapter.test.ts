@@ -3606,6 +3606,13 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
           client: {
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
+                yield* controller.emitItem({
+                  phase: "started",
+                  threadId,
+                  turnId,
+                  atMs: 1_782_622_440_123,
+                  item: { type: "reasoning", id: "thought", summary: [], content: [] },
+                });
                 yield* controller.emitNotification("item/reasoning/summaryTextDelta", {
                   threadId,
                   turnId,
@@ -3705,6 +3712,14 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         assert.isTrue(
           [...latest.values()].every((item) => item.status === terminalStatus && !item.streaming),
         );
+        for (const item of latest.values()) {
+          if (item.nativeItemRef?.nativeId === "thought") {
+            assert.equal(
+              item.startedAt && DateTime.toEpochMillis(item.startedAt),
+              1_782_622_440_123,
+            );
+          }
+        }
         assert.isEmpty(assistantMessages(harness));
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

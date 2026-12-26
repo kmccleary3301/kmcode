@@ -4797,6 +4797,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               );
               const { messageId: _messageId, ...item } = artifacts.turnItem;
               const nativeItemRef = codexNativeItemRef(part.nativeItemId);
+              // The native thought can start before a steer and publish its first part after it.
+              const startedAt =
+                context.itemPositions.get(part.nativeItemId)?.startedAt ?? item.startedAt;
               yield* emitProviderEvent({
                 type: "node.updated",
                 driver: CODEX_PROVIDER,
@@ -4804,6 +4807,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   ...artifacts.node,
                   kind: "reasoning",
                   nativeItemRef,
+                  startedAt,
                   ...(interrupted ? { status: "interrupted" as const } : {}),
                 },
               });
@@ -4814,6 +4818,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   ...item,
                   type: "reasoning",
                   nativeItemRef,
+                  startedAt,
                   ...(interrupted ? { status: "interrupted" as const } : {}),
                 },
               });
@@ -6506,13 +6511,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
 
             yield* completeProviderRetry(context, yield* DateTime.now);
-            if (payload.item.type !== "reasoning") {
-              yield* resolveItemPosition(
-                context,
-                payload.item.id,
-                DateTime.makeUnsafe(payload.startedAtMs),
-              );
-            }
+            yield* resolveItemPosition(
+              context,
+              payload.item.id,
+              DateTime.makeUnsafe(payload.startedAtMs),
+            );
 
             if (payload.item.type === "fileChange") {
               context.fileChangeKindsByItem.set(

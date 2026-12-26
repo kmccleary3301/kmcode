@@ -18,6 +18,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import { turnItemsInDisplayOrder } from "../state/turnItemPresentation.ts";
 import { v2Projection } from "../state/orchestrationV2TestFixtures.ts";
 import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts";
 import { summarizeToolGroup } from "./presentation.ts";
@@ -1955,6 +1956,11 @@ describe("buildThreadFeed", () => {
       "answer",
       "thinking:step",
     ]);
+    expect(rows([user, step, passed, steer], "zen", running)).toEqual([
+      "user",
+      "steer",
+      "thinking:",
+    ]);
     expect(rows([user, step, passed], "zen", running)).toEqual(["user", "thinking:step"]);
     expect(rows(turn, "zen", { ...running, turnEnded: true })).toEqual(["user", "final"]);
     const nextRun = { ...running, runId: RunId.make("run-2") };
@@ -2280,6 +2286,71 @@ describe("subagent continued by a later turn", () => {
     expect(foldIndex).toBeGreaterThan(1);
     expect(ids(true).indexOf(`run-fold:${run2}`)).toBe(foldIndex);
   });
+});
+
+it("keeps a delayed parallel batch in order across two steers and respects turn boundaries", () => {
+  const at = (second: number) => `2026-06-20T00:00:0${second}.000Z`;
+  const opener = projected(userMessage(at(1)), 0);
+  const steer = (ordinal: number, sent: number) =>
+    projected(
+      {
+        ...userMessage(at(sent)),
+        ordinal,
+        inputIntent: "steer",
+        id: TurnItemId.make(`steer-${ordinal}`),
+        messageId: MessageId.make(`steer-${ordinal}`),
+      },
+      ordinal,
+    );
+  const first = steer(1, 3);
+  const second = steer(2, 5);
+  const step = (ordinal: number, started: number) =>
+    projected(
+      {
+        ...command(at(started)),
+        ordinal,
+        id: TurnItemId.make(`step-${ordinal}`),
+        completedAt: DateTime.makeUnsafe(at(8)),
+        updatedAt: DateTime.makeUnsafe(at(8)),
+      },
+      ordinal,
+    );
+  const a = step(3, 2),
+    b = step(4, 2),
+    between = step(5, 4),
+    after = step(6, 6);
+  const unrelated = projected({ ...assistantMessage(at(2)), runId: RunId.make("later") }, 7);
+  const rows = [opener, first, second, a, b, between, after, unrelated];
+  const ordered = turnItemsInDisplayOrder(rows);
+  expect(ordered).toEqual([opener, a, b, first, between, second, after, unrelated]);
+  expect(turnItemsInDisplayOrder(ordered)).toBe(ordered);
+  expect(rows[1]).toBe(first);
+});
+
+it("puts a late first thought update above Send now and keeps it there while streaming", () => {
+  const sent = "2026-06-20T00:00:05.000Z";
+  const steer = { ...userMessage(sent), inputIntent: "promoted_queued_to_steer" as const };
+  const thought = {
+    ...base("thought", "2026-06-20T00:00:04.000Z", 1),
+    type: "reasoning" as const,
+    status: "running" as const,
+    streaming: true,
+    completedAt: null,
+    updatedAt: DateTime.makeUnsafe("2026-06-20T00:00:06.000Z"),
+  };
+  const cache = createThreadFeedCache();
+  const prompt = projected(steer, 0);
+  buildThreadFeed([prompt], { cache });
+  for (const text of ["First", "First check the logs"]) {
+    const items = [prompt, projected({ ...thought, text }, 1), projected(command(sent), 2)];
+    for (const feed of [buildThreadFeed(items, { cache }), buildThreadFeed(items)]) {
+      expect(
+        feed.map((entry) =>
+          entry.type === "activity-group" ? entry.activities[0]?.projectedItem.item.id : entry.id,
+        ),
+      ).toEqual(["thought", "message-user", "item-command"]);
+    }
+  }
 });
 
 it("stops stranded thinking after a steer and follows the next thought or tool", () => {

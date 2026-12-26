@@ -5,7 +5,7 @@ import {
   streamingPrefix,
   REVEAL_INTERVAL_MS,
 } from "@t3tools/client-runtime/streaming-reveal";
-import { ARRIVE_MS } from "./motion";
+import { ARRIVE_MS, MAX_ROW_DELAY_MS } from "./motion";
 
 interface StreamingRevealOptions {
   readonly streaming: boolean;
@@ -73,7 +73,10 @@ export function useStreamingReveal(target: string, options: StreamingRevealOptio
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Finalizing a block replaces its spans. Let the last fade finish first.
   useLayoutEffect(() => {
     if (streaming || !resolving || text !== ready) return;
-    const timer = window.setTimeout(() => setResolving(false), ARRIVE_MS + REVEAL_INTERVAL_MS);
+    const timer = window.setTimeout(
+      () => setResolving(false),
+      ARRIVE_MS + MAX_ROW_DELAY_MS + REVEAL_INTERVAL_MS,
+    );
     return () => window.clearTimeout(timer);
   }, [ready, resolving, streaming, text]);
 

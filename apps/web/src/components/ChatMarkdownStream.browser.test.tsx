@@ -872,6 +872,48 @@ describe("ChatMarkdown streaming", () => {
     ).toEqual(["Read", "Ready"]);
   });
 
+  it("keeps fading words in finished blocks and staggers complete table rows", async () => {
+    const message = (text: string) => (
+      <div className="km-transcript" data-transcript-style="minimal">
+        <ChatMarkdown cwd="/tmp/project" text={text} isStreaming streamWordFade />
+      </div>
+    );
+    let text = "Opening";
+    await using screen = await renderChatMarkdown(message(text));
+    for (const [selector, word, next] of [
+      ["p", "Opening", "## Heading"],
+      ["h2", "Heading", "- First"],
+      ["li", "First", "> Quote"],
+      ["blockquote", "Quote", "| Column |\n| --- |\n| Alpha |\n| Beta |"],
+    ] as const) {
+      await waitForMarkdown(screen.container, word);
+      const span = screen.container.querySelector(selector + " .stream-word");
+      expect(span?.textContent).toBe(word);
+      text += "\n\n" + next;
+      await screen.rerender(message(text));
+      await waitForMarkdown(
+        screen.container,
+        next.startsWith("|") ? "Beta" : next.split(" ").at(-1)!,
+      );
+      expect(screen.container.querySelector(selector + " .stream-word")).toBe(span);
+    }
+    await waitForMarkdown(screen.container, "Beta");
+    const rows = [...screen.container.querySelectorAll("tr")];
+    expect(rows.map((row) => row.textContent)).toEqual(["Column", "Alpha", "Beta"]);
+    expect(
+      getComputedStyle(screen.container.querySelector("li")!, "::marker").animationName,
+    ).not.toBe("none");
+    const delays = rows.map((row) => Number.parseFloat(getComputedStyle(row).animationDelay));
+    expect(delays[1]).toBeGreaterThan(delays[0]!);
+    expect(delays[2]).toBeGreaterThan(delays[1]!);
+    const control = screen.container.querySelector("[data-table-copy]")!;
+    expect(getComputedStyle(control).visibility).toBe("hidden");
+    await screen.rerender(message(text + "\n\nAfter"));
+    await waitForMarkdown(screen.container, "After");
+    expect(screen.container.querySelector("tbody tr:last-child")).toBe(rows.at(-1));
+    expect(getComputedStyle(control).visibility).toBe("visible");
+  });
+
   it.each([
     { surface: "thinking", lineBreaks: true, streamWordFade: true },
     { surface: "reply", lineBreaks: false, streamWordFade: true },

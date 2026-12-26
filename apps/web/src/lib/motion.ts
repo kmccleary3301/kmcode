@@ -6,6 +6,8 @@ import { observeResize } from "./observeResize";
  * taps respond on the disclosure curve, and reflow eases both ways on the move curve.
  */
 export const ARRIVE_MS = 240;
+export const ROW_STAGGER_MS = 36;
+export const MAX_ROW_DELAY_MS = ROW_STAGGER_MS * 4;
 export const ARRIVE_EASING = "cubic-bezier(0.33, 1, 0.68, 1)";
 export const MOTION_MS = 180;
 export const ADJUST_MS = 150;

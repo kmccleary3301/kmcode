@@ -2,6 +2,19 @@ diff --git a/dist/index.mjs b/dist/index.mjs
 index e8a9b53dcbcf07ab597932b22a3144d9720e8874..ee106eee9a6639e6a611efd3553e8a04c0edb3ed 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
+@@ -3837,5 +3837,5 @@
+   getRenderInlineContext(isFinalized, blockId, sourceGuard) {
+     let inAnimationScope = this.animatedOptions?.scope !== "last-block" || !!(blockId && this.animationScopeBlockId && (blockId === this.animationScopeBlockId || blockId.startsWith(`${this.animationScopeBlockId}:`))), activeLastBlockScope = this.animatedOptions?.scope === "last-block" && inAnimationScope && blockId !== this.animationScopeBlockId, context;
+-    return isFinalized && !activeLastBlockScope ? (blockId && this.animationTimeline && this.animationTimeline.releasePrefix(blockId), context = blockId ? { isFinalized: !0, nodeKeyPrefix: blockId } : void 0) : this.animatedOptions && this.animationTimeline && inAnimationScope && (context = {
++    return isFinalized && !activeLastBlockScope && this.animatedOptions?.scope !== "all-blocks" ? (blockId && this.animationTimeline && this.animationTimeline.releasePrefix(blockId), context = blockId ? { isFinalized: !0, nodeKeyPrefix: blockId } : void 0) : this.animatedOptions && this.animationTimeline && inAnimationScope && (context = {
+       isFinalized: !1,
+       animated: this.animatedOptions,
+@@ -3857,4 +3857,5 @@
+   }
+   releaseFinalizedBlockAnimations(blockId) {
++    if (this.animatedOptions?.scope === "all-blocks") return;
+     this.animatedOptions?.scope === "last-block" && this.animationScopeBlockId && blockId.startsWith(`${this.animationScopeBlockId}:`) || this.animationTimeline?.releasePrefix(blockId);
+   }
 @@ -9479,12 +9479,21 @@ function nativeCodeTokenStyle(span) {
      style[property.startsWith("--") ? property : property.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())] = value;
    return style;
@@ -25,3 +38,53 @@ index e8a9b53dcbcf07ab597932b22a3144d9720e8874..ee106eee9a6639e6a611efd3553e8a04
    return React13.useLayoutEffect(() => {
      if (preserveCommittedDecoration) return;
      let committed = committedPresentationRef.current;
+diff --git a/dist/index.cjs b/dist/index.cjs
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -3936,5 +3936,5 @@
+   getRenderInlineContext(isFinalized, blockId, sourceGuard) {
+     let inAnimationScope = this.animatedOptions?.scope !== "last-block" || !!(blockId && this.animationScopeBlockId && (blockId === this.animationScopeBlockId || blockId.startsWith(`${this.animationScopeBlockId}:`))), activeLastBlockScope = this.animatedOptions?.scope === "last-block" && inAnimationScope && blockId !== this.animationScopeBlockId, context;
+-    return isFinalized && !activeLastBlockScope ? (blockId && this.animationTimeline && this.animationTimeline.releasePrefix(blockId), context = blockId ? { isFinalized: !0, nodeKeyPrefix: blockId } : void 0) : this.animatedOptions && this.animationTimeline && inAnimationScope && (context = {
++    return isFinalized && !activeLastBlockScope && this.animatedOptions?.scope !== "all-blocks" ? (blockId && this.animationTimeline && this.animationTimeline.releasePrefix(blockId), context = blockId ? { isFinalized: !0, nodeKeyPrefix: blockId } : void 0) : this.animatedOptions && this.animationTimeline && inAnimationScope && (context = {
+       isFinalized: !1,
+       animated: this.animatedOptions,
+@@ -3956,4 +3956,5 @@
+   }
+   releaseFinalizedBlockAnimations(blockId) {
++    if (this.animatedOptions?.scope === "all-blocks") return;
+     this.animatedOptions?.scope === "last-block" && this.animationScopeBlockId && blockId.startsWith(`${this.animationScopeBlockId}:`) || this.animationTimeline?.releasePrefix(blockId);
+   }
+diff --git a/dist/index-KSn0rM3w.d.ts b/dist/index-KSn0rM3w.d.ts
+--- a/dist/index-KSn0rM3w.d.ts
++++ b/dist/index-KSn0rM3w.d.ts
+@@ -454,5 +454,5 @@
+     stagger?: number;
+     maxBacklogMs?: number;
+-    scope?: "open-blocks" | "last-block";
++    scope?: "open-blocks" | "last-block" | "all-blocks";
+     className?: string;
+     animateWhitespace?: boolean;
+@@ -592,5 +592,5 @@
+     stagger: number;
+     maxBacklogMs: number;
+-    scope: "open-blocks" | "last-block";
++    scope: "open-blocks" | "last-block" | "all-blocks";
+     className: string;
+     animateWhitespace: boolean;
+diff --git a/dist/index-CZc-eEm8.d.cts b/dist/index-CZc-eEm8.d.cts
+--- a/dist/index-CZc-eEm8.d.cts
++++ b/dist/index-CZc-eEm8.d.cts
+@@ -454,5 +454,5 @@
+     stagger?: number;
+     maxBacklogMs?: number;
+-    scope?: "open-blocks" | "last-block";
++    scope?: "open-blocks" | "last-block" | "all-blocks";
+     className?: string;
+     animateWhitespace?: boolean;
+@@ -592,5 +592,5 @@
+     stagger: number;
+     maxBacklogMs: number;
+-    scope: "open-blocks" | "last-block";
++    scope: "open-blocks" | "last-block" | "all-blocks";
+     className: string;
+     animateWhitespace: boolean;

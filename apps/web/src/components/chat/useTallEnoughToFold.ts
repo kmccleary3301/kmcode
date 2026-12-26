@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
+import { CLOSE_MS, DISCLOSURE_EASING, OPEN_MS, prefersReducedMotion } from "~/lib/motion";
 import { observeResize } from "~/lib/observeResize";
 
 // The folds clip with `max-h-44`, which is 11rem.
@@ -25,4 +26,41 @@ export function useTallEnoughToFold(enabled = true) {
     });
   }, [enabled]);
   return { ref, tallEnough: enabled && tallEnough };
+}
+
+/**
+ * Moves the edge of the clip around `contentRef` over the disclosure clock when a press changes its
+ * height. Call the returned function from that press, before the state changes.
+ */
+export function usePressedFold(contentRef: RefObject<HTMLElement | null>) {
+  const pressed = useRef<{ from: number; run: Animation | null }>({ from: -1, run: null });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates from the painted height once the new one is laid out
+  useLayoutEffect(() => {
+    const { from, run: previous } = pressed.current;
+    pressed.current = { from: -1, run: null };
+    const clip = contentRef.current?.parentElement;
+    if (!clip || from < 0) return;
+    previous?.cancel();
+    const to = clip.getBoundingClientRect().height;
+    if (Math.abs(to - from) < 1) return;
+    const kept = { maxHeight: "none", overflow: "clip" };
+    const run = clip.animate(
+      [
+        { height: `${from}px`, ...kept },
+        { height: `${to}px`, ...kept },
+      ],
+      { duration: to > from ? OPEN_MS : CLOSE_MS, easing: DISCLOSURE_EASING },
+    );
+    pressed.current.run = run;
+    // The rows below follow this box while it moves.
+    clip.setAttribute("data-glide", to > from ? "grow" : "shrink");
+    run.onfinish = run.oncancel = () => {
+      if (pressed.current.run === run) clip.removeAttribute("data-glide");
+    };
+  });
+  return (event: { readonly detail: number }) => {
+    const clip = contentRef.current?.parentElement;
+    if (!clip || event.detail === 0 || prefersReducedMotion()) return;
+    pressed.current.from = clip.getBoundingClientRect().height;
+  };
 }

@@ -2371,7 +2371,7 @@ describe("MessagesTimeline agent messages", () => {
 });
 
 it.each(["minimal", "minimal-plus", "km"] as const)(
-  "keeps the %s to-do panel attached below the prompt when toggled",
+  "keeps the %s to-do panel under the prompt's edge when toggled",
   async (transcriptStyle) => {
     const runId = RunId.make("prompt-with-todos");
     const entries = deriveTimelineEntriesFromVisibleTurnItems({
@@ -2405,15 +2405,16 @@ it.each(["minimal", "minimal-plus", "km"] as const)(
       { transcriptStyle },
     );
     screen.container.style.width = "min(100%, 700px)";
-    const header = await vi.waitFor(() => screen.button(/3 of 4 To-dos Completed/));
+    const header = await vi.waitFor(() => screen.button(/3 of 4 to-dos/));
     const prompt = screen.container.querySelector("[data-user-message-bubble]")!;
     const panel = screen.container.querySelector("[data-turn-todos]")!;
+    const { width } = panel.getBoundingClientRect();
     const checkDock = async () => {
       const bubble = prompt.getBoundingClientRect();
       const todos = panel.getBoundingClientRect();
-      expect(Math.abs(todos.top - bubble.bottom)).toBeLessThan(1);
-      expect(todos.left).toBeGreaterThan(bubble.left);
-      expect(todos.right).toBeLessThan(bubble.right);
+      expect(todos.top).toBeGreaterThan(bubble.bottom);
+      expect(todos.right).toBeCloseTo(bubble.right, 0);
+      expect(todos.width).toBe(width);
       if (import.meta.env.VITE_CAPTURE_COMPOSER_BUMPS === "1" && transcriptStyle === "minimal") {
         const state = header.getAttribute("aria-expanded") === "true" ? "open" : "closed";
         await page.elementLocator(prompt.parentElement!).screenshot({

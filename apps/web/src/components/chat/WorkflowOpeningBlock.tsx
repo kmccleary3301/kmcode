@@ -26,7 +26,7 @@ import { Button } from "../ui/button";
 import { Tooltip, TooltipTrigger } from "../ui/tooltip";
 import { WorkflowMemberElapsed } from "./AgentElapsed";
 import { findRevealRef } from "./markdownFindContext";
-import { useTallEnoughToFold } from "./useTallEnoughToFold";
+import { usePressedFold, useTallEnoughToFold } from "./useTallEnoughToFold";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { EnvironmentSubagentAvatar } from "./V2LifecycleRow";
 
@@ -216,6 +216,7 @@ function WorkflowScript(props: { readonly script: string }) {
   const revealRef = findRevealRef(() => setExpanded(true));
   const { ref: contentRef, tallEnough: canFold } = useTallEnoughToFold();
   const folded = canFold && !expanded;
+  const pressFold = usePressedFold(contentRef);
   return (
     <div>
       <div
@@ -240,8 +241,10 @@ function WorkflowScript(props: { readonly script: string }) {
             size="xs"
             variant="ghost-muted"
             aria-expanded={expanded}
-            data-scroll-anchor-ignore
-            onClick={() => setExpanded((value) => !value)}
+            onClick={(event) => {
+              pressFold(event);
+              setExpanded((value) => !value);
+            }}
           >
             {expanded ? gt`Show less` : gt`Show full script`}
           </Button>

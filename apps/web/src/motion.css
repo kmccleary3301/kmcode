@@ -302,7 +302,13 @@
   }
 }
 
+/* Real rows take the place of the ones built from what was already known. */
+.trace-arrive {
+  animation: motion-fade 160ms var(--ease-disclosure);
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .trace-arrive,
   [data-waits],
   .motion-swap,
   .motion-swap-text,

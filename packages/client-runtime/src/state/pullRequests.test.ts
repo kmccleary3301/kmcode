@@ -7,6 +7,7 @@ import {
   IssueTrackerKind,
   ProjectId,
   PullRequestOperationError,
+  type PullRequestTrace,
   SourceControlProviderKind,
   WS_METHODS,
   type AuthSessionState,
@@ -3454,15 +3455,43 @@ it.effect(
     ),
 );
 
-it.effect("reads a pull request trace through its RPC query", () =>
+it.effect("shows trace spans before their medians, and the last trace at once on reopen", () =>
   Effect.gen(function* () {
-    const reads: Array<number> = [];
-    const expected = { headSha: "abc123", spans: [] };
+    const requests: Array<{ readonly number: number; readonly includeBaselines?: boolean }> = [];
+    const baselineGate = yield* Deferred.make<void>();
+    const fastSpan = {
+      id: "job:1",
+      parentId: null,
+      kind: "job" as const,
+      name: "Build",
+      workflowId: "wf-1",
+      workflowName: "CI",
+      status: "success" as const,
+      startedAt: "2026-12-01T10:00:00Z",
+      completedAt: "2026-12-01T10:00:20Z",
+      url: null,
+      baselineDurationMs: null,
+    };
+    const fast = { headSha: "abc123", spans: [fastSpan], baselinesPending: true };
+    const complete = {
+      headSha: "abc123",
+      spans: [{ ...fastSpan, baselineDurationMs: 12_000 }],
+    };
     const client = actionReplyClient({
-      [WS_METHODS.pullRequestsTrace]: (input: { readonly number: number }) =>
-        Effect.sync(() => {
-          reads.push(input.number);
-          return expected;
+      [WS_METHODS.pullRequestsTrace]: (input: {
+        readonly number: number;
+        readonly includeBaselines?: boolean;
+      }) =>
+        Effect.gen(function* () {
+          requests.push({
+            number: input.number,
+            ...(input.includeBaselines === undefined
+              ? {}
+              : { includeBaselines: input.includeBaselines }),
+          });
+          if (input.includeBaselines === false) return fast;
+          yield* Deferred.await(baselineGate);
+          return complete;
         }),
     });
     const { atoms, registry } = yield* makeTestRuntime(client);
@@ -3472,13 +3501,59 @@ it.effect("reads a pull request trace through its RPC query", () =>
         projectId: ProjectId.make("project-1"),
         repository: "acme/web",
         number: 7,
+        headSha: "abc123",
       },
     };
     const trace = atoms.trace(target);
-    const unmount = registry.mount(trace);
-    yield* Effect.addFinalizer(() => Effect.sync(unmount));
+    const seen = yield* Queue.unbounded<AsyncResult.AsyncResult<PullRequestTrace, unknown>>();
+    const unsubscribe = registry.subscribe(
+      trace,
+      (value) => {
+        Queue.offerUnsafe(seen, value);
+      },
+      { immediate: true },
+    );
 
-    expect(yield* AtomRegistry.getResult(registry, trace)).toEqual(expected);
-    expect(reads).toEqual([7]);
+    const emitted = yield* Stream.fromQueue(seen).pipe(
+      Stream.filter(AsyncResult.isSuccess),
+      Stream.runHead,
+    );
+    expect(Option.getOrThrow(emitted).value).toEqual(fast);
+    expect(Option.getOrThrow(emitted).waiting).toBe(true);
+
+    yield* Deferred.succeed(baselineGate, undefined);
+    const settled = yield* Stream.fromQueue(seen).pipe(
+      Stream.filter(
+        (result): result is AsyncResult.Success<PullRequestTrace, unknown> =>
+          AsyncResult.isSuccess(result) && !result.waiting,
+      ),
+      Stream.runHead,
+    );
+    expect(Option.getOrThrow(settled).value).toEqual(complete);
+    expect(requests).toEqual([
+      { number: 7, includeBaselines: false },
+      { number: 7, includeBaselines: true },
+    ]);
+
+    unsubscribe();
+    yield* Effect.yieldNow;
+    // A re-run keeps its commit, so a finished trace still refreshes behind what it shows.
+    using _now = vi.spyOn(Date, "now").mockReturnValue(4_000_000_000_000);
+    const refreshed: Array<AsyncResult.AsyncResult<PullRequestTrace, unknown>> = [];
+    const settledAgain = yield* Deferred.make<void>();
+    const stop = registry.subscribe(
+      trace,
+      (value) => {
+        refreshed.push(value);
+        if (refreshed.length > 1 && !value.waiting) Deferred.doneUnsafe(settledAgain, Effect.void);
+      },
+      { immediate: true },
+    );
+    yield* Effect.addFinalizer(() => Effect.sync(stop));
+    yield* Deferred.await(settledAgain);
+    expect(requests).toHaveLength(4);
+    for (const value of refreshed) {
+      expect(AsyncResult.getOrThrow(value).spans[0]?.baselineDurationMs).toBe(12_000);
+    }
   }),
 );

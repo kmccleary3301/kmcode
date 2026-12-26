@@ -12165,7 +12165,6 @@
   "95e434270986b514": "Wczytywanie wcześniejszych tur…",
   "f2e105ed82b1ed6f": "Wczytywanie pominiętych elementów…",
   "6b499328e2821246": "Wczytaj pominięte elementy",
-  "12f62891c1bb7c46": "Waiting for agent…",
   "4be486730c28d884": "Receipt unconfirmed",
   "d709f5b9ca38b7d9": "Wysyłanie…",
   "9b2c4fa142382ab3": "No receipt from the agent yet. Check the connection before resending.",
@@ -18116,6 +18115,7 @@
   ],
   "47bacdf642ff8831": "Expand all spans",
   "7eb79d35173725bc": "Collapse all spans",
+  "47f89d978a4bd4de": "Slow",
   "daa09941f976c800": "Unable to open CI details",
   "32c4e0cb9b506e43": "Search spans",
   "11860aed79fe36f3": "Timeline overview and zoom selection",
@@ -18125,6 +18125,7 @@
   "0ddfeea811938c09": "Resize timeline window end",
   "1f26da39d8a9d880": "No timing data",
   "36ffc1cd1542358b": ["Start ", ["timestamp"]],
+  "952528fe76716030": "Loading CI trace",
   "8501e93faa145ee7": [
     [
       "count",
@@ -18137,7 +18138,6 @@
   ],
   "7115a96aee66077f": ["Expand ", ["span"], "; ", ["children"]],
   "9481a8afe9c42c41": ["Collapse ", ["span"], "; ", ["children"]],
-  "47f89d978a4bd4de": "Slow",
   "3437b7ee03e3aceb": [["speed"], " compared with the ", ["duration"], " base-branch median"],
   "6351dcda75e1599e": [
     "CI trace · ",
@@ -18153,7 +18153,6 @@
     " spans"
   ],
   "545eae96b33a3969": "Search and explore workflow, job, queue, and step timings for this pull request.",
-  "fa042c92e0362c5e": "Loading CI trace",
   "5f5591b9522752ae": "No workflow runs or checks were found for this commit.",
   "4ff6b49f843c8994": "No spans match this search.",
   "92f342eb46986376": "median",

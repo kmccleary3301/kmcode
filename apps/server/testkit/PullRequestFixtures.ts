@@ -133,6 +133,7 @@ export function pullRequestServiceTestLayer(
     detail: unused("PullRequestService.detail"),
     preview: unused("PullRequestService.preview"),
     checks: unused("PullRequestService.checks"),
+    trace: unused("PullRequestService.trace"),
     watchFingerprint: unused("PullRequestService.watchFingerprint"),
     activity: unused("PullRequestService.activity"),
     changes: () => Stream.empty,

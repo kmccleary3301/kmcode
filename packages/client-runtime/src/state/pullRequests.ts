@@ -9,6 +9,7 @@ import {
   PullRequestStack,
   PullRequestListResult,
   PullRequestChecks,
+  PullRequestTrace,
   PullRequestDiffResult,
   PullRequestChangeBreakdown,
   PullRequestFilesViewedResult,
@@ -25,6 +26,7 @@ import {
   type PullRequestDiffInput,
   type PullRequestListEntry,
   type PullRequestRef,
+  type PullRequestTraceInput,
   type PullRequestMergeMethod,
   type PullRequestLabel,
   type PullRequestLabelCandidateList,
@@ -105,6 +107,56 @@ function normalizePullRequestQuery<A>(
         number,
         ...(allowStale === undefined ? {} : { allowStale }),
         ...(expectedAccountId === undefined ? {} : { expectedAccountId }),
+      },
+    });
+}
+
+/** Keeps the medians a reader already sees while the server looks them up again. */
+function keepTraceBaselines(
+  trace: PullRequestTrace,
+  previous: PullRequestTrace | undefined,
+): PullRequestTrace {
+  if (previous === undefined || previous.headSha !== trace.headSha) return trace;
+  const medians = new Map(previous.spans.map((span) => [span.id, span.baselineDurationMs]));
+  return {
+    ...trace,
+    spans: trace.spans.map((span) => ({
+      ...span,
+      baselineDurationMs: span.baselineDurationMs ?? medians.get(span.id) ?? null,
+    })),
+  };
+}
+
+function normalizePullRequestTraceQuery<A>(
+  query: (target: {
+    readonly environmentId: EnvironmentId;
+    readonly input: PullRequestTraceInput;
+  }) => A,
+) {
+  return ({
+    environmentId,
+    input: {
+      projectId,
+      host,
+      repository,
+      number,
+      allowStale,
+      expectedAccountId,
+      headSha,
+      baseBranch,
+    },
+  }: Parameters<typeof query>[0]) =>
+    query({
+      environmentId,
+      input: {
+        projectId,
+        ...(host === undefined ? {} : { host }),
+        repository,
+        number,
+        ...(allowStale === undefined ? {} : { allowStale }),
+        ...(expectedAccountId === undefined ? {} : { expectedAccountId }),
+        ...(headSha === undefined ? {} : { headSha }),
+        ...(baseBranch === undefined ? {} : { baseBranch }),
       },
     });
 }
@@ -2009,13 +2061,34 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     ),
   );
 
-  const trace = normalizePullRequestQuery(
+  const trace = normalizePullRequestTraceQuery(
     createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:trace",
+      persistence: persistQuery(PullRequestTrace),
       tag: WS_METHODS.pullRequestsTrace,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsTrace, input),
+      // A re-run starts over on the same commit, so even a finished trace is read again.
       staleTimeMs: 15_000,
       refreshTrigger: refRefreshTrigger,
+      execute: Effect.fn("pullRequests.trace")(function* (input, emit, previous) {
+        const fast = yield* routedRequest(WS_METHODS.pullRequestsTrace, {
+          ...input,
+          includeBaselines: false,
+        });
+        // Older servers ignore includeBaselines and already include any medians.
+        if (fast.baselinesPending !== true) return fast;
+        const shown = keepTraceBaselines(fast, Option.getOrUndefined(previous));
+        yield* emit(shown);
+        return yield* routedRequest(WS_METHODS.pullRequestsTrace, {
+          ...input,
+          ...(fast.headSha === null ? {} : { headSha: fast.headSha }),
+          includeBaselines: true,
+        }).pipe(
+          Effect.orElseSucceed((): PullRequestTrace => ({
+            headSha: shown.headSha,
+            spans: shown.spans,
+          })),
+        );
+      }),
     }),
   );
   const acceptEdit = (

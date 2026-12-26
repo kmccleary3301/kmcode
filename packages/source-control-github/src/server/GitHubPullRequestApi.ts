@@ -23,6 +23,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import {
   resolvePullRequestAuthorFilter,
+  NonNegativeInt,
   PositiveInt,
   PullRequestMergeMethod,
   TrimmedNonEmptyString,
@@ -686,6 +687,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly repository: string;
       readonly host: string;
       readonly number: number;
+      readonly headSha?: string | null;
+      readonly baseBranch?: string | null;
     }) => Effect.Effect<ProviderChangeRequestTrace, GitHubPullRequestApiError>;
     readonly getPullRequestTraceBaseline: (input: {
       readonly cwd: string;
@@ -1009,13 +1012,15 @@ const TraceWorkflowRun = Schema.Struct({
   updated_at: Schema.String,
   html_url: Schema.String,
 });
-const TraceWorkflowRuns = Schema.Struct({ workflow_runs: Schema.Array(TraceWorkflowRun) });
+const TraceWorkflowRuns = Schema.Struct({
+  total_count: Schema.optional(NonNegativeInt),
+  workflow_runs: Schema.Array(TraceWorkflowRun),
+});
 const TraceWorkflowJob = Schema.Struct({
   id: PositiveInt,
   name: Schema.String,
   status: Schema.String,
   conclusion: Schema.NullOr(Schema.String),
-  created_at: Schema.optional(Schema.NullOr(Schema.String)),
   started_at: Schema.NullOr(Schema.String),
   completed_at: Schema.NullOr(Schema.String),
   html_url: Schema.String,
@@ -1031,7 +1036,10 @@ const TraceWorkflowJob = Schema.Struct({
     ),
   ),
 });
-const TraceWorkflowJobs = Schema.Struct({ jobs: Schema.Array(TraceWorkflowJob) });
+const TraceWorkflowJobs = Schema.Struct({
+  total_count: Schema.optional(NonNegativeInt),
+  jobs: Schema.Array(TraceWorkflowJob),
+});
 const decodeTraceWorkflowRuns = Schema.decodeUnknownResult(
   Schema.fromJsonString(TraceWorkflowRuns),
 );
@@ -1546,36 +1554,61 @@ export const make = Effect.gen(function* () {
     readonly repository: string;
     readonly operation: string;
     readonly path: string;
+    readonly pageSize?: number;
     readonly successfulLimit?: number;
   }) {
     const { owner, name } = parseRepositorySelector(input.repository);
-    const runs: Array<typeof TraceWorkflowRun.Type> = [];
-    let successfulCount = 0;
-    for (let page = 1; page <= TRACE_MAX_PAGES; page++) {
-      const current = yield* restRead({
+    const pageSize = input.pageSize ?? TRACE_PAGE_SIZE;
+    const readPage = (page: number) =>
+      restRead({
         cwd: input.cwd,
         host: input.host,
         operation: input.operation,
-        path: `repos/${owner}/${name}/${input.path}&per_page=${TRACE_PAGE_SIZE}&page=${page}`,
-        decode: (raw) =>
-          Result.map(decodeTraceWorkflowRuns(raw), (response) => response.workflow_runs),
+        path: `repos/${owner}/${name}/${input.path}&per_page=${pageSize}&page=${page}`,
+        decode: decodeTraceWorkflowRuns,
       });
-      runs.push(...current);
-      successfulCount += current.filter(
-        (run) => run.status === "completed" && run.conclusion === "success",
-      ).length;
-      if (
-        current.length < TRACE_PAGE_SIZE ||
-        (input.successfulLimit !== undefined && successfulCount >= input.successfulLimit)
-      ) {
-        break;
+
+    const first = yield* readPage(1);
+    const runs: Array<typeof TraceWorkflowRun.Type> = [...first.workflow_runs];
+    if (input.successfulLimit === undefined) {
+      if (first.workflow_runs.length >= pageSize) {
+        if (first.total_count !== undefined && first.total_count > pageSize) {
+          const lastPage = Math.min(TRACE_MAX_PAGES, Math.ceil(first.total_count / pageSize));
+          const rest = yield* Effect.forEach(
+            Array.from({ length: Math.max(0, lastPage - 1) }, (_, index) => index + 2),
+            readPage,
+            { concurrency: 4 },
+          );
+          for (const page of rest) runs.push(...page.workflow_runs);
+        } else if (first.total_count === undefined) {
+          for (let page = 2; page <= TRACE_MAX_PAGES; page++) {
+            const next = yield* readPage(page);
+            runs.push(...next.workflow_runs);
+            if (next.workflow_runs.length < pageSize) break;
+          }
+        }
+      }
+      return runs;
+    }
+
+    let successfulCount = first.workflow_runs.filter(
+      (run) => run.status === "completed" && run.conclusion === "success",
+    ).length;
+    if (first.workflow_runs.length >= pageSize && successfulCount < input.successfulLimit) {
+      for (let page = 2; page <= TRACE_MAX_PAGES; page++) {
+        const next = yield* readPage(page);
+        runs.push(...next.workflow_runs);
+        successfulCount += next.workflow_runs.filter(
+          (run) => run.status === "completed" && run.conclusion === "success",
+        ).length;
+        if (next.workflow_runs.length < pageSize || successfulCount >= input.successfulLimit) {
+          break;
+        }
       }
     }
-    return input.successfulLimit === undefined
-      ? runs
-      : runs
-          .filter((run) => run.status === "completed" && run.conclusion === "success")
-          .slice(0, input.successfulLimit);
+    return runs
+      .filter((run) => run.status === "completed" && run.conclusion === "success")
+      .slice(0, input.successfulLimit);
   });
 
   const readTraceJobsForRun = Effect.fn("readTraceJobsForRun")(function* (input: {
@@ -1586,17 +1619,33 @@ export const make = Effect.gen(function* () {
     readonly operation: string;
   }) {
     const { owner, name } = parseRepositorySelector(input.repository);
-    const jobs: Array<typeof TraceWorkflowJob.Type> = [];
-    for (let page = 1; page <= TRACE_MAX_PAGES; page++) {
-      const current = yield* restRead({
+    const readPage = (page: number) =>
+      restRead({
         cwd: input.cwd,
         host: input.host,
         operation: input.operation,
         path: `repos/${owner}/${name}/actions/runs/${input.runId}/jobs?per_page=${TRACE_PAGE_SIZE}&page=${page}`,
-        decode: (raw) => Result.map(decodeTraceWorkflowJobs(raw), (response) => response.jobs),
+        decode: decodeTraceWorkflowJobs,
       });
-      jobs.push(...current);
-      if (current.length < TRACE_PAGE_SIZE) break;
+
+    const first = yield* readPage(1);
+    const jobs: Array<typeof TraceWorkflowJob.Type> = [...first.jobs];
+    if (first.jobs.length >= TRACE_PAGE_SIZE) {
+      if (first.total_count !== undefined && first.total_count > TRACE_PAGE_SIZE) {
+        const lastPage = Math.min(TRACE_MAX_PAGES, Math.ceil(first.total_count / TRACE_PAGE_SIZE));
+        const rest = yield* Effect.forEach(
+          Array.from({ length: Math.max(0, lastPage - 1) }, (_, index) => index + 2),
+          readPage,
+          { concurrency: 4 },
+        );
+        for (const page of rest) jobs.push(...page.jobs);
+      } else if (first.total_count === undefined) {
+        for (let page = 2; page <= TRACE_MAX_PAGES; page++) {
+          const next = yield* readPage(page);
+          jobs.push(...next.jobs);
+          if (next.jobs.length < TRACE_PAGE_SIZE) break;
+        }
+      }
     }
     return jobs;
   });
@@ -2018,10 +2067,21 @@ export const make = Effect.gen(function* () {
   const getPullRequestTrace: GitHubPullRequestApi["Service"]["getPullRequestTrace"] = Effect.fn(
     "getPullRequestTrace",
   )(function* (input) {
-    const detail = yield* getPullRequestDetail(input);
-    const headSha = detail.headSha ?? null;
+    let headSha = input.headSha?.trim() || null;
+    let baseBranch = input.baseBranch === undefined ? null : input.baseBranch?.trim() || null;
+    if (headSha === null || input.baseBranch === undefined) {
+      const { owner, name } = parseRepositorySelector(input.repository);
+      const allowReserve = yield* SourceControlRateLimit.Interactive;
+      const head = yield* client.PullRequestTraceHead({ owner, name, number: input.number }).pipe(
+        graphql({ ...input, operation: "getPullRequestTrace", allowReserve }),
+        Effect.map((result) => result.repository?.pullRequest ?? null),
+        Effect.flatMap(found({ ...input, operation: "getPullRequestTrace" })),
+      );
+      headSha = head.headRefOid?.trim() || null;
+      baseBranch = head.baseRefName?.trim() || null;
+    }
     if (headSha === null) {
-      return { headSha: null, baseBranch: detail.baseBranch ?? null, spans: [] };
+      return { headSha: null, baseBranch, spans: [] };
     }
     const runs = yield* readTraceWorkflowRunPages({
       ...input,
@@ -2036,7 +2096,7 @@ export const make = Effect.gen(function* () {
           runId: run.id,
           operation: "getPullRequestTrace",
         }),
-      { concurrency: 4 },
+      { concurrency: 6 },
     );
     const spans: ProviderChangeRequestTrace["spans"][number][] = [];
     for (const [runIndex, run] of runs.entries()) {
@@ -2099,7 +2159,7 @@ export const make = Effect.gen(function* () {
         }
       }
     }
-    return { headSha, baseBranch: detail.baseBranch ?? null, spans };
+    return { headSha, baseBranch, spans };
   });
 
   const getPullRequestTraceBaseline: GitHubPullRequestApi["Service"]["getPullRequestTraceBaseline"] =
@@ -2107,7 +2167,8 @@ export const make = Effect.gen(function* () {
       const runs = yield* readTraceWorkflowRunPages({
         ...input,
         operation: "getPullRequestTraceBaseline",
-        path: `actions/workflows/${encodeURIComponent(input.workflowId)}/runs?branch=${encodeURIComponent(input.baseBranch)}`,
+        path: `actions/workflows/${encodeURIComponent(input.workflowId)}/runs?branch=${encodeURIComponent(input.baseBranch)}&status=success`,
+        pageSize: TRACE_BASELINE_RUNS,
         successfulLimit: TRACE_BASELINE_RUNS,
       });
       const history = yield* Effect.forEach(
@@ -2118,7 +2179,7 @@ export const make = Effect.gen(function* () {
             runId: run.id,
             operation: "getPullRequestTraceBaseline",
           }),
-        { concurrency: 3 },
+        { concurrency: 5 },
       );
       return {
         runs: history.map((jobs) => ({

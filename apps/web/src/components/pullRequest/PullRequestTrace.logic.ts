@@ -1,4 +1,9 @@
-import type { PullRequestTrace, PullRequestTraceSpan } from "@t3tools/contracts";
+import type {
+  PullRequestCheck,
+  PullRequestCheckStatus,
+  PullRequestTrace,
+  PullRequestTraceSpan,
+} from "@t3tools/contracts";
 
 export interface TraceWindow {
   readonly start: number;
@@ -30,9 +35,24 @@ export interface PullRequestTraceRow {
   readonly durationMs: number | null;
 }
 
+export interface PullRequestTraceOverviewBar {
+  readonly id: string;
+  readonly status: PullRequestCheckStatus;
+  readonly offset: number;
+  readonly width: number;
+}
+
 const MIN_TRACE_WINDOW = 0.04;
 /** The live marker leaves room for active bars to grow without rescaling every tick. */
 export const LIVE_TRACE_NOW_POSITION = 0.94;
+const TRACE_TIMESTAMP_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
 const clampUnit = (value: number) => Math.min(1, Math.max(0, value));
 
 function timeOf(value: string | null): number | null {
@@ -155,15 +175,56 @@ export function classifyTraceSpeed(
 
 export function formatTraceTimestamp(timestampMs: number): string {
   const date = new Date(timestampMs);
-  const dateText = new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(date);
+  const dateText = TRACE_TIMESTAMP_FORMATTER.format(date);
   return `${dateText}.${String(date.getMilliseconds()).padStart(3, "0")}`;
+}
+
+export function buildProvisionalTraceFromChecks(
+  headSha: string | null,
+  checks: ReadonlyArray<PullRequestCheck> | undefined,
+): PullRequestTrace | null {
+  if (checks === undefined || checks.length === 0) return null;
+  const spans: PullRequestTraceSpan[] = [];
+  for (const [index, check] of checks.entries()) {
+    if (check.placeholder) continue;
+    spans.push({
+      id: `provisional-check:${index}:${check.name}`,
+      parentId: null,
+      kind: "check",
+      name: check.name,
+      workflowId: null,
+      workflowName: null,
+      status: check.status,
+      startedAt: check.startedAt ?? null,
+      completedAt: check.completedAt ?? null,
+      url: check.url,
+      baselineDurationMs: null,
+    });
+  }
+  return spans.length === 0 ? null : { headSha, spans };
+}
+
+export function buildTraceOverviewBars(
+  trace: PullRequestTrace,
+  axis: TraceAxis | null,
+  nowMs: number,
+): ReadonlyArray<PullRequestTraceOverviewBar> {
+  if (axis === null) return [];
+  const bars: PullRequestTraceOverviewBar[] = [];
+  for (const span of trace.spans) {
+    const start = timeOf(span.startedAt);
+    const end = start === null ? null : spanEnd(span, start, nowMs);
+    if (start === null || end === null) continue;
+    const clippedStart = Math.max(start, axis.originMs);
+    const clippedEnd = Math.min(end, axis.originMs + axis.spanMs);
+    bars.push({
+      id: span.id,
+      status: span.status,
+      offset: clampUnit((clippedStart - axis.originMs) / axis.spanMs),
+      width: Math.max(0, clippedEnd - clippedStart) / axis.spanMs,
+    });
+  }
+  return bars;
 }
 
 function niceTickStep(spanMs: number): number {
@@ -202,8 +263,9 @@ export function buildTraceRows(
   query: string,
   collapsedIds: ReadonlySet<string>,
   window: TraceWindow,
+  precomputedAxis?: TraceAxis | null,
 ): ReadonlyArray<PullRequestTraceRow> {
-  const axis = buildTraceAxis(trace, nowMs);
+  const axis = precomputedAxis === undefined ? buildTraceAxis(trace, nowMs) : precomputedAxis;
   const visible = normalizeTraceWindow(window);
   const byId = new Map(trace.spans.map((span) => [span.id, span]));
   const children = new Map<string, PullRequestTraceSpan[]>();

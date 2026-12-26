@@ -3679,8 +3679,40 @@ layer("GitHubPullRequestApi.layer", (it) => {
       ]);
       expect(restCallsTo("actions/runs/14/jobs")).toHaveLength(0);
       expect(restCallsTo("actions/workflows/88/runs")[0]?.path).toBe(
-        "repos/acme/web/actions/workflows/88/runs?branch=main%20branch&per_page=100&page=1",
+        "repos/acme/web/actions/workflows/88/runs?branch=main%20branch&status=success&per_page=5&page=1",
       );
     }),
+  );
+
+  it.effect(
+    "skips the pull request lookup for a trace when headSha and baseBranch are already known",
+    () =>
+      Effect.gen(function* () {
+        mockedExecute.mockImplementation((call) =>
+          Effect.succeed(
+            output(
+              encodeJson(
+                call.kind === "graphql"
+                  ? coreResponse()
+                  : call.path.includes("/jobs?")
+                    ? { jobs: [] }
+                    : { workflow_runs: [] },
+              ),
+            ),
+          ),
+        );
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+        const trace = yield* cli.getPullRequestTrace({
+          ...pullRequestInput,
+          headSha: "abc123",
+          baseBranch: "main",
+        });
+
+        expect(trace).toEqual({ headSha: "abc123", baseBranch: "main", spans: [] });
+        expect(mockedExecute.mock.calls.filter(([call]) => call.kind === "graphql")).toHaveLength(
+          0,
+        );
+      }),
   );
 });

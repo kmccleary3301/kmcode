@@ -2,8 +2,10 @@ import type { PullRequestTrace } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildProvisionalTraceFromChecks,
   buildTraceAxis,
   buildTraceAxisTicks,
+  buildTraceOverviewBars,
   buildTraceRows,
   classifyTraceSpeed,
   formatTraceDuration,
@@ -187,5 +189,32 @@ describe("pull request CI trace logic", () => {
     expect(buildTraceAxis(untimed, BASE_MS)).toBeNull();
     const untimedRows = buildTraceRows(untimed, BASE_MS, "", new Set(), FULL_WINDOW);
     expect(untimedRows.every((row) => row.bar === null)).toBe(true);
+    expect(buildTraceOverviewBars(untimed, null, BASE_MS)).toEqual([]);
+  });
+
+  it("builds provisional check rows without placeholders and derives overview bars directly", () => {
+    const provisional = buildProvisionalTraceFromChecks("abc123", [
+      {
+        name: "Tests",
+        status: "success",
+        description: null,
+        url: "https://github.com/acme/web/actions/runs/1",
+        startedAt: at(0),
+        completedAt: at(30),
+      },
+      {
+        name: "Placeholder",
+        status: "action-required",
+        description: null,
+        url: null,
+        placeholder: true,
+      },
+    ]);
+    expect(provisional?.headSha).toBe("abc123");
+    expect(provisional?.spans).toHaveLength(1);
+    expect(provisional?.spans[0]).toMatchObject({ kind: "check", name: "Tests" });
+    expect(
+      buildTraceOverviewBars(trace, axisAt(trace, BASE_MS + 70_000), BASE_MS + 70_000),
+    ).toHaveLength(4);
   });
 });

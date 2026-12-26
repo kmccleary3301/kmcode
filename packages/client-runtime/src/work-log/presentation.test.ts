@@ -452,9 +452,9 @@ describe("restored work-log presentation helpers", () => {
         toolName: "mcp__t3-code__t3_thread_read",
         args: {},
         running: false,
-        displayName: "Read a T3 thread",
+        displayName: "Read a thread",
       }).verb,
-    ).toBe("Read a T3 thread");
+    ).toBe("Read a thread");
     expect(
       deriveToolVerbObject({
         toolName: "read",

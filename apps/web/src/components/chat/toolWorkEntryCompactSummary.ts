@@ -446,7 +446,7 @@ export function resolveToolWorkEntryCompactSummary(input: {
       ? (delegateTaskTarget ?? target ?? presentation.toolName)
       : verbObj.object || (isT3Tool ? "" : (target ?? presentation.toolName));
   const threadDetailSuffix =
-    t3ThreadToolDefinition?.labels[3].endsWith("a T3 thread") === true ? " a T3 thread" : "";
+    t3ThreadToolDefinition?.labels[3].endsWith("a thread") === true ? " a thread" : "";
   const threadVerb =
     threadTarget !== undefined &&
     threadDetailSuffix.length > 1 &&

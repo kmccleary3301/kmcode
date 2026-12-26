@@ -100,7 +100,8 @@ export type T3McpToolSummaryAction =
   | "aperture-widget-push"
   | "aperture-widget-preview"
   | "aperture-widget-render"
-  | "send-to-user";
+  | "send-to-user"
+  | "tool-search";
 
 export interface T3McpToolDefinition {
   readonly displayName: string;
@@ -250,16 +251,13 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "schedule-delete",
   ),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
-  create_threads: tool(["Create", "Creating", "Created", "T3 threads"], "thread-create"),
-  t3_thread_start: tool(["Start", "Starting", "Started", "a T3 thread"], "thread-create"),
-  t3_thread_list: tool(["List", "Listing", "Listed", "T3 threads"], "thread-list"),
-  t3_thread_read: tool(["Read", "Reading", "Read", "a T3 thread"], "thread-read"),
-  t3_thread_send: tool(["Send", "Sending", "Sent", "to a T3 thread"], "thread-send"),
-  t3_thread_broadcast: tool(
-    ["Send", "Sending", "Sent", "to multiple T3 threads"],
-    "thread-broadcast",
-  ),
-  t3_thread_wait: tool(["Wait", "Waiting", "Waited", "for a T3 thread"], "thread-wait"),
+  create_threads: tool(["Create", "Creating", "Created", "threads"], "thread-create"),
+  t3_thread_start: tool(["Start", "Starting", "Started", "a thread"], "thread-create"),
+  t3_thread_list: tool(["List", "Listing", "Listed", "threads"], "thread-list"),
+  t3_thread_read: tool(["Read", "Reading", "Read", "a thread"], "thread-read"),
+  t3_thread_send: tool(["Send", "Sending", "Sent", "to a thread"], "thread-send"),
+  t3_thread_broadcast: tool(["Send", "Sending", "Sent", "to multiple threads"], "thread-broadcast"),
+  t3_thread_wait: tool(["Wait", "Waiting", "Waited", "for a thread"], "thread-wait"),
   t3_workflow_stop: tool(
     ["Stop", "Stopping", "Requested a stop for", "a workflow"],
     "workflow-stop",
@@ -269,7 +267,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "background-wait",
   ),
   t3_thread_interrupt: tool(
-    ["Interrupt", "Interrupting", "Requested an interrupt of", "a T3 thread"],
+    ["Interrupt", "Interrupting", "Requested an interrupt of", "a thread"],
     "thread-interrupt",
   ),
   t3_worktree_handoff: tool(
@@ -424,7 +422,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   t3_thread_search: tool(["Search", "Searching", "Searched", "thread content"], "thread-search"),
   t3_thread_transfers: tool(["Read", "Reading", "Read", "thread transfers"], "thread-transfers"),
   t3_thread_organize: tool(["Organize", "Organizing", "Organized", "a thread"], "thread-organize"),
-  t3_thread_update: tool(["Update", "Updating", "Updated", "T3 thread metadata"], "thread-update"),
+  t3_thread_update: tool(["Update", "Updating", "Updated", "thread details"], "thread-update"),
   t3_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
   t3_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
   t3_preview_close: tool(["Close", "Closing", "Closed", "a preview tab"], "browser", "browser"),
@@ -507,12 +505,16 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "aperture-widget-render",
   ),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
+  tool_search: tool(["Search", "Searching", "Searched", "tools"], "tool-search"),
 };
 
 export const T3_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(T3_MCP_TOOLS));
 
 function normalizeT3McpToolLabel(value: string): string {
-  return value.replace(/\s+(?:complete|completed)\s*$/i, "").trim();
+  return value
+    .replace(/\s+(?:complete|completed)\s*$/i, "")
+    .replace(/^\s*run (?=mcp[-_]|t3[-_]?code)/i, "")
+    .trim();
 }
 
 // Timelines resolve every work row's tool name on each update; names repeat across updates.

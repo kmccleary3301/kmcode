@@ -2078,6 +2078,29 @@ export function summarizeT3ToolCalls(
       }
       break;
     }
+    case "tool-search": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Searched tools ${{ count }} time`,
+                other: part`Searched tools ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to search tools ${{ count }} time`,
+                other: part`Tried to search tools ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "thread-broadcast": {
       const requestedTargets = new Set<string>();
       const deliveredTargets = new Set<string>();

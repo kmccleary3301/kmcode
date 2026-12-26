@@ -274,22 +274,16 @@ export async function renderThumbnailFromBitmap(
   colorSpace: PredefinedColorSpace,
   encode: EncodeCanvas,
 ): Promise<Blob | null> {
-  const side = Math.min(bitmap.width, bitmap.height);
-  if (side <= 0) return null;
-  const dimension = Math.min(256, side);
-  const surface = createCanvas(dimension, dimension, colorSpace);
+  // Keeps the picture's shape: a tile crops it, and a sent message grows from it uncropped.
+  const short = Math.min(bitmap.width, bitmap.height);
+  if (short <= 0) return null;
+  const scale = Math.min(1, 384 / short, 1024 / Math.max(bitmap.width, bitmap.height));
+  const width = Math.max(1, Math.round(bitmap.width * scale));
+  const height = Math.max(1, Math.round(bitmap.height * scale));
+  const surface = createCanvas(width, height, colorSpace);
   if (!surface) return null;
-  surface.context.drawImage(
-    bitmap,
-    (bitmap.width - side) / 2,
-    (bitmap.height - side) / 2,
-    side,
-    side,
-    0,
-    0,
-    dimension,
-    dimension,
-  );
+  surface.context.imageSmoothingQuality = "high";
+  surface.context.drawImage(bitmap, 0, 0, width, height);
   return encode(surface.canvas, colorSpace, 1, "image/png");
 }
 

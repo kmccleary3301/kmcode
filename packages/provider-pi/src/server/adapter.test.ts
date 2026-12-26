@@ -1738,6 +1738,49 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "keeps the to-do list and the waited jobs OMP reports beside their text",
+    Effect.gen(function* () {
+      const { fake, thread, harness } = yield* openPi({ dialect: OMP_DIALECT });
+      const turn = yield* beginTurn(thread, fake);
+      const phases = [
+        { name: "Fix", tasks: [{ content: "Find the cause", status: "in_progress" }] },
+      ];
+      const job = { id: "ps-1", type: "bash", status: "running", label: "run", durationMs: 170 };
+      yield* fake.emitAll(
+        pi.toolStart("plan", "todo", { op: "init" }),
+        pi.toolEnd("plan", "todo", textResult("1 left", { details: { op: "init", phases } })),
+        pi.toolStart("hold", "wait", {}),
+        pi.toolEnd(
+          "hold",
+          "wait",
+          textResult("1 running", {
+            details: { op: "wait", jobs: [{ ...job, resultText: "a long log" }] },
+          }),
+        ),
+        pi.toolStart("look", "read", { path: "a.ts" }),
+        pi.toolEnd("look", "read", textResult("text", { details: { phases, body: "text" } })),
+        pi.settled(),
+      );
+      yield* turn.awaitTerminal();
+      for (const [id, details] of [
+        ["plan", { op: "init", phases }],
+        ["hold", { op: "wait", jobs: [job] }],
+        ["look", undefined],
+      ] as const) {
+        const event = harness
+          .events()
+          .findLast(
+            (candidate) =>
+              candidate.type === "turn_item.updated" &&
+              candidate.turnItem.nativeItemRef?.nativeId === id,
+          );
+        const item = event?.type === "turn_item.updated" ? event.turnItem : undefined;
+        assert.deepEqual(item?.type === "dynamic_tool" ? item.details : null, details);
+      }
+    }),
+  );
+
+  piTest(
     "ends a returned OMP job if its process dies before the last frame",
     Effect.gen(function* () {
       const { fake, thread, harness } = yield* openPi({ dialect: OMP_DIALECT });

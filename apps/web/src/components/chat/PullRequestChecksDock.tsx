@@ -149,6 +149,7 @@ export function PullRequestChecksDockContent({
   const [confirmingMerge, setConfirmingMerge] = useState(false);
   const [fixRequestedFor, setFixRequestedFor] = useState<string | null>(null);
   const [traceDialogKey, setTraceDialogKey] = useState<string | null>(null);
+  const [traceIntentKey, setTraceIntentKey] = useState<string | null>(null);
   const { checks } = detail;
   const failed = failedChecksOf(checks);
   const failedKey = failed
@@ -171,6 +172,9 @@ export function PullRequestChecksDockContent({
     resolvedReference.number,
   ]);
   const traceDialogOpen = traceDialogKey === traceReferenceKey;
+  const tracePrefetch = traceIntentKey === traceReferenceKey;
+  const warmTrace = () => setTraceIntentKey(traceReferenceKey);
+  const coolTrace = () => setTraceIntentKey(null);
 
   const headline = checksDockHeadline(checks);
   const label = actionPending
@@ -306,6 +310,10 @@ export function PullRequestChecksDockContent({
                   size="icon-xs"
                   variant="ghost"
                   aria-label={gt`Open CI trace`}
+                  onPointerEnter={warmTrace}
+                  onPointerLeave={coolTrace}
+                  onFocus={warmTrace}
+                  onBlur={coolTrace}
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={() => setTraceDialogKey(traceReferenceKey)}
                 />
@@ -447,10 +455,14 @@ export function PullRequestChecksDockContent({
       ) : null}
       <PullRequestTraceDialog
         open={traceDialogOpen}
+        prefetch={tracePrefetch}
         onOpenChange={(open) => setTraceDialogKey(open ? traceReferenceKey : null)}
         environmentId={environmentId}
         reference={resolvedReference}
         threadRef={threadRef}
+        headSha={detail.headSha ?? null}
+        baseBranch={detail.baseBranch ?? null}
+        checks={detail.checks}
       />
     </ComposerBanner.Attachment>
   );

@@ -4029,14 +4029,33 @@ it.effect("uses cached base-branch medians for workflow jobs and steps", () =>
     });
     const reference = { projectId: ProjectId.make("p1"), repository: "acme/web", number: 1 };
 
+    const fast = yield* service.trace({ ...reference, includeBaselines: false });
+    assert.strictEqual(fast.baselinesPending, true);
+    assert.strictEqual(fast.spans.find(({ id }) => id === "job:1")?.baselineDurationMs, null);
+
     const first = yield* service.trace(reference);
+    assert.strictEqual(first.baselinesPending, undefined);
     assert.strictEqual(first.spans.find(({ id }) => id === "job:1")?.baselineDurationMs, 30_000);
     assert.strictEqual(first.spans.find(({ id }) => id === "step:1")?.baselineDurationMs, 15_000);
+    assert.strictEqual(traceReads, 1);
 
+    const again = yield* service.trace({
+      ...reference,
+      headSha: "abc123",
+      includeBaselines: false,
+    });
+    assert.strictEqual(again.baselinesPending, undefined);
+    assert.strictEqual(again.spans.find(({ id }) => id === "job:1")?.baselineDurationMs, 30_000);
+    assert.strictEqual(traceReads, 1);
+
+    // A re-run keeps its commit, so a finished trace is read again too.
     yield* TestClock.adjust("16 seconds");
-    yield* service.trace(reference);
-
+    yield* service.trace({ ...reference, headSha: "abc123" });
     assert.strictEqual(traceReads, 2);
+
+    // A new head commit reads its own trace with the medians already known.
+    yield* service.trace({ ...reference, headSha: "def456" });
+    assert.strictEqual(traceReads, 3);
     assert.strictEqual(baselineReads, 1);
   }),
 );

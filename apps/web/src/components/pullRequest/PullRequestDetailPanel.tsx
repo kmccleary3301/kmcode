@@ -498,7 +498,11 @@ export function PullRequestDetailPanel({
   // Derived after the query hooks so React Compiler caches closures keyed on it.
   const pullRequestKey = pullRequestRefKey(reference);
   const [traceDialogFor, setTraceDialogFor] = useState<string | null>(null);
+  const [traceIntentKey, setTraceIntentKey] = useState<string | null>(null);
   const traceDialogOpen = traceDialogFor === pullRequestKey;
+  const tracePrefetch = traceIntentKey === pullRequestKey;
+  const warmTrace = () => setTraceIntentKey(pullRequestKey);
+  const coolTrace = () => setTraceIntentKey(null);
   const pageTab = useGuideRunStore((state) =>
     tabOnPage ? (state.pageDetailTabs[guideKey] ?? null) : null,
   );
@@ -2345,6 +2349,10 @@ export function PullRequestDetailPanel({
                   size="icon-xs"
                   variant="ghost-muted"
                   aria-label={gt`Open CI trace`}
+                  onPointerEnter={warmTrace}
+                  onPointerLeave={coolTrace}
+                  onFocus={warmTrace}
+                  onBlur={coolTrace}
                   onClick={() => setTraceDialogFor(pullRequestKey)}
                   className={cn("shrink-0", tab === "code" && "ml-auto")}
                 />
@@ -2580,10 +2588,14 @@ export function PullRequestDetailPanel({
       ) : null}
       <PullRequestTraceDialog
         open={traceDialogOpen}
+        prefetch={tracePrefetch}
         onOpenChange={(open) => setTraceDialogFor(open ? pullRequestKey : null)}
         environmentId={environmentId}
         reference={reference}
         threadRef={threadRef}
+        headSha={detail?.headSha ?? null}
+        baseBranch={detail?.baseBranch ?? null}
+        checks={detail?.checks}
       />
     </div>
   );

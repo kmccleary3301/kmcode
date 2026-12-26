@@ -105,7 +105,11 @@ import {
 import * as Haptics from "expo-haptics";
 import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { KeyboardController, KeyboardEvents } from "react-native-keyboard-controller";
-import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
+import {
+  useViewabilityAmount,
+  type LegendListRef,
+  type LegendListRenderItemProps,
+} from "@legendapp/list/react-native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import {
@@ -214,6 +218,7 @@ import {
   fadeStyle,
   useMobileMotion,
 } from "../../components/ui/Motion";
+import { useAppActive } from "../../lib/appState";
 import { MOBILE_MOTION, SCROLL_EDGE_FADE } from "../../lib/designTokens";
 import { MOBILE_EASING, MOBILE_TRANSITION } from "../../lib/easing";
 import { useFilePreviewGallery, FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
@@ -533,6 +538,8 @@ export interface ThreadFeedProps {
   readonly onOpenAgents?: (() => void) | undefined;
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
   readonly syncing?: boolean;
+  /** Includes quick reconnects that finish before the syncing label appears. */
+  readonly catchingUp?: boolean;
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly windowsHost?: boolean;
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
@@ -3833,15 +3840,15 @@ function DisclosureRow(props: {
   kind: "reply" | "step" | "thinking" | "other";
   foldMotion: "open" | "close" | undefined;
   reduced: boolean;
-  itemKey: string;
+  row: GroupedThreadFeedRow;
   index: number;
   layout: DisclosureLayout | null;
   dimmed: boolean;
   children: ReactNode;
 }) {
-  const { itemKey, layout, arrivals } = props;
+  const { row, layout, arrivals } = props;
+  const itemKey = row.id;
   const gt = useGT();
-  const row = props.rows[props.index]!;
   const [wait] = useState(() => arrivals.replacesWait(row, props.index));
   const [insertion] = useState(() =>
     props.kind === "other" || props.kind === "thinking"
@@ -4046,6 +4053,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // Recycling a row disposes its native audio player, so a started clip's row stays rendered.
   const [retainedMediaRowId, setRetainedMediaRowId] = useState<string | null>(null);
   const focused = useIsFocused();
+  const appActive = useAppActive();
   if (!focused && retainedMediaRowId !== null) setRetainedMediaRowId(null);
   const { themeAppearance, appearance, mathRenderingEnabled, transcriptStyle } =
     useAppearancePreferences();
@@ -5020,10 +5028,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const jumpToMessageId = props.jumpToMessageId ?? openAnchorMessageId ?? null;
   const jumpsToOpenAnchor = !props.jumpToMessageId && jumpToMessageId !== null;
   const jumpReady = !!jumpToMessageId && loadedListKey === feedThreadKey;
+  // Keep the first live snapshot and its measurements out of the streaming animation.
+  const paused = !focused || !appActive || props.catchingUp === true;
+  const [resuming, setResuming] = useState(paused);
+  if (paused && !resuming) setResuming(true);
+  const live = !settling && !resuming;
   // The prompt arrives before the live run flag, and the final layout after it clears.
   // On Android the closing keyboard moves the list from wherever a smooth scroll had got to. A sent
   // row goes to the end at once instead, and ListEase makes that a glide.
-  const animateFollow = !settling && !reduceMotion && !props.sendingWithKeyboard;
+  const animateFollow = live && !reduceMotion && !props.sendingWithKeyboard;
   const holdsSentRow = Platform.OS === "ios" && props.sendingWithKeyboard === true;
   if (jumpReady && revealedMessageId !== jumpToMessageId) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
@@ -5111,8 +5124,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [arrivals] = useState(() => new TranscriptArrivals());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Note only live changes to the data, independent of the virtualized render window.
   useLayoutEffect(() => {
-    arrivals.commit(groupedFeed, EASES_ROWS && runShown && !settling && !props.syncing);
-  }, [arrivals, groupedFeed, runShown, settling, props.syncing]);
+    arrivals.commit(groupedFeed, EASES_ROWS && runShown && live && !props.syncing);
+  }, [arrivals, groupedFeed, runShown, live, props.syncing]);
   const gapSeamsByRow = useMemo(
     () =>
       historyGapSeamsByRow(
@@ -5151,6 +5164,27 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       props.contentBottomInset === 0 ||
       contentInsetEndAdjustment.get() > (props.contentBottomInset ?? 0) + CARD_LEAST,
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Resume animation after the native list has measured the catch-up snapshot.
+  useEffect(() => {
+    if (!resuming || paused || settling || jumpToMessageId || loadedListKey !== feedThreadKey)
+      return;
+    stopLanding.current?.();
+    return landAtThreadFeedEnd({
+      list: () => listRef.current,
+      isDragging: () => isDraggingRef.current,
+      clearsCard,
+      onLanded: () => setResuming(false),
+    });
+  }, [
+    resuming,
+    paused,
+    settling,
+    jumpToMessageId,
+    loadedListKey,
+    feedThreadKey,
+    listRef,
+    clearsCard,
+  ]);
   const attachList = (list: LegendListRef | null) => {
     listRef.current = list;
     const bottom = contentInsetEndAdjustment.get();
@@ -5883,14 +5917,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     reflowAnchorRef,
   ]);
 
-  const renderItem = (info: { item: GroupedThreadFeedRow; index: number }) => (
+  // During a snapshot swap LegendList can still render a cell from the previous
+  // window. Its index belongs to info.data, even if the new feed is shorter.
+  const renderItem = (info: LegendListRenderItemProps<GroupedThreadFeedRow>) => (
     <DisclosureRow
       key={info.item.id}
-      itemKey={info.item.id}
+      row={info.item}
       arrivals={arrivals}
       workRowSizing={workRowSizing}
       iconSubtleColor={iconSubtleColor}
-      rows={groupedFeed}
+      rows={info.data}
       foldMotion={
         foldMotion &&
         info.item.type !== "guest-pending" &&
@@ -6046,7 +6082,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           ) : null}
           <ListEase
             cue={
-              settling || reduceMotion
+              !live || reduceMotion
                 ? null
                 : `${props.overlayCard ?? "none"}:${disclosureMoves}:${toggles}`
             }
@@ -6141,7 +6177,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 const list = listRef.current;
                 if (!list || jumpToMessageId || holdsSentRow || settling) return;
                 if (shouldCatchUpThreadFeed(list.getState(), isDraggingRef.current)) {
-                  void list.scrollToEnd({ animated: animateFollow });
+                  void list.scrollToEnd({ animated: false });
                 }
               }}
               onLayout={handleMetricsChange}

@@ -43,6 +43,7 @@ import { useServerConfigs, useThreadProjection, useThreadShell } from "../../sta
 import { useTurnItemDetail } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import { cn } from "~/lib/utils";
+import { useChangedSinceMount } from "~/lib/motion";
 import { observeResize } from "~/lib/observeResize";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -1289,6 +1290,7 @@ export function ToolWorkEntryCard(props: {
           : summaryData.isNoMatch
             ? gt`No matches`
             : null;
+  const newOutcome = useChangedSinceMount(outcome);
   const rowMeta = (
     <>
       {summaryData.folder ? (
@@ -1298,7 +1300,7 @@ export function ToolWorkEntryCard(props: {
         </span>
       ) : null}
       {outcome ? (
-        <span className="tool-row-meta">
+        <span className={cn("tool-row-meta", newOutcome && "minimal-word-in")}>
           <span aria-hidden="true">·</span>
           {outcome}
         </span>

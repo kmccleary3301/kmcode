@@ -1,4 +1,4 @@
-import { use, useId, type ReactNode } from "react";
+import { createContext, use, useId, useState, type ReactNode } from "react";
 import { ShimmerLayers } from "../ui/shimmer";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useGT, T, part, plural } from "gt-react";
@@ -29,6 +29,9 @@ import { useHeldSubagentActivity } from "./useHeldSubagentActivity";
 
 type Task = Extract<OrchestrationV2TurnItem, { type: "subagent" }>;
 
+/** The agents their group first appeared with. The group brings those in itself. */
+const FirstAgentsCtx = createContext<ReadonlySet<Task["id"]> | null>(null);
+
 export function SubagentTaskTracker({
   members,
   names,
@@ -44,6 +47,7 @@ export function SubagentTaskTracker({
   const terminal = use(TranscriptStyleCtx) === "terminal";
   const id = useId();
   const first = members[0];
+  const [firstAgents] = useState(() => new Set(members.map((member) => member.id)));
   let running = 0;
   let done = 0;
   let failed = 0;
@@ -114,7 +118,9 @@ export function SubagentTaskTracker({
         />
       </button>
       <ActivityDisclosurePanel id={id} open={disclosure.open} instant={disclosure.instant}>
-        <div className="minimal-agents-card">{children}</div>
+        <div className="minimal-agents-card">
+          <FirstAgentsCtx value={firstAgents}>{children}</FirstAgentsCtx>
+        </div>
       </ActivityDisclosurePanel>
     </section>
   );
@@ -144,6 +150,7 @@ export function SubagentTaskRow(props: {
   const ctx = use(TimelineRowCtx);
   const terminal = use(TranscriptStyleCtx) === "terminal";
   const trigger = useSideThreadTrigger();
+  const joins = use(FirstAgentsCtx)?.has(props.itemId) === false;
   const active = isActiveSubagentStatus(props.status);
   const failed = props.status === "failed";
   const completed = props.status === "completed";
@@ -180,7 +187,7 @@ export function SubagentTaskRow(props: {
       data-settled={active ? undefined : ""}
       data-failed={failed ? "" : undefined}
       data-terminal-subagent-row={terminal || undefined}
-      className="minimal-agent-row"
+      className={cn("minimal-agent-row", joins && "motion-enter")}
     >
       <div className="minimal-agent-line flex min-w-0 items-center gap-2">
         <Tooltip>

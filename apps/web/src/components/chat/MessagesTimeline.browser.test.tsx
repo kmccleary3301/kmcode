@@ -414,10 +414,10 @@ it("crossfades a finished agent's mark and detail without fading its name", asyn
     isWorking: true,
     runningRunId: RunId.make("run-1"),
   };
-  const timeline = (status: string) => (
+  const timeline = (status: string, ids = ["first", "second"]) => (
     <MessagesTimeline
       {...props}
-      timelineEntries={["first", "second"].map((id) => ({
+      timelineEntries={ids.map((id) => ({
         id,
         kind: "event",
         createdAt: CREATED_AT,
@@ -452,6 +452,13 @@ it("crossfades a finished agent's mark and detail without fading its name", asyn
   for (let el: Element | null = initial; el && !el.matches(agent); el = el.parentElement) {
     expect(getComputedStyle(el).opacity).toBe("1");
   }
+  const enters = (id: string) =>
+    screen.container
+      .querySelector(`[data-subagent-id="${id}"]`)
+      ?.classList.contains("motion-enter");
+  await screen.rerender(timeline("completed", ["first", "second", "third"]));
+  await expect.poll(() => enters("third")).toBe(true);
+  expect(enters("first")).toBe(false);
 });
 
 it("shows a fleeting thought once as a closed step, even as the next one starts", async () => {

@@ -538,19 +538,18 @@
   visibility: hidden;
 }
 
-.km-transcript[data-transcript-style]
-  [data-message-role="user"]
-  > .group
-  > [data-send-slot="text"].bg-message:has([data-user-message-body]),
-.km-transcript [data-message-role="user"] [data-send-slot="text"].bg-message {
-  max-width: 80%;
-  padding: 12px;
-  padding-inline-end: 32px;
+/* Beside the bubble's last line, so no message has to keep room for it. */
+[data-send-receipt] {
+  padding-bottom: inherit;
+  animation: send-receipt var(--receipt-ms) linear both;
 }
-.km-transcript [data-send-slot="photo"] {
-  padding-inline-end: 20px;
-}
-[data-send-slot="photo"] [data-send-receipt] {
-  inset-inline-end: 0;
-  background: var(--message);
+@keyframes send-receipt {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  10%,
+  86% {
+    opacity: 1;
+  }
 }

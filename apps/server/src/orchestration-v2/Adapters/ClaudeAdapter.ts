@@ -11358,7 +11358,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
         });
 
-        const markSteersAccepted = Effect.fnUntraced(function* (
+        const markPromptsAccepted = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
           message: SDKMessage,
         ) {
@@ -11372,6 +11372,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ? [lifecycle.uuid]
                 : [];
           for (const uuid of accepted) {
+            if (uuid === context.promptUuid) {
+              yield* emitProviderEvent({
+                type: "prompt.accepted",
+                driver: CLAUDE_PROVIDER,
+                threadId: context.input.threadId,
+                runId: context.input.runId,
+                messageId: context.input.message.messageId,
+              });
+            }
             const steer = context.pendingSteers.get(uuid);
             if (steer === undefined) continue;
             context.pendingSteers.delete(uuid);
@@ -14588,10 +14597,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           if (
             context !== null &&
-            context.pendingSteers.size > 0 &&
+            (context.pendingSteers.size > 0 || context.promptUuid !== null) &&
             liveQuery?.query === input.query
           ) {
-            yield* markSteersAccepted(context, message);
+            yield* markPromptsAccepted(context, message);
           }
           if (
             context?.promptUuid === null &&

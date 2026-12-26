@@ -2994,9 +2994,24 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           context: ActiveCodexTurnContext,
           clientId: string | null | undefined,
         ) =>
-          Effect.forEach(recordCodexSteers(context, clientId), emitProviderEvent, {
-            discard: true,
-          });
+          Effect.forEach(
+            [
+              ...(context.subagent === null && clientId === context.input.message.messageId
+                ? [
+                    {
+                      type: "prompt.accepted" as const,
+                      driver: CODEX_PROVIDER,
+                      threadId: context.input.threadId,
+                      runId: context.input.runId,
+                      messageId: context.input.message.messageId,
+                    },
+                  ]
+                : []),
+              ...recordCodexSteers(context, clientId),
+            ],
+            emitProviderEvent,
+            { discard: true },
+          );
 
         // Every Codex thread shares this session, so a phase names the one thread it describes.
         // Once a turn opens Codex may answer without its servers, so only a thread still

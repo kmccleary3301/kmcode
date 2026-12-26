@@ -659,7 +659,7 @@ type MessagesTimelineRowContent =
   | {
       kind: "thinking";
       reserved?: true;
-      delivery?: { readonly started: number; readonly accepted: boolean };
+      deliveryStartedAt?: number;
       id: string;
       createdAt: string | null;
       /** Replaces "Thinking" while the run has done nothing since launching children that still run. */
@@ -4275,8 +4275,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       return (
         a.createdAt === bt.createdAt &&
         a.reserved === bt.reserved &&
-        a.delivery?.started === bt.delivery?.started &&
-        a.delivery?.accepted === bt.delivery?.accepted &&
+        a.deliveryStartedAt === bt.deliveryStartedAt &&
         a.groupId === bt.groupId &&
         a.expanded === bt.expanded &&
         a.waits === bt.waits &&

@@ -116,7 +116,7 @@ it("reserves one empty line through an entire early reply", async () => {
   function Transcript() {
     return (
       <section>
-        {usePresentedRows(rows, false, "thread")
+        {usePresentedRows(rows, false, "thread", null)
           .map((row) => row.id)
           .join(",")}
       </section>
@@ -279,7 +279,7 @@ it("latches an early receipt and never repeats it on remount", async () => {
   expect(screen.container.textContent).toBe("pending");
   land();
   await vi.waitFor(() => expect(screen.container.textContent).toBe("received"));
-  await vi.waitFor(() => expect(screen.container.textContent).toBe("pending"));
+  await vi.waitFor(() => expect(screen.container.textContent).toBe("pending"), { timeout: 3000 });
   await screen.rerender(<Receipt key="back" />);
   expect(screen.container.textContent).toBe("pending");
   endDelivery(row.id);

@@ -185,6 +185,14 @@ export const ProviderAdapterEvent = Schema.Union([
     /** Acceptance arrived before the provider emitted the reply to the steer. */
     atPromptStart: Schema.optional(Schema.Literal(true)),
   }),
+  /** The agent has this prompt. Its session echoed the message or began to answer it. */
+  Schema.Struct({
+    type: Schema.Literal("prompt.accepted"),
+    driver: ProviderDriverKind,
+    threadId: ThreadId,
+    runId: RunId,
+    messageId: MessageId,
+  }),
   // Start before the root terminal; clear only after the final covered projection.
   // Consumer lifetime cannot depend on a producer probe that runs ahead of its queue.
   Schema.Struct({

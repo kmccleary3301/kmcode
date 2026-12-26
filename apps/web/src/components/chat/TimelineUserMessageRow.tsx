@@ -1,5 +1,5 @@
 import { promptImageAspect } from "./attachmentMotion";
-import { useReceipt } from "./timelineArrival";
+import { RECEIPT_MS, useReceipt } from "./timelineArrival";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
@@ -30,7 +30,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
-import { memo, use, useState, type ReactNode } from "react";
+import { memo, use, useState, type CSSProperties, type ReactNode } from "react";
 import {
   createMessageAttachmentPreviewProjector,
   selectMessageImageResources,
@@ -203,6 +203,7 @@ function UserFileCard({
 }
 
 // Past this many, a message shows one fewer and folds the rest behind a toggle.
+const RECEIPT_STYLE = { "--receipt-ms": `${RECEIPT_MS}ms` } as CSSProperties;
 const USER_FILE_CARDS_FOLD_AT = 4;
 
 function UserFileCards({
@@ -1277,9 +1278,11 @@ function UserTimelineRow({
             <span
               role="status"
               data-send-receipt=""
-              className="pointer-events-none absolute end-2.5 bottom-[15px] text-success"
+              className="pointer-events-none absolute inset-y-0 end-full flex items-end pe-2 text-success"
+              style={RECEIPT_STYLE}
             >
               <svg
+                className="h-lh"
                 width="14"
                 height="14"
                 viewBox="0 0 14 14"

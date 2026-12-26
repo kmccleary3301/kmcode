@@ -23,6 +23,9 @@ export function endDelivery(id: string) {
   attempts.delete(id);
 }
 
+/** How long the sign that the agent has a message stays, its fades included. */
+export const RECEIPT_MS = 1_200;
+
 type Prompt = Extract<MessagesTimelineRow, { kind: "message" }>;
 
 /** The server initially creates a completed item even before it writes to the
@@ -55,7 +58,7 @@ export function useReceipt(prompt: Prompt) {
     if (!rect || rect.bottom < (view?.top ?? 0) || rect.top > (view?.bottom ?? window.innerHeight))
       return;
     setShown(id);
-    const timer = window.setTimeout(() => setShown(undefined), ARRIVE_MS);
+    const timer = window.setTimeout(() => setShown(undefined), RECEIPT_MS);
     return () => window.clearTimeout(timer);
   }, [accepted, flying, id]);
   return { bubble, accepted, shown: shown === id && accepted };
@@ -104,6 +107,7 @@ export function usePresentedRows(
   source: MessagesTimelineRow[],
   working: boolean,
   identity: string,
+  runningRunId: string | null,
 ) {
   const held = useSyncExternalStore(subscribe, () => flights);
   const rows = reserveResponses(source, held);
@@ -127,6 +131,9 @@ export function usePresentedRows(
   );
   if (id && held.has(id)) return rows;
   if (!current || !working || prompt?.kind !== "message") return rows;
+  // Once its run is under way the ordinary working line says more than a delivery status.
+  const runId = prompt.projectedItem?.item.runId;
+  if (agentAccepted(prompt) || (runId != null && runId === runningRunId)) return rows;
   const tail = rows.slice(index + 1);
   if (
     !tail.every(
@@ -140,7 +147,7 @@ export function usePresentedRows(
     kind: "thinking",
     id: "delivery:" + id,
     createdAt: null,
-    delivery: { started: current.started, accepted: agentAccepted(prompt) },
+    deliveryStartedAt: current.started,
   };
   return [...rows.slice(0, index + 1), status];
 }
@@ -280,7 +287,7 @@ export function createTimelineArrivals() {
         samePrompt &&
         wait?.kind === "thinking" &&
         !wait.reserved &&
-        !wait.delivery &&
+        wait.deliveryStartedAt === undefined &&
         !wait.groupId &&
         (!wait.waits || visibleWaits.has(wait) || arrivals.get(wait.id)?.continuingWait);
       const continues =

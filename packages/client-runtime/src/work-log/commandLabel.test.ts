@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   commandDisplayText,
+  commandHeadline,
   commandHighlightLanguage,
   commandProgramName,
 } from "./commandLabel.ts";
@@ -187,6 +188,39 @@ describe("fish command payloads", () => {
     ["fish --command=", null],
   ])("labels and displays %j", (input, program, display = input) => {
     expect([commandProgramName(input), commandDisplayText(input)]).toEqual([program, display]);
+  });
+});
+
+describe("commandHeadline", () => {
+  it.each([
+    ["cd /Users/kyle/app && pnpm test", "pnpm test"],
+    ["cd /Users/kyle/app; rg -n foo src | head", "rg -n foo src | head"],
+    ["cd /Users/kyle/app\npnpm test\necho done", "pnpm test"],
+    ['cd "/Users/kyle/my app" || exit 1\nls', "ls"],
+    ["/bin/zsh -lc 'cd /Users/kyle/app && git status'", "git status"],
+    ["# list the threads\nT=/tmp/x; W=~/app\nsed -n 1,5p $W/a.ts", "sed -n 1,5p $W/a.ts"],
+    ["set -euo pipefail; export CI=1; make", "make"],
+    // A variable read from a program is the work, not setup.
+    ["S=$(xcrun simctl list); echo $S", "S=$(xcrun simctl list); echo $S"],
+    // A variable on the same command configures that command.
+    ["CI=1 pnpm test", "CI=1 pnpm test"],
+    // Nothing but setup: keep it.
+    ["cd /Users/kyle/app", "cd /Users/kyle/app"],
+    ["cd /a || ls", "cd /a || ls"],
+  ])("reads %j as %j", (input, expected) => {
+    expect(commandHeadline(input).text).toBe(expected);
+  });
+
+  it.each([
+    ["cd /Users/kyle/app && pnpm test", "/Users/kyle/app"],
+    ['cd "/Users/kyle/my app" || exit 1\nls', "/Users/kyle/my app"],
+    ["cd /a; cd /b; ls", "/b"],
+    ["cd /Users/kyle/app", undefined],
+    ["cd $HOME/app && ls", undefined],
+    ["cd - && ls", undefined],
+    ["pnpm test", undefined],
+  ])("knows where %j runs", (input, expected) => {
+    expect(commandHeadline(input).folder).toBe(expected);
   });
 });
 

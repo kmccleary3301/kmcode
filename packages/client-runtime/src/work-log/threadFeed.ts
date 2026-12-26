@@ -26,7 +26,7 @@ import {
   turnItemHasDetail,
   turnItemNeedsDetailFetch,
 } from "./itemDetail.ts";
-import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
+import { commandHeadline, commandProgramName } from "./commandLabel.ts";
 import {
   commandlessCommandLabel,
   workEntryCommandDescription,
@@ -378,6 +378,19 @@ export function formatLiveThoughtPreview(markdown: string): string {
   return compactWorkEntryText(liveThoughtLine(markdown));
 }
 
+/** The end of the folder a command changed to first, when that is not the workspace itself. */
+export function workEntryCommandFolder(
+  entry: WorkLogPresentationEntry,
+  workspaceRoot: string | null | undefined,
+): string | undefined {
+  if (!entry.command?.trim() || workEntryCommandDescription(entry, mSource)) return undefined;
+  const path = commandHeadline(entry.command).folder?.replace(/[\\/]+$/u, "");
+  const root = workspaceRoot?.replace(/[\\/]+$/u, "");
+  if (!path || path === "." || path === root) return undefined;
+  const inside = root && /^[\\/]/u.test(path.slice(root.length)) && path.startsWith(root);
+  return (inside ? path.slice(root.length + 1) : path).split(/[\\/]/u).slice(-2).join("/");
+}
+
 export function workEntryRowLabel(
   entry: WorkLogPresentationEntry,
   expanded = false,
@@ -400,7 +413,7 @@ export function workEntryRowLabel(
   if (presentation) return presentation.displayName;
   const description = workEntryCommandDescription(entry, resolve);
   if (description) return compactWorkEntryText(description);
-  if (entry.command?.trim()) return compactWorkEntryText(commandDisplayText(entry.command));
+  if (entry.command?.trim()) return compactWorkEntryText(commandHeadline(entry.command).text);
   const commandless = commandlessCommandLabel(
     entry,
     liveActivityToolStatus(entry.toolLifecycleStatus, false),

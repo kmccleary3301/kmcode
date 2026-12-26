@@ -32,6 +32,8 @@ internal class Rows {
 
   operator fun get(view: View): Row = byView.getValue(view)
 
+  operator fun contains(view: View) = view in byView
+
   fun note(content: ViewGroup, scrollY: Int) {
     frame++
     scrolled = scrollY - scroll
@@ -96,11 +98,21 @@ internal class RowEase(private val rows: Rows) {
   private var gliding = 0
   private val clip = Rect()
 
+  /** The rows from top to bottom as they were when they began to move, with the new ones between. */
+  private val order = ArrayList<View>()
+
   /** Starts new glides only while [watching]. Returns whether a row is still moving. */
   fun step(height: Int, density: Float, now: Long, watching: Boolean): Boolean {
     val jumped = watching && lift(height, density, now)
     gliding = if (jumped) 0 else rows.scrolled
-    if (!moving && !jumped) return false
+    if (!moving && !jumped) {
+      order.clear()
+      order.addAll(rows.views)
+      // A reply can grow a line some frames before the list makes room for it.
+      cover()
+      return false
+    }
+    keepOrder()
     moving = false
     for (view in rows.views) {
       val row = rows[view]
@@ -158,11 +170,20 @@ internal class RowEase(private val rows: Rows) {
 
   private fun known(view: View) = rows[view].takeIf { it.move != null }
 
+  /** Steps that fade out keep their place, so the reply that closes over them must stay below them. */
+  private fun keepOrder() {
+    order.retainAll { it in rows }
+    for ((index, view) in rows.views.withIndex()) {
+      if (view in order) continue
+      order.add(if (index == 0) 0 else order.indexOf(rows.views[index - 1]) + 1, view)
+    }
+  }
+
   /** Cuts a row off where the next one is, for as long as the space between them changes. */
   private fun cover() {
     var limit = Float.MAX_VALUE
     var below: View? = null
-    for (view in rows.views.asReversed()) {
+    for (view in order.asReversed()) {
       val row = rows[view]
       val top = row.top + view.translationY
       val opens = below != null && abs(below.translationY - view.translationY) >= 0.5f

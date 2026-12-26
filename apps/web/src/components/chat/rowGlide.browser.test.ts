@@ -36,9 +36,18 @@ function list(ids: string[], live = true, replay = false) {
     viewport.scrollTop = viewport.scrollHeight;
   };
   show(ids);
-  const stop = createRowGlide(viewport, () => live, replay);
+  let transcript = "first";
+  const stop = createRowGlide(viewport, {
+    isLive: () => live,
+    replay,
+    transcript: () => transcript,
+  });
   return {
     viewport,
+    open: (id: string, next: string[]) => {
+      transcript = id;
+      show(next);
+    },
     rows,
     cells,
     show,
@@ -173,6 +182,47 @@ describe("row glide", () => {
     glided.viewport.scrollTop = 0;
     await seen();
     expect(starts(glided.cells.get("below")!, "translate")).toBeDefined();
+  });
+
+  it("holds no space when nothing that was on screen is left to hold it for", async () => {
+    using glided = list(Array.from({ length: 30 }, (_, index) => `step-${index}`));
+    const end = glided.viewport.appendChild(document.createElement("div"));
+    end.dataset.timelineEndSpace = "";
+    await seen();
+    glided.show(["prompt", "worked", "reply"]);
+    await seen();
+    expect(end.offsetHeight).toBe(0);
+    expect(glided.viewport.scrollTop).toBe(0);
+  });
+
+  it("holds no space past the foot of a tall row that folds under the reader", async () => {
+    using glided = list(["prompt", "steps"]);
+    const steps = glided.cells.get("steps")!;
+    const end = glided.viewport.appendChild(document.createElement("div"));
+    end.dataset.timelineEndSpace = "";
+    steps.style.height = "2000px";
+    glided.rows.style.height = `${ROW + 2000}px`;
+    glided.viewport.scrollTop = glided.viewport.scrollHeight;
+    await seen();
+    steps.style.height = `${ROW}px`;
+    glided.rows.style.height = `${2 * ROW}px`;
+    await seen();
+    expect(end.offsetHeight).toBe(0);
+    expect(glided.viewport.scrollTop).toBe(0);
+  });
+
+  it("leaves the space held in one thread behind when another opens", async () => {
+    using glided = list([...five, "reply"]);
+    const end = glided.viewport.appendChild(document.createElement("div"));
+    end.dataset.timelineEndSpace = "";
+    await seen();
+    glided.show([...five.slice(0, -1), "reply"]);
+    await seen();
+    expect(end.offsetHeight).toBe(ROW);
+    glided.open("second", ["prompt", ...five.slice(1), "answer"]);
+    await seen();
+    expect(end.offsetHeight).toBe(0);
+    expect(carried(glided.cells)).toEqual([]);
   });
 
   it("releases unused space without moving a reader who scrolled up", async () => {

@@ -1586,6 +1586,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     };
   }, [isWorking]);
   const keepEnd = useStableCallback(() => (isWorking || holding) && animateArrivals);
+  const shownTranscript = useStableCallback(() => listIdentityKey);
   const rowsGlide = useStableCallback(
     () =>
       performance.now() < rowsLiveUntilRef.current &&
@@ -1864,7 +1865,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
     viewportRef.current = viewport;
     setAttachedViewport(viewport);
     const stopRowGlide = scrollNode
-      ? createRowGlide(scrollNode, rowsGlide, replaySpeed !== undefined, keepEnd)
+      ? createRowGlide(scrollNode, {
+          isLive: rowsGlide,
+          keepEnd,
+          replay: replaySpeed !== undefined,
+          transcript: shownTranscript,
+        })
       : undefined;
     const stopPreservingReadingPosition = scrollNode
       ? preserveReadingPosition(scrollNode, shouldPreserveReadingPosition)

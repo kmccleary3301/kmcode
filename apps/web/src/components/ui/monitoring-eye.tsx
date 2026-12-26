@@ -27,11 +27,18 @@ const BLINK: ReadonlyArray<Move> = [
 ];
 const ROUNDS: ReadonlyArray<ReadonlyArray<Move>> = [
   BLINK,
-  [[DOWN, TURN_MS, 900], ...BLINK],
+  [
+    [DOWN, TURN_MS, 900],
+    [REST, TURN_MS, 0],
+  ],
   [...BLINK, ...BLINK],
   [[LEFT, TURN_MS, 620], [RIGHT, TURN_MS, 780], ...BLINK],
   [[DOWN, TURN_MS, 640], [DOWN_RIGHT, TURN_MS, 560], ...BLINK],
-  [[RIGHT, TURN_MS, 520], [LEFT, TURN_MS, 700], ...BLINK],
+  [
+    [RIGHT, TURN_MS, 520],
+    [LEFT, TURN_MS, 700],
+    [REST, TURN_MS, 0],
+  ],
 ];
 const FIRST_ROUND_MS = 700;
 const PAUSE_MS = [2_000, 5_000] as const;
@@ -52,50 +59,64 @@ function between(from: Pose, to: Pose, part: number): Pose {
   };
 }
 
-/** Looks around and blinks while on screen. Frames run only while it moves, never while it rests. */
+/** Every eye on screen looks the same way at once, from one clock. Frames run only during a move. */
+const eyes = new Set<(pose: Pose) => void>();
+let pose = REST;
+let timer: ReturnType<typeof setTimeout> | undefined;
+let frame = 0;
+let last = -1;
+
+function look(next: Pose) {
+  pose = next;
+  for (const draw of eyes) draw(next);
+}
+
+function play(moves: ReadonlyArray<Move>, index: number) {
+  const move = moves[index];
+  if (!move) {
+    const [least, most] = PAUSE_MS;
+    timer = setTimeout(startRound, least + Math.random() * (most - least));
+    return;
+  }
+  const [to, moveMs, holdMs] = move;
+  const from = pose;
+  const startedAt = performance.now();
+  const step = (now: number) => {
+    const part = Math.min(1, Math.max(0, (now - startedAt) / moveMs));
+    look(between(from, to, part));
+    if (part < 1) frame = requestAnimationFrame(step);
+    else if (holdMs > 0) timer = setTimeout(play, holdMs, moves, index + 1);
+    else play(moves, index + 1);
+  };
+  frame = requestAnimationFrame(step);
+}
+
+function startRound() {
+  last = (last + 1 + Math.floor(Math.random() * (ROUNDS.length - 1))) % ROUNDS.length;
+  play(ROUNDS[last]!, 0);
+}
+
 function watch(svg: SVGSVGElement | null) {
   const iris = svg?.querySelector("circle");
   if (!svg || !iris) return;
   const outlines = svg.querySelectorAll("path");
-  let pose = REST;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let frame = 0;
-  let last = -1;
-
   const draw = (next: Pose) => {
-    pose = next;
     for (const outline of outlines) outline.setAttribute("d", lids(next));
     iris.setAttribute("transform", `translate(${next.x} ${next.y})`);
   };
-  const play = (moves: ReadonlyArray<Move>, index: number) => {
-    const move = moves[index];
-    if (!move) {
-      const [least, most] = PAUSE_MS;
-      timer = setTimeout(startRound, least + Math.random() * (most - least));
+  return observeVisibleAnimation(svg, (running) => {
+    if (running) {
+      if (eyes.size === 0) timer = setTimeout(startRound, FIRST_ROUND_MS);
+      eyes.add(draw);
+      draw(pose);
       return;
     }
-    const [to, moveMs, holdMs] = move;
-    const from = pose;
-    const startedAt = performance.now();
-    const step = (now: number) => {
-      const part = Math.min(1, Math.max(0, (now - startedAt) / moveMs));
-      draw(between(from, to, part));
-      if (part < 1) frame = requestAnimationFrame(step);
-      else if (holdMs > 0) timer = setTimeout(play, holdMs, moves, index + 1);
-      else play(moves, index + 1);
-    };
-    frame = requestAnimationFrame(step);
-  };
-  const startRound = () => {
-    last = (last + 1 + Math.floor(Math.random() * (ROUNDS.length - 1))) % ROUNDS.length;
-    play(ROUNDS[last]!, 0);
-  };
-
-  return observeVisibleAnimation(svg, (running) => {
-    clearTimeout(timer);
-    cancelAnimationFrame(frame);
-    if (running) timer = setTimeout(startRound, FIRST_ROUND_MS + Math.random() * PAUSE_MS[0]);
-    else draw(REST);
+    if (eyes.delete(draw) && eyes.size === 0) {
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      pose = REST;
+    }
+    draw(REST);
   });
 }
 

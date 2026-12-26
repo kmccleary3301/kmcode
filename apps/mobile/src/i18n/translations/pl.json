@@ -5069,10 +5069,10 @@
   "ece7c59acc26a52f": "Rozwiązywanie delt",
   "72ff7998c0bc5796": "Wykonywanie checkoutu plików",
   "f999afca00c8768e": "Zastój",
-  "1c0b60942485e277": [["organization"], " zarządza aktualizacjami T3 Code."],
-  "3790963245580be2": [
+  "b696940817e6e36a": [["organization"], " zarządza aktualizacjami KM Code."],
+  "67e385b99770d725": [
     ["organization"],
-    " zarządza aktualizacjami T3 Code. Instalować można tylko stabilne wydania."
+    " zarządza aktualizacjami KM Code. Instalować można tylko stabilne wydania."
   ],
   "78f24f0bffc911e5": [["organization"], " ogranicza wątki do trybu Nadzorowany."],
   "3d01047596ba4f86": [
@@ -5107,12 +5107,12 @@
     ["organization"],
     " nie pozwala na polecenia układu worktree projektów."
   ],
-  "b13dfb8a465528df": [
+  "163f1a55aba3311b": [
     "Przygotowuj kontekst, gdy agent pracuje z ",
     ["providers"],
     ". W przypadku ",
     ["openCode"],
-    " zmiany zaczną obowiązywać przy następnym uruchomieniu serwera przez T3 Code. W testach Codex przerwy skróciły się z 7–8 sekund do około 20 ms. Codex wymaga zdalnej kompakcji v2 i stosuje zmiany od następnej tury."
+    " zmiany zaczną obowiązywać przy następnym uruchomieniu serwera przez KM Code. W testach Codex przerwy skróciły się z 7–8 sekund do około 20 ms. Codex wymaga zdalnej kompakcji v2 i stosuje zmiany od następnej tury."
   ],
   "5d32a2f2dc3fa825": "Użyj domyślnych",
   "9166fb07e13f1ba7": "Gdy wrócisz",
@@ -5121,7 +5121,7 @@
   "173fdc5b4643db9d": "Nie zainstalowano na tej maszynie.",
   "844111bf06abda7b": "Potrzebuje dostępu do Keychain, aby odczytać swoje pliki cookie.",
   "5200d1e06ba2b6af": "Brak klucza szyfrowania w Twoim Keychain. Zaloguj się raz w tej przeglądarce, a potem spróbuj ponownie.",
-  "5ca851d41763ed6e": "Nadaj T3 Code pełny dostęp do dysku w Ustawieniach systemowych → Poufność i bezpieczeństwo, a potem spróbuj ponownie.",
+  "6241438af200c597": "Nadaj KM Code pełny dostęp do dysku w Ustawieniach systemowych → Poufność i bezpieczeństwo, a potem spróbuj ponownie.",
   "0014fd338f658c7e": "Najpierw zamknij przeglądarkę, aby można było odczytać jej bazę plików cookie.",
   "a9c9b92f663fa340": "Import z tej przeglądarki nie jest możliwy na tej platformie.",
   "d8429a8868b599d8": "Nie udało się uzyskać dostępu do systemowego magazynu kluczy. Upewnij się, że magazyn kluczy pulpitu działa i jest odblokowany, a potem spróbuj ponownie.",
@@ -5281,11 +5281,11 @@
   "883d489d2c10e9c0": ["Zaakceptowano dla ", ["machine"]],
   "9438f05ee269d191": "Odrzucono",
   "d507ee6caf81d7fd": "Zamknięto",
-  "127f416f5b8ac336": "macOS może wliczać pamięć lokalnych agentów i ich narzędzi do pamięci używanej przez T3 Code.",
-  "0720c6a62e83b5b4": [
+  "25de32e5351e9817": "macOS może wliczać pamięć lokalnych agentów i ich narzędzi do pamięci używanej przez KM Code.",
+  "26848f6d0cf5db59": [
     "Lokalni agenci i ich narzędzia używają około ",
     ["usage"],
-    ". macOS może wliczać tę pamięć do zużycia T3 Code."
+    ". macOS może wliczać tę pamięć do zużycia KM Code."
   ],
   "cd1f04ec5213bc69": ["zamknął to jako ", ["reason"]],
   "37e7b53aa3d58048": "zamknął to",
@@ -5343,8 +5343,8 @@
   "36f90da0385c22bf": ["Łączenie z ", ["target"], "…"],
   "a225a064cdcfc41a": ["Urządzenie nie zostało jeszcze zatwierdzone na ", ["target"], "."],
   "9a0dec0467a9d35e": ["Nie udało się połączyć z ", ["target"], "."],
-  "308d0f4d21435be5": [["target"], " nie jest online w T3 Code."],
-  "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
+  "696fec053f03da5e": [["target"], " nie jest online w KM Code."],
+  "80b17f1f51ef4450": "Uruchom tam KM Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
   "3286abe604774ebb": "Oczekiwanie na odpowiedź w oryginalnym wątku",
   "c2214771bde36125": "Połączono maszynę",
   "2cf067643b7be5e5": ["Połączono: ", ["target"]],
@@ -7542,6 +7542,26 @@
       }
     ]
   ],
+  "46b147179b4527d9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Searched tools ", ["count"], " time"],
+        "other": ["Searched tools ", ["count"], " times"]
+      }
+    ]
+  ],
+  "296240180258980e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to search tools ", ["count"], " time"],
+        "other": ["Tried to search tools ", ["count"], " times"]
+      }
+    ]
+  ],
   "555b6cd70adc9a09": [
     [
       "count",
@@ -8548,28 +8568,28 @@
     ["host"],
     "."
   ],
-  "c74f5d4944999841": [
-    "Ten klient wymaga nowszego serwera. Zaktualizuj T3 Code na ",
+  "1011c6ed17bb67d1": [
+    "Ten klient wymaga nowszego serwera. Zaktualizuj KM Code na ",
     ["host"],
     ", aby się połączyć."
   ],
   "061db4286660c980": "To urządzenie jest offline",
   "7ada273df5553bca": "To urządzenie nadal wczytuje swoje logowanie T3 Connect",
   "bc1e9f13486ec3a5": [["host"], " czeka, aż ktoś zatwierdzi to urządzenie"],
-  "48914c27b7c236c1": [["host"], " uruchamia starszy T3 Code"],
+  "e160cd52dd836410": [["host"], " uruchamia starszy KM Code"],
   "1264a8595d7f54c0": "Zegar tego urządzenia się rozjechał",
   "4b3c32488aeb6888": ["Sesja tego urządzenia na ", ["host"], " wygasła"],
   "4f999b756625e3c9": ["Dostęp tego urządzenia do ", ["host"], " został odwołany"],
-  "2c0262f6931c8c4d": ["T3 Code na ", ["host"], " nie otrzymał logowania tego urządzenia"],
+  "8c96a76a0d4dc5a1": ["KM Code na ", ["host"], " nie otrzymał logowania tego urządzenia"],
   "96b19540d3b0d48b": "T3 Connect odrzuciło dowód logowania tego urządzenia",
-  "133b5b6c6db541b9": ["T3 Code na ", ["host"], " odrzucił dowód logowania tego urządzenia"],
+  "81212587b25a7790": ["KM Code na ", ["host"], " odrzucił dowód logowania tego urządzenia"],
   "7f1fbbeca06af652": [["host"], " nie jest połączony z Twoim kontem T3 Connect"],
   "a74cb03733de05dd": "T3 Connect zwrócił błąd",
   "9cb566bb725d2984": ["Tunel ", ["host"], " jest nadal konfigurowany"],
   "57dea97fc7fb406f": ["T3 Connect nie jest włączony dla ", ["host"]],
   "ec84381209552a7a": ["Tunel ", ["host"], " jest offline"],
-  "ff7dd3aab2eb7853": ["Tunel działa, ale T3 Code na ", ["host"], " nie odpowiedział"],
-  "d5e292bd317ce0f5": ["T3 Code na ", ["host"], " wysłał nieoczekiwaną odpowiedź"],
+  "d53f4a603c3c1973": ["Tunel działa, ale KM Code na ", ["host"], " nie odpowiedział"],
+  "f59aad691c9ab8e0": ["KM Code na ", ["host"], " wysłał nieoczekiwaną odpowiedź"],
   "1eaee247ae41504e": ["Adres tunelu ", ["host"], " nie został rozstrzygnięty"],
   "e10f24b8aaffb6cc": ["Bezpieczne połączenie z tunelem ", ["host"], " nie powiodło się"],
   "89afd6fd3f7e1da0": ["Tunel ", ["host"], " odrzucił połączenie"],
@@ -8580,16 +8600,16 @@
   "8f820ec6dbabefd2": ["To urządzenie nie może się połączyć z tunelem ", ["host"]],
   "5ec39810fe974f5c": ["T3 Connect nie mógł połączyć się z tunelem ", ["host"]],
   "99764ff16fb386f2": ["To urządzenie nie ma uprawnień do dostępu do ", ["host"]],
-  "51ae508ed80acee6": ["T3 Code na ", ["host"], " nie zaakceptował tego urządzenia"],
-  "0bdc021cb93821d7": ["T3 Code na ", ["host"], " nie odpowiedział"],
+  "1704a4e6758d517b": ["KM Code na ", ["host"], " nie zaakceptował tego urządzenia"],
+  "b3a78d75e5c4e1e9": ["KM Code na ", ["host"], " nie odpowiedział"],
   "bb54c41bcdcd711b": [
     "Na ",
     ["host"],
     " sprawdź Ustawienia > Udostępnianie i dostęp lub uruchom `t3 connect status`."
   ],
-  "b3fb340aca1c3cf1": "Połącz to urządzenie z internetem. T3 Code połączy się ponownie sam.",
-  "6c121f1343c70355": "Odczekaj chwilę. T3 Code ponowi próbę sam.",
-  "50aa3d832d08ed63": "Jeśli będzie dalej czekać, odśwież lub zrestartuj T3 Code na tym urządzeniu.",
+  "f99872d2084d91ee": "Połącz to urządzenie z internetem. KM Code połączy się ponownie sam.",
+  "3e7dabf67a5af23b": "Odczekaj chwilę. KM Code ponowi próbę sam.",
+  "1de5e7ebf8950ef3": "Jeśli będzie dalej czekać, odśwież lub zrestartuj KM Code na tym urządzeniu.",
   "d8acbd125d2486c5": [
     "Na urządzeniu już połączonym z ",
     ["host"],
@@ -8609,7 +8629,7 @@
     ["host"],
     "."
   ],
-  "2cdb53a074eaf3e2": ["Zaktualizuj T3 Code na ", ["host"], "."],
+  "8ec5b1a06eccd501": ["Zaktualizuj KM Code na ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Włącz automatyczną datę i godzinę na tym urządzeniu oraz na ",
     ["host"],
@@ -8660,18 +8680,18 @@
     ["host"],
     " otwórz Ustawienia > Udostępnianie i dostęp i włącz T3 Connect."
   ],
-  "5aa542d96a0586e4": "Odczekaj minutę. T3 Code ponowi próbę sam.",
-  "da20a85d67fc4a71": "Odczekaj kilka minut. T3 Code ponowi próbę sam.",
+  "386216b925309d48": "Odczekaj minutę. KM Code ponowi próbę sam.",
+  "4a99fbdf9128ec88": "Odczekaj kilka minut. KM Code ponowi próbę sam.",
   "e3f82d69d5f4af68": "Jeśli problem się powtarza, skopiuj diagnostykę i zgłoś to.",
-  "22c061bbf746d551": ["Upewnij się, że ", ["host"], " nie śpi i że działa na nim T3 Code."],
+  "30f3854094686c18": ["Upewnij się, że ", ["host"], " nie śpi i że działa na nim KM Code."],
   "39eb7a38b5f05efa": [
     "VPN lub węzeł wyjściowy Tailscale na ",
     ["host"],
     " może blokować tunel (port 7844). Wyłącz go albo zezwól na tunel."
   ],
-  "3819e28f9f4791d8": ["Otwórz lub zrestartuj T3 Code na ", ["host"], "."],
+  "3892c0633fbb6483": ["Otwórz lub zrestartuj KM Code na ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Upewnij się, że ", ["host"], " nie śpi i jest online."],
-  "66be29976146fa46": "Zrestartuj T3 Code na tym urządzeniu.",
+  "1ce72c0bc368f9d6": "Zrestartuj KM Code na tym urządzeniu.",
   "a06bdd94d9a766d7": [
     "Jeśli problem się powtarza, usuń ",
     ["host"],
@@ -8694,8 +8714,8 @@
     ["host"],
     ", który przyznaje potrzebne uprawnienia."
   ],
-  "a424fe10a4cfed9d": [
-    "T3 Code na ",
+  "b17ffe070e50214d": [
+    "KM Code na ",
     ["host"],
     " nie zaakceptował logowania tego urządzenia. Spróbuj ponownie albo wyloguj się z T3 Connect i zaloguj się ponownie."
   ],
@@ -8706,10 +8726,10 @@
     ["host"],
     "."
   ],
-  "af6e26f55b8534f4": ["Upewnij się, że T3 Code działa na ", ["host"], "."],
+  "b3e103916d68d9ca": ["Upewnij się, że KM Code działa na ", ["host"], "."],
   "908211dc25baaa25": "Spróbuj ponownie. Jeśli problem się powtarza, skopiuj diagnostykę.",
   "febd60fc49e52e52": ["Tunel ", ["host"]],
-  "77cf0dd437e97fc8": ["T3 Code na ", ["host"]],
+  "3d9c9e80e7eff9a3": ["KM Code na ", ["host"]],
   "19525502f7f9d83d": "Przyczyna",
   "142615b813f083e3": "Status HTTP",
   "5097e97ca9105f0b": "Próby",
@@ -8723,8 +8743,8 @@
   "1a0b465bc6ae14a6": [["host"], " nie odpowiedział na żadnej zapisanej trasie."],
   "f5ab5f07f6647836": ["Profil połączenia ", ["connectionId"], " jest niedostępny."],
   "1b71a62f4551088c": ["Poświadczenie połączenia ", ["connectionId"], " jest niedostępne."],
-  "14c3786a3f156c23": [
-    "Ten adres prowadzi teraz do innej instalacji T3 Code (",
+  "c250880be1c0fd36": [
+    "Ten adres prowadzi teraz do innej instalacji KM Code (",
     ["actual"],
     ", nie ",
     ["expected"],
@@ -8756,7 +8776,7 @@
     ],
     ")."
   ],
-  "c8b5aa11f271a13f": ["T3 Code na ", ["host"], " był zbyt zajęty, żeby odpowiedzieć."],
+  "808989bc0f442117": ["KM Code na ", ["host"], " był zbyt zajęty, żeby odpowiedzieć."],
   "8abbb805af80b2a5": "Dane parowania są nieprawidłowe.",
   "f0d1a3ad1f6a872f": [
     "Ten adres prowadzi do ",
@@ -8766,7 +8786,7 @@
   "a00650204a67f954": "Bezpośrednio można sparować tylko adres znaleziony przez T3 Connect.",
   "3706b4712aa54731": "Połącz się z tym środowiskiem przed bezpośrednim parowaniem.",
   "4d46008614db6682": "Połącz się z tym środowiskiem przez T3 Connect przed bezpośrednim parowaniem.",
-  "19ec7f443ee94399": "Zaktualizuj T3 Code w tym środowisku, aby sparować bezpośrednio.",
+  "ef5afbe5f0463bd9": "Zaktualizuj KM Code w tym środowisku, aby sparować bezpośrednio.",
   "2f27f3ecb9bf8c15": ["Środowisko nie mogło wydać kodu parowania: ", ["cause"]],
   "fdf05ae83a79abfe": "To środowisko nie jest już zapisane.",
   "515cd49a93147b17": "To urządzenie nie mogło podpisać żądania parowania.",
@@ -8774,12 +8794,12 @@
   "9e0bfb0117e752dd": "URL środowiska jest nieprawidłowy.",
   "78b74c9039fcde9a": "Edytować można tylko środowiska z zapisanym bearer.",
   "3aebd53b885b54da": "Zapisane poświadczenie bearer jest niedostępne.",
-  "b621c5f18bf15dbe": [
-    "Zaktualizuj T3 Code na ",
+  "882a9c473c43eb6d": [
+    "Zaktualizuj KM Code na ",
     ["host"],
     " ręcznie; nie może zaktualizować się sam."
   ],
-  "eb5348123c451d7e": [["host"], " nie wrócił na zgodnej wersji T3 Code."],
+  "9da2a815e49bf182": [["host"], " nie wrócił na zgodnej wersji KM Code."],
   "967e098b5f1cd486": "Dostępny",
   "e5178e2feb17b236": "Łączenie...",
   "fc6c336587b4276a": "Oczekiwanie na zatwierdzenie na hoście",
@@ -8928,7 +8948,7 @@
   "95690dfe04bff138": ["Relay napotkał błąd wewnętrzny (", ["reason"], ")."],
   "451052f59781a678": "Relay przekroczył limit czasu przed zakończeniem żądania (HTTP 504). Spróbuj ponownie za kilka minut. Jeśli problem się powtarza, skopiuj identyfikator trace'a przy zgłaszaniu.",
   "cd1b7f7fe4209f60": ["Relay zwrócił nieoczekiwany HTTP ", ["status"], "."],
-  "9aaa21da01497d8d": "Był offline przez jakiś czas, więc jego tunel T3 Connect został usunięty. Uruchom T3 Code na tym komputerze i zaktualizuj go do najnowszej wersji, aby połączyć ponownie.",
+  "7b7130bf215ea9c9": "Był offline przez jakiś czas, więc jego tunel T3 Connect został usunięty. Uruchom KM Code na tym komputerze i zaktualizuj go do najnowszej wersji, aby połączyć ponownie.",
   "2047a3b7ca77f365": "Nie udało się wczytać klucza dowodu DPoP relaya.",
   "9516251633488486": "Przekroczono limit czasu wymiany tokena dostępu DPoP relaya.",
   "1860144bdea16f13": "Przekroczono limit czasu wypisywania środowisk relaya.",
@@ -9079,7 +9099,7 @@
   "805d4132c9755233": "Wersje nie zostały sprawdzone. Połącz hosta ponownie i sprawdź wersje.",
   "ee8f10f9673d9aa2": "Aktualizacja oczekuje. Wymagane narzędzia zainstalują się automatycznie przy następnym użyciu. Host potrzebuje dostępu do sieci; starsza instalacja nie jest używana jako zapas.",
   "97ecf466ac79272d": "Wymagane narzędzia instalują się automatycznie w razie potrzeby. Sprawdzanie wersji niczego nie instaluje ani nie uruchamia.",
-  "6f99299bcc321604": "Serwer T3 tego środowiska wybiera wersje narzędzi urządzeń dla siebie i swoich hostów SSH. Zaktualizuj ten serwer, aby otrzymać nowsze wersje narzędzi; aktualizacja samej przeglądarki lub aplikacji mobilnej nie aktualizuje zdalnego serwera.",
+  "03d44c0658969503": "Serwer KM Code tego środowiska wybiera wersje narzędzi urządzeń dla siebie i swoich hostów SSH. Zaktualizuj ten serwer, aby otrzymać nowsze wersje narzędzi; aktualizacja samej przeglądarki lub aplikacji mobilnej nie aktualizuje zdalnego serwera.",
   "eb6ece736b73c30b": "Brak podpisującego DPoP do autoryzacji żądania środowiska.",
   "1cc3606699b32265": "Nie udało się utworzyć dowodu autoryzacji żądania środowiska.",
   "b99d23b1147d1483": "Brak usługi autoryzacji relaya dla żądania środowiska.",
@@ -9331,14 +9351,14 @@
   "94e485621988ab44": ["Ścieżka: ", ["path"]],
   "ff56417bdb195448": ["Środowisko: ", ["environment"]],
   "d4c2ae84e841347e": ["To usuwa ", ["count"], " zgrupowanych wpisów projektów."],
-  "883dcb0264d65bf1": "Te wątki i wszystkie zarchiwizowane wątki zostają usunięte z T3 Code. Sesje dostawców są zachowane.",
-  "f8991a490732b907": "Wszystkie zarchiwizowane wątki zostają usunięte z T3 Code. Sesje dostawców są zachowane.",
+  "65d53e140939360c": "Te wątki i wszystkie zarchiwizowane wątki zostają usunięte z KM Code. Sesje dostawców są zachowane.",
+  "c91c6bd7393166b6": "Wszystkie zarchiwizowane wątki zostają usunięte z KM Code. Sesje dostawców są zachowane.",
   "bebcd316dae945d9": "To usuwa tylko wpisy projektów, a nie pliki na dysku.",
   "35dbd4fa0d95b57e": "Inne wpisy w tym zgrupowanym projekcie pozostają bez zmian.",
   "0e54bead1984a4c7": "Tej akcji nie można cofnąć.",
   "dfed99393c514126": "Ta sesja środowiska wygasła. Odśwież stronę lub sparuj to urządzenie ponownie.",
   "e86e515f1ecc08b7": "Ta sesja środowiska została odwołana. Sparuj to urządzenie ponownie, aby przywrócić dostęp.",
-  "fc2ffe5f298d89fa": "Ta sesja środowiska nie jest już ważna (invalid_credential). Odśwież stronę albo wyjdź i otwórz ponownie T3 Code.",
+  "3b5271ce6d12d583": "Ta sesja środowiska nie jest już ważna (invalid_credential). Odśwież stronę albo wyjdź i otwórz ponownie KM Code.",
   "f35ed412353e4761": "Środowisko nie odpowiedziało na żądanie PR.",
   "fbd8f6c6e68baa18": "Środowisko zostało usunięte.",
   "d08ccb18ce9f350f": "Połączenie HTTP środowiska nie jest gotowe.",
@@ -9594,7 +9614,7 @@
   "86fd5e56fce46f08": "Skonfigurowany hook",
   "983f531acc51c3c2": "Dlaczego pojawiło się to pytanie?",
   "2f74dfe54d8347e3": "Pełny dostęp pomija zatwierdzenia, ale reguła pytania we własnych ustawieniach agenta pasuje do tej akcji, więc nadal pyta. Usuń lub zawęź tę regułę, aby zatrzymać te monity.",
-  "ec72bcb7a2beb08b": "Pełny dostęp pomija zatwierdzenia, ale agent nadal zatrzymuje się na kilka własnych sprawdzeń bezpieczeństwa, których żadne ustawienie nie może pominąć, np. usunięcie, którego ścieżki nie może zweryfikować. T3 Code nie może ich wyłączyć, więc sprawdź żądanie i zatwierdź je, jeśli tego oczekujesz.",
+  "63c29bc80186f0e7": "Pełny dostęp pomija zatwierdzenia, ale agent nadal zatrzymuje się na kilka własnych sprawdzeń bezpieczeństwa, których żadne ustawienie nie może pominąć, np. usunięcie, którego ścieżki nie może zweryfikować. KM Code nie może ich wyłączyć, więc sprawdź żądanie i zatwierdź je, jeśli tego oczekujesz.",
   "1c7d050a23500052": [
     [
       "count",
@@ -10492,87 +10512,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "d887ddb62862767b": [
     [
       "status",
       "select",
       {
-        "completed": "Utworzono wątki T3",
-        "declined": "Odmówiono utworzenia wątków T3",
-        "failed": "Nie udało się utworzyć wątków T3",
-        "inProgress": "Tworzenie wątków T3",
-        "other": "Tworzenie wątków T3",
-        "stopped": "Zatrzymano tworzenie wątków T3"
+        "completed": "Utworzono wątki",
+        "declined": "Odmówiono utworzenia wątków",
+        "failed": "Nie udało się utworzyć wątków",
+        "inProgress": "Tworzenie wątków",
+        "other": "Tworzenie wątków",
+        "stopped": "Zatrzymano tworzenie wątków"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "5f13da8eda542ea7": [
     [
       "status",
       "select",
       {
-        "completed": "Uruchomiono wątek T3",
-        "declined": "Odmówiono uruchomienia wątku T3",
-        "failed": "Nie udało się uruchomić wątku T3",
-        "inProgress": "Uruchamianie wątku T3",
-        "other": "Uruchamianie wątku T3",
-        "stopped": "Zatrzymano uruchamianie wątku T3"
+        "completed": "Uruchomiono wątek",
+        "declined": "Odmówiono uruchomienia wątku",
+        "failed": "Nie udało się uruchomić wątku",
+        "inProgress": "Uruchamianie wątku",
+        "other": "Uruchamianie wątku",
+        "stopped": "Zatrzymano uruchamianie wątku"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "9f9fa34752e49eff": [
     [
       "status",
       "select",
       {
-        "completed": "Wyświetlono listę wątków T3",
-        "declined": "Odmówiono wyświetlenia listy wątków T3",
-        "failed": "Nie udało się wyświetlić listy wątków T3",
-        "inProgress": "Wyświetlanie listy wątków T3",
-        "other": "Wyświetlanie listy wątków T3",
-        "stopped": "Zatrzymano wyświetlanie listy wątków T3"
+        "completed": "Wyświetlono listę wątków",
+        "declined": "Odmówiono wyświetlenia listy wątków",
+        "failed": "Nie udało się wyświetlić listy wątków",
+        "inProgress": "Wyświetlanie listy wątków",
+        "other": "Wyświetlanie listy wątków",
+        "stopped": "Zatrzymano wyświetlanie listy wątków"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "fec60f2fc696f742": [
     [
       "status",
       "select",
       {
-        "completed": "Przeczytano wątek T3",
-        "declined": "Odmówiono przeczytania wątku T3",
-        "failed": "Nie udało się przeczytać wątku T3",
-        "inProgress": "Czytanie wątku T3",
-        "other": "Czytanie wątku T3",
-        "stopped": "Zatrzymano czytanie wątku T3"
+        "completed": "Przeczytano wątek",
+        "declined": "Odmówiono przeczytania wątku",
+        "failed": "Nie udało się przeczytać wątku",
+        "inProgress": "Czytanie wątku",
+        "other": "Czytanie wątku",
+        "stopped": "Zatrzymano czytanie wątku"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "87d8ec21ec5fccac": [
     [
       "status",
       "select",
       {
-        "completed": "Wysłano do wątku T3",
-        "declined": "Odmówiono wysłania do wątku T3",
-        "failed": "Nie udało się wysłać do wątku T3",
-        "inProgress": "Wysyłanie do wątku T3",
-        "other": "Wysyłanie do wątku T3",
-        "stopped": "Zatrzymano wysyłanie do wątku T3"
+        "completed": "Wysłano do wątku",
+        "declined": "Odmówiono wysłania do wątku",
+        "failed": "Nie udało się wysłać do wątku",
+        "inProgress": "Wysyłanie do wątku",
+        "other": "Wysyłanie do wątku",
+        "stopped": "Zatrzymano wysyłanie do wątku"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "9b6391627c3c0751": [
     [
       "status",
       "select",
       {
-        "completed": "Oczekiwano na wątek T3",
-        "declined": "Odmówiono oczekiwania na wątek T3",
-        "failed": "Nie udało się doczekać na wątek T3",
-        "inProgress": "Oczekiwanie na wątek T3",
-        "other": "Oczekiwanie na wątek T3",
-        "stopped": "Zatrzymano oczekiwanie na wątek T3"
+        "completed": "Oczekiwano na wątek",
+        "declined": "Odmówiono oczekiwania na wątek",
+        "failed": "Nie udało się doczekać na wątek",
+        "inProgress": "Oczekiwanie na wątek",
+        "other": "Oczekiwanie na wątek",
+        "stopped": "Zatrzymano oczekiwanie na wątek"
       }
     ]
   ],
@@ -10604,17 +10624,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "d08b92814779d800": [
     [
       "status",
       "select",
       {
-        "completed": "Zażądano przerwania wątku T3",
-        "declined": "Odmówiono przerwania wątku T3",
-        "failed": "Nie udało się przerwać wątku T3",
-        "inProgress": "Przerywanie wątku T3",
-        "other": "Przerywanie wątku T3",
-        "stopped": "Zatrzymano przerywanie wątku T3"
+        "completed": "Zażądano przerwania wątku",
+        "declined": "Odmówiono przerwania wątku",
+        "failed": "Nie udało się przerwać wątku",
+        "inProgress": "Przerywanie wątku",
+        "other": "Przerywanie wątku",
+        "stopped": "Zatrzymano przerywanie wątku"
       }
     ]
   ],
@@ -11262,17 +11282,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "af08267c163559f1": [
     [
       "status",
       "select",
       {
-        "completed": "Zaktualizowano metadane wątku T3",
-        "declined": "Odmówiono zaktualizowania metadanych wątku T3",
-        "failed": "Nie udało się zaktualizować metadanych wątku T3",
-        "inProgress": "Aktualizowanie metadanych wątku T3",
-        "other": "Aktualizowanie metadanych wątku T3",
-        "stopped": "Zatrzymano aktualizowanie metadanych wątku T3"
+        "completed": "Zaktualizowano metadane wątku",
+        "declined": "Odmówiono zaktualizowania metadanych wątku",
+        "failed": "Nie udało się zaktualizować metadanych wątku",
+        "inProgress": "Aktualizowanie metadanych wątku",
+        "other": "Aktualizowanie metadanych wątku",
+        "stopped": "Zatrzymano aktualizowanie metadanych wątku"
       }
     ]
   ],
@@ -11640,6 +11660,20 @@
       }
     ]
   ],
+  "bfe3f4b8cbc8e4ef": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Searched tools",
+        "declined": "Declined to search tools",
+        "failed": "Failed to search tools",
+        "inProgress": "Searching tools",
+        "other": "Searching tools",
+        "stopped": "Stopped searching tools"
+      }
+    ]
+  ],
   "e9425ec49c42b470": "Myśl",
   "547f96861c267f10": "Przeczytano plik",
   "7e2c9d593ebbeb07": [["path"], " +", ["count"], " więcej"],
@@ -11745,15 +11779,15 @@
   "b6696b946a92478c": [["name"], " (konfiguracja, przy dokończeniu)"],
   "28876a1af0f91aaf": [["name"], " (konfiguracja)"],
   "88cabe9d3d76aa3c": [["name"], " (przy dokończeniu)"],
-  "1d532ae8b2574e59": [
+  "dd9cf673af74fbda": [
     "Ten prompt ma więcej niż ",
     ["maxLength"],
-    " znaków, więc T3 Code go nie otworzyło."
+    " znaków, więc KM Code go nie otworzyło."
   ],
-  "6c259b0d84925fb1": "Ten prompt zawierał tylko ukryte znaki, więc może być złośliwy. T3 Code go nie otworzyło.",
-  "5ce2e1997e265e92": "Ten link wskazuje pull request, którego T3 Code nie może odczytać.",
+  "9ddb013594c52085": "Ten prompt zawierał tylko ukryte znaki, więc może być złośliwy. KM Code go nie otworzyło.",
+  "10085cd32cabe834": "Ten link wskazuje pull request, którego KM Code nie może odczytać.",
   "7e2a2a42f64ae9aa": "Ten link nie ma promptu.",
-  "a1c2c8fb58478ef7": "Ten link wskazuje repozytorium, którego T3 Code nie może odczytać.",
+  "a0c05671208e093d": "Ten link wskazuje repozytorium, którego KM Code nie może odczytać.",
   "f6dd82054d2c8b75": [
     "Po zatrzymaniu ",
     ["environment"],
@@ -11802,15 +11836,15 @@
   "40c8e225eed10ca7": "Zaktualizuj zaplanowane zadanie",
   "0e50139ae52e8574": "Usuń zaplanowane zadanie",
   "426e688beafeafb5": "Poproś o sekret",
-  "65c6ae1b8c479bd9": "Utwórz wątki T3",
-  "0bf893cf81f4d690": "Uruchom wątek T3",
-  "991645bf3b64de7e": "Wyświetl listę wątków T3",
-  "fd3ad10da61be23e": "Przeczytaj wątek T3",
-  "a4ec28193a956093": "Wyślij do wątku T3",
-  "aff5dac41c1f2c66": "Czekaj na wątek T3",
+  "23335ef221ff6421": "Utwórz wątki",
+  "263ab8779a823d5a": "Uruchom wątek",
+  "c86921c6af96297a": "Wyświetl listę wątków",
+  "847dd314b32bb1d8": "Przeczytaj wątek",
+  "5593e14419312e8a": "Wyślij do wątku",
+  "d8d7655113d294a6": "Czekaj na wątek",
   "6c0f36e93d8e8707": "Zatrzymaj workflowa",
   "ad9eee7524568002": "Zaktualizuj oczekiwania w tle",
-  "19b48fcc52328f1a": "Przerwij wątek T3",
+  "df75fea5b068f22c": "Przerwij wątek",
   "c2df5bdda884d8bc": "Przekaż wątek do worktree gita",
   "d27ed5407327d529": "Pobierz status worktree wątku",
   "fc504215ae399b8d": "Pobierz status przeglądarki podglądu",
@@ -11857,7 +11891,7 @@
   "b8f026420851a65e": "Przeszukaj treść wątku",
   "5f92fd5ae0997594": "Przeczytaj transfery wątku",
   "51dba0dc3fafe4af": "Zorganizuj wątek",
-  "aabc7679b1936396": "Zaktualizuj metadane wątku T3",
+  "9a10773794884add": "Zaktualizuj metadane wątku",
   "bfe15d7f26aa7012": "Wyświetl listę gałęzi obszaru roboczego",
   "509b376752a0aaac": "Wyświetl listę kart podglądu",
   "289a225a6b746ff3": "Zamknij kartę podglądu",
@@ -11891,6 +11925,7 @@
   "fc6e6959207d8cf5": "Preview an Aperture widget",
   "158e9ca9b8a7944c": "Render an Aperture widget",
   "badd5d18a9ce67c5": "Wyślij wiadomość",
+  "bfaef42cc1be5510": "Search tools",
   "0a88f7770070aeed": ["Terminal ", ["number"]],
   "c6fd2848c9e031cd": ["Wpis licencji ", ["number"], " nie jest obiektem."],
   "2b05c9878fcc5d2a": ["Wpis licencji ", ["number"], " ma nieprawidłowy kształt."],
@@ -11906,6 +11941,14 @@
   "fa3ff3772d3cb1ba": "Wątek na innej maszynie",
   "2a69e5a7c987613a": "Korzystanie z komputera",
   "cade4b3919fbf44c": "Wykonaj JavaScript",
+  "cdc8bd72e48f5923": "Stopped a background task",
+  "02084efa2f5da93c": "Checked a background task",
+  "24a1daf806dac54a": "Listed background tasks",
+  "5b5781c8cf9700e5": "Managed a background task",
+  "2fb37866788d6834": "Set a timer",
+  "e376d2a24eadb348": ["Set a timer for ", ["minutes"], " min"],
+  "caacd4c40af8bf38": "Updated to-dos",
+  "1dbeaaf112606a13": "Asked a question",
   "406c5498b85143cb": ["Umiejętność: ", ["name"]],
   "0a8819ea096ec814": ["Przeszukano ", ["query"], " w ", ["target"]],
   "e7b09b2e4c6c3bf5": ["Przeszukano pliki ", ["glob"], " w ", ["target"]],

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { classifyToolActivity, mergeToolActivityData } from "./toolActivity.ts";
+import { classifyToolActivity, dynamicToolTitle, mergeToolActivityData } from "./toolActivity.ts";
 
 describe("toolActivity", () => {
   it("classifies from kind and toolName without sniffing titles", () => {
@@ -23,5 +23,19 @@ describe("toolActivity", () => {
     expect(
       mergeToolActivityData({ rawInput: { path: "src/a.ts" } }, { rawInput: { startLine: 4 } }),
     ).toEqual({ rawInput: { startLine: 4 } });
+  });
+
+  it.each([
+    ["Run manage_task", { Action: "kill" }, "Stopped a background task"],
+    ["Run manage_task", { Action: "status" }, "Checked a background task"],
+    ["Run manage_task", { Action: "list" }, "Listed background tasks"],
+    ["Run manage_task", {}, "Managed a background task"],
+    ["Run schedule", { DurationSeconds: 3080 }, "Set a timer for 51 min"],
+    ["Run schedule", { CronExpression: "0 9 * * *" }, "Set a timer"],
+    ["Run update_steps", { steps: [] }, "Updated to-dos"],
+    ["Run ask_question", {}, "Asked a question"],
+    ["Run something_else", {}, undefined],
+  ])("says what Antigravity's %s did for %j", (toolName, input, title) => {
+    expect(dynamicToolTitle(toolName, input)).toBe(title);
   });
 });

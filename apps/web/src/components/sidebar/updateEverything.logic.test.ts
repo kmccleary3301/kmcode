@@ -224,7 +224,7 @@ describe("collectChannelSwitchTargets", () => {
       ["behind-desktop", "update KM Code on that machine"],
       [
         "no-nightly",
-        "Example Corp manages T3 Code updates. Only stable releases can be installed.",
+        "Example Corp manages KM Code updates. Only stable releases can be installed.",
       ],
     ]);
   });

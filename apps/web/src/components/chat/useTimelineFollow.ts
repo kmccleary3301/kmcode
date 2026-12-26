@@ -1,3 +1,4 @@
+import { FOLLOW_PROMPT } from "./rowGlide";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type DockTiming, glideTimeline, type TimelineGlide } from "./dockMotion";
 import { type MessageId, type RunId } from "@t3tools/contracts";
@@ -289,6 +290,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const anchorPending =
     timelineAnchorMessageId !== null && laidOutAnchor !== timelineAnchorMessageId;
   const viewportRef = useRef<TimelineViewport | null>(null);
+  const [explicitSend, setExplicitSend] = useState<string | null>(null);
   const releaseFollowForNavigation = () => {
     const { before } = followStore.dispatch(visit, { type: "navigated" });
     if (before.mode === "following") viewportRef.current?.followReleased();
@@ -325,7 +327,12 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   if (!sameRunObservation(runObservation.observation, observedRun)) {
     setObservedRun(runObservation.observation);
     const startedRunAnchor = runObservation.anchorMessageId;
-    if (startedRunAnchor !== null && !anchorPending && timelineLiveFollowEnabled) {
+    if (
+      startedRunAnchor !== null &&
+      startedRunAnchor !== explicitSend &&
+      !anchorPending &&
+      timelineLiveFollowEnabled
+    ) {
       setShowScrollToBottom(false);
       setTimelineAnchor({ threadKey: activeThreadKey, messageId: startedRunAnchor });
     }
@@ -506,6 +513,11 @@ export function useTimelineFollow(input: TimelineFollowInput) {
         before: current === frame ? before : now,
       };
     };
+    const followPrompt = (event: Event) => {
+      setExplicitSend((event as CustomEvent<string>).detail);
+      scrollToEndStable();
+    };
+    viewport.scrollNode.addEventListener(FOLLOW_PROMPT, followPrompt);
     rememberScrollTop();
     viewport.scrollNode.addEventListener("scroll", rememberScrollTop, { passive: true });
     const controller = createPageScrollController({
@@ -517,6 +529,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     return () => {
       unsubscribe();
       viewport.scrollNode.removeEventListener("scroll", rememberScrollTop);
+      viewport.scrollNode.removeEventListener(FOLLOW_PROMPT, followPrompt);
       controller.dispose();
       cancelBoundaryScroll();
       if (pageScrollControllerRef.current === controller) pageScrollControllerRef.current = null;
@@ -678,13 +691,12 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     timelineLiveFollowEnabled,
   ]);
 
-  /** Arms the anchor for a message the user just sent, before its run exists. */
+  /** An explicit send follows the real end. Keep a later run echo from anchoring it again. */
   const anchorNewTurn = (threadKey: string, messageId: MessageId) => {
     if (boundaryScrollRef.current?.visit === visit) cancelBoundaryScroll();
-    followStore.dispatch(visit, { type: "followEnd" });
-    visitScroll().showScrollDebouncer.cancel();
-    setShowScrollToBottom(false);
-    setTimelineAnchor({ threadKey, messageId });
+    setExplicitSend(messageId);
+    if (threadKey === activeThreadKey) scrollToEndStable();
+    else setTimelineAnchor({ threadKey, messageId });
   };
 
   return {

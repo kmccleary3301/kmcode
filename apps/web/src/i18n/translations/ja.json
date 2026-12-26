@@ -9710,6 +9710,7 @@
     },
     " needs a newer KM Code to show here."
   ],
+  "330a7924408d8b10": [["date"], " に更新"],
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -12411,7 +12412,6 @@
   "d9d8a9c7240fe119": [["alerts"], " の通知が有効です。"],
   "78ebe2cc42dcb3fa": "プッシュ通知は有効ですが、通知の種類が選択されていません。",
   "3577f8e035557271": "更新日時は不明です",
-  "330a7924408d8b10": [["date"], " に更新"],
   "ee856ecaee625d1e": [["label"], ": オン"],
   "beda20172c27fcda": [["label"], ": オフ"],
   "d00ce5f6ca7e5cb0": "プッシュ通知",
@@ -17716,6 +17716,15 @@
   "a0115a6c72e4a254": "セッションはプロジェクトの Expo アカウントに課金されます。「スレッドのプロジェクトから」は、プロジェクトのアプリ設定から extra.eas.projectId を読み取ります。",
   "0e195fc3051aab63": "Expo Simulators には有料の Expo アカウントが必要です。セッションは最長 115 分実行され、アイドル時間 (分) の間操作がないと早めに停止します。そのため、アイドル時間はセッション時間より短くする必要があります。",
   "51871067d54921fa": "保存するとこのホストが再起動し、実行中のセッションは停止します。",
+  "17abd1d027d4f4fe": [
+    ["address"],
+    " is not an exact address. Use one like https://aperture.example.com, with no path or wildcard. http:// works only for localhost and 127.0.0.1."
+  ],
+  "3167dea0c333f00c": ["Enter at most ", ["max"], " addresses."],
+  "6b40e7b22e0f1c70": "Pages that may show KM Code",
+  "05d6d2fc015ae839": "Web addresses that may show KM Code inside them, one per line. People using those pages can act in KM Code, including approving agents. Reload the page after a change.",
+  "9862d1bb681af869": "Clear pages that may show KM Code",
+  "81e23d46acdcd0f8": "Mixed. Enter addresses to apply to all selected targets.",
   "36e52cafc2686202": "アイコンを変更するには、この環境に接続してください。",
   "3668294eefc55e68": "この環境でのあなたのセッションでは設定を変更できません。",
   "9296fad97c2a6585": "検出",

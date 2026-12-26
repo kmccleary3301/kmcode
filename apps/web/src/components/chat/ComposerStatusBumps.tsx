@@ -4,6 +4,7 @@ import { ListTodoIcon, TargetIcon, TriangleAlertIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { AsciiLoader } from "../ui/ascii-loader";
+import { MonitoringEye } from "../ui/monitoring-eye";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -248,10 +249,7 @@ function ComposerBackgroundWorkBump({ work }: { readonly work: ComposerBackgroun
         }
       >
         {work.waiting ? (
-          <span
-            aria-hidden
-            className="size-1.5 shrink-0 rounded-full bg-foreground animate-status-pulse"
-          />
+          <MonitoringEye className="size-3.5" />
         ) : (
           <AsciiLoader tone="current" size="micro" />
         )}

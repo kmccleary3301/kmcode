@@ -43,6 +43,7 @@ import {
 } from "./MessagesTimeline.logic";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { AsciiLoader } from "../ui/ascii-loader";
+import { MonitoringEye } from "../ui/monitoring-eye";
 import { TerminalSpinner, ThinkingPulse } from "../ui/terminal-spinner";
 import { SpinningGlobe } from "../ui/spinning-globe";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
@@ -523,6 +524,8 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
           ) : (
             <TerminalSpinner />
           )
+        ) : status === "monitoring" ? (
+          <MonitoringEye className="size-4 self-center" />
         ) : (
           <img
             src="/mascot/kyle-head.png"

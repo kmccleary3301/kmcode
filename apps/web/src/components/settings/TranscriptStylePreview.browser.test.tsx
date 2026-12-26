@@ -7,12 +7,35 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { TranscriptStylePicker } from "./TranscriptStylePreview";
 import { replayAt } from "./transcriptPreviewReplay";
+import { advanceFollow } from "./useReplayViewport";
 import { previewSession } from "./transcriptPreviewSession";
 
 function Preview() {
   const [style, setStyle] = useState<TranscriptStyle>("minimal");
   return <TranscriptStylePicker value={style} onChange={setStyle} />;
 }
+
+it("accelerates into a burst, carries speed across new targets and comes to rest without overshoot", () => {
+  const height = 480;
+  let gap = height;
+  let velocity = 0;
+  const steps: number[] = [];
+  for (let frame = 0; frame < 120; frame++) {
+    if (frame === 15) gap += height;
+    const next = advanceFollow(gap, velocity, height, 1 / 60);
+    expect(next.by).toBeGreaterThanOrEqual(0);
+    expect(next.by).toBeLessThanOrEqual(gap);
+    gap -= next.by;
+    velocity = next.velocity;
+    steps.push(next.by);
+  }
+  expect(steps[0]).toBeLessThan(steps[1]!);
+  expect(Math.max(...steps)).toBeLessThanOrEqual((height * 2.5) / 60);
+  expect(steps[15]).toBeCloseTo(steps[14]!, 0);
+  expect(steps[45]).toBeGreaterThan(steps[55]!);
+  expect(gap).toBeLessThan(0.5);
+  expect(velocity).toBeLessThan(1);
+});
 
 it("reveals tool output and exit status together, while prose streams", () => {
   let start = 0;

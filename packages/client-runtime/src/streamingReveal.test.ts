@@ -102,6 +102,8 @@ describe("streaming reveal", () => {
     ["2. ***second*** pass over it", "2. ***second***"],
     ["> ~~old~~ note", "> ~~old~~"],
     ["- _chat_ route", "- _chat_"],
+    ["- [ ] Rotate screen", "- [ ] Rotate"],
+    ["1. [x] Done today", "1. [x] Done"],
     ["- https://example.com/docs/layout for it", "- https://example.com/docs/layout"],
     ["| A | B |\n| --- | --- |\n| 1 | 2 |\n\nAfter", "| A | B |\n| --- | --- |"],
     ["**Cause:** it measures", "**Cause:**"],

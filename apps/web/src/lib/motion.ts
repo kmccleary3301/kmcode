@@ -21,7 +21,8 @@ export const MOVE_EASING = "cubic-bezier(0.65, 0, 0.35, 1)";
  * after GLIDE_MS. As an easing it runs on the compositor.
  */
 export const GLIDE_MS = 480;
-const GLIDE_RATE = 17 * (GLIDE_MS / 1000);
+export const GLIDE_OMEGA = 17;
+const GLIDE_RATE = GLIDE_OMEGA * (GLIDE_MS / 1000);
 const glideAt = (part: number) => 1 - (1 + GLIDE_RATE * part) * Math.exp(-GLIDE_RATE * part);
 export const GLIDE_EASING = `linear(${Array.from({ length: 49 }, (_, index) =>
   (glideAt(index / 48) / glideAt(1)).toFixed(4),

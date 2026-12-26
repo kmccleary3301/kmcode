@@ -610,7 +610,7 @@ function UserTimelineRow({
     (attachment) => !isImageAttachment(attachment) && !isFileAttachment(attachment),
   );
   const userMessage = resolveUserMessagePresentation(row.message);
-  const receipt = useReceipt(row);
+  const { bubble, shown: receiptShown, accepted } = useReceipt(row);
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
   const folded = userMessage.attribution === "agent";
   const terminal = use(TranscriptStyleCtx) === "terminal";
@@ -1027,7 +1027,7 @@ function UserTimelineRow({
         <SharedTooltipTrigger
           render={<p className="text-muted-foreground text-xs tabular-nums" />}
           label={
-            receipt.accepted
+            accepted
               ? gt`${{ time: formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat, m) }} · Received by agent`
               : formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat, m)
           }
@@ -1254,7 +1254,7 @@ function UserTimelineRow({
               : !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
             !mediaOnly && !fileCardsOnly && !audioOnly && "p-3",
           )}
-          ref={receipt.bubble}
+          ref={bubble}
           data-user-message-bubble=""
           data-send-slot={
             !terminal && userMessage.attribution !== "guest"
@@ -1263,7 +1263,7 @@ function UserTimelineRow({
                 : "text"
               : undefined
           }
-          aria-description={receipt.accepted ? gt`Received by agent` : undefined}
+          aria-description={accepted ? gt`Received by agent` : undefined}
           data-terminal-user-content={terminal || undefined}
         >
           {mediaAboveText || filesAboveText ? null : (
@@ -1274,7 +1274,7 @@ function UserTimelineRow({
             </MessageAuthorHeading>
           )}
           <div dir={markdownProseDirection(resolvedContext.text)}>{messageContent}</div>
-          {receipt.shown ? (
+          {receiptShown ? (
             <span
               role="status"
               data-send-receipt=""

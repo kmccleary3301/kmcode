@@ -203,7 +203,7 @@ function AudioChip(props: AudioPreviewProps) {
           disabled={loading}
           onClick={toggle}
           className={cn(
-            "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-transform active:scale-90 disabled:cursor-default",
+            "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full motion-press disabled:cursor-default",
             bubble
               ? "bg-message-action-foreground text-message-action"
               : "bg-message-action text-message-action-foreground",

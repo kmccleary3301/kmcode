@@ -31,8 +31,8 @@ import {
   useTooltipScrollTracker,
 } from "./tooltip";
 
-// Base UI's tooltip timing: open after a rest, reopen at once right after another closed.
-const OPEN_DELAY_MS = 600;
+// Wait for a rest on the first trigger only.
+const OPEN_DELAY_MS = 300;
 const REOPEN_WINDOW_MS = 400;
 // Time to travel from the trigger into a hoverable popup.
 const CLOSE_GRACE_MS = 100;
@@ -102,12 +102,6 @@ function setAriaDescribedBy(element: HTMLElement, id: string, present: boolean) 
   else element.removeAttribute("aria-describedby");
 }
 
-// Sliding between unlike tooltips (a row's side card and its button's label) sweeps the popup across
-// the row under the pointer, stealing its hover; only like tooltips, as in a toolbar, glide.
-function isLikePlacement(a: SharedTooltipContent, b: SharedTooltipContent) {
-  return a.side === b.side && a.align === b.align && a.variant === b.variant;
-}
-
 function createPositionAnchor(anchor: HTMLElement) {
   let rect: DOMRect | undefined;
   let frozen = false;
@@ -137,7 +131,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SharedTooltipState | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<SharedTooltipState | null>(null);
-  const lastClosedAt = useRef(0);
+  const lastClosedAt = useRef(-Infinity);
   const current = useRef<SharedTooltipState | null>(null);
   const hovered = useRef<WeakMap<HTMLElement, HoveredTrigger>>(new WeakMap());
   const popupRef = useRef<HTMLDivElement | null>(null);
@@ -182,19 +176,17 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     const show: SharedTooltipApi["show"] = (anchor, content, immediate) => {
       stopSafePolygon();
       clearTimer();
-      const active = current.current?.open ? current.current : null;
+      const reopen = performance.now() - lastClosedAt.current < REOPEN_WINDOW_MS;
       const next = {
         ...content,
         anchor,
         positionAnchor: content.holdPositionOnExit ? createPositionAnchor(anchor) : undefined,
         open: true,
-        instant: active !== null && active.anchor !== anchor && !isLikePlacement(active, content),
+        instant: immediate || reopen || current.current?.open === true,
       };
       // A Root that mounts open skips Base UI's mount transition, so the popup would slide in from (0,0).
       if (!current.current) flushSync(() => commit({ ...next, open: false }));
-      const open = current.current?.open === true;
-      const reopen = performance.now() - lastClosedAt.current < REOPEN_WINDOW_MS;
-      if (immediate || open || reopen) {
+      if (next.instant) {
         commit(next);
         return;
       }
@@ -333,14 +325,14 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         if (safePolygon.current) {
           stopSafePolygon();
           if (current.current?.open) {
-            lastClosedAt.current = 0;
+            lastClosedAt.current = -Infinity;
             current.current.positionAnchor?.freeze();
             commit({ ...current.current, open: false });
           }
           return;
         }
         if (current.current?.anchor !== anchor) return;
-        if (current.current.open) lastClosedAt.current = 0;
+        if (current.current.open) lastClosedAt.current = -Infinity;
         current.current.positionAnchor?.freeze();
         commit({ ...current.current, open: false });
       },

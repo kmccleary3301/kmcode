@@ -894,6 +894,50 @@ export declare namespace PullRequestCheckContexts {
 }
 
 /** A repository pull request. */
+export const PullRequestTraceHeadRepositoryPullRequestPullRequest = Schema.Struct({
+  /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
+  headRefOid: Shared.GitObjectID,
+  /** Identifies the name of the base Ref associated with the pull request, even if the ref has been deleted. */
+  baseRefName: Schema.String
+})
+export interface PullRequestTraceHeadRepositoryPullRequestPullRequest extends Schema.Struct.Type<typeof PullRequestTraceHeadRepositoryPullRequestPullRequest.fields> {}
+
+/** A repository contains the content for a project. */
+export const PullRequestTraceHeadRepositoryRepository = Schema.Struct({
+  /** Returns a single pull request from the current repository by number. */
+  pullRequest: Schema.NullOr(PullRequestTraceHeadRepositoryPullRequestPullRequest)
+})
+export interface PullRequestTraceHeadRepositoryRepository extends Schema.Struct.Type<typeof PullRequestTraceHeadRepositoryRepository.fields> {}
+
+/** `query PullRequestTraceHead` */
+export const PullRequestTraceHead = GraphQL.query("PullRequestTraceHead", {
+  document: {
+    variables: [
+      { name: "owner", body: "String!" },
+      { name: "name", body: "String!" },
+      { name: "number", body: "Int!" }
+    ],
+    selections: [
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){headRefOid baseRefName}}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    owner: Schema.String,
+    name: Schema.String,
+    number: Shared.Int
+  },
+  result: Schema.Struct({
+    /** Lookup a given repository by the owner and repository name. */
+    repository: Schema.NullOr(PullRequestTraceHeadRepositoryRepository)
+  })
+})
+export declare namespace PullRequestTraceHead {
+  export type Variables = typeof PullRequestTraceHead.variables.Type
+  export type Result = typeof PullRequestTraceHead.result.Type
+}
+
+/** A repository pull request. */
 export const PullRequestPreviewRepositoryPullRequestPullRequest = Schema.Struct({
   /** Identifies the pull request number. */
   number: Shared.Int,
@@ -2171,4 +2215,4 @@ export declare namespace PullRequestSourceBranch {
 }
 
 /** Every operation in pullRequestReads.graphql. */
-export const PullRequestReadsGraphQLGroup = GraphQLGroup.make(RoutingIdentityViewer, ActorAvatars, PullRequestCore, PullRequestCoreEnterprise, PullRequestBaseMergeRules, PullRequestCheckContexts, PullRequestPreview, PullRequestActivity, PullRequestCommitStats, PullRequestHeads, PullRequestNodeId, PullRequestSubject, ViewerPermissions, ReviewerCandidates, LabelCandidates, RepositoryLabels, RepositoryReferences, RepositoryAuthors, PullRequestFilesViewed, PullRequestFileStats, PullRequestMergeMessage, PullRequestActionState, PullRequestActionStateEnterprise, PullRequestBranchToDelete, PullRequestSourceBranch)
+export const PullRequestReadsGraphQLGroup = GraphQLGroup.make(RoutingIdentityViewer, ActorAvatars, PullRequestCore, PullRequestCoreEnterprise, PullRequestBaseMergeRules, PullRequestCheckContexts, PullRequestTraceHead, PullRequestPreview, PullRequestActivity, PullRequestCommitStats, PullRequestHeads, PullRequestNodeId, PullRequestSubject, ViewerPermissions, ReviewerCandidates, LabelCandidates, RepositoryLabels, RepositoryReferences, RepositoryAuthors, PullRequestFilesViewed, PullRequestFileStats, PullRequestMergeMessage, PullRequestActionState, PullRequestActionStateEnterprise, PullRequestBranchToDelete, PullRequestSourceBranch)

@@ -1,3 +1,4 @@
+import { SegmentIndicator } from "./ui/toggle-group";
 import { useSurfaceChange } from "~/lib/motion";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { contextMenuSourceOf } from "../contextMenuSource";
@@ -2052,14 +2053,15 @@ export default function ThreadTerminalDrawer({
           className="flex h-7 shrink-0 items-center justify-between border-b border-border/70 bg-muted/20 px-2 select-none"
           data-t3-surface="terminal-subtabs"
         >
-          <div className="flex items-center gap-1">
+          <div className="relative isolate flex items-center gap-1">
+            <SegmentIndicator />
             <button
               type="button"
               aria-pressed={drawerTab === "terminal"}
               className={cn(
                 "flex h-5.5 cursor-pointer items-center gap-1.5 rounded px-2 text-xs font-medium transition-colors",
                 drawerTab === "terminal"
-                  ? "bg-background text-foreground shadow-xs"
+                  ? "text-foreground"
                   : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
               )}
               onClick={() => setDrawerTab("terminal")}
@@ -2075,7 +2077,7 @@ export default function ThreadTerminalDrawer({
               className={cn(
                 "flex h-5.5 cursor-pointer items-center gap-1.5 rounded px-2 text-xs font-medium transition-colors",
                 drawerTab === "ports"
-                  ? "bg-background text-foreground shadow-xs"
+                  ? "text-foreground"
                   : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
               )}
               onClick={() => setDrawerTab("ports")}

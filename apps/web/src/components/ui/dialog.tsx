@@ -52,6 +52,19 @@ function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
   );
 }
 
+// Preview hosts mount already open. Keep the source (including blob URLs)
+// alive until Base UI finishes closing the popup and restores focus.
+export function usePreviewDialog(onClose: () => void) {
+  const [open, setOpen] = useState(true);
+  return {
+    open,
+    close: () => setOpen(false),
+    onOpenChangeComplete: (shown: boolean) => {
+      if (!shown) onClose();
+    },
+  };
+}
+
 function useDialogActionInitialFocus() {
   const popupRef = useRef<HTMLDivElement>(null);
   const initialFocus = (openType: string) => {

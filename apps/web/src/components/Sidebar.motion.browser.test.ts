@@ -3,6 +3,34 @@ import { render } from "../../test/render";
 import { createSidebarListMotion } from "./Sidebar.motion";
 
 describe("sidebar list motion", () => {
+  it("cuts the whole reorder when a row would cross the viewport edge or nine rows move", async () => {
+    await using screen = await render(null);
+    const viewport = document.createElement("div");
+    viewport.dataset.slot = "scroll-area-viewport";
+    viewport.style.cssText = "height: 180px; overflow: auto; overflow-anchor: none";
+    const list = document.createElement("ul");
+    list.style.cssText = "position: relative; margin: 0";
+    for (let i = 0; i < 9; i++) {
+      const row = document.createElement("li");
+      row.style.height = "20px";
+      list.append(row);
+    }
+    viewport.append(list);
+    screen.container.append(viewport);
+    const motion = createSidebarListMotion(list);
+    motion.update(false);
+    const moveToFront = (index: number) => {
+      list.prepend(list.children[index]!);
+      motion.update(true);
+      return list.getAnimations({ subtree: true }).length;
+    };
+    expect(moveToFront(7)).toBe(8);
+    expect(moveToFront(8)).toBe(0);
+    viewport.style.height = "40px";
+    expect(moveToFront(2)).toBe(0);
+    motion.dispose();
+  });
+
   // regression: #52953 a short list absorbed the release padding and kept it, lifting the shelves
   it("drops release padding a short list's free space absorbs", async () => {
     await using screen = await render(null);

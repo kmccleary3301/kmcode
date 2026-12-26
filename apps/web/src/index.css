@@ -2348,16 +2348,196 @@ code {
   background-size: contain;
 }
 
-[data-t3-part="send-button"],
-[data-t3-part="stop-button"] {
-  transition-property: opacity, scale;
-}
-
 [data-t3-part="mode-control"],
 [data-t3-part="tab"],
 [data-t3-part="timeline-tool-call"],
 [data-t3-part="timeline-message"] {
   transition-property: color, background-color, border-color, opacity, transform;
+}
+
+/* Reserve final space once. Resizing only changes the resting dimensions. */
+[data-panel-animations="true"] [data-panel-slide] {
+  transition: translate var(--panel-animation-duration) var(--ease-drawer);
+}
+[data-panel-animations="true"] [data-panel-slide="sidebar"] {
+  transition-duration: var(--motion-close);
+  transition-timing-function: var(--ease-disclosure);
+}
+
+@starting-style {
+  [data-panel-animations="true"] [data-panel-slide="right"][data-panel-open] {
+    translate: 100% 0;
+  }
+  [data-panel-animations="true"] [data-panel-slide="bottom"][data-panel-open] {
+    translate: 0 100%;
+  }
+}
+
+@media (forced-colors: none) {
+  [data-segment-indicator] ~ [data-slot="toggle"][data-pressed] {
+    background-color: transparent;
+    box-shadow: none;
+  }
+}
+
+/* Keep the press independent of hover. Releasing a short click reverses the
+   current scale without waiting for the pointer to leave. */
+.motion-press {
+  transition:
+    scale var(--motion-exit) var(--ease-disclosure),
+    opacity var(--motion-exit) var(--ease-disclosure);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-keyboard-action])
+    .motion-press:active:where(
+      :not([aria-haspopup], :disabled, [aria-disabled="true"], [class~="active:scale-100"])
+    ) {
+    scale: 0.97;
+    transition-duration: 60ms, var(--motion-exit), var(--motion-exit), var(--motion-exit);
+  }
+}
+
+:is(
+  [data-sidebar-row],
+  [data-sidebar="menu-button"],
+  [data-slot="select-trigger"],
+  [data-slot="toggle"],
+  [data-slot="toast-close"],
+  [role^="menuitem"],
+  [data-slot="select-item"],
+  [data-slot="combobox-item"],
+  [data-t3-part="tab"],
+  [data-t3-surface="terminal-subtabs"] button
+) {
+  transition: none;
+  @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+    transition:
+      background-color 80ms var(--ease-disclosure),
+      color 80ms var(--ease-disclosure);
+
+    &:is(:hover, [data-highlighted]) {
+      transition-duration: var(--motion-exit);
+    }
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .motion-press {
+    --fill-time: 80ms;
+    &:hover {
+      --fill-time: var(--motion-exit);
+    }
+    transition:
+      scale var(--motion-exit) var(--ease-disclosure),
+      opacity var(--motion-exit) var(--ease-disclosure),
+      background-color var(--fill-time) var(--ease-disclosure),
+      color var(--fill-time) var(--ease-disclosure);
+  }
+}
+
+.motion-copy > svg {
+  transition:
+    opacity var(--motion-close) var(--ease-disclosure),
+    scale var(--motion-close) var(--ease-disclosure);
+}
+.motion-copy[data-copied="true"] > :first-child,
+.motion-copy[data-copied="false"] > :last-child {
+  opacity: 0;
+  scale: 0.85;
+}
+
+/* Keep Base UI's placement and presence. Only the surface changes size. */
+:is(
+  [data-slot="menu-popup"],
+  [data-slot="select-popup"],
+  [data-slot="combobox-popup"],
+  [data-slot="autocomplete-popup"],
+  [data-slot="popover-popup"],
+  [data-slot="preview-card-popup"]
+):not([data-instant]) {
+  transition-duration: var(--motion-duration);
+
+  &:is([data-starting-style], [data-ending-style]) {
+    scale: 0.97;
+  }
+  &[data-ending-style] {
+    transition-duration: 130ms;
+  }
+}
+
+[data-slot="tooltip-popup"]:not([data-instant]) {
+  transition-duration: 125ms;
+}
+
+[data-slot="tooltip-popup"][data-instant] {
+  transition: none;
+  scale: none;
+  opacity: 1;
+}
+
+[data-t3-part="toast"]:has(~ [data-ending-style]),
+[data-t3-part="toast"][data-ending-style] ~ [data-t3-part="toast"] {
+  transition-duration: 200ms;
+}
+
+/* On an instant open the first paint must already have the final values.
+   Removing just the transition leaves one invisible frame. */
+body[data-keyboard-action]
+  :is(
+    [data-slot$="-popup"],
+    [data-slot$="-positioner"],
+    [data-t3-part="toast"],
+    [data-t3-part="toast"] *,
+    .motion-press,
+    .motion-copy > svg,
+    [data-slot="switch"],
+    [data-slot="switch-thumb"],
+    [data-slot="checkbox-indicator"],
+    [data-slot="menu-checkbox-item"] *,
+    [data-highlighted],
+    [role^="menuitem"],
+    [role="option"],
+    [data-sidebar-row],
+    [data-sidebar="menu-button"],
+    [data-t3-part="tab"],
+    [data-t3-surface="terminal-subtabs"] button,
+    [data-slot="toggle"],
+    [data-slot="select-trigger"],
+    [data-panel-slide],
+    [data-workspace-titlebar-controls] *
+  ) {
+  transition: none !important;
+}
+
+body[data-keyboard-action] [data-slot$="-popup"]:is([data-starting-style], [data-ending-style]) {
+  opacity: 1 !important;
+  scale: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body
+    :is(
+      [data-slot$="-popup"]:not([data-instant]),
+      [data-t3-part="toast"],
+      [data-t3-part="toast"] *,
+      .motion-press,
+      .motion-copy > svg,
+      [data-slot="switch"],
+      [data-slot="switch-thumb"],
+      [data-slot="checkbox-indicator"],
+      [data-slot="menu-checkbox-item"] *,
+      [data-sidebar-row],
+      [data-t3-part="tab"],
+      [data-slot="toggle"],
+      [data-panel-slide]
+    ) {
+    transition: none !important;
+  }
+  body [data-slot$="-popup"]:is([data-starting-style], [data-ending-style]) {
+    opacity: 1 !important;
+    scale: none !important;
+  }
 }
 
 /* Chat markdown rendering */
@@ -3264,6 +3444,18 @@ code {
 
 .composer-tiptap li[data-checked] > div > p {
   margin: 0;
+}
+
+/* The details card can dock when the sidebar closes. Stop the canvas
+   insets at the boxes that consume them, before they reach every message. */
+:is(.messages-timeline-scroll, .chat-composer-lane, .chat-banner-lane, .chat-scroll-to-bottom) > * {
+  --chat-lane-inset-start: initial;
+  --chat-lane-inset-end: initial;
+  --chat-timeline-gutter: initial;
+}
+
+[data-thread-details-card] {
+  contain: layout paint style;
 }
 
 @layer components {

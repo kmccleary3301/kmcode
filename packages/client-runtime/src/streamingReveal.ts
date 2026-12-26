@@ -280,7 +280,8 @@ export interface StreamingRevealSnapshot {
 }
 
 // Keep list marks with their content, a table heading with its rule, and code on whole lines.
-const MARKER = /^\s*(?:[-+*]|\d+[.)]|#{1,6}|>)(?:\s+\[[ xX]\])?\s*$/u;
+// The space in an unchecked box is a word boundary too. Keep both halves with its label.
+const MARKER = /^\s*(?:[-+*]|\d+[.)]|#{1,6}|>)(?:\s+\[(?:[ xX]\])?)?\s*$/u;
 function wordEnds(text: string, visible: number): number[] {
   const ends: number[] = [];
   let fence: MarkdownFence | null = null;

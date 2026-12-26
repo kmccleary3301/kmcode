@@ -1,7 +1,21 @@
 import type { LegendListRef } from "@legendapp/list/react";
 import { useRef, useState, type RefObject } from "react";
+import { GLIDE_OMEGA, motionPreference } from "~/lib/motion";
 import { advanceReplayScroll } from "../chat/rowGlide";
 import { navigationReleasesFollow, type TimelineViewport } from "../chat/timelineViewport";
+
+/** A critically damped follow. Limit the pull, so a distant target accelerates
+ * smoothly up to cruising speed. Retargeting never resets the velocity. */
+export function advanceFollow(gap: number, velocity: number, height: number, seconds: number) {
+  const limit = height * 2.5;
+  const distance = Math.min(gap, (2 * limit) / GLIDE_OMEGA);
+  const pull = velocity - GLIDE_OMEGA * distance;
+  const decay = Math.exp(-GLIDE_OMEGA * seconds);
+  return {
+    by: Math.min(gap, distance + (pull * seconds - distance) * decay),
+    velocity: (velocity - GLIDE_OMEGA * pull * seconds) * decay,
+  };
+}
 
 // Legend's animated end pins queue behind each other when several rows arrive per frame.
 // Follow the latest measured edge instead, with one interruptible animation per viewport.
@@ -18,37 +32,40 @@ export function useReplayViewport(listRef: RefObject<LegendListRef | null>) {
     let last = 0;
     let velocity = 0;
     let seeking = false;
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let fraction = 0;
     const gap = () => node.scrollHeight - node.clientHeight - node.scrollTop;
     const stop = () => {
       if (frame !== null) cancelAnimationFrame(frame);
       frame = null;
       velocity = 0;
+      fraction = 0;
       last = 0;
       seeking = false;
     };
     const advance = (now: number) => {
       frame = null;
       const distance = gap();
-      if (distance <= 1 || seeking || reducedMotion.matches) {
+      if (distance <= 0.5 || seeking || motionPreference(node) !== "full") {
         if (distance > 0) advanceReplayScroll(node, distance);
         stop();
         return;
       }
-      const dt = last ? Math.min(32, now - last) : 16;
+      const dt = Math.min(32, Math.max(0, now - last)) / 1000;
       last = now;
-      // Ease toward the moving target, not a stale scrollHeight. Keep some of each
-      // viewport in common even when a whole table or a terminal block lands at once.
-      // Normally take at least 230ms per page. Narrow panes wrap more lines;
-      // above a page of backlog, increase the cap instead of trailing by seconds.
-      const limit = Math.max(node.clientHeight / 230, distance / 280);
-      const target = Math.min(limit, distance / 128);
-      velocity += (target - velocity) * (1 - Math.exp(-dt / 56));
-      advanceReplayScroll(node, Math.min(distance, Math.max(1, velocity * dt)));
+      const next = advanceFollow(distance - fraction, velocity, node.clientHeight, dt);
+      velocity = next.velocity;
+      // scrollTop quantizes to device pixels. Carry the fraction through the slow tail.
+      const from = node.scrollTop;
+      const by = fraction + next.by;
+      advanceReplayScroll(node, by);
+      fraction = by - (node.scrollTop - from);
       frame = requestAnimationFrame(advance);
     };
     const schedule = () => {
-      if (following && frame === null) frame = requestAnimationFrame(advance);
+      if (following && frame === null) {
+        last = performance.now();
+        frame = requestAnimationFrame(advance);
+      }
     };
     let previousTop = node.scrollTop;
     const release = () => {

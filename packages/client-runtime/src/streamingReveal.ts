@@ -164,29 +164,112 @@ function containsMarkdownPipe(text: string, start: number, end: number): boolean
   return false;
 }
 
-/** A longer run without its closing mark is a stray backtick, not a name still being typed. */
-const HELD_CODE_LENGTH = 80;
+/** A longer run without its closing mark is a stray one, not a name still being typed. */
+const HELD_NAME_LENGTH = 80;
+const LINK = /!?\[[^[\]\n]*\]\((?:<[^>\n]*>|(?:[^\s()<]|\([^\s()]*\))*)(?:[ \t]+"[^"\n]*")?\)/y;
+const LINK_LABEL = /!?\[[^[\]\n]*$/y;
+const LINK_ADDRESS =
+  /!?\[[^[\]\n]*\](?:\((?:<[^>\n]*>?|(?:[^\s()<]|\([^\s()]*\))*(?:\([^\s()]*)?)(?:[ \t]+(?:"[^"\n]*"?)?)?)?$/y;
 
-/** Where an inline code span starts that the line has not closed yet. */
-function openCodeSpan(text: string, start: number): number | null {
-  let open: { readonly at: number; readonly marks: number } | null = null;
-  for (let index = start; index < text.length;) {
-    if (open === null && text[index] === "\\") {
-      index += 2;
-      continue;
-    }
-    if (text[index] !== "`") {
+function matchesAt(pattern: RegExp, text: string, at: number): boolean {
+  pattern.lastIndex = at;
+  return pattern.test(text);
+}
+
+const URL = /https?:\/\/[^\s<>"]*/y;
+/** The renderer styles an unclosed mark by itself in a paragraph, but not in these lines. */
+const MARKED_LINE = /[ \t]|(?:[-+*>]|#{1,6}|\d{1,9}[.)])[ \t]/y;
+
+/** Where the run of one mark that starts here ends. */
+function runEnd(text: string, at: number): number {
+  let end = at + 1;
+  while (text[end] === text[at]) end += 1;
+  return end;
+}
+
+/** Where a run as long as the one from `at` to `opened` closes it on the same line, or null. */
+function closingRunEnd(text: string, at: number, opened: number): number | null {
+  for (let index = opened; index < text.length && text[index] !== "\n";) {
+    if (text[index] !== text[at]) {
       index += 1;
       continue;
     }
-    let end = index + 1;
-    while (text[end] === "`") end += 1;
-    const marks = end - index;
-    if (open === null) open = { at: index, marks };
-    else if (open.marks === marks) open = null;
+    const end = runEnd(text, index);
+    if (end - index === opened - at) return end;
     index = end;
   }
-  return open !== null && text.length - open.at <= HELD_CODE_LENGTH ? open.at : null;
+  return null;
+}
+
+/**
+ * Where the code span, link or address that starts here ends: Infinity while the rest of it has yet
+ * to arrive. For any other text, where to look next.
+ */
+function nameEnd(text: string, at: number, marked: boolean): number {
+  const mark = text[at];
+  if (mark === "\\") return at + 2;
+  if (mark === "[" || (mark === "!" && text[at + 1] === "[")) {
+    if (matchesAt(LINK, text, at)) return LINK.lastIndex;
+    if (matchesAt(LINK_ADDRESS, text, at)) return Number.POSITIVE_INFINITY;
+    return text.length - at <= HELD_NAME_LENGTH && matchesAt(LINK_LABEL, text, at)
+      ? Number.POSITIVE_INFINITY
+      : at + 1;
+  }
+  if (mark === "h" && matchesAt(URL, text, at)) return URL.lastIndex;
+  if (mark === "`") {
+    const opened = runEnd(text, at);
+    const closed = closingRunEnd(text, at, opened);
+    if (closed !== null) return closed;
+    return text.length - at <= HELD_NAME_LENGTH && !text.includes("\n", at)
+      ? Number.POSITIVE_INFINITY
+      : opened;
+  }
+  if (marked && (mark === "*" || mark === "_" || mark === "~")) {
+    const opened = runEnd(text, at);
+    const opens =
+      /\S/.test(text[opened] ?? " ") &&
+      !/[\p{L}\p{N}]/u.test(text[at - 1] ?? " ") &&
+      (mark !== "~" || opened - at === 2);
+    return (opens ? closingRunEnd(text, at, opened) : null) ?? opened;
+  }
+  return at + 1;
+}
+
+/** What a line, read up to `end`, stops in the middle of. */
+function nameAt(text: string, start: number, end: number, marked = false) {
+  for (let from = start; from < end;) {
+    const to = nameEnd(text, from, marked);
+    if (to > end) return { from, to };
+    from = to;
+  }
+  return null;
+}
+
+/**
+ * Where the name or table that `end` stops in the middle of is whole. Typing a name out shows its
+ * marks, or stops the text for as long as an address nobody sees takes. A table typed out moves its
+ * columns with every cell.
+ */
+function wholeEnd(text: string, end: number): number {
+  const lineStart = text.lastIndexOf("\n", end - 1) + 1;
+  let whole = end;
+  for (let start = lineStart; start < text.length;) {
+    const newline = text.indexOf("\n", start);
+    const lineEnd = newline === -1 ? text.length : newline;
+    if (!startsMarkdownTableLine(text, start, lineEnd)) break;
+    whole = Math.max(end, lineEnd);
+    start = lineEnd + 1;
+  }
+  if (whole === end)
+    whole = nameAt(text, lineStart, end, matchesAt(MARKED_LINE, text, lineStart))?.to ?? end;
+  if (whole === end || whole > text.length) return end;
+  let fence: MarkdownFence | null = null;
+  for (let start = 0; start < lineStart;) {
+    const newline = text.indexOf("\n", start);
+    fence = advanceMarkdownFence(text, start, newline, fence);
+    start = newline + 1;
+  }
+  return fence === null ? whole : end;
 }
 
 export function holdIncompleteMarkdownTail(text: string, streaming: boolean): string {
@@ -196,7 +279,7 @@ export function holdIncompleteMarkdownTail(text: string, streaming: boolean): st
   let tableHeadStart: number | null = null;
   let tableActive = false;
   let emptyListStart: number | null = null;
-  let codeStart: number | null = null;
+  let nameStart: number | null = null;
 
   for (let start = 0; start <= text.length;) {
     const newline = text.indexOf("\n", start);
@@ -219,7 +302,8 @@ export function holdIncompleteMarkdownTail(text: string, streaming: boolean): st
           tableActive = false;
         }
       } else {
-        if (isEmptyListMarker(text, start, end)) {
+        if (newline === -1) nameStart = nameAt(text, start, end)?.from ?? null;
+        if (isEmptyListMarker(text, start, nameStart ?? end)) {
           emptyListStart ??= start;
         } else {
           emptyListStart = null;
@@ -241,17 +325,14 @@ export function holdIncompleteMarkdownTail(text: string, streaming: boolean): st
       }
     }
 
-    if (newline === -1) {
-      if (fence === null) codeStart = openCodeSpan(text, start);
-      break;
-    }
+    if (newline === -1) break;
     start = newline + 1;
   }
 
   const holdStart = Math.min(
     tableHeadStart ?? text.length,
     emptyListStart ?? text.length,
-    codeStart ?? text.length,
+    nameStart ?? text.length,
   );
   return holdStart === text.length ? text : text.slice(0, holdStart);
 }
@@ -317,11 +398,14 @@ export function createStreamingRevealController(): StreamingRevealController {
       return read();
     },
     tick() {
-      if (!cancelled)
+      if (!cancelled && visibleCount < boundaries.length) {
         visibleCount = Math.min(
           boundaries.length,
           visibleCount + revealGraphemeCatchUp(boundaries.length - visibleCount),
         );
+        const end = wholeEnd(target, boundaries[visibleCount - 1] ?? 0);
+        while ((boundaries[visibleCount - 1] ?? end) < end) visibleCount += 1;
+      }
       return read();
     },
     complete(nextTarget = target) {

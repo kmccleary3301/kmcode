@@ -181,6 +181,7 @@ import type { AndroidSymbol, SFSymbol, SymbolViewProps } from "expo-symbols";
 import { StyleSheet, View } from "react-native";
 import { withUniwind } from "uniwind";
 import { AsciiLoader } from "./AsciiLoader.android";
+import { MonitoringEye } from "./MonitoringEye.android";
 
 const ANDROID_ICON_BY_SF_SYMBOL = {
   plusminus: IconPlusMinus,
@@ -365,6 +366,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "ellipsis.bubble": IconMessageDots,
   robot: IconRobot,
   "agent.working": AsciiLoader,
+  "agent.monitoring": MonitoringEye,
   "user.exclamation": IconUserExclamation,
   "text.word.spacing": IconLetterSpacing,
   textformat: IconLetterCase,
@@ -390,6 +392,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
     | "file.diff"
     | "robot"
     | "agent.working"
+    | "agent.monitoring"
     | "user.exclamation",
     Icon | typeof AsciiLoader
   >
@@ -404,6 +407,7 @@ const SF_ICON_LOOKUP: Partial<
     | "file.diff"
     | "robot"
     | "agent.working"
+    | "agent.monitoring"
     | "user.exclamation",
     Icon | typeof AsciiLoader
   >

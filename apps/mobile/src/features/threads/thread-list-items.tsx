@@ -155,6 +155,7 @@ import {
   type ThreadSwipePreferences,
 } from "@t3tools/client-runtime/state/thread-list";
 import { threadGroupPinnable } from "@t3tools/client-runtime/state/thread-groups";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadCanArchive } from "../home/threadArchive";
 import {
   threadCanChangeProject,
@@ -268,6 +269,13 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListStatus, StatusLabel>> = {
     iconTintClassName: "accent-warning-foreground",
   },
 };
+// Work the agent left running holds the thread, as opposed to another thread it waits for.
+const MONITORING_STATUS_LABEL: StatusLabel = {
+  label: msg({ context: "thread status" })`Monitoring`,
+  icon: "agent.monitoring",
+  className: "text-foreground-muted",
+  iconTintClassName: "accent-foreground-muted",
+};
 // Android's Tabler glyphs fill 20 of their 24 units (the filled alarm only 18); SF Symbols and
 // Nitro's Pierre icons fill the whole box, so Android draws a size up to match them.
 const STATUS_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 20 : 13;
@@ -314,8 +322,13 @@ function ThreadListDuration(props: {
 /** The status a row with `status` shows, or undefined when it shows none. */
 export function threadRowStatusLabel(
   status: ThreadListStatus,
-  options: { readonly goalActive: boolean; readonly unread: boolean },
+  options: {
+    readonly goalActive: boolean;
+    readonly unread: boolean;
+    readonly monitoring: boolean;
+  },
 ): StatusLabel | undefined {
+  if (status === "waiting" && options.monitoring) return MONITORING_STATUS_LABEL;
   const label = STATUS_LABEL_BY_STATUS[status];
   if (label && status === "working" && options.goalActive) {
     return { ...label, label: msg({ context: "thread status, working toward a goal" })`Goal` };
@@ -1628,6 +1641,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const syncing = !props.preview && liveSyncing;
   const statusEntry = threadRowStatusLabel(status, {
     goalActive: thread.goal?.status === "active",
+    monitoring:
+      thread.blockedOnThreadWait !== true &&
+      backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks),
     // A completion read from rows that are still checking in can be old news.
     unread: isUnread && !syncing,
   });

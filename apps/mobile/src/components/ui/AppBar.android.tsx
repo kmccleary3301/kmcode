@@ -164,19 +164,19 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     );
   }
 
-  // What fits on one line between the bar's buttons, at about half an em a letter. The two sizes
-  // are a step apart, so moving from thread to thread does not change the look of the bar.
+  // What fits on one line between the bar's buttons and the chevron, at about half an em a letter.
+  // The two sizes are a step apart, so moving from thread to thread does not change the look of the bar.
   const titleSize = resolveScaledTextRole("body", appearance.baseFontSize).fontSize;
-  const titleFitsOneLine = props.title.length * titleSize * 0.52 <= windowWidth - 162;
+  const titleFitsOneLine = props.title.length * titleSize * 0.55 <= windowWidth - 180;
   const titleMenu = props.titleMenu?.items;
   // A new thread has no actions until the server knows it. Its title reads the same either way.
   const threadTitle = titleMenu ? (
     <>
       <View className="flex-row items-center gap-1.5">
         {/* Threads are told apart by the end of their title, so a long one takes a second line.
-            Large system text leaves room for one. */}
+            Large system text leaves room for one, and so does the larger size. */}
         <AppText
-          numberOfLines={fontScale > 1.15 ? 1 : 2}
+          numberOfLines={fontScale > 1.15 || titleFitsOneLine ? 1 : 2}
           className={cn(
             "shrink font-t3-medium text-foreground",
             titleFitsOneLine ? "text-base" : "text-sm",

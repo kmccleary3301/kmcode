@@ -9,7 +9,9 @@ import { Arrive, MotionSwap, useMobileMotion } from "./Motion";
 const motion = vi.hoisted(() => ({
   duration: 200,
   reduced: false,
+  measure: undefined as undefined | ((height: number) => void),
   timings: [] as number[],
+  curves: [] as string[],
   delays: [] as number[],
   exits: [] as (() => void)[],
 }));
@@ -17,7 +19,10 @@ vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () =
   useMobilePresentation: () => ({ duration: motion.duration }),
 }));
 vi.mock("../../lib/appState", () => ({ useReduceMotionEnabled: () => motion.reduced }));
-vi.mock("../../lib/easing", () => ({ MOBILE_EASING: {}, MOBILE_TRANSITION: {} }));
+vi.mock("../../lib/easing", () => ({
+  MOBILE_EASING: { move: "move", arrive: "arrive" },
+  MOBILE_TRANSITION: {},
+}));
 vi.mock("react-native", () => ({ View: "div", Platform: { OS: "android", Version: 36 } }));
 vi.mock("react-native-worklets", () => ({
   scheduleOnRN: (fn: (id: string) => void, id: string) => fn(id),
@@ -35,10 +40,16 @@ vi.mock("react-native-reanimated", async () => {
       View: ({
         children,
         "aria-hidden": hidden,
+        onLayout,
       }: {
         children: ReactNode;
         "aria-hidden"?: boolean;
-      }) => <div aria-hidden={hidden}>{children}</div>,
+        onLayout?: (event: { nativeEvent: { layout: { height: number } } }) => void;
+      }) => {
+        if (onLayout)
+          motion.measure = (height) => onLayout({ nativeEvent: { layout: { height } } });
+        return <div aria-hidden={hidden}>{children}</div>;
+      },
     },
     FadeIn: fade,
     FadeOut: fade,
@@ -60,10 +71,11 @@ vi.mock("react-native-reanimated", async () => {
     },
     withTiming: (
       value: number,
-      config: { duration: number },
+      config: { duration: number; easing: string },
       complete?: (done: boolean) => void,
     ) => {
       motion.timings.push(config.duration);
+      motion.curves.push(config.easing);
       if (value === 0 && complete) motion.exits.push(() => complete(true));
       return value;
     },
@@ -74,7 +86,8 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   motion.duration = MOBILE_MOTION.enter;
   motion.reduced = false;
-  motion.delays.length = motion.timings.length = motion.exits.length = 0;
+  motion.measure = undefined;
+  motion.curves.length = motion.delays.length = motion.timings.length = motion.exits.length = 0;
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -157,6 +170,27 @@ it("caps stagger and never delays a reduced-motion insertion", () => {
     0,
   ]);
   expect(motion.timings.at(-1)).toBe(MOBILE_MOTION.adjust);
+});
+
+it("keeps a measured wait until the replacement has height, then retires it once", () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  using _dispose = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  act(() =>
+    root.render(
+      <MotionSwap from="Thinking" value="Reading" waitForLayout>
+        {(label) => label}
+      </MotionSwap>,
+    ),
+  );
+  act(() => motion.measure?.(0));
+  expect(container.querySelector('[aria-hidden="true"]')?.textContent).toBe("Thinking");
+  expect(motion.timings).toEqual([]);
+  act(() => motion.measure?.(42));
+  expect(motion.timings).toEqual([MOBILE_MOTION.swap, MOBILE_MOTION.swap]);
+  expect(motion.curves).toEqual(["move", "move"]);
+  act(() => motion.exits[0]?.());
+  expect(container.textContent).toBe("Reading");
 });
 
 it("keeps one accessible value when a late exit callback races a reversal", () => {

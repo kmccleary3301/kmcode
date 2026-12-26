@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, View, type ViewProps } from "react-native";
 import Animated, {
   FadeIn,
@@ -222,21 +222,28 @@ function contentKey(value: ContentValue): ContentKey {
   return typeof value === "object" ? `${value.ios}:${value.android}` : value;
 }
 
-// Only small, inert labels and icons belong here. Keeping both keys through a reversal lets
-// each layer head back from its current opacity without a second copy of the old label.
+// Only the outgoing label or icon is duplicated. Keeping both keys through a
+// reversal lets each layer head back from its current opacity without a third copy.
 export function MotionSwap<T extends ContentValue>({
   value,
+  from,
+  waitForLayout = false,
   children,
   icon = false,
   roll = false,
   ...props
 }: Omit<ViewProps, "children"> & {
   readonly value: T;
+  /** The label that occupied this slot before a virtualized row changed keys. */
+  readonly from?: T | undefined;
+  /** Keep the previous full-width row until the incoming row has a measured height. */
+  readonly waitForLayout?: boolean;
   readonly children: (value: T) => ReactNode;
   readonly icon?: boolean;
   readonly roll?: boolean;
 }) {
-  const [pair, setPair] = useState<{ current: T; previous?: T }>({ current: value });
+  const [ready, setReady] = useState(!waitForLayout);
+  const [pair, setPair] = useState<{ current: T; previous?: T }>({ current: from ?? value });
   if (contentKey(pair.current) !== contentKey(value))
     setPair({ current: value, previous: pair.current });
   const finish = useCallback((key: ContentKey) => {
@@ -255,6 +262,15 @@ export function MotionSwap<T extends ContentValue>({
           id={contentKey(key)}
           current={contentKey(key) === contentKey(value)}
           initial={pair.previous === undefined}
+          fullWidth={waitForLayout}
+          onLayout={
+            !ready && contentKey(key) === contentKey(value)
+              ? (event) => {
+                  if (event.nativeEvent.layout.height > 0) setReady(true);
+                }
+              : undefined
+          }
+          ready={ready}
           icon={icon}
           roll={roll}
           finish={finish}
@@ -270,6 +286,9 @@ function SwapLayer({
   id,
   current,
   initial,
+  ready,
+  fullWidth,
+  onLayout,
   icon,
   roll,
   finish,
@@ -278,22 +297,33 @@ function SwapLayer({
   readonly id: ContentKey;
   readonly current: boolean;
   readonly initial: boolean;
+  readonly ready: boolean;
+  readonly fullWidth: boolean;
+  readonly onLayout: ViewProps["onLayout"];
   readonly icon: boolean;
   readonly roll: boolean;
   readonly finish: (id: ContentKey) => void;
   readonly children: ReactNode;
 }) {
   const { reduced } = useMobileMotion();
-  const progress = useSharedValue(initial ? 1 : 0);
+  const progress = useSharedValue(initial || !current ? 1 : 0);
+  const natural = useRef<number | undefined>(undefined);
+  const [width, setWidth] = useState<number>();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an outgoing layer is measured in the width of the new label, which cuts a longer one to "Wo…"
+  useLayoutEffect(() => {
+    setWidth(current || fullWidth ? undefined : natural.current);
+  }, [current, fullWidth]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the two UI-thread layers and retires only the layer that finished fading
   useLayoutEffect(() => {
-    if (initial) return;
+    if (initial || !ready) return;
     progress.set(
       withTiming(
         current ? 1 : 0,
         {
           duration: reduced ? MOBILE_MOTION.adjust : MOBILE_MOTION.swap,
-          easing: MOBILE_EASING.arrive,
+          // Full rows can contain words that are themselves just starting to
+          // fade in. Keep half the outgoing ink through the midpoint.
+          easing: fullWidth ? MOBILE_EASING.move : MOBILE_EASING.arrive,
           reduceMotion: ReduceMotion.Never,
         },
         (done) => {
@@ -301,7 +331,7 @@ function SwapLayer({
         },
       ),
     );
-  }, [current, finish, id, initial, progress, reduced]);
+  }, [current, finish, fullWidth, id, initial, progress, ready, reduced]);
   const style = useAnimatedStyle(() => ({
     opacity: progress.get(),
     filter: softMask(progress.get(), reduced),
@@ -315,9 +345,17 @@ function SwapLayer({
   }));
   return (
     <Animated.View
-      pointerEvents="none"
+      onLayout={(event) => {
+        if (current) natural.current = event.nativeEvent.layout.width;
+        onLayout?.(event);
+      }}
+      pointerEvents={current && fullWidth ? "box-none" : "none"}
       aria-hidden={!current}
-      style={[!current && { position: "absolute" }, style]}
+      style={[
+        !current && { position: "absolute", width },
+        !current && fullWidth && { left: 0, right: 0 },
+        style,
+      ]}
     >
       {children}
     </Animated.View>

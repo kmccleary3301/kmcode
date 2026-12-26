@@ -1,13 +1,7 @@
 import type { ComponentProps } from "react";
 import { use, useLayoutEffect, useRef, useState } from "react";
 
-import {
-  DISCLOSURE_EASING,
-  MOTION_MS,
-  MOVE_EASING,
-  MOVE_MS,
-  prefersReducedMotion,
-} from "~/lib/motion";
+import { MOVE_EASING, MOVE_MS, prefersReducedMotion } from "~/lib/motion";
 import { TranscriptStyleCtx } from "./transcriptStyle";
 
 export interface RollSplit {
@@ -72,14 +66,14 @@ export function splitRoll(previous: string, next: string): RollSplit {
 }
 
 /**
- * Transforms only, added onto any glide in flight. Text closes a gap on the move curve; text that
- * longer words push away leaves fast, so the two are never read on top of each other.
+ * Closes a gap by transform, added onto any glide in flight. Text that longer words push away is in
+ * its new place at once, or the two would be read on top of each other.
  */
 function glide(element: Element, fromX: number) {
+  if (fromX <= 0) return;
   element.animate([{ transform: `translateX(${fromX}px)` }, { transform: "translateX(0)" }], {
-    ...(fromX > 0
-      ? { duration: MOVE_MS, easing: MOVE_EASING }
-      : { duration: MOTION_MS, easing: DISCLOSURE_EASING }),
+    duration: MOVE_MS,
+    easing: MOVE_EASING,
     composite: "add",
   });
 }
@@ -135,9 +129,11 @@ export function RollingText({
     if (root === null) return;
     if (roll.text !== text) {
       const before = enabled && !prefersReducedMotion() ? measureText(root) : undefined;
+      const split = before === undefined ? null : splitRoll(roll.text, text);
       setRoll({
         text,
-        split: before === undefined ? null : splitRoll(roll.text, text),
+        // A count that gains or loses a digit has no column to roll it in.
+        split: split?.numeric && split.from.length !== split.to.length ? null : split,
         version: roll.version + 1,
         fromLeft: before?.left ?? 0,
         fromWidth: before?.width ?? 0,
@@ -226,17 +222,15 @@ export function RollingText({
 /** Changed digits spin one place, up when the number grows; unchanged ones hold still. */
 function DigitRoll({ from, to }: { readonly from: string; readonly to: string }) {
   const direction = Number(to) >= Number(from) ? "up" : "down";
-  const offset = from.length - to.length;
   return (
     <>
       <span className="sr-only">{to}</span>
       <span aria-hidden="true">
         {Array.from(to, (digit, index) => {
-          const previous = from[index + offset] ?? "\u00a0";
+          const previous = from[index];
           if (previous === digit) return digit;
           return (
-            // Positions count from the right, so a carry keeps its columns.
-            <span key={to.length - index} className="digit-roll" data-direction={direction}>
+            <span key={index} className="digit-roll" data-direction={direction}>
               <span className="digit-roll-column">
                 {direction === "up" ? (
                   <>

@@ -465,8 +465,9 @@ export function createRowGlide(viewport: HTMLElement, isLive: () => boolean): ()
   const press = (trigger: Element, instant: boolean) => {
     if (tops.size === 0) settle();
     for (const cell of viewport.querySelectorAll("[data-leaving]")) cell.remove();
-    // A key lands everything at once, also what a press before it set in motion.
-    if (instant)
+    // What a press before set in motion lands with a key, and once motion is reduced.
+    const still = instant || motionPreference(viewport) !== "full";
+    if (still)
       for (const animation of viewport.getAnimations({ subtree: true }))
         if (animation.id === GLIDE_ID) animation.cancel();
     const now = view.performance.now();
@@ -482,8 +483,7 @@ export function createRowGlide(viewport: HTMLElement, isLive: () => boolean): ()
     const last =
       cell &&
       cell.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom < ROW_PADDING;
-    const still = instant || now < readerUntil || motionPreference(viewport) !== "full";
-    carryPanel(last && !still ? cell : null);
+    carryPanel(last && !still && now >= readerUntil ? cell : null);
   };
   on("click", (event) => {
     const trigger = event.target instanceof Element && event.target.closest("[aria-expanded]");

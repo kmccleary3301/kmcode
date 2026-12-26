@@ -361,6 +361,12 @@ export function derivePendingBackgroundWork(input: {
     }
   }
 
+  // The call that starts agents stays open as long as they do. Count the agents, not the call too.
+  for (const taskId of byTaskId.keys()) {
+    const end = taskId.lastIndexOf(":subagent:");
+    if (end > 0) byTaskId.delete(taskId.slice(0, end));
+  }
+
   for (const task of pullRequestWatchTasks(input.pullRequests)) byTaskId.set(task.taskId, task);
 
   // Follow-up tasks can share a child thread; the pending list counts agents, not messages.

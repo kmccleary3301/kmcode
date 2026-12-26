@@ -81,8 +81,9 @@ export function formatSubagentDisplayTitle(title: string): string {
 }
 
 /**
- * An OMP agent's id is the name it was given (`0-Name` on older builds). Its
- * reported title can be the agent type ("task") or the task text, so the id names it.
+ * An OMP agent's id is the name it was given (`0-Name` on older builds), behind the call that
+ * started it. Its reported title can be the agent type ("task") or the task text, so the id names
+ * it. An agent without a name is numbered, which names nothing.
  */
 export function subagentDisplayName(agent: {
   readonly driver: string;
@@ -90,8 +91,13 @@ export function subagentDisplayName(agent: {
   readonly title?: string | null | undefined;
 }): string | null {
   const ompName =
-    agent.driver === "omp" ? agent.nativeAgentId?.trim().replace(/^\d+-/u, "") : undefined;
-  if (ompName) return ompName;
+    agent.driver === "omp"
+      ? agent.nativeAgentId
+          ?.trim()
+          .replace(/^.*:subagent:/u, "")
+          .replace(/^\d+-/u, "")
+      : undefined;
+  if (ompName && !/^(?:bg_)?\d+$/u.test(ompName)) return ompName;
   const title = agent.title?.trim();
   return title ? formatSubagentDisplayTitle(title) : null;
 }

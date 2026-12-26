@@ -752,6 +752,61 @@ index 5721da0..8d60b60 100644
    fun cancel() = animator.cancel()
  
    fun reset() {
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/ImageSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/ImageSpan.kt
+index 9a772a7..feafee7 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/spans/ImageSpan.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/spans/ImageSpan.kt
+@@ -434,7 +434,7 @@ class ImageSpan(
+   ) {
+     // A spoiler conceals text through the paint, which a drawable ignores, so the image fades with
+     // the text instead.
+-    val visibility = (text as? Spanned)?.spoilerTextAlpha(start, end) ?: 1f
++    val visibility = streamingVisibility(text, start, end) * ((text as? Spanned)?.spoilerTextAlpha(start, end) ?: 1f)
+     if (visibility <= 0f) return
+     val drawable = getDrawable()
+     canvas.withSave {
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/LinkIconSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/LinkIconSpan.kt
+index 8099315..f1be424 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/spans/LinkIconSpan.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/spans/LinkIconSpan.kt
+@@ -138,10 +138,15 @@ class LinkIconSpan(
+     paint: Paint,
+   ) {
+     val labelPaint = drawPaint.applyCharacterStyles(paint, text, start)
++    // The label already picked up the word fade through applyCharacterStyles.
++    // Its background and icon draw separately with their own paints.
++    val ink = streamingVisibility(text, start, start + 1)
++    if (ink <= 0f) return
+     // The line draws a run's background from the paint, which a replacement span draws itself.
+     // Like a text run's, it stays under a spoiler's cover.
+     if (labelPaint.bgColor != 0) {
+       backgroundPaint.color = labelPaint.bgColor
++      backgroundPaint.alpha = (backgroundPaint.alpha * ink).roundToInt()
+       // As wide as getSize reports, out to a whole pixel, so it meets the next run's background without a seam.
+       val right = ceil(x + ceil(slotWidth + labelPaint.measureText(text, start, end)))
+       canvas.drawRect(x, top.toFloat(), right, bottom.toFloat(), backgroundPaint)
+@@ -160,7 +165,7 @@ class LinkIconSpan(
+       rect.set(x, iconTop, x + it.width * scale, iconTop + it.height * scale)
+       rect.offset((fontSize - rect.width()) / 2, (fontSize - rect.height()) / 2)
+       iconPaint.colorFilter = style.iconTint
+-      iconPaint.alpha = (255 * visibility).roundToInt()
++      iconPaint.alpha = (255 * visibility * ink).roundToInt()
+       canvas.drawBitmap(it, null, rect, iconPaint)
+     }
+     canvas.drawText(text, start, end, x + slot, baseline, labelPaint)
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/LinkPillSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/LinkPillSpan.kt
+index 1bf9c98..8a69fb6 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/spans/LinkPillSpan.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/spans/LinkPillSpan.kt
+@@ -297,7 +297,7 @@ class LinkPillSpan(
+   ) {
+     // A spoiler conceals text through the paint, which a replacement span's paint never gets, and
+     // a pill under it would outline the hidden link: it fades in with the text instead.
+-    val visibility = (text as? Spanned)?.spoilerTextAlpha(start, end) ?: 1f
++    val visibility = streamingVisibility(text, start, end) * ((text as? Spanned)?.spoilerTextAlpha(start, end) ?: 1f)
+     if (visibility <= 0f) return
+     if (!startsPill(text, start)) return
+
 diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/OrderedListSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/OrderedListSpan.kt
 index 02b47cc..67b4ef5 100644
 --- a/android/src/main/java/com/swmansion/enriched/markdown/spans/OrderedListSpan.kt
@@ -840,11 +895,23 @@ index 4ac3b16..b507729 100644
  
    private fun look(own: Int): Int {
      fun channel(shift: Int): Float {
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/ThematicBreakSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/ThematicBreakSpan.kt
+index 32bcc72..83bed5e 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/spans/ThematicBreakSpan.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/spans/ThematicBreakSpan.kt
+@@ -41,6 +41,7 @@ class ThematicBreakSpan(
+     paint: Paint,
+   ) {
+     paint.withStyle(lineColor, lineHeight) {
++      paint.alpha = (paint.alpha * streamingVisibility(text, start, end)).toInt()
+       val lineY = top + marginTop + (lineHeight / 2f)
+
+       canvas.drawLine(0f, lineY, canvas.width.toFloat(), lineY, paint)
 diff --git a/android/src/main/java/com/swmansion/enriched/markdown/utils/text/StreamingEffectsAnimator.kt b/android/src/main/java/com/swmansion/enriched/markdown/utils/text/StreamingEffectsAnimator.kt
-index e90ccef..ba1e5d1 100644
+index e90ccef..3062cc7 100644
 --- a/android/src/main/java/com/swmansion/enriched/markdown/utils/text/StreamingEffectsAnimator.kt
 +++ b/android/src/main/java/com/swmansion/enriched/markdown/utils/text/StreamingEffectsAnimator.kt
-@@ -1,25 +1,37 @@
+@@ -1,25 +1,38 @@
  package com.swmansion.enriched.markdown.utils.text
  
 +import android.graphics.BlurMaskFilter
@@ -853,6 +920,7 @@ index e90ccef..ba1e5d1 100644
  import android.widget.TextView
  import com.swmansion.enriched.markdown.spans.StreamingEffectSpan
  import com.swmansion.enriched.markdown.utils.common.isReducedMotionEnabled
++import com.swmansion.enriched.markdown.utils.text.view.repaintSpan
  import java.lang.ref.WeakReference
 +import kotlin.math.sqrt
 +import kotlin.math.roundToInt
@@ -884,7 +952,7 @@ index e90ccef..ba1e5d1 100644
    private var config = StreamingEffects.Config()
  
    var type = StreamingEffects.Type.FADE
-@@ -27,6 +39,7 @@ class StreamingEffectsAnimator(
+@@ -27,6 +40,7 @@ class StreamingEffectsAnimator(
  
    /** Starts over with [config]: 'none' shows what still animates at once. */
    fun configure(config: StreamingEffects.Config) {
@@ -892,7 +960,7 @@ index e90ccef..ba1e5d1 100644
      this.config = config
      configureEffects()
      refresh()
-@@ -53,6 +66,14 @@ class StreamingEffectsAnimator(
+@@ -53,6 +67,14 @@ class StreamingEffectsAnimator(
      refresh()
    }
  
@@ -907,12 +975,12 @@ index e90ccef..ba1e5d1 100644
    fun release() {
      if (frameScheduled) Choreographer.getInstance().removeFrameCallback(this)
      frameScheduled = false
-@@ -88,18 +109,28 @@ class StreamingEffectsAnimator(
+@@ -88,18 +110,31 @@ class StreamingEffectsAnimator(
    private fun applyLooks(time: Double) {
      val textView = viewRef.get() ?: return
      val spannable = textView.text as? Spannable ?: return
 -    clearSpans()
-     textView.invalidate()
+-    textView.invalidate()
 -    val range = effects.animatedRange(time) ?: return
 +    val range = effects.animatedRange(time) ?: return clearSpans()
 +    var used = 0
@@ -934,6 +1002,10 @@ index e90ccef..ba1e5d1 100644
 +      span.update(alpha, blur)
 +      if (spannable.getSpanStart(span) != start || spannable.getSpanEnd(span) != end) {
 +        spannable.setSpan(span, start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
++      } else {
++        // A selectable TextView caches the glyphs of each DynamicLayout block.
++        // Changing our paint alone leaves that display list frozen until the next edit.
++        spannable.repaintSpan(span)
 +      }
 +      used++
      }
@@ -1230,6 +1302,19 @@ index 98ccf97..dee7f35 100644
        item(ContextMenuPopup.Icon.COPY, dynamicProps.copyLabel) {
          clipboard.setPrimaryClip(ClipData.newPlainText("Math", cachedLatex))
        }
+diff --git a/android/src/math/java/com/swmansion/enriched/markdown/spans/MathInlineSpan.kt b/android/src/math/java/com/swmansion/enriched/markdown/spans/MathInlineSpan.kt
+index 5c5b994..bada116 100644
+--- a/android/src/math/java/com/swmansion/enriched/markdown/spans/MathInlineSpan.kt
++++ b/android/src/math/java/com/swmansion/enriched/markdown/spans/MathInlineSpan.kt
+@@ -110,7 +110,7 @@ class MathInlineSpan(
+   ) {
+     // The platform gives a replacement span a paint without the spoiler's transparency applied,
+     // so concealment is read from the text instead.
+-    val visibility = (text as? Spanned)?.spoilerTextAlpha(start, end) ?: 1f
++    val visibility = streamingVisibility(text, start, end) * ((text as? Spanned)?.spoilerTextAlpha(start, end) ?: 1f)
+     if (visibility <= 0f) return
+
+     prepareResources()
 diff --git a/android/src/video/java/com/swmansion/enriched/markdown/segments/VideoContainerView.kt b/android/src/video/java/com/swmansion/enriched/markdown/segments/VideoContainerView.kt
 index 975df13..c3801b9 100644
 --- a/android/src/video/java/com/swmansion/enriched/markdown/segments/VideoContainerView.kt

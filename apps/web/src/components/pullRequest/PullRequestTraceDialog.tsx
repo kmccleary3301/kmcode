@@ -14,6 +14,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type SetStateAction,
+  type UIEvent as ReactUIEvent,
 } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -49,10 +50,14 @@ const TIMELINE_COLUMN_STYLE = {
 };
 const LIVE_SCALE_TRANSITION =
   "transition-[left,right,width,opacity] duration-1000 ease-linear motion-reduce:transition-none";
-const TRACE_DIALOG_SIZE_STYLE = {
+const TRACE_DIALOG_STYLE = {
   height: "min(90vh, 58rem)",
   width: "min(96vw, 112rem)",
+  // Solid: glass this large has to blur the live window behind it on every scrolled frame.
+  background: "var(--background)",
+  backdropFilter: "none",
 };
+const SCROLL_SETTLE_MS = 120;
 const TRACE_STATUS_TONE: Record<PullRequestCheckStatus, string> = {
   pending: "bg-sky-500/80",
   "action-required": "bg-amber-500/80",
@@ -142,15 +147,16 @@ export function PullRequestTraceDialog({
   const currentViewState =
     viewState.traceKey === traceKey ? viewState : EMPTY_TRACE_DIALOG_VIEW_STATE;
   const { search, collapsedIds, zoomChangedAtMs, zoomWindow: zoomWindowState } = currentViewState;
-  const nowMs = useNowSecond();
   const overviewRef = useRef<HTMLDivElement>(null);
   const drag = useRef<TraceDrag | null>(null);
+  const scrollSettled = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const hasPending =
     trace?.spans.some(
       (span) =>
         span.completedAt === null &&
         (span.status === "pending" || span.status === "action-required"),
     ) ?? false;
+  const nowMs = useNowSecond(open && hasPending);
   const updateViewState = (update: (current: TraceDialogViewState) => TraceDialogViewState) => {
     setViewState((current) =>
       update(current.traceKey === traceKey ? current : createTraceDialogViewState(traceKey)),
@@ -289,6 +295,16 @@ export function PullRequestTraceDialog({
     );
   };
 
+  // Rows moving under a still pointer must not light up and show tooltips one after another.
+  const onRowsScroll = (event: ReactUIEvent<HTMLDivElement>) => {
+    const scroller = event.currentTarget;
+    scroller.dataset.scrolling = "";
+    clearTimeout(scrollSettled.current);
+    scrollSettled.current = setTimeout(() => {
+      delete scroller.dataset.scrolling;
+    }, SCROLL_SETTLE_MS);
+  };
+
   const toggleCollapsed = (id: string) => {
     updateViewState((current) => {
       const next = new Set(current.collapsedIds);
@@ -317,7 +333,7 @@ export function PullRequestTraceDialog({
       <DialogPopup
         aria-labelledby={titleId}
         className="flex max-w-none flex-col overflow-hidden sm:max-w-none"
-        style={TRACE_DIALOG_SIZE_STYLE}
+        style={TRACE_DIALOG_STYLE}
       >
         <div className="shrink-0 border-b border-border">
           <DialogHeader variant="compact">
@@ -442,7 +458,10 @@ export function PullRequestTraceDialog({
             />
           </div>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+        <div
+          onScroll={onRowsScroll}
+          className="group/trace min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
+        >
           <div
             className="sticky top-0 z-20 grid border-b border-border bg-background text-xs text-muted-foreground"
             style={TIMELINE_COLUMN_STYLE}
@@ -511,7 +530,7 @@ export function PullRequestTraceDialog({
               )}
             </div>
           ) : (
-            <div className="relative">
+            <div className="relative group-data-scrolling/trace:pointer-events-none">
               {nowPosition === null ? null : (
                 <div
                   aria-hidden

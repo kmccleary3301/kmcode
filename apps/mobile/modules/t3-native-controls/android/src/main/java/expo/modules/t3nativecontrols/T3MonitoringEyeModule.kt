@@ -24,8 +24,8 @@ class T3MonitoringEyeModule : Module() {
 
 /**
  * The eye that marks a thread whose background work is being watched, as on desktop. It looks
- * around and blinks now and then. Frames are drawn only while it moves, and each eye starts at
- * its own place in the round, so a list of them never moves in step.
+ * around and blinks now and then. Frames are drawn only while it moves, and every eye follows the
+ * same clock, so those on one screen look the same way at once.
  */
 class T3MonitoringEyeView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -34,7 +34,6 @@ class T3MonitoringEyeView(context: Context, appContext: AppContext) : ExpoView(c
     strokeJoin = Paint.Join.ROUND
   }
   private val lids = Path()
-  private val start = SystemClock.uptimeMillis() - (System.identityHashCode(this) % FIRST_REST_MS)
 
   init {
     setWillNotDraw(false)
@@ -50,7 +49,7 @@ class T3MonitoringEyeView(context: Context, appContext: AppContext) : ExpoView(c
     super.onDraw(canvas)
     var pose = REST
     if (ValueAnimator.areAnimatorsEnabled()) {
-      val now = (SystemClock.uptimeMillis() - start) % ROUND.last().at
+      val now = SystemClock.uptimeMillis() % ROUND.last().at
       val next = ROUND.indexOfFirst { it.at > now }
       val from = ROUND[next - 1]
       val to = ROUND[next]
@@ -102,7 +101,6 @@ class T3MonitoringEyeView(context: Context, appContext: AppContext) : ExpoView(c
     const val BOX = 24f
     const val CENTER = 12f
     const val TURN_MS = 170L
-    const val FIRST_REST_MS = 2600
 
     val REST = Pose(0f, 0f, 5f, 19f)
 
@@ -117,11 +115,15 @@ class T3MonitoringEyeView(context: Context, appContext: AppContext) : ExpoView(c
     // A rest, then the moves that end it.
     val ROUNDS = listOf(
       2600L to BLINK,
-      3200L to listOf(Move(DOWN, TURN_MS, 900L)) + BLINK,
+      3200L to listOf(Move(DOWN, TURN_MS, 900L), Move(REST, TURN_MS, 0L)),
       4300L to listOf(Move(LEFT, TURN_MS, 620L), Move(RIGHT, TURN_MS, 780L)) + BLINK,
       3400L to BLINK + BLINK,
       2900L to listOf(Move(DOWN, TURN_MS, 640L), Move(DOWN_RIGHT, TURN_MS, 560L)) + BLINK,
-      4800L to listOf(Move(RIGHT, TURN_MS, 520L), Move(LEFT, TURN_MS, 700L)) + BLINK
+      4800L to listOf(
+        Move(RIGHT, TURN_MS, 520L),
+        Move(LEFT, TURN_MS, 700L),
+        Move(REST, TURN_MS, 0L)
+      )
     )
 
     val ROUND: List<Mark> = buildList {

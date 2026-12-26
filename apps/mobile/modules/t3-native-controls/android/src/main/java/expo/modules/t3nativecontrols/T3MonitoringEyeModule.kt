@@ -90,9 +90,9 @@ class T3MonitoringEyeView(context: Context, appContext: AppContext) : ExpoView(c
 
     // A rest, then the looks that end it.
     val GLANCES = listOf(
-      2600L to listOf(Look(0f, 1.6f, 900L)),
+      2600L to listOf(Look(0f, 1.4f, 900L)),
       4300L to listOf(Look(-2.5f, 0f, 620L), Look(2.5f, 0f, 780L)),
-      3400L to listOf(Look(0f, 1.6f, 640L), Look(2.3f, 0.8f, 560L)),
+      3400L to listOf(Look(0f, 1.4f, 640L), Look(2.3f, 0.8f, 560L)),
       5600L to listOf(Look(2.5f, 0f, 520L), Look(-2.5f, 0f, 700L))
     )
 
@@ -110,7 +110,7 @@ class T3MonitoringEyeView(context: Context, appContext: AppContext) : ExpoView(c
           pose(look.holdMs, look.x, look.y)
         }
         pose(TURN_MS, 0f, 0f)
-        pose(BLINK_MS * 45 / 100, 0f, 0f, 0.08f)
+        pose(BLINK_MS * 45 / 100, 0f, 0f, 0.16f)
         pose(BLINK_MS * 55 / 100, 0f, 0f)
       }
     }

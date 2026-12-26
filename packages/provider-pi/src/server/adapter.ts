@@ -573,6 +573,7 @@ interface ActivePiTurn {
   sawAgentActivity: boolean;
   adoptedWake: boolean;
   promptMayBeCommandOnly: boolean;
+  promptAccepted: boolean;
   latestCompactionAfterTokens: number | null;
   lastLiveUsedTokens: number | null;
   lastMessageUsage: PiMessageTokenUsage | undefined;
@@ -3277,6 +3278,21 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             if (turn !== null && readSteer !== undefined) {
               yield* emitSteerStatus(turn, readSteer, "completed", true);
             }
+            // Pi echoes the prompt before it answers.
+            if (
+              turn !== null &&
+              !turn.promptAccepted &&
+              (role === "user" || role === "assistant")
+            ) {
+              turn.promptAccepted = true;
+              yield* emit({
+                type: "prompt.accepted",
+                driver,
+                threadId: turn.turnInput.threadId,
+                runId: turn.turnInput.runId,
+                messageId: turn.turnInput.message.messageId,
+              });
+            }
             return;
           }
           case "message_update": {
@@ -5092,6 +5108,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               nativeAborted: false,
               sawAgentActivity: false,
               adoptedWake: false,
+              promptAccepted: false,
               promptMayBeCommandOnly:
                 compactCommand !== null || (payload?.message.trimStart().startsWith("/") ?? false),
               latestCompactionAfterTokens: null,

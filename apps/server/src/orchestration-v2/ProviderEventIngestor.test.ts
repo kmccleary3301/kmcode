@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  MessageId,
   NodeId,
   PlanId,
   ProjectId,
@@ -119,6 +120,73 @@ const createThread = Effect.gen(function* () {
       },
     ],
   });
+});
+
+describe("ProviderEventIngestor message acceptance", () => {
+  it.effect("stamps the message the agent confirmed, once", () =>
+    Effect.gen(function* () {
+      yield* createThread;
+      const now = yield* DateTime.now;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const messageId = MessageId.make("message:ingest-accepted");
+      yield* eventSink.write({
+        events: [
+          {
+            id: yield* idAllocator.allocate.event({ threadId }),
+            type: "turn-item.updated",
+            threadId,
+            runId: originRunId,
+            occurredAt: now,
+            payload: {
+              id: idAllocator.derive.userTurnItem({ messageId }),
+              type: "user_message",
+              messageId,
+              threadId,
+              runId: originRunId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              // The server stores its own copy as completed before the agent has seen it.
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              createdBy: "user",
+              creationSource: "web",
+              inputIntent: "turn_start",
+              text: "Hello",
+              attachments: [],
+            },
+          },
+        ],
+      });
+      const accept = ingestor.normalize({
+        providerSessionId: ProviderSessionId.make("provider-session:ingest-accepted"),
+        providerInstanceId: instanceId,
+        threadId,
+        runId: originRunId,
+        event: {
+          type: "prompt.accepted",
+          driver: ProviderDriverKind.make("acp"),
+          threadId,
+          runId: originRunId,
+          messageId,
+        },
+      });
+      const events = yield* accept;
+      const [event] = events;
+      assert(event?.type === "turn-item.updated" && event.payload.type === "user_message");
+      assert.isDefined(event.payload.agentAcceptedAt);
+      yield* eventSink.write({ events });
+      assert.deepEqual(yield* accept, []);
+    }).pipe(Effect.provide(layer)),
+  );
 });
 
 describe("ProviderEventIngestor plan updates", () => {

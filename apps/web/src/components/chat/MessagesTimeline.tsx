@@ -45,7 +45,7 @@ import {
 import { createRowGlide } from "./rowGlide";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
-import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
+import { deriveTimelineMinimapItems, markdownPlainText } from "./timelineMinimapItems";
 import {
   type AssistantCitation,
   type EnvironmentId,
@@ -956,7 +956,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     toolCallVisibility,
     revealedMessageId,
   });
-  const presented = usePresentedRows(rawRows, isWorking, listIdentityKey);
+  const presented = usePresentedRows(rawRows, isWorking, listIdentityKey, runningRunId);
   const lastPresented = presented.at(-1);
   const inFlight = lastPresented?.kind === "thinking" && lastPresented.reserved;
   const { rows, onReplyDrawn, holding } = useTurnEndHold(
@@ -2428,31 +2428,24 @@ function getItemType(item: MessagesTimelineRow) {
 // thinking indicator occupies the same slot as the eventual reply controls.
 function DeliveryLine({
   rowId,
-  started,
-  accepted,
+  startedAt,
   delay,
 }: {
   rowId: string;
-  started: number;
-  accepted: boolean;
+  startedAt: number;
   delay: number;
 }) {
   const gt = useGT();
   const [unconfirmed, setUnconfirmed] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Timeout changes only the label. Sending is never retried here.
   useEffect(() => {
-    if (accepted) return;
     const timer = window.setTimeout(
       () => setUnconfirmed(true),
-      Math.max(0, started + 8000 - Date.now()),
+      Math.max(0, startedAt + 8000 - Date.now()),
     );
     return () => window.clearTimeout(timer);
-  }, [started, accepted]);
-  const label = accepted
-    ? gt`Waiting for agent…`
-    : unconfirmed
-      ? gt`Receipt unconfirmed`
-      : gt`Sending…`;
+  }, [startedAt]);
+  const label = unconfirmed ? gt`Receipt unconfirmed` : gt`Sending…`;
   return (
     <div
       className={cn(
@@ -2465,7 +2458,7 @@ function DeliveryLine({
       role="status"
     >
       <Clock3Icon aria-hidden className="mt-[3px] size-3.5" />
-      {unconfirmed && !accepted ? (
+      {unconfirmed ? (
         <SharedTooltipTrigger
           render={
             <button
@@ -2529,11 +2522,11 @@ const TimelineRowContent = memo(function TimelineRowContent({
 
   if (row.kind === "thinking" && row.reserved)
     return <div aria-hidden className="h-9" data-response-reserved="" />;
-  if (row.kind === "thinking" && row.delivery)
+  if (row.kind === "thinking" && row.deliveryStartedAt !== undefined)
     return (
       <DeliveryLine
         rowId={row.id}
-        {...row.delivery}
+        startedAt={row.deliveryStartedAt}
         delay={first?.afterLanding ? first.delay : 0}
       />
     );
@@ -2898,7 +2891,8 @@ function BackgroundRunsFoldTimelineRow({
         <div className="flex min-w-0 flex-col gap-0.5 ps-6">
           {row.previews.map((preview) => (
             <p key={preview.runId} className="truncate text-xs text-muted-foreground/70">
-              {preview.text}
+              {/* One truncated line, so the start is all it can show. */}
+              {markdownPlainText(preview.text.slice(0, 400))}
             </p>
           ))}
         </div>

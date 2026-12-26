@@ -792,11 +792,15 @@ export const layer: Layer.Layer<
               if (
                 (item?.type !== "user_message" && item?.type !== "notification") ||
                 item.runId !== input.event.runId ||
-                item.status === input.event.status ||
                 (item.status !== "pending" && item.status !== "completed")
               ) {
                 return [];
               }
+              const accepted =
+                item.type === "user_message" &&
+                item.agentAcceptedAt === undefined &&
+                input.event.status === "completed";
+              if (item.status === input.event.status && !accepted) return [];
               const occurredAt = yield* DateTime.now;
               return [
                 yield* makeDomainEvent(input, {
@@ -807,7 +811,26 @@ export const layer: Layer.Layer<
                     status: input.event.status,
                     completedAt: input.event.status === "pending" ? null : occurredAt,
                     updatedAt: occurredAt,
+                    ...(accepted ? { agentAcceptedAt: occurredAt } : {}),
                   },
+                  runId: item.runId,
+                  nodeId: item.nodeId,
+                  occurredAt,
+                }),
+              ];
+            }
+            case "prompt.accepted": {
+              const item = yield* projections.getTurnItem({
+                threadId: input.event.threadId,
+                itemId: idAllocator.derive.userTurnItem({ messageId: input.event.messageId }),
+              });
+              if (item?.type !== "user_message" || item.agentAcceptedAt !== undefined) return [];
+              const occurredAt = yield* DateTime.now;
+              return [
+                yield* makeDomainEvent(input, {
+                  type: "turn-item.updated",
+                  threadId: item.threadId,
+                  payload: { ...item, agentAcceptedAt: occurredAt, updatedAt: occurredAt },
                   runId: item.runId,
                   nodeId: item.nodeId,
                   occurredAt,

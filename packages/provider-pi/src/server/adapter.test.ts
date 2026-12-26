@@ -3168,6 +3168,19 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "reports a prompt as accepted once Pi echoes it",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      yield* beginTurn(thread, fake);
+      assert.deepEqual(harness.eventsOf("prompt.accepted"), []);
+      yield* fake.emit({ type: "message_start", message: { role: "user" } });
+      yield* fake.emit({ type: "message_start", message: { role: "assistant" } });
+      yield* harness.awaitEventOf("prompt.accepted", () => true);
+      assert.lengthOf(harness.eventsOf("prompt.accepted"), 1);
+    }),
+  );
+
+  piTest(
     "does not report an unread steer as delivered when Pi exits",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();

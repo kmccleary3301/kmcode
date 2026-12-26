@@ -1,3 +1,4 @@
+import { animateSubmission } from "./promptMotion";
 import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -1519,7 +1520,9 @@ export function useComposerSend(input: ComposerSendInput) {
     // message is never shown, so tracking them would keep them alive past the thread.
     if (currentRouteThreadKeyRef.current === routeThreadKey) {
       if (!directAnnotation && !detachedOverride && promptRef.current === promptAtSend) {
-        composerRef.current?.animateSend?.(messageIdForSend);
+        animateSubmission(messageIdForSend, shouldQueueBehindActiveRun, () =>
+          composerRef.current?.animateSend?.(messageIdForSend),
+        );
       }
       optimisticBlobPreviews.track(optimisticMessage);
     } else {

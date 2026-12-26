@@ -747,8 +747,21 @@ export type PullRequestTraceSpan = typeof PullRequestTraceSpan.Type;
 export const PullRequestTrace = Schema.Struct({
   headSha: Schema.NullOr(TrimmedNonEmptyString),
   spans: Schema.Array(PullRequestTraceSpan),
+  /** True when base-branch medians are still loading and a follow-up read will supply them. */
+  baselinesPending: Schema.optional(Schema.Boolean),
 });
 export type PullRequestTrace = typeof PullRequestTrace.Type;
+
+export const PullRequestTraceInput = Schema.Struct({
+  ...PullRequestRef.fields,
+  /** Head commit already known by the caller, used to skip a PR lookup and keep completed traces cached. */
+  headSha: Schema.optional(TrimmedNonEmptyString),
+  /** Base branch already known by the caller, paired with `headSha` to resolve workflow baselines. */
+  baseBranch: Schema.optional(TrimmedNonEmptyString),
+  /** When false, return spans without waiting on uncached base-branch baseline reads. */
+  includeBaselines: Schema.optional(Schema.Boolean),
+});
+export type PullRequestTraceInput = typeof PullRequestTraceInput.Type;
 
 export const PullRequestActivity = Schema.Struct({
   author: Schema.optional(Schema.NullOr(PullRequestActor)),

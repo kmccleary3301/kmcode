@@ -633,12 +633,56 @@ export interface TimelineEntriesProjection {
   readonly entries: TimelineEntry[];
 }
 
+/** A steer shares a provider turn. Work begun while the steer was still unread
+ * belongs before it. Never use the time a result happened to reach this client. */
+function orderPromptWork(source: readonly OrchestrationV2ProjectedTurnItem[]) {
+  const rows = turnItemsInDisplayOrder(source);
+  let ordered: OrchestrationV2ProjectedTurnItem[] | undefined;
+  for (let index = rows.length - 2; index >= 0; index--) {
+    const row = rows[index]!;
+    const item = row.item;
+    if (
+      row.visibility !== "local" ||
+      item.type !== "user_message" ||
+      !item.runId ||
+      (item.inputIntent !== "promoted_queued_to_steer" && item.inputIntent !== "steer")
+    )
+      continue;
+    const unread = item.status === "pending";
+    if (
+      !unread &&
+      (item.status !== "completed" ||
+        !item.completedAt ||
+        !item.startedAt ||
+        !DateTime.isGreaterThan(item.completedAt, item.startedAt))
+    )
+      continue;
+    let insert = index;
+    for (let j = index + 1; j < rows.length; j++) {
+      const next = (ordered ?? rows)[j]!;
+      const step = next.item;
+      if (step.type === "user_message" || step.runId !== item.runId || next.visibility !== "local")
+        break;
+      if (
+        step.type === "error" ||
+        !step.startedAt ||
+        (!unread && !DateTime.isLessThan(step.startedAt, item.completedAt!))
+      )
+        continue;
+      ordered ??= [...rows];
+      ordered.splice(j, 1);
+      ordered.splice(insert++, 0, next);
+    }
+  }
+  return ordered ?? rows;
+}
+
 export function deriveTimelineEntriesFromVisibleTurnItems(
   input: TimelineEntriesInput,
 ): TimelineEntry[] {
   return projectTimelineEntries({
     ...input,
-    visibleTurnItems: turnItemsInDisplayOrder(input.visibleTurnItems),
+    visibleTurnItems: orderPromptWork(input.visibleTurnItems),
   });
 }
 
@@ -1193,7 +1237,7 @@ export function deriveTimelineEntriesFromVisibleTurnItemsWithState(
   previous: TimelineEntriesProjection | null = null,
 ): TimelineEntriesProjection {
   // A first flush can insert a step into the retained prefix, ahead of a steer.
-  const visibleTurnItems = turnItemsInDisplayOrder(source.visibleTurnItems);
+  const visibleTurnItems = orderPromptWork(source.visibleTurnItems);
   const input =
     visibleTurnItems === source.visibleTurnItems ? source : { ...source, visibleTurnItems };
   const reused = previous === null ? null : reuseTimelineEntries(input, previous);

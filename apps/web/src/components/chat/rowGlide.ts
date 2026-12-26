@@ -16,6 +16,101 @@ import { LIVE_ACTIVITY_ROW_ID } from "./MessagesTimeline.logic";
 
 const GLIDE_ID = "row-glide";
 
+export const SEND_TIMING = { duration: ARRIVE_MS, easing: MOVE_EASING };
+export const FOLLOW_PROMPT = "follow-prompt";
+
+export function historyCut(distance: number, visible: number) {
+  return distance > Math.min(240, Math.floor(visible / 2)) ? distance : 0;
+}
+
+/**
+ * A prompt has to capture the old layout even after a long idle period, when the live
+ * observer is asleep. Translate the Legend cells (their contents are paint-contained).
+ * Reused cells are always matched by message ID, never by position in the virtual list.
+ */
+export function holdPromptRows(viewport: HTMLElement, edge: number, id: string, follow: boolean) {
+  const end = viewport.scrollHeight - viewport.clientHeight;
+  const gap = Math.max(0, end - viewport.scrollTop);
+  const visible = Math.max(0, edge - viewport.getBoundingClientRect().top);
+  const cut = follow ? historyCut(gap, visible) : 0;
+  const cells = () =>
+    Array.from(viewport.querySelectorAll<HTMLElement>("[data-timeline-row-id]"), (row) => ({
+      key: row.dataset.timelineRowId!,
+      cell: row.closest(".messages-timeline-row-frame")?.parentElement,
+    }));
+  const from = new Map<string, number>();
+  const effects = new Map<HTMLElement, { animation: Animation; distance: number }>();
+  for (const { key, cell } of cells()) {
+    if (cell) from.set(key, cell.getBoundingClientRect().top - cut);
+  }
+  for (const { cell } of cells()) {
+    for (const animation of cell?.getAnimations() ?? []) {
+      if (animation.id === GLIDE_ID) animation.cancel();
+    }
+  }
+  viewport.dataset.promptScroll = id;
+  const owns = () => viewport.dataset.promptScroll === id;
+  const track = (clock?: Animation) => {
+    if (!owns()) return;
+    const nextEnd = viewport.scrollHeight - viewport.clientHeight;
+    if (follow && Math.abs(viewport.scrollTop - nextEnd) > 0.5) viewport.scrollTop = nextEnd;
+    const measured = cells().flatMap(({ cell, key }) => {
+      if (!cell || key === id) return [];
+      const before = from.get(key);
+      const old = effects.get(cell);
+      if (before === undefined && !cut && !old) return [];
+      const held = old
+        ? old.distance * (1 - (old.animation.effect?.getComputedTiming().progress ?? 0))
+        : 0;
+      const delta =
+        before === undefined
+          ? cut
+            ? nextEnd - end
+            : 0
+          : before - cell.getBoundingClientRect().top + held;
+      return [{ cell, distance: Math.abs(delta) < visible ? delta : 0, old }];
+    });
+    for (const { cell, distance, old } of measured) {
+      if (Math.abs(distance - (old?.distance ?? 0)) < 0.5) continue;
+      old?.animation.cancel();
+      effects.delete(cell);
+      if (Math.abs(distance) < 0.5) continue;
+      const animation = cell.animate(
+        [{ translate: `0px ${distance}px` }, { translate: "0px 0px" }],
+        {
+          ...SEND_TIMING,
+          id: GLIDE_ID,
+          fill: "both",
+        },
+      );
+      if (!clock) animation.pause();
+      else if (clock.startTime !== null) animation.startTime = clock.startTime;
+      effects.set(cell, { animation, distance });
+    }
+  };
+  return {
+    track,
+    play() {
+      if (!owns()) return;
+      for (const { animation } of effects.values()) animation.play();
+    },
+    finish(interrupted: boolean) {
+      if (owns()) {
+        if (interrupted) {
+          const anchor = [...effects.entries()].find(([cell]) => cell.isConnected)?.[1];
+          if (anchor) {
+            const remaining = 1 - (anchor.animation.effect?.getComputedTiming().progress ?? 0);
+            viewport.scrollTop -= anchor.distance * remaining;
+          }
+        }
+        delete viewport.dataset.promptScroll;
+      }
+      for (const { animation } of effects.values()) animation.cancel();
+      effects.clear();
+    },
+  };
+}
+
 // A fold can clamp the new offset before the browser delivers the replay's scroll event.
 const replayOffsets = new WeakMap<HTMLElement, number>();
 export function advanceReplayScroll(viewport: HTMLElement, distance: number) {
@@ -281,7 +376,9 @@ export function createRowGlide(
     const previousOpacity = waitOpacity;
     waitOpacity = overlay ? Number(view.getComputedStyle(overlay).opacity) : 1;
     wait = overlay ? receiver : thinking ? tail : undefined;
+    const delivered = rows.findIndex((row) => queued.has(row.id) && !before.has(row.id));
     const carryingWait =
+      delivered < 0 &&
       previousWait !== undefined &&
       wait !== undefined &&
       (!!overlay || !thinking?.hasAttribute("data-waits"));
@@ -296,7 +393,8 @@ export function createRowGlide(
     const correction = replayAnchor ? replayAnchor.top - before.get(replayAnchor.id)! : 0;
     const previousSlack = slack;
     const delta = nextHeight - height;
-    if (slack || delta < 0) {
+    if (viewport.dataset.promptScroll !== undefined) reserve(0);
+    else if (slack || delta < 0) {
       if (!endSpace?.isConnected) {
         endSpace = viewport.querySelector("[data-timeline-end-space]");
         slack = 0;
@@ -342,6 +440,7 @@ export function createRowGlide(
     scroll = nextScroll;
 
     if (
+      viewport.dataset.promptScroll !== undefined ||
       before.size === 0 ||
       resized ||
       now < readerUntil ||
@@ -500,11 +599,14 @@ export function createRowGlide(
 
     // A large fold can span most of the viewport. Give it the same soft tail as a send.
     const largeFold = grown < 0 && lanes.some(({ by }) => by > viewHeight / 4);
-    const timing = toggled
-      ? { duration: grown > 0 ? OPEN_MS : CLOSE_MS, easing: DISCLOSURE_EASING }
-      : chasing || largeFold
-        ? { duration: GLIDE_MS, easing: GLIDE_EASING }
-        : { duration: grown < 0 ? ARRIVE_MS : MOVE_MS, easing: MOVE_EASING };
+    const timing =
+      delivered >= 0
+        ? SEND_TIMING
+        : toggled
+          ? { duration: grown > 0 ? OPEN_MS : CLOSE_MS, easing: DISCLOSURE_EASING }
+          : chasing || largeFold
+            ? { duration: GLIDE_MS, easing: GLIDE_EASING }
+            : { duration: grown < 0 ? ARRIVE_MS : MOVE_MS, easing: MOVE_EASING };
     // What a row can stand in for: those that left, and the status line, which moves on below.
     const vacated = [LIVE_ACTIVITY_ROW_ID, ...gone.map(({ row }) => row.dataset.timelineRowId!)]
       .map((id) => before.get(id))
@@ -526,6 +628,27 @@ export function createRowGlide(
         (chasing || Math.min(start, start + from) < viewHeight) &&
         Math.max(end, end + from) > -LIST_HEADER_ROOM;
       if (!inView) return;
+      // A newly delivered queue item divides two turns. A recycled status cell
+      // must not travel through the message from the previous turn.
+      if (delivered >= 0 && index > delivered) {
+        for (const animation of row.cell.getAnimations())
+          if (animation.id === GLIDE_ID) animation.cancel();
+        glides.delete(row.cell);
+        row.cell.animate(
+          [
+            { opacity: 0, transform: "translateY(4px)" },
+            { opacity: 1, transform: "none" },
+          ],
+          {
+            id: GLIDE_ID,
+            delay: SEND_TIMING.duration + 30,
+            duration: ADJUST_MS,
+            easing: DISCLOSURE_EASING,
+            fill: "backwards",
+          },
+        );
+        return;
+      }
       if (row.cell === pressedCell) {
         if (Math.abs(grown) >= 1) {
           const from = view.getComputedStyle(row.cell).clipPath;
@@ -533,7 +656,7 @@ export function createRowGlide(
           const clip = uncover(row.cell, from);
           if (grown > 0) reveals.push(clip);
         }
-      } else if (covered >= 1 && (moves || own === undefined || takesOver)) {
+      } else if (index !== delivered && covered >= 1 && (moves || own === undefined || takesOver)) {
         if (!toggled && edge) {
           openings.set(row.cell, { edge, gap: -clear });
           row.cell.style.clipPath = coveredBy(covered);

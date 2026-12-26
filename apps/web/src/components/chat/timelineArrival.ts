@@ -1,9 +1,149 @@
-import { createContext, use, useLayoutEffect, useState } from "react";
+import { createContext, use, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { TimelineEntry } from "../../session-logic";
 import { ARRIVE_MS, MAX_ROW_DELAY_MS, ROW_STAGGER_MS } from "~/lib/motion";
 import { useStreamingReveal } from "~/lib/useStreamingReveal";
 import { TimelineRowCtx } from "./timelineRowContext";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
+
+// The network and the projection keep advancing. Only the rendered suffix waits for its
+// own submission. Keys are client-generated message UUIDs, retained by the canonical echo.
+let flights = new Map<string, Wait>();
+const attempts = new Map<
+  string,
+  { started: number; instant: boolean; consumed?: boolean; visit?: string }
+>();
+
+export function beginDelivery(id: string, instant: boolean) {
+  attempts.set(id, { started: Date.now(), instant });
+  // No historical send needs to play a confirmation again.
+  if (attempts.size > 64) attempts.delete(attempts.keys().next().value!);
+}
+
+export function endDelivery(id: string) {
+  attempts.delete(id);
+}
+
+type Prompt = Extract<MessagesTimelineRow, { kind: "message" }>;
+
+/** The server initially creates a completed item even before it writes to the
+ * provider. Only the explicit, correlated receipt is evidence of consumption. */
+export function agentAccepted(prompt: Prompt) {
+  const item = prompt.projectedItem?.item;
+  return (
+    item?.type === "user_message" &&
+    item.messageId === prompt.message.id &&
+    item.status === "completed" &&
+    "agentAcceptedAt" in item &&
+    item.agentAcceptedAt != null
+  );
+}
+
+export function useReceipt(prompt: Prompt) {
+  const id = prompt.message.id;
+  const accepted = agentAccepted(prompt);
+  const flying = useSyncExternalStore(subscribe, () => flights.has(id));
+  const bubble = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState<string>();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Consume the local sign once, at the later of acceptance and handoff.
+  useLayoutEffect(() => {
+    const attempt = attempts.get(id);
+    if (!accepted || flying || !attempt || attempt.consumed) return;
+    attempt.consumed = true;
+    if (document.hidden) return;
+    const rect = bubble.current?.getBoundingClientRect();
+    const view = bubble.current?.closest(".messages-timeline-scroll")?.getBoundingClientRect();
+    if (!rect || rect.bottom < (view?.top ?? 0) || rect.top > (view?.bottom ?? window.innerHeight))
+      return;
+    setShown(id);
+    const timer = window.setTimeout(() => setShown(undefined), ARRIVE_MS);
+    return () => window.clearTimeout(timer);
+  }, [accepted, flying, id]);
+  return { bubble, accepted, shown: shown === id && accepted };
+}
+const listeners = new Set<() => void>();
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+};
+
+export function holdPromptResponse(id: string) {
+  const slot: Wait = { kind: "thinking", id: "landing:" + id, createdAt: null, reserved: true };
+  flights = new Map(flights).set(id, slot);
+  return () => {
+    if (flights.get(id) !== slot) return;
+    flights = new Map(flights);
+    flights.delete(id);
+    for (const listener of listeners) listener();
+  };
+}
+
+// Keep a later input visible even when the response above it is still held.
+function reserveResponses(rows: MessagesTimelineRow[], held: ReadonlyMap<string, Wait>) {
+  if (!held.size) return rows;
+  let result: MessagesTimelineRow[] | undefined;
+  let hidden = false;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!;
+    if (row.kind === "message" && row.message.role === "user") {
+      const slot = held.get(row.message.id);
+      hidden = !!slot;
+      if (slot) {
+        result ??= rows.slice(0, i);
+        result.push(row, slot);
+        continue;
+      }
+    }
+    if (!hidden) result?.push(row);
+  }
+  return result ?? rows;
+}
+
+export function usePresentedRows(
+  source: MessagesTimelineRow[],
+  working: boolean,
+  identity: string,
+) {
+  const held = useSyncExternalStore(subscribe, () => flights);
+  const rows = reserveResponses(source, held);
+  const index = rows.findLastIndex((row) => row.kind === "message" && row.message.role === "user");
+  const prompt = rows[index];
+  const id = prompt?.kind === "message" ? prompt.message.id : undefined;
+  const current = id ? attempts.get(id) : undefined;
+  // A second send must not clear the first pending receipt. End them together on navigation.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Track only committed attempts for the lifetime of this visit.
+  useLayoutEffect(() => {
+    if (!id) return;
+    const committed = attempts.get(id);
+    if (committed) attempts.set(id, { ...committed, visit: identity });
+  }, [id, identity]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Do not replay a sign after leaving the conversation.
+  useLayoutEffect(
+    () => () => {
+      for (const [key, attempt] of attempts) if (attempt.visit === identity) endDelivery(key);
+    },
+    [identity],
+  );
+  if (id && held.has(id)) return rows;
+  if (!current || !working || prompt?.kind !== "message") return rows;
+  const tail = rows.slice(index + 1);
+  if (
+    !tail.every(
+      (row) =>
+        (row.kind === "working" && !row.agents && !row.compacting) ||
+        (row.kind === "thinking" && !row.groupId && !row.label),
+    )
+  )
+    return rows;
+  const status: Wait = {
+    kind: "thinking",
+    id: "delivery:" + id,
+    createdAt: null,
+    delivery: { started: current.started, accepted: agentAccepted(prompt) },
+  };
+  return [...rows.slice(0, index + 1), status];
+}
 
 export const TimelineArrivalCtx = createContext(false);
 
@@ -32,7 +172,16 @@ export function useThoughtArrival(
   const atEnd = latest === entries.at(-1);
   // Leaving live follow exposes the current step. Returning must not start its reveal again.
   const arriving = changed
-    ? enabled && identity === observed.identity && id !== undefined
+    ? enabled &&
+      identity === observed.identity &&
+      id !== undefined &&
+      !(
+        flights.size &&
+        flights.has(
+          entries.findLast((entry) => entry.kind === "message" && entry.message.role === "user")
+            ?.id ?? "",
+        )
+      )
     : observed.arriving && (enabled || !atEnd);
   if (changed || arriving !== observed.arriving) setObserved({ identity, id, arriving });
   const pending = arriving && atEnd;
@@ -62,6 +211,7 @@ export function showWait(row: Wait) {
 }
 
 export interface Arrival {
+  readonly afterLanding?: boolean;
   readonly wait?: Wait;
   readonly continuingWait?: boolean;
   readonly delay: number;
@@ -107,10 +257,13 @@ export function createTimelineArrivals() {
     if (thread === identity && rows === source && working === live && (enabled || !arrivals.size))
       return arrivals;
     const next = new Map<string, Arrival>();
-    if (enabled && thread === identity && (live || working)) {
+    const last = source.at(-1);
+    const landed = last?.kind === "thinking" && last.reserved && rows.at(-1) !== last;
+    if (enabled && thread === identity && (live || working || landed)) {
       const lastPrompt = rows.findLastIndex(
         (row) => row.kind === "message" && row.message.role === "user",
       );
+      const instant = attempts.get(rows[lastPrompt]?.id ?? "")?.instant;
       const previousPrompt = source.findLastIndex(
         (row) => row.kind === "message" && row.message.role === "user",
       );
@@ -126,6 +279,8 @@ export function createTimelineArrivals() {
       const visibleWait =
         samePrompt &&
         wait?.kind === "thinking" &&
+        !wait.reserved &&
+        !wait.delivery &&
         !wait.groupId &&
         (!wait.waits || visibleWaits.has(wait) || arrivals.get(wait.id)?.continuingWait);
       const continues =
@@ -137,7 +292,11 @@ export function createTimelineArrivals() {
       let index = 0;
       for (const row of rows.slice(lastPrompt + 1)) {
         const pending = samePrompt ? arrivals.get(row.id) : undefined;
-        if (continues && row === nextWait) next.set(row.id, { delay: 0, continuingWait: true });
+        if (instant || (row.kind === "thinking" && row.reserved)) continue;
+        if (landed && samePrompt) {
+          next.set(row.id, { delay: 30 + Math.min(index++, 2) * 30, afterLanding: true });
+        } else if (continues && row === nextWait)
+          next.set(row.id, { delay: 0, continuingWait: true });
         else if (pending && !displayed.has(pending)) next.set(row.id, pending);
         else if (previous.has(row.id) || row.kind === "thinking") continue;
         else {

@@ -305,6 +305,15 @@ query PullRequestCheckContexts(
   }
 }
 
+query PullRequestTraceHead($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      headRefOid
+      baseRefName
+    }
+  }
+}
+
 query PullRequestPreview($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {

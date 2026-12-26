@@ -1,7 +1,13 @@
-import "~/motion.css";
+import "~/index.css";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { advanceReplayScroll, carryTranscript, createRowGlide } from "./rowGlide";
+import {
+  advanceReplayScroll,
+  carryTranscript,
+  createRowGlide,
+  holdPromptRows,
+  historyCut,
+} from "./rowGlide";
 
 const ROW = 40;
 const VIEW = 200;
@@ -524,6 +530,25 @@ describe("row glide", () => {
     expect(Math.abs(cells.get("sent")!.getBoundingClientRect().top - from)).toBeLessThan(ROW / 2);
   });
 
+  it("keeps the next wait below an automatically delivered message until it lands", async () => {
+    const wait = "live-activity-row";
+    using glided = list(["a", "b", "c", "d", wait]);
+    const { viewport, cells } = glided;
+    const queue = document.createElement("div");
+    queue.dataset.queuedMessageId = "sent";
+    queue.style.height = "40px";
+    viewport.append(queue);
+    viewport.scrollTop = viewport.scrollHeight;
+    await seen();
+    queue.remove();
+    glided.show(["a", "b", "c", "d", "sent", wait]);
+    await seen();
+    const label = cells.get(wait)!;
+    expect(getComputedStyle(label).opacity).toBe("0");
+    expect(label.getAnimations().some((move) => move.effect?.getTiming().delay === 270)).toBe(true);
+    expect(getComputedStyle(cells.get("sent")!).clipPath).toBe("none");
+  });
+
   it("fades out the steps a finished turn folds, and leaves nothing of them behind", async () => {
     using glided = list(["ask", "step 1", "step 2", "reply"]);
     await seen();
@@ -574,4 +599,27 @@ describe("row glide", () => {
       expect(box.scrollTop).toBe(ROW);
     });
   });
+});
+
+it("cuts only distant history and gives the current visual position to the first manual scroll", () => {
+  expect(historyCut(210, 420)).toBe(0);
+  expect(historyCut(211, 420)).toBe(211);
+  expect(historyCut(241, 900)).toBe(241);
+  using glided = list(["a", "b", "c", "d", "e", "f", "g"]);
+  const { cells, viewport } = glided;
+  viewport.scrollTop -= ROW;
+  const first = cells.get("c")!;
+  const top = first.getBoundingClientRect().top;
+  const rows = holdPromptRows(viewport, viewport.getBoundingClientRect().bottom, "h", true);
+  glided.show(["a", "b", "c", "d", "e", "f", "g", "h"]);
+  rows.track();
+  expect(first.getBoundingClientRect().top).toBeCloseTo(top);
+  const [animation] = first.getAnimations();
+  expect(animation!.effect!.getTiming().duration).toBe(240);
+  for (const cell of cells.values())
+    for (const move of cell.getAnimations()) move.currentTime = 120;
+  expect(first.getBoundingClientRect().top).toBeCloseTo(top - ROW);
+  rows.finish(true);
+  expect(first.getBoundingClientRect().top).toBeCloseTo(top - ROW);
+  expect(viewport.dataset.promptScroll).toBeUndefined();
 });

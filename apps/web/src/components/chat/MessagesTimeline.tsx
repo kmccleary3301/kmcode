@@ -2436,7 +2436,8 @@ const TimelineRowContent = memo(function TimelineRowContent({
     (row.kind === "work" &&
       row.isExpandedToolGroup &&
       row.groupedEntries[0]?.itemType === "reasoning");
-  const entering = first !== undefined && !first.settled && !prose;
+  const entering = first !== undefined && !first.settled && !first.continuingWait && !prose;
+  const delaysWait = row.kind === "thinking" && row.waits && !arrival?.continuingWait;
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isWorkLogEvent =
     row.kind === "event" &&
@@ -2471,9 +2472,9 @@ const TimelineRowContent = memo(function TimelineRowContent({
         data-t3-part="timeline-message"
         data-streaming={row.kind === "message" && row.message.streaming ? "true" : undefined}
         data-reply-status={replyStatus || undefined}
-        data-waits={(row.kind === "thinking" && row.waits) || undefined}
+        data-waits={delaysWait || undefined}
         onAnimationStart={
-          row.kind === "thinking" && row.waits
+          delaysWait
             ? (event) => {
                 if (event.currentTarget === event.target) showWait(row);
               }

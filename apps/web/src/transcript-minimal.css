@@ -298,10 +298,12 @@
     font-size: 0.8125rem;
     font-weight: 400;
   }
-  [data-settled] .minimal-agent-text {
-    color: var(--foreground);
+  .minimal-agent-activity .glyph-swap > span {
+    display: flex;
+    justify-content: flex-start;
   }
   .minimal-agent-title {
+    color: var(--foreground);
     min-width: 0;
     max-width: 60%;
     flex: 0 0 auto;
@@ -543,6 +545,9 @@
   [data-transcript-style="minimal-plus"],
   [data-transcript-style="km"]
 ) {
+  .timeline-reply-wait {
+    padding-inline: inherit;
+  }
   /* The worker mounts an empty document before it has the first line. */
   .step-row-enter > .timeline-reply-wait,
   .timeline-reply-wait:has(

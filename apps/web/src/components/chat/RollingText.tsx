@@ -165,10 +165,12 @@ export function RollingText({
       return;
     }
     const widthDelta = roll.fromWidth - after.width;
-    if (Math.abs(widthDelta) >= 0.5) {
+    // Digit rolls include an offscreen accessible copy in the range. Its negative
+    // margin must never shift the timer or the text beside it.
+    if (!roll.split.numeric && Math.abs(widthDelta) >= 0.5) {
       // The right edge of a shorter verb travels with its object.
       const incoming = root.querySelector(".minimal-word-in");
-      if (incoming) glide(incoming, widthDelta);
+      if (incoming && root.hasAttribute("data-tool-verb")) glide(incoming, widthDelta);
       if (suffixRef.current) glide(suffixRef.current, widthDelta);
       // The rest of the line starts where the old words left it, wherever the
       // changed text is nested.
@@ -181,7 +183,8 @@ export function RollingText({
     }
     // The line itself moved (its status glyph left as it settled): glide it home.
     const leftDelta = roll.fromLeft - after.left;
-    if (Math.abs(leftDelta) >= 0.5 && root.parentElement) glide(root.parentElement, leftDelta);
+    if (!roll.split.numeric && Math.abs(leftDelta) >= 0.5 && root.parentElement)
+      glide(root.parentElement, leftDelta);
     // Nothing plays here, so no end of it would come: the line is plain text at once.
     if (!root.getAnimations({ subtree: true }).some((each) => each instanceof CSSAnimation))
       setRoll((current) =>

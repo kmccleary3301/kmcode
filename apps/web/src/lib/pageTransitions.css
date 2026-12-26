@@ -1,0 +1,75 @@
+/* A route change can replace the row before pointerup (compact sidebar). */
+[data-page-pressed] {
+  background-color: var(--color-sidebar-row-active) !important;
+  color: var(--sidebar-foreground) !important;
+}
+
+/* Base UI leaves the starting style in place until the next frame. For a cut
+   the first paint must already have the final values, even in a portal. */
+:root:not([data-page-motion])
+  :is(
+    [data-slot="dialog-backdrop"],
+    [data-slot="dialog-popup"],
+    [data-slot="alert-dialog-popup"],
+    [data-slot="alert-dialog-backdrop"],
+    [data-slot="sheet-backdrop"],
+    [data-page-sheet]
+  ) {
+  transition: none !important;
+  &:is([data-starting-style], [data-ending-style]) {
+    opacity: 1 !important;
+    scale: none !important;
+    translate: none !important;
+  }
+}
+
+/* A route dialog mounts already open, without Base UI's starting attribute. */
+@starting-style {
+  :root[data-page-motion] [data-app-modal-backdrop],
+  :root[data-page-motion] [data-app-modal] {
+    opacity: 0;
+  }
+  :root[data-page-motion] [data-app-modal] {
+    scale: 0.985;
+  }
+}
+
+/* The viewport stays measurable while the list positions a restored anchor.
+   A fresh LegendList also hides its own row plane through first measurement. */
+:is(
+    [data-thread-page="server"] [data-chat-column],
+    [data-slot="sidebar-inset"] > [data-chat-canvas]
+  )
+  :is(
+    [data-timeline-loading],
+    [data-assistant-citation-viewport]:has(> .messages-timeline-scroll.invisible),
+    [data-assistant-citation-viewport]:has(
+      > .messages-timeline-scroll > div > [style*="opacity: 0"]
+    )
+  )::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset-block-start: 12%;
+  inset-inline-start: max(10%, calc(50% - 20rem));
+  height: 0.5rem;
+  width: min(40%, 18rem);
+  border-radius: 0.25rem;
+  color: color-mix(in srgb, var(--foreground) 9%, transparent);
+  background: currentColor;
+  box-shadow:
+    0 1.25rem currentColor,
+    0 2.5rem currentColor;
+  /* Most pages are ready sooner than this. A stand-in that shows for a frame reads as a flash. */
+  animation: page-stand-in 120ms linear 160ms backwards;
+}
+
+[data-page-stand-in] {
+  animation: page-stand-in 120ms linear 160ms backwards;
+}
+
+@keyframes page-stand-in {
+  from {
+    opacity: 0;
+  }
+}

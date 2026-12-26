@@ -524,6 +524,10 @@ export const ClientSettingsSchema = Schema.Struct({
   appearanceContrast: AppearanceContrast.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_APPEARANCE_CONTRAST)),
   ),
+  pageTransitions: Schema.Literals(["smooth", "instant"]).pipe(
+    Schema.catchDecoding(() => Effect.succeedSome("smooth" as const)),
+    Schema.withDecodingDefault(Effect.succeed("smooth" as const)),
+  ),
   // An explicit zero keeps panel changes immediate.
   panelAnimationDurationMs: PanelAnimationDurationMs.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_PANEL_ANIMATION_DURATION_MS)),

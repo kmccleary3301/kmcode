@@ -1,9 +1,10 @@
-import { useSurfaceChange } from "~/lib/motion";
+import { commitPage, installPageTransitions } from "~/lib/pageTransitions";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
 import {
   useEffect,
+  useLayoutEffect,
   useState,
   useSyncExternalStore,
   type CSSProperties,
@@ -36,6 +37,7 @@ import { cn, isMacPlatform } from "../lib/utils";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import {
   useClientSettings,
+  useClientSettingsHydrated,
   useEnvironmentIdentificationMode,
   useLegacySidebarEnabled,
 } from "../hooks/useSettings";
@@ -70,14 +72,13 @@ import {
   useSidebar,
   useSidebarVisibility,
 } from "./ui/sidebar";
-import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   blockConfirmationShortcut,
   registerCommands,
   registerMenuAction,
 } from "../shortcuts/dispatcher";
-import { isThreadRoutePathname, resolveThreadRouteRef } from "../threadRoutes";
+import { resolveThreadRouteRef } from "../threadRoutes";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
@@ -89,16 +90,6 @@ function subscribeToViewportWidth(onChange: () => void): () => void {
 
 function readViewportWidth(): number {
   return window.innerWidth;
-}
-
-/** The first message of a draft moves the route to its thread; the conversation stays the same. */
-function isDraftPromotion(from: string, to: string): boolean {
-  const draftId = /^\/draft\/([^/]+)\/?$/u.exec(from)?.[1];
-  if (draftId === undefined) return false;
-  const promotedTo = useComposerDraftStore
-    .getState()
-    .getPromotedDraftRedirect(DraftId.make(draftId));
-  return promotedTo !== null && isThreadRoutePathname(to, promotedTo);
 }
 
 // Cache the synchronous fullscreen IPC read until subscription.
@@ -482,14 +473,32 @@ export function AppSidebarLayout({
     usePanelAnimationSettings();
   // The rendered route, not the location: a navigation moves the location one commit before
   // its route renders, and suppressing from there rendered the outgoing thread once more.
-  const renderedPathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "" });
-  const surfaceRef = useSurfaceChange<HTMLDivElement, string>(
-    renderedPathname,
-    '[data-slot="sidebar-inset"]:not([inert])',
-    isDraftPromotion,
+  const rendered = useMatches({
+    structuralSharing: true,
+    select: (matches) => {
+      const match = matches.at(-1);
+      const project =
+        match?.pathname === "/settings/projects" && "project" in match.search
+          ? match.search.project
+          : undefined;
+      return { pathname: match?.pathname ?? "", project };
+    },
+  });
+  const router = useRouter();
+  const hydrated = useClientSettingsHydrated();
+  const transitions = useClientSettings((settings) => settings.pageTransitions);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Bind pointer activation to the router's actual destination.
+  useLayoutEffect(
+    () => installPageTransitions(document, router, hydrated && transitions === "smooth"),
+    [hydrated, transitions, router],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The destination body must be positioned before its first paint.
+  useLayoutEffect(
+    () => commitPage(document, rendered.pathname, router.state.location.state.__TSR_key),
+    [rendered, router],
   );
   const panelAnimationsSuppressed = usePanelNavigationSuppression(
-    renderedPathname,
+    rendered.pathname,
     panelAnimationsActive,
   );
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
@@ -528,7 +537,6 @@ export function AppSidebarLayout({
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
       <SidebarProvider
-        ref={surfaceRef}
         className="h-dvh! min-h-0!"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         data-t3-surface="app-shell"

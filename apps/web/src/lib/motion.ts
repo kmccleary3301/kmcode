@@ -10,6 +10,9 @@ export const ROW_STAGGER_MS = 36;
 export const MAX_ROW_DELAY_MS = ROW_STAGGER_MS * 4;
 export const ARRIVE_EASING = "cubic-bezier(0.33, 1, 0.68, 1)";
 export const MOTION_MS = 180;
+/** What a press unfolds and folds: the panel, the rows around it and its chevron share a clock. */
+export const OPEN_MS = 240;
+export const CLOSE_MS = 160;
 export const ADJUST_MS = 150;
 export const FEEDBACK_MS = 100;
 export const DISCLOSURE_EASING = "cubic-bezier(0.23, 1, 0.32, 1)";
@@ -37,6 +40,46 @@ export function motionPreference(element: HTMLElement) {
     view.matchMedia("(prefers-reduced-motion: reduce)").matches
     ? "fade"
     : "full";
+}
+
+const pageEffects = new WeakMap<Document, Animation>();
+
+export function cancelPageEffect(doc: Document) {
+  pageEffects.get(doc)?.cancel();
+  pageEffects.delete(doc);
+}
+
+export function pageEffectRunning(doc: Document) {
+  return pageEffects.get(doc)?.playState === "running";
+}
+
+export function settlePage(node: HTMLElement, distance: number) {
+  const doc = node.ownerDocument;
+  // The navigation listener tracks motion policy. Reading computed style during
+  // a route commit would flush the new page's styles before its first paint.
+  if (doc.hidden || !node.animate) {
+    cancelPageEffect(doc);
+    return;
+  }
+  const current = pageEffects.get(doc);
+  if (current?.playState === "running") {
+    // Keep the compositor clock and current values even if the outlet replaced its body.
+    if (current.effect instanceof KeyframeEffect) current.effect.target = node;
+    return;
+  }
+  const animation = node.animate(
+    [
+      { opacity: 0.55, transform: `translateY(${distance}px)` },
+      { opacity: 1, transform: "translateY(0)" },
+    ],
+    { id: "page-change", duration: MOTION_MS, easing: DISCLOSURE_EASING },
+  );
+  pageEffects.set(doc, animation);
+  const clear = () => {
+    if (pageEffects.get(doc) === animation) pageEffects.delete(doc);
+  };
+  animation.onfinish = clear;
+  animation.oncancel = clear;
 }
 
 export function resolveSurface(node: HTMLElement | null | undefined) {

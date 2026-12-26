@@ -269,12 +269,28 @@ export function ThreadRouteView({
     <SidebarInset
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
       inert={background}
+      data-thread-page={target.kind}
+      data-page-error={
+        loadFailure !== null || renderState === "unreachable" || poppedOut ? "" : undefined
+      }
     >
       <BackgroundThreadContext value={background}>
-        <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
+        <HiddenThreadContext value={background}>{view ?? <OpeningThread />}</HiddenThreadContext>
       </BackgroundThreadContext>
       {background ? null : redirect}
     </SidebarInset>
+  );
+}
+
+export function OpeningThread() {
+  return (
+    <div
+      role="status"
+      data-page-stand-in=""
+      className="grid flex-1 place-items-center text-sm text-muted-foreground"
+    >
+      <T>Opening…</T>
+    </div>
   );
 }
 

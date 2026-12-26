@@ -15,6 +15,7 @@ import {
   createSubagentWakeMatcher,
   waitingOnSubagentsLabel,
 } from "@t3tools/client-runtime/state/subagentRuntime";
+import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
@@ -772,8 +773,8 @@ type MessagesTimelineRowContent =
       createdAt: string;
       projectedItem: OrchestrationV2ProjectedTurnItem;
       subagents?: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
-      /** Named by the delegation, not here yet. */
-      awaitedAgents?: ReadonlyArray<string> | undefined;
+      /** The agents as their delegation lists them, also those not here yet. */
+      agentNames?: ReadonlyArray<string> | undefined;
       agentDisclosure?: AgentDisclosure | undefined;
       resourceSummary?: boolean;
     }
@@ -868,19 +869,35 @@ function finishedStepLabel(
     : singleToolCallLabel(entry, resolve);
 }
 
+interface KeptThought {
+  readonly id: string;
+  /** Nothing follows it, so the agent is still on it. */
+  readonly last: boolean;
+}
+
 /**
  * An open live group is its steps: each keeps one row and one place from start to finish, and a
- * new one only ever lands below. Thinking that is still arriving shows its text under a heading.
+ * new one only ever lands below. The latest thinking shows its text under a heading.
  */
 function liveStepRows(
   groupId: string,
   steps: ReadonlyArray<Extract<TimelineEntry, { kind: "work" }>>,
   input: Parameters<typeof workGroupState>[2] & { readonly locale?: string | undefined },
+  keptThought: KeptThought | undefined,
   thoughtRowId: (entryId: string) => string,
   resolve: MessageResolver,
 ): Array<Extract<MessagesTimelineRow, { kind: "work" | "work-live" }>> {
   return steps.flatMap(({ id, createdAt, entry }) => {
-    if (entry.itemType !== "reasoning" || entry.toolLifecycleStatus !== "inProgress") {
+    const thoughtGroupId = workGroupId(id);
+    const groupedEntries = [entry];
+    const arriving = entry.toolLifecycleStatus === "inProgress";
+    const kept = keptThought?.id === id;
+    const state =
+      entry.itemType === "reasoning"
+        ? workGroupState(thoughtGroupId, groupedEntries, input)
+        : "closed";
+    const expanded = state === "open" || (state === "live" && (arriving || kept));
+    if (entry.itemType !== "reasoning" || !(arriving || kept || expanded)) {
       const displayLabel = workEntryIsActiveTurnActivity(entry)
         ? undefined
         : finishedStepLabel(entry, resolve, input.locale);
@@ -888,25 +905,23 @@ function liveStepRows(
         kind: "work",
         id,
         createdAt,
-        groupedEntries: [entry],
+        groupedEntries,
         isExpandedToolGroup: false,
         liveGroupId: groupId,
         ...(displayLabel === undefined ? {} : { displayLabel }),
       };
     }
-    const thoughtGroupId = workGroupId(id);
-    const groupedEntries = [entry];
-    const expanded = workGroupState(thoughtGroupId, groupedEntries, input) !== "closed";
+    const active = arriving || (kept && keptThought.last);
     const heading = {
       kind: "work-live",
-      id: thoughtRowId(id),
+      id: active ? thoughtRowId(id) : `work-live:${id}`,
       createdAt,
       entry,
       groupedEntries,
       groupId: thoughtGroupId,
       expanded,
-      active: true,
-      thought: entry,
+      active,
+      ...(active || expanded ? { thought: entry } : {}),
     } as const;
     return expanded
       ? [heading, expandedWorkGroupRow(thoughtGroupId, createdAt, groupedEntries)]
@@ -2241,7 +2256,8 @@ function attachTrailingToolGroupsToAssistant(
   return result;
 }
 
-const NATIVE_SUBAGENT_ID = /^(.+):subagent:/u;
+/** The call that started a provider's own agent, then the agent's name or its place in that call. */
+const NATIVE_SUBAGENT_ID = /^(.+):subagent:(.*)$/u;
 
 // Hide delegation rows only when task ids identify durable child cards; prompts can repeat.
 function withoutSubagentDelegationRows(entries: ReadonlyArray<TimelineEntry>) {
@@ -2402,23 +2418,57 @@ function launchCallsById(entries: ReadonlyArray<TimelineEntry>): ReadonlyMap<str
 const launchingCallId = (item: OrchestrationV2TurnItem) =>
   NATIVE_SUBAGENT_ID.exec(item.nativeItemRef?.nativeId ?? "")?.[1];
 
-/** The agents a delegation named that have not reported in, so its card names them from the start. */
-function awaitedAgentNames(
+/**
+ * A card names its agents in the order their delegation lists them. While the turn works that
+ * includes those still to report in, so the line reads the same however they arrive.
+ */
+function agentCardNames(
   members: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   calls: ReadonlyMap<string, LaunchCall>,
+  awaits: boolean,
+  resolve: MessageResolver,
 ): ReadonlyArray<string> | undefined {
-  const arrived = new Map<string, number>();
+  const cards = new Map<
+    string | undefined,
+    {
+      readonly declared: ReadonlyArray<string>;
+      readonly arrived: Map<number, string>;
+      readonly unlisted: string[];
+    }
+  >();
   for (const { item } of members) {
-    const id = launchingCallId(item);
-    if (id !== undefined) arrived.set(id, (arrived.get(id) ?? 0) + 1);
+    if (item.type !== "subagent") continue;
+    const [, call, key = ""] = NATIVE_SUBAGENT_ID.exec(item.nativeItemRef?.nativeId ?? "") ?? [];
+    let card = cards.get(call);
+    if (!card) {
+      const declared = (call === undefined ? undefined : calls.get(call)?.names) ?? [];
+      cards.set(call, (card = { declared, arrived: new Map(), unlisted: [] }));
+    }
+    const { declared, arrived, unlisted } = card;
+    const name = formatSubagentDisplayTitle(item.title || resolve(msg("Subagent")));
+    const place = /^\d+$/u.test(key)
+      ? Number(key)
+      : declared.findIndex(
+          (each, index) => !arrived.has(index) && (each === key || each === item.title),
+        );
+    if (place >= 0 && place < declared.length && !arrived.has(place)) arrived.set(place, name);
+    else unlisted.push(name);
   }
-  const names = [...arrived].flatMap(([id, count]) => calls.get(id)?.names.slice(count) ?? []);
-  return names.length > 0 ? names : undefined;
+  if ([...cards.values()].every(({ declared }) => declared.length === 0)) return undefined;
+  return [...cards.values()].flatMap(({ declared, arrived, unlisted }) => [
+    // An agent the list does not name stands for one it does.
+    ...declared.flatMap((name, index) => {
+      const shown = arrived.get(index) ?? unlisted.shift() ?? (awaits ? name : undefined);
+      return shown === undefined ? [] : [shown];
+    }),
+    ...unlisted,
+  ]);
 }
 
 /**
  * Reads entries before tool visibility filters them, so hidden newer parent work still counts.
- * Agents started in the background keep nobody waiting until the parent has said its part.
+ * Agents started in the background keep nobody waiting until the parent has said its part. OMP's
+ * all are: its call stays open until they end, and a parent that waits for them says so in a step.
  */
 function runningSubagentsAtRunTail(
   entries: ReadonlyArray<TimelineEntry>,
@@ -2442,7 +2492,8 @@ function runningSubagentsAtRunTail(
     if (entry.kind !== "event") break;
     const { item } = entry.projectedItem;
     if (item.type !== "subagent" || item.runId !== runId) break;
-    const inBackground = calls.get(launchingCallId(item) ?? "")?.running === false;
+    const inBackground =
+      item.driver === "omp" || calls.get(launchingCallId(item) ?? "")?.running === false;
     if (isLiveSubagentTurnItem(item) && (parked || !inBackground)) running += 1;
   }
   return running;
@@ -2798,11 +2849,14 @@ export function deriveMessagesTimelineRows(
 
   let calls: ReadonlyMap<string, LaunchCall> | undefined;
   const launchCalls = () => (calls ??= launchCallsById(input.timelineEntries));
-  const awaitedAgents = (members: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) => {
+  const agentNames = (members: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) => {
     const runId = members[0]?.item.runId;
-    return runId != null && runIdIsActiveResponse(runId)
-      ? awaitedAgentNames(members, launchCalls())
-      : undefined;
+    return agentCardNames(
+      members,
+      launchCalls(),
+      runId != null && runIdIsActiveResponse(runId),
+      resolve,
+    );
   };
   const agentDisclosures = new Map<string, AgentDisclosure>();
   const agentsByRun = new Map<RunId, TurnAgents>();
@@ -3082,22 +3136,42 @@ export function deriveMessagesTimelineRows(
       ...(activeCompactionRunId !== null ? { compacting: true as const } : {}),
     });
   };
+  // The last thought stays open to be read until another has words or the turn folds.
+  let keptThought: KeptThought | undefined;
+  if (input.isWorking) {
+    const index = timelineEntries.findLastIndex(
+      (entry) =>
+        entry.kind === "work" &&
+        entry.entry.itemType === "reasoning" &&
+        Boolean(entry.entry.detail?.trim()),
+    );
+    if (index >= activeTurnHeaderIndex)
+      keptThought = {
+        id: timelineEntries[index]!.id,
+        last:
+          executing && index === timelineEntries.length - 1 && input.latestRun?.turnEnded !== true,
+      };
+  }
   let hasActivityRow = false;
   const hasActiveCompaction =
     activeCompactionEntry !== undefined || (activeRunIsCompaction && !compactionRunFinished);
   const appendActiveWorkRows = () => {
     if (activeStepsShown && activeWorkAnchor && activeGroupId !== undefined) {
+      const steps = liveStepRows(
+        activeGroupId,
+        visibleActiveToolEntries,
+        input,
+        keptThought,
+        () => LIVE_ACTIVITY_ROW_ID,
+        resolve,
+      );
       nextRows.push(
-        ...liveStepRows(
-          activeGroupId,
-          visibleActiveToolEntries,
-          input,
-          () => LIVE_ACTIVITY_ROW_ID,
-          resolve,
-        ),
+        ...steps,
         ...viewedImagesRows(activeGroupId, activeWorkAnchor.createdAt, activeGroupEntries),
       );
-      hasActivityRow ||= latestRunningToolEntry !== undefined;
+      hasActivityRow ||=
+        latestRunningToolEntry !== undefined ||
+        steps.some((row) => row.kind === "work-live" && row.active);
       return;
     }
     if (activeWorkRow === null) return;
@@ -3372,9 +3446,23 @@ export function deriveMessagesTimelineRows(
         const groupState = workGroupState(groupId, visibleGroupedEntries, input);
         const expanded = groupState !== "closed";
         const activeInProgressToolEntries = visibleGroupedEntries.filter(workEntryIsInActiveRun);
+        const loneEntry = visibleGroupedEntries.length === 1 ? visibleGroupedEntries[0]! : null;
+        const isOpenThought =
+          loneEntry?.itemType === "reasoning" &&
+          (keptThought?.id === loneEntry.id ||
+            (groupState === "open" &&
+              loneEntry.runId != null &&
+              runIdIsActiveResponse(loneEntry.runId)));
         if (activeInProgressToolEntries.length > 0 && groupState === "live") {
           nextRows.push(
-            ...liveStepRows(groupId, visibleGroupSteps, input, (id) => `work-live:${id}`, resolve),
+            ...liveStepRows(
+              groupId,
+              visibleGroupSteps,
+              input,
+              keptThought,
+              (id) => `work-live:${id}`,
+              resolve,
+            ),
           );
           hasActivityRow = true;
         } else if (activeInProgressToolEntries.length > 0) {
@@ -3395,12 +3483,8 @@ export function deriveMessagesTimelineRows(
               expandedWorkGroupRow(groupId, timelineEntry.createdAt, visibleGroupedEntries),
             );
           }
-        } else if (
-          visibleGroupedEntries.length === 1 &&
-          workLogEntryIsToolLike(visibleGroupedEntries[0]!)
-        ) {
-          const singleEntry = visibleGroupedEntries[0]!;
-          const displayLabel = finishedStepLabel(singleEntry, resolve, input.locale);
+        } else if (loneEntry && !isOpenThought && workLogEntryIsToolLike(loneEntry)) {
+          const displayLabel = finishedStepLabel(loneEntry, resolve, input.locale);
           nextRows.push({
             kind: "work",
             id: timelineEntry.id,
@@ -3409,9 +3493,16 @@ export function deriveMessagesTimelineRows(
             isExpandedToolGroup: false,
             ...(displayLabel === undefined ? {} : { displayLabel }),
           });
-        } else if (groupState === "live") {
+        } else if (groupState === "live" || isOpenThought) {
           nextRows.push(
-            ...liveStepRows(groupId, visibleGroupSteps, input, (id) => `work-live:${id}`, resolve),
+            ...liveStepRows(
+              groupId,
+              visibleGroupSteps,
+              input,
+              keptThought,
+              (id) => `work-live:${id}`,
+              resolve,
+            ),
           );
         } else {
           const summaryKind = toolGroupSummaryKind(visibleGroupedEntries);
@@ -3431,8 +3522,6 @@ export function deriveMessagesTimelineRows(
           const groupToolIcon =
             primarySourceIcon ??
             visibleGroupedEntries.findLast((entry) => entry.toolIcon !== undefined)?.toolIcon;
-          const singleEntry =
-            visibleGroupedEntries.length === 1 ? (visibleGroupedEntries[0] ?? null) : null;
           let groupIntent: string | undefined;
           for (const entry of visibleGroupedEntries) {
             const intent = workLogEntryIsToolLike(entry)
@@ -3456,8 +3545,8 @@ export function deriveMessagesTimelineRows(
             expanded,
             ...(groupIntent === undefined ? {} : { intent: groupIntent }),
             summary:
-              singleEntry !== null && !workLogEntryIsToolLike(singleEntry)
-                ? singleEntry.label
+              loneEntry !== null && !workLogEntryIsToolLike(loneEntry)
+                ? loneEntry.label
                 : summarizeToolGroup(visibleGroupedEntries, resolve, input.locale).summary,
             summaryKind,
             ...(groupToolSurface ? { toolSurface: groupToolSurface } : {}),
@@ -3557,7 +3646,7 @@ export function deriveMessagesTimelineRows(
           ...previous,
           agentDisclosure: agentDisclosures.get(timelineEntry.id),
           subagents,
-          awaitedAgents: awaitedAgents(subagents),
+          agentNames: agentNames(subagents),
         };
         continue;
       }
@@ -3568,7 +3657,7 @@ export function deriveMessagesTimelineRows(
         projectedItem: timelineEntry.projectedItem,
         agentDisclosure: agentDisclosures.get(timelineEntry.id),
         ...(timelineEntry.projectedItem.item.type === "subagent"
-          ? { awaitedAgents: awaitedAgents([timelineEntry.projectedItem]) }
+          ? { agentNames: agentNames([timelineEntry.projectedItem]) }
           : {}),
       });
       continue;
@@ -4278,7 +4367,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.resourceSummary === (b as typeof a).resourceSummary &&
         shallow(a.agentDisclosure, (b as typeof a).agentDisclosure) &&
         Equal.equals(a.subagents, (b as typeof a).subagents) &&
-        Equal.equals(a.awaitedAgents, (b as typeof a).awaitedAgents)
+        Equal.equals(a.agentNames, (b as typeof a).agentNames)
       );
 
     case "work": {

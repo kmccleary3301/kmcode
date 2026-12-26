@@ -1,7 +1,13 @@
 import type { ComponentProps } from "react";
 import { use, useLayoutEffect, useRef, useState } from "react";
 
-import { DISCLOSURE_EASING, MOTION_MS, prefersReducedMotion } from "~/lib/motion";
+import {
+  DISCLOSURE_EASING,
+  MOTION_MS,
+  MOVE_EASING,
+  MOVE_MS,
+  prefersReducedMotion,
+} from "~/lib/motion";
 import { TranscriptStyleCtx } from "./transcriptStyle";
 
 export interface RollSplit {
@@ -65,11 +71,15 @@ export function splitRoll(previous: string, next: string): RollSplit {
   };
 }
 
-// Transforms only, added onto any glide in flight.
+/**
+ * Transforms only, added onto any glide in flight. Text closes a gap on the move curve; text that
+ * longer words push away leaves fast, so the two are never read on top of each other.
+ */
 function glide(element: Element, fromX: number) {
   element.animate([{ transform: `translateX(${fromX}px)` }, { transform: "translateX(0)" }], {
-    duration: MOTION_MS,
-    easing: DISCLOSURE_EASING,
+    ...(fromX > 0
+      ? { duration: MOVE_MS, easing: MOVE_EASING }
+      : { duration: MOTION_MS, easing: DISCLOSURE_EASING }),
     composite: "add",
   });
 }
@@ -160,12 +170,17 @@ export function RollingText({
     // The line itself moved (its status glyph left as it settled): glide it home.
     const leftDelta = roll.fromLeft - after.left;
     if (Math.abs(leftDelta) >= 0.5 && root.parentElement) glide(root.parentElement, leftDelta);
+    // Nothing plays here, so no end of it would come: the line is plain text at once.
+    if (!root.getAnimations({ subtree: true }).some((each) => each instanceof CSSAnimation))
+      setRoll((current) =>
+        current.version === roll.version ? { ...current, split: null } : current,
+      );
   }, [enabled, roll, text]);
 
   const split = enabled ? roll.split : null;
   if (split === null) {
     return (
-      <span ref={rootRef} className={className} {...props}>
+      <span ref={rootRef} data-rolling-text className={className} {...props}>
         {roll.text}
       </span>
     );
@@ -175,6 +190,7 @@ export function RollingText({
     // so a line too long for its row ellipsizes by letter, not by rolled block.
     <span
       ref={rootRef}
+      data-rolling-text
       className={className}
       onAnimationEnd={(event) => {
         const target = event.target;

@@ -30,11 +30,12 @@ type Task = Extract<OrchestrationV2TurnItem, { type: "subagent" }>;
 
 export function SubagentTaskTracker({
   members,
-  awaited = [],
+  names,
   children,
 }: {
   readonly members: readonly Task[];
-  readonly awaited?: readonly string[] | undefined;
+  /** The agents as their delegation lists them, also those not here yet. */
+  readonly names?: readonly string[] | undefined;
   readonly children: ReactNode;
 }) {
   const gt = useGT();
@@ -67,10 +68,6 @@ export function SubagentTaskTracker({
         {children}
       </section>
     );
-  const names = [
-    ...members.map((member) => formatSubagentDisplayTitle(member.title || gt`Subagent`)),
-    ...awaited,
-  ].join(", ");
   return (
     <section data-subagent-task-tracker>
       <button
@@ -85,13 +82,18 @@ export function SubagentTaskTracker({
           {running ? <AsciiLoader /> : <BotIcon className="size-3.5" />}
         </span>
         <span className="minimal-agents-label">
-          <RollingText data-rolling-text text={running ? gt`Delegating to` : gt`Delegated to`} />
+          <RollingText text={running ? gt`Delegating to` : gt`Delegated to`} />
           <ProviderInstanceIcon
             driverKind={first.driver}
             displayName={first.driver}
             iconClassName="size-3.5"
           />
-          <span className="minimal-agents-names">{names}</span>
+          <span className="minimal-agents-names">
+            {(
+              names ??
+              members.map((member) => formatSubagentDisplayTitle(member.title || gt`Subagent`))
+            ).join(", ")}
+          </span>
         </span>
         {failed > 0 ? (
           <span className="tool-row-meta">

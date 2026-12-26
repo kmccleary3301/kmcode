@@ -1,5 +1,4 @@
 import {
-  ADJUST_MS,
   DISCLOSURE_EASING,
   FEEDBACK_MS,
   MOTION_MS,
@@ -32,6 +31,8 @@ const FRAME_MS = 17;
 const PROBE_DEPTH = 64;
 /** Room a row keeps under what it holds. */
 const ROW_PADDING = 24;
+/** Rows can lie over each other by this much of their padding and still show no text twice. */
+const ROW_SEAM = 6;
 /** Rows start below the list's header, so one can still be in view a little above zero. */
 const LIST_HEADER_ROOM = 120;
 
@@ -90,6 +91,8 @@ export function createRowGlide(viewport: HTMLElement, isLive: () => boolean): ()
   let pressedTimer: number | undefined;
   // What the list took out, still as it was drawn.
   let left: { readonly row: HTMLElement; readonly cell: HTMLElement }[] = [];
+  // A box that scrolls in a row starts over when that row is put back to fade.
+  const innerScroll = new WeakMap<Element, number>();
   let watched = 0;
   let laidOut = false;
   let rechecking = false;
@@ -264,8 +267,12 @@ export function createRowGlide(viewport: HTMLElement, isLive: () => boolean): ()
       }
 
     const timing = toggled
-      ? { duration: grown > 0 ? MOTION_MS : ADJUST_MS, easing: DISCLOSURE_EASING }
+      ? { duration: grown > 0 ? MOTION_MS : FEEDBACK_MS, easing: DISCLOSURE_EASING }
       : { duration: MOVE_MS, easing: MOVE_EASING };
+    // What a row can stand in for: those that left, and the status line, which moves on below.
+    const vacated = [LIVE_ACTIVITY_ROW_ID, ...gone.map(({ row }) => row.dataset.timelineRowId!)]
+      .map((id) => before.get(id))
+      .filter((top) => top !== undefined);
     const reveals: Animation[] = [];
     let lead: Animation | undefined;
     const uncover = (cell: HTMLElement, from: string, to?: string) =>
@@ -292,9 +299,7 @@ export function createRowGlide(viewport: HTMLElement, isLive: () => boolean): ()
         }
       } else if (covered >= 1 && (moves || own === undefined))
         reveals.push(uncover(row.cell, coveredBy(covered), coveredBy(clear)));
-      const replaces = gone.some(
-        ({ row: { dataset } }) => before.get(dataset.timelineRowId ?? "") === row.top - scrolled,
-      );
+      const replaces = vacated.some((top) => top === row.top || top === row.top - scrolled);
       if (own === undefined && !replaces && (toggled || index < lastSeen)) {
         row.cell.animate([{ opacity: 0 }, {}], {
           id: GLIDE_ID,
@@ -332,8 +337,8 @@ export function createRowGlide(viewport: HTMLElement, isLive: () => boolean): ()
       const inWay = lanes.some(
         (lane) =>
           lane.own === undefined &&
-          lane.start + lane.by < end &&
-          lane.end + lane.by > start &&
+          lane.start + lane.by < end - ROW_SEAM &&
+          lane.end + lane.by > start + ROW_SEAM &&
           // Nothing of it shows before it has waited.
           !lane.row.cell.querySelector("[data-timeline-row-id][data-waits]"),
       );
@@ -346,6 +351,8 @@ export function createRowGlide(viewport: HTMLElement, isLive: () => boolean): ()
       cell.inert = true;
       cell.style.top = `${place}px`;
       list.append(cell);
+      for (const box of cell.querySelectorAll("[data-bottom-stick-viewport]"))
+        box.scrollTop = innerScroll.get(box) ?? 0;
       const leaves = closes
         ? uncover(
             cell,
@@ -451,12 +458,17 @@ export function createRowGlide(viewport: HTMLElement, isLive: () => boolean): ()
       signal: listeners.signal,
     });
   });
-  on("scroll", () => {
-    if (watched <= 0) scroll = viewport.scrollTop;
+  on("scroll", ({ target }) => {
+    if (target !== viewport && target instanceof Element) innerScroll.set(target, target.scrollTop);
+    else if (watched <= 0) scroll = viewport.scrollTop;
   });
   const press = (trigger: Element, instant: boolean) => {
     if (tops.size === 0) settle();
     for (const cell of viewport.querySelectorAll("[data-leaving]")) cell.remove();
+    // A key lands everything at once, also what a press before it set in motion.
+    if (instant)
+      for (const animation of viewport.getAnimations({ subtree: true }))
+        if (animation.id === GLIDE_ID) animation.cancel();
     const now = view.performance.now();
     const row = trigger.closest<HTMLElement>("[data-timeline-row-id]");
     toggle = {

@@ -117,6 +117,21 @@ describe("row glide", () => {
     expect(carried(glided.cells)).toEqual([]);
   });
 
+  it.each([[["next"]], [["next", "live-activity-row"]]])(
+    "shows a heading at once where the status line stood, as %j comes in below",
+    async (below) => {
+      using glided = list(["a", "b", "c", "live-activity-row", "thought"]);
+      await seen();
+      glided.show(["a", "b", "c", "heading", "thought", ...below]);
+      await vi.waitFor(() => expect(carried(glided.cells)).not.toEqual([]));
+      const fades = glided.cells
+        .get("heading")!
+        .getAnimations()
+        .filter(({ effect }) => (effect as KeyframeEffect).getKeyframes()[0]?.opacity === "0");
+      expect(fades).toEqual([]);
+    },
+  );
+
   it("opens around the row that was pressed", async () => {
     using glided = list(["a", "b", "c"], false);
     await seen();
@@ -135,6 +150,18 @@ describe("row glide", () => {
     await seen();
     glided.press("a", 0);
     glided.show(["a", "a1", "b", "c"]);
+    await seen();
+    expect(carried(glided.cells)).toEqual([]);
+  });
+
+  it("lands rows a press set in motion when a key follows it", async () => {
+    using glided = list(["a", "b", "c"], false);
+    await seen();
+    glided.press("a");
+    glided.show(["a", "a1", "b", "c"]);
+    await vi.waitFor(() => expect(carried(glided.cells)).not.toEqual([]));
+    glided.press("a", 0);
+    glided.show(["a", "b", "c"]);
     await seen();
     expect(carried(glided.cells)).toEqual([]);
   });
@@ -254,5 +281,24 @@ describe("row glide", () => {
     expect(leaving()[0]!.inert).toBe(true);
     expect(leaving()[0]!.querySelector("[data-timeline-row-id]")).toBeNull();
     await vi.waitFor(() => expect(leaving()).toEqual([]));
+  });
+
+  it("fades a folded thought as it was scrolled, also next to a taller line", async () => {
+    using glided = list(["ask", "heading", "thought", "reply"]);
+    const box = document.createElement("div");
+    box.dataset.bottomStickViewport = "";
+    box.style.cssText = `height:${ROW}px;overflow:auto`;
+    box.innerHTML = `<div style="height:${ROW * 3}px"></div>`;
+    glided.cells.get("thought")!.querySelector(".messages-timeline-row-frame")!.append(box);
+    await seen();
+    box.scrollTop = ROW;
+    box.dispatchEvent(new Event("scroll"));
+    glided.show(["ask", "line", "reply"]);
+    // The line reaches a little way into where the thought began.
+    glided.cells.get("reply")!.style.top = `${ROW * 2 + 4}px`;
+    await vi.waitFor(() => {
+      expect(box.closest("[data-leaving]")).not.toBeNull();
+      expect(box.scrollTop).toBe(ROW);
+    });
   });
 });

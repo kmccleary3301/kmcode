@@ -9,7 +9,7 @@ import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { cn } from "~/lib/utils";
-import { MOTION_MS, useSmoothHeight } from "~/lib/motion";
+import { FEEDBACK_MS, MOTION_MS, useSmoothHeight } from "~/lib/motion";
 /**
  * Derives the explicit collapsed cache key from a given disclosure key.
  * Follows the dual-key convention used across KM Code (e.g. `tool-collapsed:${id}`, `tool-output-collapsed:${id}`).
@@ -191,7 +191,7 @@ export const ActivityDisclosurePanel = React.forwardRef<
     if (glide.phase === null) return;
     const timer = setTimeout(
       () => setGlide({ open: glide.open, phase: glide.phase === "settle" ? null : "settle" }),
-      MOTION_MS,
+      glide.open ? MOTION_MS : FEEDBACK_MS,
     );
     return () => clearTimeout(timer);
   }, [glide]);

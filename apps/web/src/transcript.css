@@ -1689,7 +1689,7 @@
 }
 
 /* Activity disclosure panel: an interruptible grid-track collapse that closes
-   exactly as it opens. */
+   on the curve it opens on, faster. */
 .activity-disclosure-panel {
   display: grid;
   grid-template-rows: 0fr;
@@ -1697,7 +1697,7 @@
 }
 
 .activity-disclosure-panel[data-ending-style] {
-  transition-duration: var(--motion-adjust);
+  transition-duration: var(--motion-exit);
 }
 .activity-disclosure-panel[data-open] {
   grid-template-rows: 1fr;

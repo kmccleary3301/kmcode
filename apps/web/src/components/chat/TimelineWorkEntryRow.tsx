@@ -369,14 +369,23 @@ function ReasoningTraceEntry({
   );
 }
 
-export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<TimelineWorkEntry> }) {
+export function ReasoningTraceContent({
+  entries,
+  inTurn = false,
+}: {
+  readonly entries: ReadonlyArray<TimelineWorkEntry>;
+  /** Opened by the turn at work, not by the reader, so it takes no more room than a live one. */
+  readonly inTurn?: boolean;
+}) {
   const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
   const terminal = use(TranscriptStyleCtx) === "terminal";
   const isStreaming = (entry: TimelineWorkEntry) =>
     isWorking && entry.runId === latestRunId && entry.toolLifecycleStatus === "inProgress";
   const live = entries.some(isStreaming);
   // Keep the reader's scroll position on completion, without attaching observers to history.
-  const [startedLive] = useState(live);
+  const [startedLive] = useState(
+    live || (inTurn && isWorking && entries.at(-1)?.runId === latestRunId),
+  );
   const content = entries.map((entry) => (
     <ReasoningTraceEntry key={entry.id} entry={entry} isStreaming={isStreaming(entry)} />
   ));

@@ -97,7 +97,7 @@
   transition-timing-function: var(--ease-disclosure);
 }
 [aria-expanded="false"] .motion-chevron {
-  transition-duration: var(--motion-adjust);
+  transition-duration: var(--motion-exit);
 }
 /* A key press opens its panel at once, so the chevron turns at once too. */
 :where(button, summary, [role="button"]):focus-visible .motion-chevron,

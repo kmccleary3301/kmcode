@@ -133,7 +133,10 @@
     opacity: 0;
     transition:
       opacity var(--motion-adjust) var(--ease-disclosure),
-      transform var(--motion-duration) var(--ease-disclosure);
+      transform var(--motion-exit) var(--ease-disclosure);
+  }
+  .tool-io-pane.borderless-step-row [aria-expanded="true"] .tool-disclosure-chevron {
+    transition-duration: var(--motion-adjust), var(--motion-duration);
   }
   .tool-io-pane.borderless-step-row [aria-expanded="true"] .tool-disclosure-chevron,
   .tool-io-pane.borderless-step-row .tool-header-disclosure:focus-visible .tool-disclosure-chevron {

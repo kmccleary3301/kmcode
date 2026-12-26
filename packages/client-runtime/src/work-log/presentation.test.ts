@@ -271,7 +271,7 @@ describe("summarizeToolGroup follow-on clauses", () => {
     }) satisfies WorkLogPresentationEntry;
   const german: Record<string, string> = {
     "Ran 1 command": "1 Befehl ausgeführt",
-    "Searched code 1 time": "Code 1-mal durchsucht",
+    "Searched code": "Code durchsucht",
   };
   const resolve: M = (message, options) => {
     const english = mFallback(message, options);
@@ -284,10 +284,10 @@ describe("summarizeToolGroup follow-on clauses", () => {
 
   it("keeps German nouns capitalized after the first clause", () => {
     expect(summarizeToolGroup(entries, resolve, "de-DE").summary).toBe(
-      "1 Befehl ausgeführt and Code 1-mal durchsucht",
+      "1 Befehl ausgeführt and Code durchsucht",
     );
     expect(summarizeToolGroup(entries, resolve).summary).toBe(
-      "1 Befehl ausgeführt and code 1-mal durchsucht",
+      "1 Befehl ausgeführt and code durchsucht",
     );
   });
 });
@@ -419,6 +419,37 @@ describe("restored work-log presentation helpers", () => {
     ).toMatchObject({ verb: "Checked usage for", objectIsPath: false });
   });
 
+  it.each([
+    [
+      "bash",
+      { command: "cd /Users/kyle/app && pnpm test" },
+      { verb: "Ran", object: "pnpm test", folder: "/Users/kyle/app" },
+    ],
+    [
+      "eval",
+      { language: "py", title: "Compare heights", code: "import json" },
+      { verb: "Ran", object: "Python · Compare heights" },
+    ],
+    [
+      "todo",
+      { op: "init", list: [{ phase: "Fix", items: ["Cache it", "Test it"] }] },
+      { verb: "Planned", object: "2 steps" },
+    ],
+    ["todo", { op: "done", task: "Cache it" }, { verb: "Checked off", object: "Cache it" }],
+    [
+      "edit",
+      { input: "*** Update File: src/a.ts\n+x\n*** Update File: src/b.ts\n+y" },
+      { verb: "Edited", object: "src/a.ts +1", objectIsPath: true },
+    ],
+    [
+      "task",
+      { tasks: [{ name: "MapRows" }, { name: "AuditTests" }] },
+      { verb: "Delegated to", object: "MapRows +1" },
+    ],
+  ])("says what a finished %s step did", (toolName, args, expected) => {
+    expect(deriveToolVerbObject({ toolName, args, running: false })).toMatchObject(expected);
+  });
+
   it("summarizes exploration targets by basename and caps the subline", () => {
     expect(
       explorationSubline([
@@ -455,6 +486,13 @@ describe("restored work-log presentation helpers", () => {
         structuredPayload: dynamicToolItem({ toolName: "eval" }),
       }),
     ).toBe("individual");
+    const tool = (toolName: string) => ({
+      ...entry(toolName, {}),
+      itemType: "dynamic_tool" as const,
+      structuredPayload: dynamicToolItem({ toolName }),
+    });
+    expect(workEntryCoalesceCategory(tool("todo"))).toBe("individual");
+    expect(workEntryCoalesceCategory(tool("glob"))).toBe("explore");
     expect(workEntryCoalesceCategory(entry("preview", { itemType: "dynamic_tool" }))).toBe("other");
   });
 

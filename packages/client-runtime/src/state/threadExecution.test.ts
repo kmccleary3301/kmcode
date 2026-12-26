@@ -269,6 +269,19 @@ describe("thread execution presentation", () => {
     expect(threadRuntimeHasInterruptibleRun(runtime)).toBe(true);
   });
 
+  it("counts a message's work from when it was sent on, not from when it joined the queue", () => {
+    const at = (seconds: number) => DateTime.add(now, { seconds });
+    const first = { ...run("run-first", 1, "completed"), completedAt: at(19) };
+    const starting = { ...run("run-next", 2, "starting"), requestedAt: at(3), startedAt: null };
+    const startedAt = (next: typeof starting | ReturnType<typeof run>) =>
+      deriveThreadRuntime({ ...v2Projection, runs: [first, next], updatedAt: at(20) })
+        ?.activityStartedAt;
+
+    expect(startedAt(starting)).toBe(DateTime.formatIso(at(19)));
+    expect(startedAt({ ...starting, requestedAt: at(25) })).toBe(DateTime.formatIso(at(25)));
+    expect(startedAt({ ...starting, startedAt: at(21) })).toBe(DateTime.formatIso(at(21)));
+  });
+
   it("marks an open run whose provider turn already ended", () => {
     const attemptId = RunAttemptId.make("attempt-open");
     const openRun = { ...run("run-open", 1, "running"), activeAttemptId: attemptId };

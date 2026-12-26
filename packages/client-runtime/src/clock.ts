@@ -14,13 +14,13 @@ export interface ClockStore<A> {
 // setTimeout fires immediately for delays beyond a signed 32-bit int.
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
-function makeTickStore<A>(read: () => A, periodMs: number): ClockStore<A> {
+function makeTickStore<A>(read: () => A, periodMs: number, startedAtMs = 0): ClockStore<A> {
   let value = read();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<() => void>();
 
-  // Each tick lands on a wall-clock boundary so every subscriber updates in
-  // the same frame instead of each drifting on its own phase.
+  // Each tick lands on a boundary of the clock it counts from, so every subscriber
+  // updates in the same frame instead of each drifting on its own phase.
   const schedule = () => {
     timer = setTimeout(
       () => {
@@ -34,7 +34,7 @@ function makeTickStore<A>(read: () => A, periodMs: number): ClockStore<A> {
         // a fresh timer) while notified; only continue a clock nobody re-armed.
         if (listeners.size > 0 && timer === undefined) schedule();
       },
-      periodMs - (Date.now() % periodMs),
+      periodMs - ((Date.now() - startedAtMs) % periodMs),
     );
   };
 
@@ -68,6 +68,11 @@ export const secondTick: ClockStore<number> = makeTickStore(
   () => Math.floor(Date.now() / 1000) * 1000,
   1000,
 );
+
+/** Advances as each whole second since `startedAtMs` passes. */
+export function elapsedSecondTick(startedAtMs: number): ClockStore<number> {
+  return Number.isFinite(startedAtMs) ? makeTickStore(Date.now, 1000, startedAtMs) : secondTick;
+}
 
 /** Live durations show tenths for the first ten seconds, then share the second tick. */
 export function durationClock(startedAtMs: number): ClockStore<number> {

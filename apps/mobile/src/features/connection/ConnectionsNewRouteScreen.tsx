@@ -507,7 +507,7 @@ function PairingInputRow({
       <Text
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
-        className="w-20 text-base leading-[23px] text-foreground"
+        className="min-w-24 shrink-0 text-base leading-[23px] text-foreground"
       >
         {label}
       </Text>

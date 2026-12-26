@@ -2081,6 +2081,73 @@ export function commandDisplayText(command: string): string {
   return withVisibleControlCharacters(withoutShellWrapper(command));
 }
 
+const SHELL_SETUP_COMMANDS = new Set([
+  "cd",
+  "pushd",
+  "set",
+  "setopt",
+  "shopt",
+  "export",
+  "source",
+  ".",
+  "trap",
+  "umask",
+  "ulimit",
+]);
+
+/** A statement that only prepares the shell: a folder change, a plain variable, a shell option. */
+function isShellSetup(statement: string): boolean {
+  const tokens = tokenizeShellCommand(withoutShellLineContinuations(statement).trim());
+  if (!tokens || tokens.length === 0) return false;
+  if (SHELL_SETUP_COMMANDS.has(tokens[0]!)) return true;
+  return (
+    tokens.every((token) => /^[A-Za-z_][A-Za-z0-9_]*\+?=/u.test(token)) &&
+    // A value read from another program is the work itself.
+    !/\$\(|`/u.test(statement)
+  );
+}
+
+/** The folder a plain `cd` names; a path built from a variable cannot be known here. */
+function changedFolder(statement: string): string | undefined {
+  const tokens = tokenizeShellCommand(statement.trim());
+  const folder = tokens?.length === 2 && tokens[0] === "cd" ? tokens[1] : undefined;
+  return folder && !/[$`]|^-/u.test(folder) ? folder : undefined;
+}
+
+export interface CommandHeadline {
+  readonly text: string;
+  /** Where the setup changed to before the command ran. */
+  readonly folder: string | undefined;
+}
+
+/**
+ * The one line that says what a script does: its first statement after the `cd`, variables,
+ * shell options and comments that set it up. A script that is only setup keeps its first line.
+ */
+export function commandHeadline(command: string): CommandHeadline {
+  const script = withoutShellWrapper(command);
+  let rest = commandWithoutLeadingShellComments(script);
+  let folder: string | undefined;
+  while (rest !== null) {
+    const { firstCommand, remainingCommand, separator } = splitFirstShellCommand(rest);
+    if (separator === "|" || separator === "|&" || !isShellSetup(firstCommand)) break;
+    // `cd app || exit 1; test` runs `test`: the guard belongs to the setup before it.
+    const guarded =
+      separator === "||" && remainingCommand !== null
+        ? splitFirstShellCommand(remainingCommand)
+        : null;
+    if (guarded !== null && !/^(?:exit|return)\b/u.test(guarded.firstCommand)) break;
+    const next = guarded === null ? remainingCommand : guarded.remainingCommand;
+    folder = changedFolder(firstCommand) ?? folder;
+    rest = next === null ? null : commandWithoutLeadingShellComments(next);
+  }
+  return {
+    text: withVisibleControlCharacters((rest ?? script).split("\n", 1)[0]!.trim()),
+    // A script that is only setup already shows its folder.
+    folder: rest === null ? undefined : folder,
+  };
+}
+
 export function withVisibleControlCharacters(text: string): string {
   return text.replace(CONTROL_CHARACTERS, (character) =>
     character === "\u007f" ? "␡" : String.fromCharCode(0x2400 + character.charCodeAt(0)),

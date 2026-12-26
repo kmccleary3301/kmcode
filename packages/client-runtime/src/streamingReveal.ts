@@ -47,6 +47,182 @@ export function revealGraphemePrefix(text: string, graphemeCount: number): strin
   return text.slice(0, boundaries[Math.ceil(graphemeCount) - 1] ?? text.length);
 }
 
+interface MarkdownFence {
+  readonly marker: "`" | "~";
+  readonly length: number;
+}
+
+function isMarkdownWhitespace(text: string, index: number): boolean {
+  return text[index] === " " || text[index] === "\t" || text[index] === "\r";
+}
+
+function advanceMarkdownFence(
+  text: string,
+  start: number,
+  end: number,
+  fence: MarkdownFence | null,
+): MarkdownFence | null {
+  let markerStart = start;
+  while (markerStart < end && text[markerStart] === " " && markerStart - start < 4) {
+    markerStart += 1;
+  }
+  if (markerStart - start > 3 || markerStart >= end) return fence;
+
+  const marker = text[markerStart];
+  if (marker !== "`" && marker !== "~") return fence;
+  let markerEnd = markerStart;
+  while (markerEnd < end && text[markerEnd] === marker) markerEnd += 1;
+  const length = markerEnd - markerStart;
+  if (length < 3) return fence;
+
+  if (fence !== null) {
+    if (marker !== fence.marker || length < fence.length) return fence;
+    while (markerEnd < end && isMarkdownWhitespace(text, markerEnd)) markerEnd += 1;
+    return markerEnd === end ? null : fence;
+  }
+
+  if (marker === "`") {
+    for (let index = markerEnd; index < end; index += 1) {
+      if (text[index] === "`") return null;
+    }
+  }
+  return { marker, length };
+}
+
+function isBlankMarkdownLine(text: string, start: number, end: number): boolean {
+  for (let index = start; index < end; index += 1) {
+    if (!isMarkdownWhitespace(text, index)) return false;
+  }
+  return true;
+}
+
+function isEmptyListMarker(text: string, start: number, end: number): boolean {
+  let index = start;
+  while (index < end && isMarkdownWhitespace(text, index)) index += 1;
+  if (index === end) return false;
+
+  const marker = text[index];
+  if (marker === "-" || marker === "+" || marker === "*") {
+    index += 1;
+  } else {
+    const digitsStart = index;
+    while (index < end) {
+      const code = text.charCodeAt(index);
+      if (code < 48 || code > 57) break;
+      index += 1;
+    }
+    if (index === digitsStart || (text[index] !== "." && text[index] !== ")")) return false;
+    index += 1;
+  }
+
+  if (index < end && !isMarkdownWhitespace(text, index)) return false;
+  while (index < end && isMarkdownWhitespace(text, index)) index += 1;
+  if (
+    text[index] === "[" &&
+    (text[index + 1] === " " || text[index + 1] === "x" || text[index + 1] === "X") &&
+    text[index + 2] === "]"
+  ) {
+    index += 3;
+    while (index < end && isMarkdownWhitespace(text, index)) index += 1;
+  }
+  // "- **" and "- `" draw as a bare marker as well.
+  while (index < end && "*_`~[".includes(text[index]!)) index += 1;
+  return index === end;
+}
+
+function startsMarkdownTableLine(text: string, start: number, end: number): boolean {
+  let index = start;
+  while (index < end && text[index] === " " && index - start < 4) index += 1;
+  return index - start <= 3 && text[index] === "|";
+}
+
+function isMarkdownTableDelimiter(text: string, start: number, end: number): boolean {
+  return /^\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?$/u.test(text.slice(start, end));
+}
+
+function couldBeMarkdownTableDelimiter(text: string, start: number, end: number): boolean {
+  for (let index = start; index < end; index += 1) {
+    const character = text[index];
+    if (
+      character !== " " &&
+      character !== "\t" &&
+      character !== "\r" &&
+      character !== "|" &&
+      character !== ":" &&
+      character !== "-"
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function containsMarkdownPipe(text: string, start: number, end: number): boolean {
+  for (let index = start; index < end; index += 1) {
+    if (text[index] === "|") return true;
+  }
+  return false;
+}
+
+export function holdIncompleteMarkdownTail(text: string, streaming: boolean): string {
+  if (!streaming || text.length === 0) return text;
+
+  let fence: MarkdownFence | null = null;
+  let tableHeadStart: number | null = null;
+  let tableActive = false;
+  let emptyListStart: number | null = null;
+
+  for (let start = 0; start <= text.length;) {
+    const newline = text.indexOf("\n", start);
+    const end = newline === -1 ? text.length : newline;
+    if (fence !== null) {
+      fence = advanceMarkdownFence(text, start, end, fence);
+      tableHeadStart = null;
+      tableActive = false;
+      emptyListStart = null;
+    } else {
+      const nextFence = advanceMarkdownFence(text, start, end, null);
+      if (nextFence !== null) {
+        fence = nextFence;
+        tableHeadStart = null;
+        tableActive = false;
+        emptyListStart = null;
+      } else if (isBlankMarkdownLine(text, start, end)) {
+        if (newline !== -1) {
+          tableHeadStart = null;
+          tableActive = false;
+        }
+      } else {
+        if (isEmptyListMarker(text, start, end)) {
+          emptyListStart ??= start;
+        } else {
+          emptyListStart = null;
+        }
+
+        if (tableActive) {
+          if (!containsMarkdownPipe(text, start, end)) tableActive = false;
+        } else if (tableHeadStart !== null) {
+          // Until its line ends, "| --- |" can still lack columns the head has.
+          if (newline !== -1 && isMarkdownTableDelimiter(text, start, end)) {
+            tableHeadStart = null;
+            tableActive = true;
+          } else if (newline !== -1 || !couldBeMarkdownTableDelimiter(text, start, end)) {
+            tableHeadStart = null;
+          }
+        } else if (startsMarkdownTableLine(text, start, end)) {
+          tableHeadStart = start;
+        }
+      }
+    }
+
+    if (newline === -1) break;
+    start = newline + 1;
+  }
+
+  const holdStart = Math.min(tableHeadStart ?? text.length, emptyListStart ?? text.length);
+  return holdStart === text.length ? text : text.slice(0, holdStart);
+}
+
 export interface StreamingRevealSnapshot {
   readonly text: string;
   readonly complete: boolean;

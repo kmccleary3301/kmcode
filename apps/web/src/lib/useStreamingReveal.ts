@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import {
   createStreamingRevealController,
+  holdIncompleteMarkdownTail,
   REVEAL_INTERVAL_MS,
   type StreamingRevealController,
   type StreamingRevealSnapshot,
@@ -16,13 +17,14 @@ interface StreamingRevealOptions {
 
 export function useStreamingReveal(target: string, options: StreamingRevealOptions): string {
   const [controller] = useState<StreamingRevealController>(createStreamingRevealController);
+  const revealTarget = holdIncompleteMarkdownTail(target, options.streaming);
   const identityRef = useRef<string | null>(null);
   const boundaryRef = useRef(options.boundaryKey);
   const frameRef = useRef<number | null>(null);
   const [state, setState] = useState({
     identity: options.identity,
     boundaryKey: options.boundaryKey,
-    snapshot: { text: target, complete: true },
+    snapshot: { text: revealTarget, complete: true },
   });
 
   // This effect synchronizes revealed text with the external animation-frame clock.
@@ -32,21 +34,30 @@ export function useStreamingReveal(target: string, options: StreamingRevealOptio
     const boundaryChanged = boundaryRef.current !== options.boundaryKey;
     identityRef.current = options.identity;
     boundaryRef.current = options.boundaryKey;
-    const publish = (snapshot: StreamingRevealSnapshot) =>
+    const publish = (snapshot: StreamingRevealSnapshot) => {
+      const visibleSnapshot = {
+        ...snapshot,
+        text: holdIncompleteMarkdownTail(snapshot.text, options.streaming),
+      };
       setState((previous) =>
         previous.identity === options.identity &&
         previous.boundaryKey === options.boundaryKey &&
-        previous.snapshot.text === snapshot.text &&
-        previous.snapshot.complete === snapshot.complete
+        previous.snapshot.text === visibleSnapshot.text &&
+        previous.snapshot.complete === visibleSnapshot.complete
           ? previous
-          : { identity: options.identity, boundaryKey: options.boundaryKey, snapshot },
+          : {
+              identity: options.identity,
+              boundaryKey: options.boundaryKey,
+              snapshot: visibleSnapshot,
+            },
       );
+    };
     if (identityChanged) controller.reset();
-    controller.updateTarget(target);
+    controller.updateTarget(revealTarget);
     if (identityChanged || boundaryChanged || options.reducedMotion || !options.streaming) {
       if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
       frameRef.current = null;
-      publish(controller.complete(target));
+      publish(controller.complete(revealTarget));
       return;
     }
     publish(controller.snapshot);
@@ -71,9 +82,8 @@ export function useStreamingReveal(target: string, options: StreamingRevealOptio
     options.identity,
     options.reducedMotion,
     options.streaming,
-    target,
+    revealTarget,
   ]);
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the external animation frame and controller on unmount
   useEffect(
     () => () => {
@@ -88,6 +98,6 @@ export function useStreamingReveal(target: string, options: StreamingRevealOptio
     state.boundaryKey !== options.boundaryKey ||
     !options.streaming ||
     options.reducedMotion
-    ? target
+    ? revealTarget
     : state.snapshot.text;
 }

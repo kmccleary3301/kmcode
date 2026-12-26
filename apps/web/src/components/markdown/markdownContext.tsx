@@ -244,6 +244,8 @@ export interface ChatMarkdownProps {
   environmentId?: EnvironmentId | undefined;
   onTaskListChange?: ((input: { markerOffset: number; checked: boolean }) => void) | undefined;
   isStreaming?: boolean;
+  /** The whole of a text that came in live is on screen. */
+  onDrawn?: (() => void) | undefined;
   /** Wrap the words of the streaming block so arriving words fade in (the minimal style animates them). */
   streamWordFade?: boolean;
   /** Enable rendered previews for closed Markdown fences in assistant replies. */

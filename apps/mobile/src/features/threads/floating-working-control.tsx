@@ -29,7 +29,7 @@ import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { BrowserPreviewButton } from "../browser/browser-preview-button";
 import { DevicePreviewButton } from "../devices/device-preview-button";
 import type { FloatingStatusAction, FloatingWorkingStatus } from "./floating-working-status";
-import { QueuedSendTarget, type QueuedSendTargetProps } from "./QueuedSendTarget";
+
 import { ShimmeringWorkContent } from "./thread-work-log";
 
 const CONTROL_HEIGHT = 48;
@@ -69,7 +69,7 @@ type FloatingWorkingControlProps = {
   readonly onOpenAgents: () => void;
   readonly queuedCount: number;
   /** A message on its way into the queue. Its text travels from the composer into the button. */
-  readonly queuedSend?: QueuedSendTargetProps["message"];
+
   readonly onOpenQueue: () => void;
   readonly lift?: SharedValue<number>;
 };
@@ -337,39 +337,37 @@ function WorkingControl(props: FloatingWorkingControlProps) {
         </Pressable>
       ) : null}
       {hasQueue ? (
-        <QueuedSendTarget message={props.queuedSend}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`${plural(
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`${plural(
+            { count: props.queuedCount },
+            {
+              one: part`Open queue, ${{ count: props.queuedCount }} message`,
+              other: part`Open queue, ${{ count: props.queuedCount }} messages`,
+            },
+          )}`}
+          accessibilityHint={gt`Opens queued messages to send now, edit, or remove`}
+          onPress={props.onOpenQueue}
+          onLayout={(event) => setQueueWidth(settleWidth(event.nativeEvent.layout.width))}
+          style={{
+            minHeight: minimal ? 44 : undefined,
+            maxWidth: Math.min(overlayWidth, windowWidth) * 0.45,
+          }}
+          className="h-12 flex-row items-center gap-2 px-3 active:opacity-70"
+        >
+          {hasStatus || hasPreview || hasAgents ? (
+            <View className="absolute left-0 h-4 w-px bg-border" />
+          ) : null}
+          <SymbolView name="list.number" size={13} tintColorClassName="accent-foreground" />
+          <Text className="shrink font-t3-medium text-xs tabular-nums" numberOfLines={1}>
+            {gt`${plural(
               { count: props.queuedCount },
               {
-                one: part`Open queue, ${{ count: props.queuedCount }} message`,
-                other: part`Open queue, ${{ count: props.queuedCount }} messages`,
+                other: part`${{ count: props.queuedCount }} queued`,
               },
             )}`}
-            accessibilityHint={gt`Opens queued messages to send now, edit, or remove`}
-            onPress={props.onOpenQueue}
-            onLayout={(event) => setQueueWidth(settleWidth(event.nativeEvent.layout.width))}
-            style={{
-              minHeight: minimal ? 44 : undefined,
-              maxWidth: Math.min(overlayWidth, windowWidth) * 0.45,
-            }}
-            className="h-12 flex-row items-center gap-2 px-3 active:opacity-70"
-          >
-            {hasStatus || hasPreview || hasAgents ? (
-              <View className="absolute left-0 h-4 w-px bg-border" />
-            ) : null}
-            <SymbolView name="list.number" size={13} tintColorClassName="accent-foreground" />
-            <Text className="shrink font-t3-medium text-xs tabular-nums" numberOfLines={1}>
-              {gt`${plural(
-                { count: props.queuedCount },
-                {
-                  other: part`${{ count: props.queuedCount }} queued`,
-                },
-              )}`}
-            </Text>
-          </Pressable>
-        </QueuedSendTarget>
+          </Text>
+        </Pressable>
       ) : null}
     </View>
   );

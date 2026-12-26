@@ -1,3 +1,9 @@
+import { MessageBubble } from "./MessageBubble";
+import { sentImageHandoff, rememberSentImage } from "../../lib/sentImageHandoff";
+import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
+import { promotedPrompt, type SendPresentation, type SendKind } from "./send-presentation";
+import { useSyncExternalStore } from "react";
+import { useWindowDimensions } from "react-native";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
@@ -66,6 +72,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import {
   REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL,
   buildCancelQueuedRunCommand,
+  inlineQueueCaption,
   resolveThreadQueueRowControls,
 } from "./threadQueueControlPresentation";
 
@@ -622,5 +629,209 @@ function QueueAttachmentThumbnail(props: {
         />
       )}
     </Pressable>
+  );
+}
+
+function QueuePicture(props: {
+  environmentId: EnvironmentId;
+  id: string;
+  index: number;
+  attachment: ChatAttachment | undefined;
+}) {
+  const handoff = sentImageHandoff(props.id, props.index);
+  const resource = props.attachment && queueAttachmentResource(props.attachment);
+  const url = useAssetUrl(props.environmentId, resource ?? null);
+  return (
+    <MessageBubble
+      messageId={props.id}
+      kind="tile"
+      ordinal={props.index}
+      color={undefined}
+      cornerRadius={6}
+      style={{ width: 32, height: 32, overflow: "hidden", borderRadius: 6 }}
+    >
+      <Image
+        source={
+          handoff
+            ? { uri: handoff.uri }
+            : resource && url
+              ? assetImageSource(props.environmentId, resource, url)
+              : undefined
+        }
+        style={{ width: 32, height: 32 }}
+        contentFit="cover"
+        transition={0}
+        onLoad={({ source }) => {
+          if (!handoff && url)
+            rememberSentImage(props.id, props.index, {
+              uri: url,
+              size: source,
+              aspectRatio: source.width / source.height,
+            });
+        }}
+      />
+    </MessageBubble>
+  );
+}
+
+// Keep the queue's edit, reorder and removal sheet. These are the cards that actually
+// take space above the editor, so promotion and the list can share their measured geometry.
+export function InlineQueue(
+  props: QueueTarget & {
+    joining: readonly QueuedThreadMessage[];
+    sends: SendPresentation;
+    launch: (id: string, kind: SendKind) => Promise<boolean> | undefined;
+    onOpen: () => void;
+  },
+) {
+  const { environmentId, threadId, sends } = props;
+  const target = { environmentId, threadId };
+  const gt = useGT();
+  const m = useMessages();
+  const theme = useUniwindTheme();
+  const workflow = useThreadQueueWorkflow(target);
+  const shell = useQuietThreadShell(target);
+  const missing = useMissingWorkspace(shell) !== null;
+  const editing = useQueuedRunEdit(scopedThreadKey(environmentId, threadId));
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const promote = useAtomCommand(threadEnvironment.promoteQueuedRun, "promote queued message");
+  const resume = useAtomCommand(threadEnvironment.resumeThreadQueue, "resume queue");
+  const { height, fontScale } = useWindowDimensions();
+  const presentation = useSyncExternalStore(sends.subscribe, sends.snapshot);
+  const runs = workflow?.queuedRuns ?? [];
+  const cards = [
+    ...runs.map((entry) => ({
+      id: entry.messageId,
+      text: entry.text,
+      attachments: entry.attachments,
+      entry,
+    })),
+    ...props.joining
+      .filter((msg) => !runs.some((run) => run.messageId === msg.messageId))
+      .map((msg) => ({
+        id: msg.messageId,
+        text: msg.text,
+        attachments: msg.attachments,
+        entry: null,
+      })),
+  ]
+    .filter((card) => !presentation.ids.has(card.id))
+    .slice(height < 560 || fontScale > 1.25 ? -1 : -3);
+  if (!cards.length) return null;
+  return (
+    <View className="w-full items-end gap-3 self-center px-4 py-1">
+      {cards.map(({ id, text, attachments, entry }) => {
+        const enabled =
+          canOperate &&
+          !missing &&
+          entry &&
+          editing?.runId !== entry.run.id &&
+          (workflow?.canSendNow ||
+            (workflow?.canPromoteToSteer &&
+              !entry.stopBlocksPromotion &&
+              (!entry.startsOwnTurn || workflow.promoteSkipsCompaction)));
+        const send = async () => {
+          if (!workflow || !entry || !enabled || sends.get(id)) return;
+          const stamp = new Date().toISOString();
+          const runId = entry.run.id;
+          sends.begin(
+            id,
+            props.launch(id, "promote"),
+            promotedPrompt({
+              id,
+              role: "user",
+              text,
+              attachments: entry.attachments,
+              context: entry.context,
+              runId: null,
+              sourceThreadId: threadId,
+              visibility: "local",
+              createdAt: stamp,
+              updatedAt: stamp,
+              streaming: false,
+            }),
+          );
+          const result = workflow.canSendNow
+            ? await resume({ ...target, input: { threadId, runId } })
+            : workflow.activeRun
+              ? await promote({
+                  ...target,
+                  input: { threadId, queuedRunId: runId, targetRunId: workflow.activeRun.id },
+                })
+              : null;
+          if (result === null || result._tag === "Failure") {
+            sends.remove(id);
+            if (result && !isAtomCommandInterrupted(result))
+              Dialog.alert(
+                gt`Could not send queued message`,
+                errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
+              );
+          }
+        };
+        const images = attachments.filter((item) => item.mimeType.startsWith("image/"));
+        const caption = inlineQueueCaption(text, images.length > 0);
+        const uploaded = entry?.attachments.filter((item) => item.mimeType.startsWith("image/"));
+        return (
+          <View
+            key={id}
+            collapsable={false}
+            className="w-full flex-row items-center justify-end gap-2"
+          >
+            <Pressable
+              onPress={props.onOpen}
+              accessibilityRole="button"
+              accessibilityLabel={gt`Queued message`}
+              style={{ maxWidth: "80%" }}
+            >
+              <MessageBubble
+                messageId={id}
+                kind="queue"
+                color={theme["--color-border"]}
+                cornerRadius={16}
+              >
+                {/* A native ExpoView is a LinearLayout. Keep one Yoga child so the
+                    caption and the pictures cannot be placed side by side on remeasure. */}
+                <View
+                  collapsable={false}
+                  style={{ paddingHorizontal: 12, paddingVertical: 9, gap: 4 }}
+                >
+                  {images.length ? (
+                    <View collapsable={false} className="flex-row gap-1">
+                      {images.slice(0, 4).map((_, i) => (
+                        <QueuePicture
+                          // oxlint-disable-next-line react/no-array-index-key -- Upload replaces IDs while preserving selection order.
+                          key={i}
+                          environmentId={environmentId}
+                          id={id}
+                          index={i}
+                          attachment={uploaded?.[i]}
+                        />
+                      ))}
+                    </View>
+                  ) : null}
+                  {caption || !images.length ? (
+                    <Text
+                      numberOfLines={2}
+                      className="text-[14px] leading-[20px] text-foreground-muted"
+                    >
+                      {caption || gt`Attachments`}
+                    </Text>
+                  ) : null}
+                </View>
+              </MessageBubble>
+            </Pressable>
+            <Pressable
+              disabled={!enabled}
+              onPress={() => void send()}
+              accessibilityRole="button"
+              accessibilityLabel={gt`Send now`}
+              className="size-[44px] items-center justify-center disabled:opacity-40"
+            >
+              <SymbolView name="arrow.up" size={16} tintColorClassName="accent-icon" />
+            </Pressable>
+          </View>
+        );
+      })}
+    </View>
   );
 }

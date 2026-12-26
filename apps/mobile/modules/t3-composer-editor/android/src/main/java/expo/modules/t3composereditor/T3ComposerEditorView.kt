@@ -262,9 +262,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     applyingNativeValue = true
     try {
       if (valueChanged) {
-        if (value.isEmpty()) T3SendFlight.onClear(editor)
         editor.setText(value)
-        editor.revealText()
       }
       tokensJson = nextTokensJson
       tokens = nextTokens
@@ -296,15 +294,6 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       applyTokenSpans()
     } catch (_: Exception) {
     }
-  }
-
-  /** The draft is being sent: once it clears, its text travels to the message's bubble. */
-  fun armSend(sentAfter: Long) {
-    T3SendFlight.arm(editor, sentAfter)
-  }
-
-  fun disarmSend() {
-    T3SendFlight.disarm(editor)
   }
 
   fun setPlaceholder(placeholder: String) {
@@ -693,9 +682,8 @@ private fun parseTokens(value: String): List<ComposerToken> = try {
   emptyList()
 }
 
-private const val HINT_FADE_DELAY_MS = 120L
-private const val HINT_FADE_MS = 180L
-private const val CONCEAL_LIMIT_MS = 400L
+private const val HINT_FADE_DELAY_MS = 90L
+private const val HINT_FADE_MS = 150L
 
 internal class SelectionAwareEditText(
   context: Context,
@@ -737,6 +725,7 @@ internal class SelectionAwareEditText(
     setHintTextColor(hintColor.withAlpha(0))
     isCursorVisible = false
     hintFade = ValueAnimator.ofFloat(0f, 1f).apply {
+      interpolator = android.view.animation.PathInterpolator(.23f, 1f, .32f, 1f)
       startDelay = HINT_FADE_DELAY_MS
       duration = HINT_FADE_MS
       addUpdateListener {
@@ -762,19 +751,16 @@ internal class SelectionAwareEditText(
     super.scrollTo(x, if (lineCount <= growingLines) 0 else y)
   }
 
-  private val reveal = Runnable { revealText() }
+  internal var departure: ((Canvas) -> Unit)? = null
 
-  /** Hides text that is already on its way to the bubble. A draft that never clears comes back. */
-  fun concealText() {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-    transitionAlpha = 0f
-    postDelayed(reveal, CONCEAL_LIMIT_MS)
-  }
-
-  fun revealText() {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || transitionAlpha == 1f) return
-    removeCallbacks(reveal)
-    transitionAlpha = 1f
+  override fun onDraw(canvas: Canvas) {
+    val drawDeparture = departure
+    if (drawDeparture != null && text.isNullOrEmpty() && canvas.isHardwareAccelerated) {
+      drawDeparture(canvas)
+      // The row can take several frames to mount. Hide both cursor and hint from the first clear.
+      if (hintFade == null) return
+    }
+    super.onDraw(canvas)
   }
 
   // Keeps autofill services such as SMS verification codes from writing into the draft.

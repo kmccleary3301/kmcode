@@ -8,7 +8,6 @@ import { MOBILE_TRANSITION } from "../../lib/easing";
 import { MOBILE_MOTION } from "../../lib/designTokens";
 
 const noReveals = () => () => {};
-const JUST_SENT_MS = 1_500;
 
 const FADE_BEHIND_BUBBLE = {
   transitionProperty: "opacity",
@@ -18,7 +17,7 @@ const FADE_BEHIND_BUBBLE = {
 
 /** What a send adds around its bubble. It fades in once the bubble has flown past. */
 export function AfterSend(props: {
-  readonly sentAt: string;
+  readonly immediate?: boolean;
   readonly className?: string;
   /** Fades in late after a step too, so a wait that ends at once does not flash. */
   readonly wait?: boolean;
@@ -29,7 +28,7 @@ export function AfterSend(props: {
 }) {
   const { onShown, reveals, runId } = props;
   const { reduced } = useMobileMotion();
-  const [late] = useState(() => props.wait || Date.now() - Date.parse(props.sentAt) < JUST_SENT_MS);
+  const [late] = useState(() => !props.immediate && !reduced && props.wait === true);
   const [shown, setShown] = useState(!late);
   // Measure the wait immediately. A paragraph can still gain lines while the native
   // renderer drains it. Only show this slot once those lines have their final height.
@@ -62,7 +61,7 @@ export function AfterSend(props: {
           ? {
               opacity: shown ? 1 : 0,
               ...FADE_BEHIND_BUBBLE,
-              ...(reduced ? { transitionDuration: MOBILE_MOTION.adjust } : {}),
+              ...(reduced ? { transitionDuration: 0 } : {}),
             }
           : undefined
       }

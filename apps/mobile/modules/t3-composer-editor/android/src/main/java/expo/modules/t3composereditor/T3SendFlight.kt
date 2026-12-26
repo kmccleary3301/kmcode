@@ -1,6 +1,6 @@
 package expo.modules.t3composereditor
 
-import android.animation.ValueAnimator
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.ColorFilter
 import android.graphics.Paint
@@ -8,117 +8,381 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.RenderNode
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
-import android.os.SystemClock
 import android.text.Layout
 import android.text.style.SuggestionSpan
 import android.text.style.UnderlineSpan
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.AnimationUtils
+import android.view.animation.PathInterpolator
 import android.widget.TextView
 import androidx.annotation.RequiresApi
-import java.lang.ref.WeakReference
+import expo.modules.kotlin.Promise
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.roundToInt
 
-/**
- * Carries a sent message from the composer into its bubble, so the words travel instead of
- * vanishing in one place and appearing in another.
- *
- * JS arms the editor when it sends. The flight starts when the editor clears, or when the bubble
- * mounts if that comes first. It draws over the window and reads the bubble's real position every
- * frame, so the closing keyboard and the scrolling list move its target without moving it off course.
- */
-internal object T3SendFlight {
-  private class Armed(val editor: WeakReference<SelectionAwareEditText>, val sentAfter: Long) {
-    val armedAt = SystemClock.uptimeMillis()
+internal const val SEND_MS = 240L
+private val move = PathInterpolator(.65f, 0f, .35f, 1f)
+private val enter = PathInterpolator(.23f, 1f, .32f, 1f)
+
+internal fun travel(ms: Long, duration: Long = SEND_MS) =
+  move.getInterpolation((ms.toFloat() / duration).coerceIn(0f, 1f))
+
+private fun ink(ms: Long, duration: Long = 150L) =
+  enter.getInterpolation((ms.toFloat() / duration).coerceIn(0f, 1f))
+
+// Markdown installs its TextView asynchronously. A late cell gets the same chance to lay out
+// as a fast one. Without a captured draft only the first empty paint needs to be skipped.
+internal fun awaitCaption(hasDraft: Boolean, waiting: Long): Boolean =
+  if (hasDraft) waiting < 160L else waiting == 0L
+
+private fun lerp(from: Float, to: Float, amount: Float) = from + (to - from) * amount
+
+internal fun historyCut(distance: Int, viewport: Int, density: Float): Int =
+  if (distance > minOf((240 * density).toInt(), viewport / 2)) distance else 0
+
+internal fun View.inside(parent: View): Boolean {
+  var current: View? = this
+  while (current != null) {
+    if (current === parent) return true
+    current = current.parent as? View
+  }
+  return false
+}
+
+private fun View.box(root: View, shift: Float = 0f): RectF {
+  val p = positionIn(root)
+  return RectF(p[0], p[1] - shift, p[0] + width, p[1] + height - shift)
+}
+
+private fun between(from: RectF, to: RectF, x: Float, y: Float) = RectF(
+  lerp(from.left, to.left, x), lerp(from.top, to.top, y),
+  lerp(from.right, to.right, x), lerp(from.bottom, to.bottom, y)
+)
+
+// A display list holds a reference to a mutable Glide bitmap. Once the editor unmounts,
+// Glide can fill it with a different image. Own at most 1 MiB per mutable thumbnail.
+internal fun stableThumbnail(bitmap: Bitmap): Bitmap {
+  if (!bitmap.isMutable) return bitmap
+  val scale = minOf(1f, 512f / max(bitmap.width, bitmap.height))
+  val width = max(1, (bitmap.width * scale).roundToInt())
+  val height = max(1, (bitmap.height * scale).roundToInt())
+  val copy = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+  Canvas(copy).drawBitmap(bitmap, null, RectF(0f, 0f, width.toFloat(), height.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG))
+  return copy
+}
+
+// Record the oriented drawable, before ImageView crops it and before Glide clears the source.
+// The retained node is also the destination's first paint if its replacement has not decoded.
+@RequiresApi(Build.VERSION_CODES.Q)
+internal class PicturePixels private constructor(private val node: RenderNode) {
+  fun draw(canvas: Canvas, rect: RectF) {
+    val scale = max(rect.width() / node.width, rect.height() / node.height)
+    val save = canvas.save()
+    canvas.clipRect(rect)
+    canvas.translate(rect.centerX() - node.width * scale / 2, rect.centerY() - node.height * scale / 2)
+    canvas.scale(scale, scale)
+    canvas.drawRenderNode(node)
+    canvas.restoreToCount(save)
   }
 
-  private var armed: Armed? = null
-  private var flight: SendFlightDrawable? = null
+  companion object {
+    // Reconciliation can replace the entire pending cell, even after landing. Keep the same
+    // decoded pixels for that first draw, bounded in both time and number of thumbnails.
+    private val recent = linkedMapOf<Pair<String, Int>, PicturePixels>()
 
-  /** The list follows the send while the bubble travels to its row. */
-  val flying
-    get() = flight != null
-
-  /** [sentAfter] is the clock time of the send; only bubbles created since then can take the text. */
-  fun arm(editor: SelectionAwareEditText, sentAfter: Long) {
-    armed = null
-    if (
-      Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
-      !ValueAnimator.areAnimatorsEnabled() ||
-      !editor.isHardwareAccelerated ||
-      !editor.isShown ||
-      editor.layout == null ||
-      editor.text.isNullOrBlank()
-    ) {
-      return
+    fun hold(root: View, id: String, index: Int, pixels: PicturePixels) {
+      val key = id to index
+      recent[key] = pixels
+      if (recent.size > 8) recent.remove(recent.keys.first())
+      root.handler?.postDelayed({ recent.remove(key, pixels) }, 3000L)
     }
-    armed = Armed(WeakReference(editor), sentAfter)
-  }
 
-  /** The send did not go through, so the draft stays where it is. */
-  fun disarm(editor: SelectionAwareEditText) {
-    if (armed?.editor?.get() === editor) armed = null
-  }
+    fun forTile(id: String, index: Int) = recent[id to index]
 
-  /** Call before the editor's text is replaced. */
-  fun onClear(editor: SelectionAwareEditText) {
-    val sent = takeArmed(editor) ?: return
-    launch(editor, sent)
-  }
-
-  fun offer(bubble: T3MessageBubbleView) {
-    val current = flight
-    if (current != null && current.takes(bubble)) {
-      current.offer(bubble)
-      return
+    fun capture(tile: T3MessageBubbleView): PicturePixels? {
+      // A promotion can reuse the exact pixels the queued card has been showing.
+      tile.retained?.let { return it }
+      val drawable = tile.image()?.drawable ?: return null
+      val image = if (drawable is BitmapDrawable && drawable.bitmap.isMutable) {
+        BitmapDrawable(tile.resources, stableThumbnail(drawable.bitmap))
+      } else drawable
+      val width = image.intrinsicWidth
+      val height = image.intrinsicHeight
+      if (width <= 0 || height <= 0) return tile.retained
+      val node = RenderNode("sentPicture")
+      node.setPosition(0, 0, width, height)
+      val before = image.copyBounds()
+      try {
+        image.setBounds(0, 0, width, height)
+        image.draw(node.beginRecording())
+      } finally {
+        image.bounds = before
+        node.endRecording()
+      }
+      return PicturePixels(node)
     }
-    val waiting = armed ?: return
-    if (bubble.sentAt < waiting.sentAfter) return
-    val editor = waiting.editor.get() ?: return
-    val sent = takeArmed(editor) ?: return
-    if (!launch(editor, sent)) return
-    // The draft clears a moment later. Until then the words must not show in both places.
-    editor.concealText()
-    flight?.offer(bubble)
+  }
+}
+
+private val T3MessageBubbleView.queueRow: ViewGroup?
+  get() = parent?.parent as? ViewGroup
+
+private class Picture(val from: RectF, val radius: Float, val pixels: PicturePixels)
+
+@RequiresApi(Build.VERSION_CODES.Q)
+internal class T3SendFlight(
+  val id: String,
+  private val root: ViewGroup,
+  private val composer: View,
+  private val content: ViewGroup,
+  val queue: Boolean,
+  private val promote: Boolean,
+  private val animated: Boolean,
+  private val promise: Promise,
+  private val created: Long,
+  var displacement: Float,
+  private val timeout: () -> Unit
+) : Drawable() {
+  private val density = root.resources.displayMetrics.density
+  private val widthAtLift = root.width
+  private val direction = root.layoutDirection
+  private val dash = dashPaint(density)
+  private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val outline = Path()
+  private val owner = composer.parent as? ViewGroup ?: root
+  private val card = T3MessageBubbleView.attached.firstOrNull {
+    promote && it.messageId == id && it.kind == "queue" && it.inside(owner)
+  }
+  private val editor = if (promote) null else composer.descendants().filterIsInstance<SelectionAwareEditText>().firstOrNull()
+  private val sent = (card?.let { firstText(it) } ?: editor)?.let {
+    if (!animated || it.text.isNullOrBlank() || it.layout == null || it.width <= 0) null
+    else SentText(it, it.layout, root)
+  }
+  private val start = card?.box(root)
+  private val action = card?.queueRow?.let { row ->
+    row.getChildAt(1)?.takeIf { it.width > 0 && it.height > 0 }?.let { button ->
+      val node = RenderNode("sendNow")
+      node.setPosition(0, 0, button.width, button.height)
+      button.draw(node.beginRecording())
+      node.endRecording()
+      node to button.box(root)
+    }
+  }
+  private val cardColor = card?.bubbleColor ?: 0
+  private val pictures = (card ?: composer).descendants().filterIsInstance<T3MessageBubbleView>()
+    .filter { it.kind == if (promote) "tile" else "draft" }
+    .map { tile -> PicturePixels.capture(tile)?.let { Picture(tile.box(root), tile.cornerRadius, it) } }
+    .toList()
+  private val survivors = T3MessageBubbleView.attached.filter {
+    it.kind == "queue" && it !== card && it.inside(owner)
+  }.associateWith { it.box(root).top }
+  private val targets = mutableListOf<T3MessageBubbleView>()
+  private var lift: Long? = null
+  private var labelWait: Long? = null
+  private var elapsed = 0L
+  private var finished = false
+  private var caption: T3MessageBubbleView? = null
+  private var text: TextFlight? = null
+  private var mask = 0f
+  private var departure: ((Canvas) -> Unit)? = null
+  private val overTime = Runnable { timeout() }
+  // An earlier bubble rides the remaining displacement of any later insertions.
+  var laterOffset = 0f
+  val progress get() = if (animated) travel(elapsed) else 1f
+  private val horizontal get() = if (promote) progress else travel(elapsed, 150L)
+
+  init {
+    setBounds(0, 0, root.width, root.height)
+    pictures.forEachIndexed { index, picture ->
+      if (picture != null) PicturePixels.hold(root, id, index, picture.pixels)
+    }
+    if (animated) root.overlay.add(this)
+    root.postDelayed(overTime, 1500)
+    if (editor != null && sent != null) {
+      departure = { canvas ->
+        val here = editor.positionIn(root)
+        val save = canvas.save()
+        canvas.translate(-here[0], -here[1])
+        canvas.clipRect(here[0], max(mask, here[1]), here[0] + editor.width, here[1] + editor.height)
+        drawCaption(canvas, false)
+        canvas.restoreToCount(save)
+      }
+      editor.departure = departure
+    }
   }
 
-  fun withdraw(bubble: T3MessageBubbleView) {
-    flight?.withdraw(bubble)
-  }
-
-  private fun takeArmed(editor: SelectionAwareEditText): Armed? {
-    val sent = armed?.takeIf { it.editor.get() === editor } ?: return null
-    armed = null
-    return sent.takeIf { SystemClock.uptimeMillis() - it.armedAt < ARMED_MS }
-  }
-
-  private fun launch(editor: SelectionAwareEditText, sent: Armed): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !editor.isAttachedToWindow) return false
-    val root = editor.rootView as? ViewGroup ?: return false
-    val layout = editor.layout ?: return false
-    flight?.finish()
-    flight =
-      SendFlightDrawable(root, SentText(editor, layout, root), sent.sentAfter) { done ->
-        if (flight === done) flight = null
-      }.also { it.start() }
-    editor.fadeHintIn()
+  // Called before the list draws. The real row and the drawable transfer ownership in this frame.
+  fun step(now: Long, enabled: Boolean): Boolean {
+    if (finished || !composer.isShown || !root.isShown || widthAtLift != root.width ||
+      direction != root.layoutDirection || (animated && !enabled)) return false
+    mask = composer.positionIn(root)[1]
+    targets.removeAll { !it.isAttachedToWindow || it.messageId != id }
+    for (target in T3MessageBubbleView.attached) {
+      if (target.messageId != id || target in targets) continue
+      if (queue) {
+        if ((target.kind != "queue" && target.kind != "tile") || !target.inside(owner)) continue
+      } else if ((target.kind != "text" && target.kind != "photo" &&
+        (target.kind != "media" || pictures.none { it != null })) || !target.inside(content)) continue
+      targets.add(target)
+      if (target.kind == "text" || target.kind == "queue") {
+        caption = target
+        text = sent?.let { TextFlight(it, target, start) }
+      } else if (target.kind != "media") {
+        target.retained = pictures.getOrNull(target.ordinal)?.pixels
+      }
+      target.setCarried(true)
+    }
+    if (caption !in targets) caption = null
+    if (lift == null) {
+      val ready = targets.any {
+        it.kind != "media" && it.width > 0 && it.height > 0 && abs(it.positionIn(root)[1]) < root.height * 2
+      }
+      val needsLabel = sent != null || (caption?.kind == "text" && pictures.isEmpty())
+      if (ready && needsLabel && caption?.let { firstText(it) } == null) {
+        if (labelWait == null) labelWait = now
+        if (awaitCaption(sent != null, now - (labelWait ?: now))) return true
+      }
+      if (ready) {
+        if (!animated || (sent == null && pictures.none { it != null })) return false
+        lift = now
+        if (editor?.text.isNullOrEmpty()) editor?.fadeHintIn()
+      } else if (now - created >= 600) return false
+    }
+    elapsed = now - (lift ?: now)
+    if (elapsed >= SEND_MS) return false
+    for ((view, from) in survivors) {
+      if (!view.isAttachedToWindow) continue
+      val row = view.queueRow ?: continue
+      val delta = from - (view.positionIn(root)[1] - row.translationY)
+      row.translationY = delta * (1f - progress)
+    }
+    if (queue) (caption?.queueRow?.getChildAt(1))?.transitionAlpha = 0f
+    editor?.invalidate()
+    invalidateSelf()
     return true
   }
 
-  private const val ARMED_MS = 1500L
+  fun finish(landed: Boolean) {
+    if (finished) return
+    finished = true
+    root.removeCallbacks(overTime)
+    if (queue) (caption?.queueRow?.getChildAt(1))?.transitionAlpha = 1f
+    for (target in targets) if (target.messageId == id) {
+      target.setCarried(false)
+      target.invalidate()
+    }
+    for (view in survivors.keys) view.queueRow?.translationY = 0f
+    if (editor != null && editor.departure === departure) {
+      editor.departure = null
+      editor.invalidate()
+    }
+    root.overlay.remove(this)
+    promise.resolve(landed && elapsed >= SEND_MS)
+  }
+
+  override fun draw(canvas: Canvas) {
+    if (!canvas.isHardwareAccelerated || finished) return
+    val column = content.parent as? View ?: return
+    val area = column.box(root)
+    val save = canvas.save()
+    canvas.clipRect(area.left, area.top, area.right, minOf(composer.positionIn(root)[1], area.bottom))
+    if (action != null && elapsed < 90) {
+      action.first.alpha = 1 - ink(elapsed, 90)
+      drawAt(canvas, action.first, action.second.left, action.second.top)
+    }
+    drawCaption(canvas, true)
+    // A collapsed composer uncovers its old thumbnail strip before the end cell mounts.
+    // Paint the captured tiles at their original coordinates throughout this interval.
+    pictures.forEachIndexed { index, picture ->
+      if (picture != null && targets.none {
+          (it.kind == "tile" || it.kind == "photo") && it.ordinal == index && it.width > 0 && it.height > 0
+        }) {
+        val clip = canvas.save()
+        outline.rewind()
+        outline.addRoundRect(picture.from, picture.radius, picture.radius, Path.Direction.CW)
+        canvas.clipPath(outline)
+        picture.pixels.draw(canvas, picture.from)
+        canvas.restoreToCount(clip)
+      }
+    }
+    for (tile in targets) {
+      if (tile.kind != "tile" && tile.kind != "photo") continue
+      val picture = pictures.getOrNull(tile.ordinal)
+      val end = tile.box(root, if (queue) 0f else content.translationY - laterOffset)
+      val rect = if (picture == null) end else between(picture.from, end, horizontal, progress)
+      val radius = lerp(picture?.radius ?: tile.cornerRadius, tile.cornerRadius, progress)
+      val clip = canvas.save()
+      outline.rewind()
+      outline.addRoundRect(rect, radius, radius, Path.Direction.CW)
+      canvas.clipPath(outline)
+      if (picture != null) picture.pixels.draw(canvas, rect)
+      else {
+        canvas.translate(rect.left, rect.top)
+        tile.drawContent(canvas)
+      }
+      canvas.restoreToCount(clip)
+    }
+    canvas.restoreToCount(save)
+  }
+
+  private fun drawCaption(canvas: Canvas, shell: Boolean) {
+    val target = caption
+    if (target == null || lift == null || !target.isAttachedToWindow) {
+      if (sent != null && (editor?.text?.isEmpty() == true || (promote && card?.isAttachedToWindow == false))) {
+        drawAt(canvas, sent.node, sent.left, sent.top)
+      }
+      return
+    }
+    val end = target.box(root, if (queue) 0f else content.translationY - laterOffset)
+    val from = text?.source() ?: start ?: end
+    val rect = between(from, end, horizontal, progress)
+    val radius = minOf(target.cornerRadius, rect.height() / 2)
+    if (shell) {
+      if (!queue) {
+        fill.color = target.bubbleColor
+        fill.alpha = (fill.alpha * ink(elapsed)).toInt()
+        canvas.drawRoundRect(rect, radius, radius, fill)
+      }
+      if (queue || promote) {
+        dash.color = if (queue) target.bubbleColor else cardColor
+        dash.alpha = (dash.alpha * if (queue) ink(elapsed) else 1f - ink(elapsed, 90)).toInt()
+        canvas.drawRoundRect(rect, radius, radius, dash)
+      }
+    }
+    val save = canvas.save()
+    outline.rewind()
+    outline.addRoundRect(rect, radius, radius, Path.Direction.CW)
+    canvas.clipPath(outline)
+    text?.draw(canvas, rect, elapsed, horizontal, progress, promote || queue)
+    canvas.restoreToCount(save)
+  }
+
+  override fun setAlpha(alpha: Int) = Unit
+  override fun setColorFilter(colorFilter: ColorFilter?) = Unit
+  @Deprecated("Deprecated in Java")
+  override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
+@RequiresApi(Build.VERSION_CODES.Q)
+private fun drawAt(canvas: Canvas, node: RenderNode, x: Float, y: Float) {
+  val save = canvas.save()
+  canvas.translate(x, y)
+  canvas.drawRenderNode(node)
+  canvas.restoreToCount(save)
 }
 
 /** The composer's text as it last looked, with where its first line starts in the window. */
 @RequiresApi(Build.VERSION_CODES.Q)
 private class SentText(
-  private val editor: SelectionAwareEditText,
+  editor: TextView,
   layout: Layout,
-  private val root: View
+  root: View
 ) {
+  val color = editor.currentTextColor
   val node = RenderNode("sentText")
   val left: Float
   val top: Float
@@ -135,8 +399,8 @@ private class SentText(
   val words: WordPlaces?
 
   init {
-    // The marks the keyboard and the spelling checker leave are not part of the message.
-    editor.text?.let { draft ->
+    // Ignore marks from the keyboard and spell checker.
+    (editor as? SelectionAwareEditText)?.text?.let { draft ->
       draft.getSpans(0, draft.length, SuggestionSpan::class.java).forEach(draft::removeSpan)
       draft.getSpans(0, draft.length, UnderlineSpan::class.java).forEach(draft::removeSpan)
     }
@@ -164,7 +428,7 @@ private class SentText(
     textHeight = minOf(layout.height, editor.height).toFloat()
 
     val cursorVisible = editor.isCursorVisible
-    editor.isCursorVisible = false
+    if (cursorVisible) editor.isCursorVisible = false
     node.setPosition(0, 0, editor.width, editor.height)
     val canvas = node.beginRecording()
     canvas.translate(-editor.scrollX.toFloat(), -editor.scrollY.toFloat())
@@ -172,12 +436,8 @@ private class SentText(
     node.endRecording()
     // Glyphs do not overlap, so opacity applies to each without an offscreen layer.
     node.setHasOverlappingRendering(false)
-    editor.isCursorVisible = cursorVisible
+    if (cursorVisible) editor.isCursorVisible = true
   }
-
-  /** Where the composer is now. It moves with the keyboard, and a bubble never lands under it. */
-  fun composerTop(): Float =
-    if (editor.isAttachedToWindow) editor.positionIn(root)[1] else root.height.toFloat()
 
   private companion object {
     const val MEASURED_LINES = 40
@@ -185,219 +445,69 @@ private class SentText(
 }
 
 @RequiresApi(Build.VERSION_CODES.Q)
-private class SendFlightDrawable(
-  private val root: ViewGroup,
+private class TextFlight(
   private val sent: SentText,
-  private val sentAfter: Long,
-  private val onFinished: (SendFlightDrawable) -> Unit
-) : Drawable() {
-  private val density = root.resources.displayMetrics.density
+  private val target: T3MessageBubbleView,
+  private val card: RectF?
+) {
+  private val density = target.resources.displayMetrics.density
   private val content = RenderNode("sentBubble").apply { setHasOverlappingRendering(false) }
-
-  /** The same content at an opacity of its own, for what the draft did not show. */
   private val arriving = RenderNode("sentBubbleArriving").apply { setHasOverlappingRendering(false) }
-
-  /** And once more for words that went to another line, which wait for room there. */
-  private val wrapped = RenderNode("sentBubbleWrapped").apply { setHasOverlappingRendering(false) }
-  private val background = Paint(Paint.ANTI_ALIAS_FLAG)
-  private val rect = RectF()
-  private val outline = Path()
-  private val startedAt = AnimationUtils.currentAnimationTimeMillis()
-  private var bubble: T3MessageBubbleView? = null
-  private var messageId: String? = null
-  private var claimedAt = 0L
-  private var orphanedAt = 0L
-
-  /** Where the text starts and its baseline inside the bubble, once the bubble has laid out. */
+  private val tint = Paint(Paint.ANTI_ALIAS_FLAG)
   private var anchor: BubbleAnchor? = null
   private var anchoredText: Layout? = null
   private val start = RectF()
-
-  /** How far the sent text's [SentText.node] sits below the top of the flying bubble. */
   private var inset = 0f
   private var sameText = false
   private var words: WordMatch? = null
   private var markup = emptyList<RectF>()
-  private var finished = false
 
-  // A flight ends from its own frames. A window that closes, or draws nothing more, has none.
-  private val timeUp = Runnable { finish() }
-  private val windowClosed =
-    object : View.OnAttachStateChangeListener {
-      override fun onViewAttachedToWindow(view: View) = Unit
-
-      override fun onViewDetachedFromWindow(view: View) = finish()
+  fun source(): RectF {
+    val layout = firstText(target)?.layout
+    if (anchor == null || anchoredText !== layout) {
+      anchoredText = layout
+      begin(target, target.anchor())
     }
-
-  fun start() {
-    setBounds(0, 0, root.width, root.height)
-    root.overlay.add(this)
-    root.addOnAttachStateChangeListener(windowClosed)
-    root.postDelayed(timeUp, TIME_UP_MS)
+    return start
   }
 
-  fun takes(candidate: T3MessageBubbleView): Boolean {
-    val claimed = messageId
-    return if (claimed == null) candidate.sentAt >= sentAfter else candidate.messageId == claimed
-  }
-
-  fun offer(candidate: T3MessageBubbleView) {
-    if (!takes(candidate) || candidate === bubble || finished) return
-    bubble?.setCarried(false)
-    bubble = candidate
-    messageId = candidate.messageId
-    orphanedAt = 0L
-    if (!candidate.absorbs) {
-      candidate.setCarried(true)
-    }
-    invalidateSelf()
-  }
-
-  fun withdraw(candidate: T3MessageBubbleView) {
-    if (candidate !== bubble) return
-    candidate.setCarried(false)
-    bubble = null
-    orphanedAt = AnimationUtils.currentAnimationTimeMillis()
-  }
-
-  fun finish() {
-    if (finished) return
-    finished = true
-    bubble?.setCarried(false)
-    bubble = null
-    root.removeCallbacks(timeUp)
-    root.removeOnAttachStateChangeListener(windowClosed)
-    root.overlay.remove(this)
-    onFinished(this)
-  }
-
-  override fun draw(canvas: Canvas) {
-    if (finished || !canvas.isHardwareAccelerated) return
-    val now = AnimationUtils.currentAnimationTimeMillis()
-    val target = bubble
-    val position = target?.takeIf { it.width > 0 && it.height > 0 }?.positionIn(root)
-    val running =
-      if (target != null && position != null && ready(target, position, now)) {
-        if (target.absorbs) drawAbsorbed(canvas, target, position, now)
-        else drawFlight(canvas, target, position, now)
-      } else {
-        drawWaiting(canvas, now)
-      }
-    // Removing the overlay, or revealing the bubble, has to wait until this frame is drawn.
-    root.postOnAnimation { if (running) invalidateSelf() else finish() }
-  }
-
-  /** The list parks a row far away until it has measured it, and its text comes a frame later. */
-  private fun ready(target: T3MessageBubbleView, position: FloatArray, now: Long) =
-    abs(position[1]) < root.height * 2 &&
-      (claimedAt != 0L ||
-        target.absorbs ||
-        now - startedAt > TEXT_WAIT_MS ||
-        firstText(target) != null)
-
-  /** Until the row mounts the words stay put. If none comes, as for a queued message, they fade. */
-  private fun drawWaiting(canvas: Canvas, now: Long): Boolean {
-    if (claimedAt != 0L) return orphanedAt == 0L || now - orphanedAt < ORPHAN_MS
-    val fade = progress(now - startedAt - WAIT_MS, FADE_MS)
-    sent.node.alpha = 1f - fade
-    drawAt(canvas, sent.node, sent.left, sent.top - fade * FADE_RISE_DP * density)
-    return fade < 1f
-  }
-
-  /** A queued message has no bubble yet. Its text shrinks into the queue's button instead. */
-  private fun drawAbsorbed(
-    canvas: Canvas,
-    target: T3MessageBubbleView,
-    position: FloatArray,
-    now: Long
-  ): Boolean {
-    if (claimedAt == 0L) claimedAt = now
-    val elapsed = now - claimedAt
-    val travel = settle((elapsed * ABSORB_PACE).toLong())
-    val fromX = sent.left + sent.originX + sent.textWidth / 2
-    val fromY = sent.top + sent.node.height / 2f
-    val dx = (position[0] + target.width / 2f - fromX) * travel
-    val dy = (position[1] + target.height / 2f - fromY) * travel
-    val scale = lerp(1f, minOf(ABSORBED_SCALE, target.width / sent.textWidth), travel)
-    sent.node.alpha = 1f - progress(elapsed - ABSORB_DELAY_MS, ABSORB_MS)
-    val checkpoint = canvas.save()
-    // The words go behind the button, not over its label.
-    rect.set(0f, 0f, target.width.toFloat(), target.height.toFloat())
-    rect.offset(position[0], position[1])
-    val radius = minOf(target.cornerRadius, rect.height() / 2)
-    outline.rewind()
-    outline.addRoundRect(rect, radius, radius, Path.Direction.CW)
-    canvas.clipOutPath(outline)
-    canvas.translate(dx, dy)
-    canvas.scale(scale, scale, fromX, fromY)
-    drawAt(canvas, sent.node, sent.left, sent.top)
-    canvas.restoreToCount(checkpoint)
-    return elapsed < ABSORB_DELAY_MS + ABSORB_MS
-  }
-
-  private fun drawFlight(
-    canvas: Canvas,
-    target: T3MessageBubbleView,
-    position: FloatArray,
-    now: Long
-  ): Boolean {
-    if (claimedAt == 0L) claimedAt = now
-    val elapsed = now - claimedAt
-    val anchor = anchorIn(target, elapsed)
-    val lowest = sent.composerTop() - target.height
-    val top = minOf(position[1], lowest)
-    val travel = settle(elapsed)
-    rect.set(
-      lerp(start.left, position[0], travel),
-      lerp(start.top, top, travel),
-      lerp(start.right, position[0] + target.width, travel),
-      lerp(start.bottom, top + target.height, travel)
-    )
-    // A message sent while reading further up lands out of sight, so it fades over the composer.
-    val visible = if (position[1] <= lowest) 1f else 1f - progress(elapsed - SETTLE_MS, FADE_MS)
-
-    background.color = target.bubbleColor
-    background.alpha = (background.alpha * progress(elapsed, TINT_MS) * visible).toInt()
-    val radius = minOf(target.cornerRadius, rect.height() / 2)
-    canvas.drawRoundRect(rect, radius, radius, background)
-
-    outline.rewind()
-    outline.addRoundRect(rect, radius, radius, Path.Direction.CW)
-    val checkpoint = canvas.save()
-    canvas.clipPath(outline)
+  fun draw(canvas: Canvas, rect: RectF, elapsed: Long, x: Float, y: Float, colorChange: Boolean) {
+    val at = anchor ?: return
+    val save = canvas.save()
+    canvas.translate(rect.left, rect.top)
+    content.alpha = 1f
     content.setPosition(0, 0, target.width, target.height)
     target.drawContent(content.beginRecording())
     content.endRecording()
-    content.alpha = visible
-    val match = words
-    val draftX = anchor.originX - sent.originX
-    if (sameText) {
-      drawAt(canvas, content, rect.left, rect.top)
-    } else if (match != null) {
-      canvas.translate(rect.left, rect.top)
-      drawWords(canvas, match, draftX, elapsed)
+    val text = firstText(target)
+    if (colorChange && text != null && elapsed < 150L) {
+      val color = android.animation.ArgbEvaluator().evaluate(ink(elapsed), sent.color, text.currentTextColor) as Int
+      tint.colorFilter = android.graphics.PorterDuffColorFilter(color, android.graphics.PorterDuff.Mode.SRC_IN)
+      content.setUseCompositingLayer(true, tint)
     } else {
-      sent.node.alpha = 1f - progress(elapsed, SWAP_MS)
-      drawAt(canvas, sent.node, rect.left + draftX, rect.top + inset)
-      content.alpha *= progress(elapsed - SWAP_DELAY_MS, SWAP_MS)
-      drawAt(canvas, content, rect.left, rect.top)
+      content.setUseCompositingLayer(false, null)
     }
-    canvas.restoreToCount(checkpoint)
-    return elapsed < SETTLE_MS || (position[1] > lowest && visible > 0f)
+    val draftX = sent.left - start.left
+    val match = words
+    if (sameText) {
+      drawAt(canvas, content,
+        lerp(draftX + sent.originX - at.originX, 0f, x),
+        lerp(inset + sent.baseline - at.baseline, 0f, y))
+    } else if (match != null && match.shared.isNotEmpty()) {
+      drawWords(canvas, match, draftX, elapsed, x, y)
+    } else {
+      val swap = ink(elapsed - 90, 90)
+      sent.node.alpha = 1f - swap
+      drawAt(canvas, sent.node, draftX, inset)
+      content.alpha = swap
+      drawAt(canvas, content, 0f, 0f)
+    }
+    canvas.restoreToCount(save)
   }
 
-  /**
-   * The bubble sets the words its own way: without the markup, and with its own line breaks. Each
-   * word goes from its place in the draft to its place in the bubble, so none is there twice. Bold
-   * or code is wider or narrower there, so both forms take the same room while one replaces the
-   * other. A word that wraps would cross the others on its way, so it leaves here and comes back
-   * there.
-   */
-  private fun drawWords(canvas: Canvas, match: WordMatch, draftX: Float, elapsed: Long) {
-    val moved = settle((elapsed * REFLOW_PACE).toLong())
-    val swapped = progress(elapsed, REFLOW_FADE_MS)
+  private fun drawWords(canvas: Canvas, match: WordMatch, draftX: Float, elapsed: Long, horizontal: Float, vertical: Float) {
+    val swapped = ink(elapsed - 90, 90)
     recordContent(arriving, swapped)
-    recordContent(wrapped, progress(elapsed - WRAP_DELAY_MS, WRAP_MS))
     if (match.addsMore) {
       val checkpoint = canvas.save()
       for (words in match.shared) canvas.clipOutRect(words.to)
@@ -409,21 +519,19 @@ private class SendFlightDrawable(
     for (words in match.shared) {
       if (abs(draftX + words.from.left - words.to.left) > WRAP_DP * density) {
         drawPart(canvas, sent.node, words.from, draftX, inset)
-        drawPart(canvas, wrapped, words.to, 0f, 0f)
+        drawPart(canvas, arriving, words.to, 0f, 0f)
         continue
       }
-      val x = lerp(draftX + words.from.left, words.to.left, moved)
-      val y = lerp(inset + words.fromBaseline, words.toBaseline, moved)
+      val x = lerp(draftX + words.from.left, words.to.left, horizontal)
+      val y = lerp(inset + words.fromBaseline, words.toBaseline, vertical)
       val drawnX = x - words.to.left
       val drawnY = y - words.toBaseline
       if (words.alike) {
         drawPart(canvas, content, words.to, drawnX, drawnY)
         continue
       }
-      val width = lerp(words.from.width(), words.to.width(), moved)
-      val draftWidth = width / words.from.width()
-      drawPart(canvas, sent.node, words.from, x - words.from.left, y - words.fromBaseline, draftWidth)
-      drawPart(canvas, arriving, words.to, drawnX, drawnY, width / words.to.width())
+      drawPart(canvas, sent.node, words.from, x - words.from.left, y - words.fromBaseline)
+      drawPart(canvas, arriving, words.to, drawnX, drawnY)
     }
   }
 
@@ -439,26 +547,14 @@ private class SendFlightDrawable(
     node: RenderNode,
     part: RectF,
     x: Float,
-    y: Float,
-    widthScale: Float = 1f
+    y: Float
   ) {
     if (node.alpha <= 0f) return
     val checkpoint = canvas.save()
     canvas.translate(x, y)
-    if (widthScale != 1f) canvas.scale(widthScale, 1f, part.left, 0f)
     canvas.clipRect(part)
     canvas.drawRenderNode(node)
     canvas.restoreToCount(checkpoint)
-  }
-
-  /** A new row can lay its text out twice, so the first frames take the later layout. */
-  private fun anchorIn(target: T3MessageBubbleView, elapsed: Long): BubbleAnchor {
-    val known = anchor
-    if (known != null && elapsed > SWAP_MS) return known
-    val layout = firstText(target)?.layout
-    if (known != null && layout === anchoredText) return known
-    anchoredText = layout
-    return target.anchor().also { begin(target, it) }
   }
 
   private fun begin(target: T3MessageBubbleView, at: BubbleAnchor) {
@@ -474,7 +570,10 @@ private class SendFlightDrawable(
     inset = if (sent.scrolled) at.textTop else at.baseline - sent.baseline
     val left = sent.left + sent.originX - at.originX
     val top = sent.top - inset
-    if (sameText) {
+    if (card != null) {
+      start.set(card)
+      inset = sent.top - card.top
+    } else if (sameText) {
       start.set(left, top, left + target.width, top + target.height)
     } else {
       start.set(
@@ -496,7 +595,7 @@ private class SendFlightDrawable(
       match.showsMore()
       return
     }
-    val position = view.positionIn(bubble ?: return)
+    val position = view.positionIn(target)
     match.add(
       WordPlaces(
         layout,
@@ -506,48 +605,9 @@ private class SendFlightDrawable(
     )
   }
 
-  private fun drawAt(canvas: Canvas, node: RenderNode, x: Float, y: Float) {
-    if (node.alpha <= 0f) return
-    val checkpoint = canvas.save()
-    canvas.translate(x, y)
-    canvas.drawRenderNode(node)
-    canvas.restoreToCount(checkpoint)
-  }
-
-  private fun progress(elapsed: Long, duration: Long): Float {
-    val linear = (elapsed.toFloat() / duration).coerceIn(0f, 1f)
-    return linear * linear * (3f - 2f * linear)
-  }
-
-  private fun lerp(from: Float, to: Float, amount: Float) = from + (to - from) * amount
-
-  override fun setAlpha(alpha: Int) = Unit
-
-  override fun setColorFilter(colorFilter: ColorFilter?) = Unit
-
-  @Deprecated("Deprecated in Java")
-  override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
-
   private companion object {
-    const val TIME_UP_MS = 2500L
-    const val TINT_MS = 110L
-    const val SWAP_MS = 130L
-    const val SWAP_DELAY_MS = 30L
-    const val REFLOW_PACE = 1.8f
-    const val REFLOW_FADE_MS = 70L
-    const val WRAP_DP = 48f
-    const val WRAP_DELAY_MS = 90L
-    const val WRAP_MS = 120L
-    const val TEXT_WAIT_MS = 120L
-    const val WAIT_MS = 240L
-    const val FADE_MS = 140L
-    const val FADE_RISE_DP = 6f
-    const val ORPHAN_MS = 120L
-    const val ABSORB_PACE = 1.7f
-    const val ABSORB_DELAY_MS = 45L
-    const val ABSORB_MS = 90L
-    const val ABSORBED_SCALE = 0.7f
     const val SAME_TEXT_DP = 3f
+    const val WRAP_DP = 48f
   }
 }
 

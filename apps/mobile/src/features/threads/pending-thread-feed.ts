@@ -94,6 +94,8 @@ export interface PendingFoldFeedEntry {
   readonly id: string;
   readonly createdAt: string;
   readonly messageId: string;
+  readonly reserve?: boolean;
+  readonly label?: string;
 }
 
 /** A row of the thread feed's list. */

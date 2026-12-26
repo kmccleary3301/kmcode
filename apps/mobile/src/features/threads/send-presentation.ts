@@ -1,0 +1,276 @@
+import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
+import type { PendingThreadFeedEntry, ThreadFeedRow } from "./pending-thread-feed";
+
+export const RECEIPT_VISIBLE_MS = 1200;
+export const RECEIPT_ENTER_MS = 120;
+export const RECEIPT_SIZE = 14;
+
+export function receiptPosition(lastLineCenter: number | undefined) {
+  return {
+    start: -8 - RECEIPT_SIZE,
+    bottom: lastLineCenter === undefined ? 0 : lastLineCenter - RECEIPT_SIZE / 2,
+  };
+}
+
+export type SendKind = "send" | "queue" | "promote";
+export type LaunchSend = (
+  id: string,
+  kind: SendKind,
+  composer: number,
+  animate: boolean,
+) => Promise<boolean>;
+
+type Prompt = Extract<ThreadFeedEntry, { type: "message" }>;
+type Attempt = {
+  id: string;
+  started: number;
+  phase: "flying" | "landed" | "open";
+  instant: boolean;
+  consumed: boolean;
+  unconfirmed: boolean;
+  promoted?: Prompt;
+  timer?: ReturnType<typeof setTimeout>;
+  release?: ReturnType<typeof setTimeout>;
+  opened?: number;
+};
+
+export function agentAccepted(message: Prompt["message"]) {
+  return confirmedInput(message.id, message.projectedItem?.item);
+}
+
+export function confirmedInput(
+  id: string,
+  item?: { type: string; messageId?: string; status: string; agentAcceptedAt?: unknown },
+) {
+  return (
+    item?.type === "user_message" &&
+    item.messageId === id &&
+    item.status === "completed" &&
+    item.agentAcceptedAt != null
+  );
+}
+
+// One owner per mounted thread. The outbox, the projection and stop controls never wait on it.
+export class SendPresentation {
+  private listeners = new Set<() => void>();
+  private attempts = new Map<string, Attempt>();
+  private view = { present: this.present.bind(this), ids: new Set(this.attempts.keys()) };
+  private prior: readonly ThreadFeedRow[] = [];
+  private mounted = new Set<string>();
+
+  subscribe = (notify: () => void) => {
+    this.listeners.add(notify);
+    return () => {
+      this.listeners.delete(notify);
+    };
+  };
+  snapshot = () => this.view;
+  liftingQueueCard = () => {
+    for (const attempt of this.attempts.values()) {
+      if (attempt.promoted && attempt.phase === "flying") return true;
+    }
+    return false;
+  };
+  private changed() {
+    this.view = { present: this.present.bind(this), ids: new Set(this.attempts.keys()) };
+    for (const notify of this.listeners) notify();
+  }
+
+  begin(id: string, flight: Promise<boolean> | undefined, promoted?: Prompt) {
+    if (this.attempts.has(id)) return false;
+    const attempt: Attempt = {
+      id,
+      started: Date.now(),
+      phase: flight ? "flying" : "open",
+      instant: !flight,
+      consumed: false,
+      unconfirmed: false,
+      promoted,
+    };
+    this.attempts.set(id, attempt);
+    if (this.attempts.size > 32) this.remove(this.attempts.keys().next().value!);
+    attempt.timer = setTimeout(() => {
+      attempt.unconfirmed = true;
+      this.changed();
+    }, 8000);
+    const land = (animated: boolean) => {
+      if (this.attempts.get(id) !== attempt || attempt.phase !== "flying") return;
+      attempt.instant = !animated;
+      attempt.phase = animated ? "landed" : "open";
+      if (animated) {
+        attempt.release = setTimeout(() => {
+          attempt.phase = "open";
+          attempt.opened = performance.now();
+          this.changed();
+        }, 30);
+      }
+      this.changed();
+    };
+    void flight?.then(land, () => land(false));
+    this.changed();
+    return true;
+  }
+
+  get(id: string) {
+    return this.attempts.get(id);
+  }
+
+  consume(id: string) {
+    const attempt = this.get(id);
+    if (!attempt || attempt.consumed || attempt.phase === "flying") return false;
+    clearTimeout(attempt.timer);
+    attempt.consumed = true;
+    return true;
+  }
+
+  remove(id: string) {
+    const attempt = this.get(id);
+    if (!attempt) return;
+    clearTimeout(attempt.timer);
+    clearTimeout(attempt.release);
+    this.attempts.delete(id);
+    this.changed();
+  }
+
+  leave() {
+    for (const id of this.attempts.keys()) this.remove(id);
+    this.prior = [];
+    this.mounted.clear();
+  }
+
+  committed(rows: readonly ThreadFeedRow[]) {
+    this.prior = rows;
+    if (!this.attempts.size || ![...this.attempts.values()].some((attempt) => attempt.promoted))
+      return;
+    for (const row of rows) {
+      if (row.type !== "message" || !row.message.projectedItem) continue;
+      const attempt = this.get(row.id);
+      if (attempt) attempt.promoted = undefined;
+    }
+  }
+
+  // Hold only the displayed suffix. A second local prompt still owns its own slot.
+  present(
+    rows: readonly ThreadFeedRow[],
+    working: string,
+    sending: string,
+    unconfirmed: string,
+    runningId: string | null = null,
+  ): readonly ThreadFeedRow[] {
+    if (!this.attempts.size) return rows;
+    const promotions: Prompt[] = [];
+    for (const { promoted } of this.attempts.values()) {
+      if (promoted && !rows.some((row) => row.id === promoted.id)) promotions.push(promoted);
+    }
+    const result = promotions.length ? [...rows, ...promotions] : rows;
+    const held = [...this.attempts.values()].find((item) => item.phase !== "open");
+    if (held) {
+      const before = this.prior.findIndex((row) => row.id === held.id);
+      const prefix = before < 0 ? this.prior : this.prior.slice(0, before);
+      const index = result.findIndex((row) => row.id === held.id);
+      if (index < 0) return prefix;
+      const prompts = result
+        .slice(index)
+        .filter((row) => row.type === "message" && row.message.role === "user");
+      const last = prompts.at(-1);
+      if (!last) return prefix;
+      return [
+        ...prefix,
+        ...prompts,
+        {
+          type: "pending-fold",
+          id: "reserve:" + last.id,
+          messageId: last.id,
+          createdAt: last.createdAt,
+          reserve: true,
+        },
+      ];
+    }
+    const index = result.findLastIndex(
+      (row) => row.type === "message" && row.message.role === "user",
+    );
+    const prompt = result[index];
+    if (prompt?.type !== "message") return result;
+    const attempt = this.get(prompt.id);
+    if (!attempt) return result;
+    const status = prompt.message.projectedItem?.item.status;
+    if (status === "cancelled" || status === "failed") return result;
+    const suffix = result.slice(index + 1);
+    if (
+      suffix.some(
+        (row) =>
+          row.type !== "thinking" &&
+          row.type !== "pending-fold" &&
+          !(row.type === "run-fold" && row.workingSince),
+      )
+    )
+      return result;
+    const running =
+      (runningId !== null && prompt.message.runId === runningId) ||
+      suffix.some(
+        (row) => row.type === "run-fold" && row.workingSince && row.runId === prompt.message.runId,
+      );
+    if (agentAccepted(prompt.message) || running) {
+      if (
+        suffix.some(
+          (row) => row.type === "run-fold" || (row.type === "thinking" && row.runId !== null),
+        )
+      )
+        return result;
+      return [
+        ...result.slice(0, index + 1),
+        {
+          type: "thinking",
+          id: "working:" + prompt.id,
+          runId: prompt.message.runId,
+          createdAt: prompt.createdAt,
+          label: working,
+        },
+      ];
+    }
+    const label = attempt.unconfirmed ? unconfirmed : sending;
+    return [
+      ...result.slice(0, index + 1),
+      {
+        type: "pending-fold",
+        id: "delivery:" + prompt.id,
+        messageId: prompt.id,
+        createdAt: prompt.createdAt,
+        label,
+      },
+    ];
+  }
+
+  // Capture the burst once, before virtualized cells mount. Never pace a buffered answer again.
+  entrance(rows: readonly ThreadFeedRow[], index: number) {
+    const row = rows[index];
+    if (
+      !this.attempts.size ||
+      !row ||
+      this.mounted.has(row.id) ||
+      (row.type === "message" && row.message.role === "user")
+    )
+      return null;
+    for (let i = index - 1; i >= 0; --i) {
+      const previous = rows[i]!;
+      if (previous.type !== "message" || previous.message.role !== "user") continue;
+      const attempt = this.get(previous.id);
+      if (!attempt || attempt.phase !== "open") return null;
+      if (attempt.instant && Date.now() - attempt.started < 300) return -1;
+      return attempt.opened !== undefined && performance.now() - attempt.opened < 240
+        ? Math.min(2, index - i - 1)
+        : null;
+    }
+    return null;
+  }
+
+  mount(id: string) {
+    if (this.attempts.size > 0) this.mounted.add(id);
+  }
+}
+
+export function promotedPrompt(
+  message: Extract<PendingThreadFeedEntry, { type: "message" }>["message"],
+): Prompt {
+  return { type: "message", id: message.id, createdAt: message.createdAt, message };
+}

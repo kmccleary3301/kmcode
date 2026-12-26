@@ -33,10 +33,3 @@ internal fun View.positionIn(ancestor: View): FloatArray {
   ancestor.getLocationInWindow(outer)
   return floatArrayOf((own[0] - outer[0]).toFloat(), (own[1] - outer[1]).toFloat())
 }
-
-/** The outgoing and incoming viewport are never legible together. */
-internal fun viewportInk(phase: Float): Float {
-  if (phase < 0f) return 0f
-  val remaining = 1f - phase.coerceAtMost(1f)
-  return 1f - 0.94f * remaining * remaining * remaining
-}

@@ -64,8 +64,6 @@ interface NativeComposerEditorRef {
   focus: () => Promise<void>;
   blur: () => Promise<void>;
   setSelection: (start: number, end: number) => Promise<void>;
-  armSend?: (sentAfter: number) => Promise<void>;
-  disarmSend?: () => Promise<void>;
 }
 
 interface NativeComposerEditorProps extends ViewProps {
@@ -315,8 +313,6 @@ export function ComposerEditor({
     blur: () => settleViewCommand(nativeRef.current?.blur()),
     setSelection: (nextSelection) =>
       settleViewCommand(nativeRef.current?.setSelection(nextSelection.start, nextSelection.end)),
-    armSend: () => settleViewCommand(nativeRef.current?.armSend?.(Date.now())),
-    disarmSend: () => settleViewCommand(nativeRef.current?.disarmSend?.()),
     flushPendingInput: async () => {
       const view = nativeRef.current;
       if (!view) return false;

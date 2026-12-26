@@ -1,5 +1,19 @@
+import { compactEditorInsets } from "./compactEditorInsets";
+import {
+  SendPresentation,
+  confirmedInput,
+  promotedPrompt,
+  receiptPosition,
+  RECEIPT_VISIBLE_MS,
+  RECEIPT_ENTER_MS,
+} from "./send-presentation";
+import {
+  rememberDraftImage,
+  rememberSubmissionImages,
+  sentImageHandoff,
+} from "../../lib/sentImageHandoff";
 import { MarkdownReveals } from "../../native/markdownReveal";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi, afterEach } from "vite-plus/test";
 import {
   CommandId,
   EnvironmentId,
@@ -426,5 +440,206 @@ describe("pending timeline messages", () => {
     expect(withTurn(delivered, { zen, startedRunId: runId })).toBe(delivered);
     // A thread opened on a message nobody watched being sent gets no rows.
     expect(createPendingTurnAppender()(delivered, { zen, startedRunId: null })).toBe(delivered);
+  });
+});
+
+describe("local send handoff", () => {
+  const prompt = (id: string) => {
+    const [row] = appendPendingThreadMessages([], [], [pending(id)]);
+    if (row?.type !== "message") throw new Error("no prompt");
+    return row;
+  };
+  const answer = (id: string) => {
+    const row = prompt(id);
+    return {
+      ...row,
+      message: { ...row.message, role: "assistant" as const, text: "ready ".repeat(1000) },
+    };
+  };
+  const work = {
+    type: "run-fold",
+    runId: RunId.make("test"),
+    expanded: false,
+    createdAt: "",
+    id: "fold",
+    label: "Worked",
+  } as const;
+  const wait = { type: "thinking", id: "wait", runId: null, createdAt: "" } as const;
+
+  afterEach(() => vi.useRealTimers());
+
+  it("holds the complete burst until actual landing plus 30 ms, then reveals the latest whole answer once", async () => {
+    vi.useFakeTimers();
+    const sends = new SendPresentation();
+    const flight = Promise.withResolvers<boolean>();
+    const message = prompt("send");
+    const earlier = answer("previous");
+    const reply = answer("response");
+    sends.committed([earlier]);
+    sends.begin(message.id, flight.promise);
+    const rows = [earlier, message, work, answer("thought"), reply, wait];
+    const visible = () => sends.present(rows, "waiting", "sending", "uncertain");
+    await vi.advanceTimersByTimeAsync(650);
+    expect(visible().map((row) => row.id)).toEqual(["previous", "send", "reserve:send"]);
+    flight.resolve(true);
+    await vi.advanceTimersByTimeAsync(29);
+    expect(visible().at(-1)).toMatchObject({ reserve: true });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(visible()).toBe(rows);
+    expect(visible()[4]).toBe(reply);
+    expect([2, 3, 4, 5].map((i) => sends.entrance(rows, i))).toEqual([0, 1, 2, 2]);
+    sends.mount(reply.id);
+    expect(sends.entrance(rows, 4)).toBeNull();
+    sends.leave();
+  });
+
+  it("reserves a single line, changes at eight seconds and never treats an echo as a receipt", async () => {
+    vi.useFakeTimers();
+    const sends = new SendPresentation();
+    sends.begin("local", undefined);
+    const visible = () => sends.present([prompt("local"), wait], "waiting", "sending", "uncertain");
+    expect(visible()).toHaveLength(2);
+    expect(visible().at(-1)).toMatchObject({ label: "sending" });
+    await vi.advanceTimersByTimeAsync(7999);
+    expect(visible().at(-1)).toMatchObject({ label: "sending" });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(visible().at(-1)).toMatchObject({ label: "uncertain" });
+    const item = { messageId: "local", type: "user_message", status: "completed" };
+    expect(confirmedInput("local", item)).toBe(false);
+    const proof = { ...item, agentAcceptedAt: 1 };
+    expect(confirmedInput("other", proof)).toBe(false);
+    expect(confirmedInput("local", { ...proof, status: "failed" })).toBe(false);
+    expect(confirmedInput("local", proof)).toBe(true);
+    sends.leave();
+  });
+
+  it("stops reporting delivery only for the matching running turn, even without a receipt", () => {
+    vi.useFakeTimers();
+    const sends = new SendPresentation();
+    const row = prompt("local");
+    const runId = RunId.make("active");
+    const current = { ...row, message: { ...row.message, runId } };
+    sends.begin("local", undefined);
+    vi.advanceTimersByTime(8000);
+    expect(
+      sends.present([current], "work", "sending", "uncertain", "previous").at(-1),
+    ).toMatchObject({ label: "uncertain" });
+    expect(sends.present([current], "work", "sending", "uncertain", runId).at(-1)).toMatchObject({
+      type: "thinking",
+      label: "work",
+    });
+    const working = [current, { ...work, runId, workingSince: current.createdAt }];
+    expect(sends.present(working, "work", "sending", "uncertain", runId)).toBe(working);
+    sends.leave();
+  });
+
+  it("places the RTL hint after the attachment control even if the locale changes while open", () => {
+    const measured = compactEditorInsets({
+      slotX: 44,
+      slotWidth: 220,
+      rowWidth: 366,
+      isRTL: false,
+    });
+    const mirrored = compactEditorInsets({
+      slotX: 102,
+      slotWidth: 220,
+      rowWidth: 366,
+      isRTL: true,
+    });
+    expect(measured).toEqual({ left: 48, right: 106 });
+    expect(measured).toEqual(mirrored);
+  });
+
+  it("keeps the check outside the last line or the bottom of a photo for 1200 ms", () => {
+    expect(receiptPosition(24)).toEqual({ start: -22, bottom: 17 });
+    expect(receiptPosition(undefined)).toEqual({ start: -22, bottom: 0 });
+    expect([RECEIPT_ENTER_MS, RECEIPT_VISIBLE_MS]).toEqual([120, 1200]);
+  });
+
+  it("hides the queue counter during promotion and restores it on rejection", () => {
+    vi.useFakeTimers();
+    const sends = new SendPresentation();
+    sends.begin(
+      "card",
+      Promise.withResolvers<boolean>().promise,
+      promotedPrompt(prompt("card").message),
+    );
+    expect(sends.liftingQueueCard()).toBe(true);
+    sends.remove("card");
+    expect(sends.liftingQueueCard()).toBe(false);
+  });
+
+  it("keeps a steer after earlier work, rejects duplicate promotion, and restores the queue after rejection", () => {
+    vi.useFakeTimers();
+    const sends = new SendPresentation();
+    const promoted = promotedPrompt(prompt("queued").message);
+    expect(sends.begin("queued", undefined, promoted)).toBe(true);
+    expect(sends.begin("queued", undefined, promoted)).toBe(false);
+    expect(sends.present([work], "a", "b", "c").map((row) => row.id)).toEqual([
+      "fold",
+      "queued",
+      "delivery:queued",
+    ]);
+    expect(
+      sends.present([work, promoted, answer("result")], "a", "b", "c").map((row) => row.id),
+    ).toEqual(["fold", "queued", "result"]);
+    sends.remove("queued");
+    expect(sends.present([work], "a", "b", "c")).toEqual([work]);
+  });
+
+  it("gives both inputs independent landing and receipt gates, and abandons remaining animation on leave", async () => {
+    vi.useFakeTimers();
+    const sends = new SendPresentation();
+    const a = Promise.withResolvers<boolean>();
+    const b = Promise.withResolvers<boolean>();
+    sends.begin("one", a.promise);
+    await vi.advanceTimersByTimeAsync(110);
+    sends.begin("two", b.promise);
+    const rows = [prompt("one"), answer("old"), prompt("two"), answer("new")];
+    expect(sends.present(rows, "a", "b", "c").map((row) => row.id)).toEqual([
+      "one",
+      "two",
+      "reserve:two",
+    ]);
+    expect(sends.consume("one")).toBe(false);
+    a.resolve(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sends.consume("one")).toBe(true);
+    expect(sends.consume("one")).toBe(false);
+    expect(sends.consume("two")).toBe(false);
+    sends.leave();
+    b.resolve(true);
+    await vi.advanceTimersByTimeAsync(290);
+    expect(sends.consume("two")).toBe(false);
+    expect(sends.present(rows, "a", "b", "c")).toBe(rows);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("cuts to the real row on touch, reduced motion or a key", async () => {
+    vi.useFakeTimers();
+    for (const flight of [undefined, Promise.resolve(false)]) {
+      const sends = new SendPresentation();
+      sends.begin("one", flight);
+      await vi.advanceTimersByTimeAsync(0);
+      const rows = [prompt("one"), answer("ready")];
+      expect(sends.present(rows, "a", "b", "c")).toBe(rows);
+      expect(sends.entrance(rows, 1)).toBe(-1);
+      sends.leave();
+    }
+  });
+
+  it("carries four selected sizes through an upload that replaces all ids before the pending bubble mounts", () => {
+    const items = ["a", "b", "a", "c"].map((id) => ({ id, mimeType: "image/png" }));
+    for (const id of ["a", "b", "c"])
+      rememberDraftImage(id, { uri: id, aspectRatio: 2, size: { width: 200, height: 100 } });
+    rememberSubmissionImages("upload", items);
+    expect(items.map((_, index) => sentImageHandoff("upload", index)?.uri)).toEqual([
+      "a",
+      "b",
+      "a",
+      "c",
+    ]);
+    expect(sentImageHandoff("upload", 2)?.size).toEqual({ width: 200, height: 100 });
+    expect(sentImageHandoff("another", 0)).toBeUndefined();
   });
 });

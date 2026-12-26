@@ -388,6 +388,8 @@ import {
 } from "./thread-work-log";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
 import { MarkdownReveal, MarkdownReveals } from "../../native/markdownReveal";
+import { AgentReceipt, ResponseArrival } from "./SendFeedback";
+import { type LaunchSend, type SendPresentation } from "./send-presentation";
 import { AfterSend } from "./AfterSend";
 import { ListEase } from "./ListEase";
 import { MessageBubble } from "./MessageBubble";
@@ -570,7 +572,8 @@ export interface ThreadFeedProps {
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly activeWorkStartedAt: string | null;
   readonly runlessWorkActive?: boolean;
-  readonly crossToEnd?: RefObject<(() => Promise<boolean>) | null>;
+  readonly launchSend: RefObject<LaunchSend | null>;
+  readonly sends: SendPresentation;
   readonly listRef: RefObject<LegendListRef | null>;
   readonly freeze: SharedValue<boolean>;
   readonly anchorMessageId: MessageId | null;
@@ -748,6 +751,7 @@ function MessageImage(props: {
   readonly maxWidth?: number;
   readonly height?: number;
   readonly accessibilityLabel: string;
+  readonly picture?: { messageId: string; index: number };
   readonly handoff?: SentImageHandoff;
   readonly onPress: () => void;
   readonly onLoad?: (size: { readonly width: number; readonly height: number }) => void;
@@ -757,6 +761,7 @@ function MessageImage(props: {
   const [loadedSize, setSize] = useState<{ width: number; height: number } | null>(null);
   // Until it loads, assume a handed-off image is a photo larger than the bubble's caps.
   const size =
+    props.handoff?.size ??
     loadedSize ??
     (props.handoff ? { width: props.handoff.aspectRatio * 4096, height: 4096 } : null);
   const contentFit = props.maxWidth === undefined ? "cover" : "contain";
@@ -768,6 +773,22 @@ function MessageImage(props: {
           availableWidth: props.maxWidth,
         })
       : null;
+  const image = (
+    <ExpoImage
+      source={props.source}
+      cachePolicy="memory-disk"
+      style={{ width: "100%", height: "100%" }}
+      contentFit={contentFit}
+      placeholder={props.handoff ? { uri: props.handoff.uri } : undefined}
+      placeholderContentFit={contentFit}
+      transition={props.handoff || props.picture ? 0 : MOBILE_MOTION.swap}
+      onLoad={(event) => {
+        if (props.maxWidth !== undefined) setSize(event.source);
+        props.onLoad?.(event.source);
+      }}
+      onError={props.onError}
+    />
+  );
   return (
     <ZoomableImagePressable
       accessibilityRole="imagebutton"
@@ -786,20 +807,20 @@ function MessageImage(props: {
             : undefined,
       ]}
     >
-      <ExpoImage
-        source={props.source}
-        cachePolicy="memory-disk"
-        style={{ width: "100%", height: "100%" }}
-        contentFit={contentFit}
-        placeholder={props.handoff ? { uri: props.handoff.uri } : undefined}
-        placeholderContentFit={contentFit}
-        transition={props.handoff ? 0 : MOBILE_MOTION.swap}
-        onLoad={(event) => {
-          if (props.maxWidth !== undefined) setSize(event.source);
-          props.onLoad?.(event.source);
-        }}
-        onError={props.onError}
-      />
+      {props.picture ? (
+        <MessageBubble
+          messageId={props.picture.messageId}
+          kind="photo"
+          ordinal={props.picture.index}
+          color={undefined}
+          cornerRadius={20}
+          style={{ width: "100%", height: "100%" }}
+        >
+          {image}
+        </MessageBubble>
+      ) : (
+        image
+      )}
     </ZoomableImagePressable>
   );
 }
@@ -812,6 +833,7 @@ function MessageAttachmentImage(props: {
   readonly className: string;
   readonly maxWidth?: number;
   readonly height?: number;
+  readonly picture?: { messageId: string; index: number };
   readonly handoff?: SentImageHandoff;
   readonly onImageLoad?: (image: SentImageHandoff) => void;
   readonly onPressPreview: (source: FilePreviewSource) => void;
@@ -852,7 +874,7 @@ function MessageAttachmentImage(props: {
   return (
     <PresentationSource identifier={sourceIdentifier}>
       <MessageImage
-        key={props.attachmentId}
+        picture={props.picture}
         source={source}
         className={props.className}
         maxWidth={props.maxWidth}
@@ -863,7 +885,7 @@ function MessageAttachmentImage(props: {
         onLoad={(size) => {
           retriedImage.current = false;
           if (handoff)
-            props.onImageLoad?.({ uri: handoff.uri, aspectRatio: size.width / size.height });
+            props.onImageLoad?.({ uri: handoff.uri, size, aspectRatio: size.width / size.height });
         }}
         onError={() => {
           if (retriedImage.current) return;
@@ -1105,6 +1127,7 @@ function MessageAttachmentFile(props: {
 const handoffProps = (handoff: SentImageHandoff | undefined) => (handoff ? { handoff } : {});
 
 function UserMessageMedia(props: {
+  readonly receipt: ReactNode;
   readonly messageId: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly pendingAttachments: QueuedThreadMessage["attachments"];
@@ -1116,6 +1139,7 @@ function UserMessageMedia(props: {
   const attachments = [...props.pendingAttachments, ...props.attachments];
   const collage = attachments.length > 1 && attachments.every(isImageAttachment);
   const imageProps = (index: number) => ({
+    picture: { messageId: props.messageId, index },
     className: "w-full bg-user-bubble-foreground/15",
     maxWidth: collage ? undefined : props.maxWidth,
     height: !collage
@@ -1192,37 +1216,40 @@ function UserMessageMedia(props: {
     })),
   ];
   return collage ? (
-    <View
-      className="overflow-hidden rounded-[20px] bg-border"
-      style={{ width: 320, maxWidth: "100%", alignSelf: "flex-end", gap: StyleSheet.hairlineWidth }}
-    >
-      {media.length === 3 ? (
-        <View className="flex-row" style={{ gap: StyleSheet.hairlineWidth }}>
-          <View className="min-w-0" style={{ flex: 3 }}>
-            {media[0]!.content}
-          </View>
-          <View className="min-w-0" style={{ flex: 2, gap: StyleSheet.hairlineWidth }}>
-            {media[1]!.content}
-            {media[2]!.content}
-          </View>
-        </View>
-      ) : (
-        media
-          .filter((_, index) => index % 2 === 0)
-          .map((item, index) => (
-            // oxlint-disable-next-line react/no-array-index-key -- delivery re-ids attachments; position is the stable identity
-            <View key={index} className="flex-row" style={{ gap: StyleSheet.hairlineWidth }}>
-              <View className="min-w-0 flex-1">{item.content}</View>
-              {media[index * 2 + 1] ? (
-                <View className="min-w-0 flex-1">{media[index * 2 + 1]!.content}</View>
-              ) : null}
-            </View>
-          ))
-      )}
+    <View style={{ width: 320, maxWidth: "100%", alignSelf: "flex-end" }}>
+      {props.receipt}
       <View
-        pointerEvents="none"
-        className="absolute inset-0 rounded-[20px] border border-border-subtle"
-      />
+        className="overflow-hidden rounded-[20px] bg-border"
+        style={{ gap: StyleSheet.hairlineWidth }}
+      >
+        {media.length === 3 ? (
+          <View className="flex-row" style={{ gap: StyleSheet.hairlineWidth }}>
+            <View className="min-w-0" style={{ flex: 3 }}>
+              {media[0]!.content}
+            </View>
+            <View className="min-w-0" style={{ flex: 2, gap: StyleSheet.hairlineWidth }}>
+              {media[1]!.content}
+              {media[2]!.content}
+            </View>
+          </View>
+        ) : (
+          media
+            .filter((_, index) => index % 2 === 0)
+            .map((item, index) => (
+              // oxlint-disable-next-line react/no-array-index-key -- delivery re-ids attachments; position is the stable identity
+              <View key={index} className="flex-row" style={{ gap: StyleSheet.hairlineWidth }}>
+                <View className="min-w-0 flex-1">{item.content}</View>
+                {media[index * 2 + 1] ? (
+                  <View className="min-w-0 flex-1">{media[index * 2 + 1]!.content}</View>
+                ) : null}
+              </View>
+            ))
+        )}
+        <View
+          pointerEvents="none"
+          className="absolute inset-0 rounded-[20px] border border-border-subtle"
+        />
+      </View>
     </View>
   ) : (
     <View className="items-end gap-2">
@@ -1230,14 +1257,16 @@ function UserMessageMedia(props: {
         <View
           // oxlint-disable-next-line react/no-array-index-key -- delivery re-ids attachments; a new key would remount the media
           key={index}
-          className="overflow-hidden rounded-[20px]"
           style={{ width: item.image ? undefined : 320, maxWidth: "100%" }}
         >
-          {item.content}
-          <View
-            pointerEvents="none"
-            className="absolute inset-0 rounded-[20px] border border-border-subtle"
-          />
+          {index === media.length - 1 ? props.receipt : null}
+          <View className="overflow-hidden rounded-[20px]">
+            {item.content}
+            <View
+              pointerEvents="none"
+              className="absolute inset-0 rounded-[20px] border border-border-subtle"
+            />
+          </View>
         </View>
       ))}
     </View>
@@ -1249,6 +1278,7 @@ function PendingMessageImage(props: {
   readonly className: string;
   readonly maxWidth?: number;
   readonly height?: number;
+  readonly picture?: { messageId: string; index: number };
   readonly handoff?: SentImageHandoff;
   readonly onImageLoad?: (image: SentImageHandoff) => void;
   readonly onPressPreview: (source: FilePreviewSource) => void;
@@ -1264,6 +1294,7 @@ function PendingMessageImage(props: {
   return (
     <MessageImage
       key={attachment.id}
+      picture={props.picture}
       source={uri == null ? undefined : { uri }}
       className={props.className}
       maxWidth={props.maxWidth}
@@ -1271,7 +1302,7 @@ function PendingMessageImage(props: {
       accessibilityLabel={gt`Open ${{ name: attachment.name }}`}
       {...handoffProps(handoff)}
       onLoad={(size) => {
-        if (uri) props.onImageLoad?.({ uri, aspectRatio: size.width / size.height });
+        if (uri) props.onImageLoad?.({ uri, size, aspectRatio: size.width / size.height });
       }}
       onPress={() => {
         const source = composerImageGallery([attachment])[0];
@@ -2596,6 +2627,7 @@ function renderFeedEntry(
   info: { item: GroupedThreadFeedRow; index: number },
   props: Pick<
     ThreadFeedProps,
+    | "sends"
     | "detailRef"
     | "environmentId"
     | "onOpenAgents"
@@ -2609,6 +2641,7 @@ function renderFeedEntry(
     | "workspaceRoot"
     | "worktreeSetup"
   > & {
+    readonly afterLanding: boolean;
     readonly plans: ReturnType<typeof threadFeedPlans> | null;
     readonly arrivals: TranscriptArrivals;
     readonly reveals: MarkdownReveals | null;
@@ -2680,9 +2713,18 @@ function renderFeedEntry(
   }
 
   if (entry.type === "pending-fold") {
+    if (entry.reserve) return <View aria-hidden style={{ height: 20 }} />;
+    if (entry.label)
+      return (
+        <View className="flex-row items-center gap-[7px]">
+          <SymbolView name="clock" size={14} tintColor={iconSubtleColor} />
+          <Text className="text-foreground-muted" style={{ fontSize: 13, lineHeight: 20 }}>
+            {entry.label}
+          </Text>
+        </View>
+      );
     return (
       <AfterSend
-        sentAt={entry.createdAt}
         className={
           minimal
             ? "flex-row items-center"
@@ -2776,7 +2818,7 @@ function renderFeedEntry(
   if (entry.type === "thinking") {
     return (
       <AfterSend
-        sentAt={entry.createdAt}
+        immediate={props.afterLanding}
         wait
         reveals={props.reveals}
         runId={entry.runId}
@@ -3331,7 +3373,6 @@ function renderFeedEntry(
       );
       const receipt = (
         <AfterSend
-          sentAt={message.createdAt}
           className={
             minimal
               ? "mb-[4px] flex-row flex-wrap items-center justify-end gap-1"
@@ -3457,11 +3498,22 @@ function renderFeedEntry(
             <GuestMessageName name={presentation.guestName} />
           ) : null}
           {mediaAttachments.length + pendingMedia.length > 0 ? (
-            <View
-              className={hasBubble ? "mb-2" : undefined}
-              style={{ width: props.duoColumns && !minimal ? "85%" : props.userBubbleMaxWidth }}
+            <MessageBubble
+              kind="media"
+              messageId={message.id}
+              color={undefined}
+              cornerRadius={0}
+              style={{
+                width: props.duoColumns && !minimal ? "85%" : props.userBubbleMaxWidth,
+                marginBottom: hasBubble ? 8 : 0,
+              }}
             >
               <UserMessageMedia
+                receipt={
+                  !hasBubble && !incoming ? (
+                    <AgentReceipt sends={props.sends} message={message} />
+                  ) : null
+                }
                 messageId={message.id}
                 attachments={mediaAttachments}
                 pendingAttachments={pendingMedia}
@@ -3470,7 +3522,7 @@ function renderFeedEntry(
                 onPressPreview={props.onPressPreview}
                 onPlaybackStart={props.onPlaybackStart}
               />
-            </View>
+            </MessageBubble>
           ) : null}
           {fileCards ? (
             <View
@@ -3504,11 +3556,7 @@ function renderFeedEntry(
           {incoming ? (
             header
           ) : hasBubble ? (
-            <MessageBubble
-              messageId={message.id}
-              sentAt={message.createdAt}
-              color={voiceOnly ? undefined : userBubbleColor}
-              cornerRadius={minimal ? 16 : 20}
+            <View
               style={{
                 minWidth: 0,
                 maxWidth: props.duoColumns && !minimal ? "85%" : props.userBubbleMaxWidth,
@@ -3521,10 +3569,21 @@ function renderFeedEntry(
                       : null),
               }}
             >
-              {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
-              {header}
-              {bubbleBodyVisible ? body : null}
-            </MessageBubble>
+              <AgentReceipt
+                sends={props.sends}
+                message={message}
+                lastLineCenter={(minimal ? 12 : 10) + styles.nativeTextStyle.lineHeight / 2}
+              />
+              <MessageBubble
+                messageId={message.id}
+                color={voiceOnly ? undefined : userBubbleColor}
+                cornerRadius={minimal ? 16 : 20}
+              >
+                {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
+                {header}
+                {bubbleBodyVisible ? body : null}
+              </MessageBubble>
+            </View>
           ) : null}
           {bubbleBodyVisible ? null : collapsedProblem}
           {modelSwitchNote}
@@ -4031,6 +4090,7 @@ const FEED_HIDDEN = { opacity: 0, transitionDuration: 0 } as const;
 const LiveReply = createContext(false);
 
 function DisclosureRow(props: {
+  sends: SendPresentation;
   arrivals: TranscriptArrivals;
   workRowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   iconSubtleColor: ColorValue;
@@ -4048,14 +4108,18 @@ function DisclosureRow(props: {
   const { row, layout, arrivals } = props;
   const itemKey = row.id;
   const gt = useGT();
-  const [wait] = useState(() => arrivals.replacesWait(row, props.index));
+  const [burst] = useState(() => props.sends.entrance(props.rows, props.index));
+  const [wait] = useState(() => (burst !== null ? null : arrivals.replacesWait(row, props.index)));
   const [insertion] = useState(() =>
-    props.kind === "other" || props.kind === "thinking"
+    burst !== null || props.kind === "other" || props.kind === "thinking"
       ? null
       : arrivals.index(props.rows, props.index),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Retire the insertion even if this cell immediately leaves the render window.
-  useLayoutEffect(() => arrivals.mounted(itemKey), [arrivals, itemKey]);
+  useLayoutEffect(() => {
+    arrivals.mounted(itemKey);
+    props.sends.mount(itemKey);
+  }, [arrivals, itemKey, props.sends]);
   const previous = layout?.positions.get(itemKey);
   const subscribe = useCallback(
     (notify: () => void) => {
@@ -4145,7 +4209,9 @@ function DisclosureRow(props: {
               : undefined
         }
       >
-        {wait && keepsBrain ? (
+        {burst !== null && burst >= 0 && !props.reduced ? (
+          <ResponseArrival index={burst}>{body}</ResponseArrival>
+        ) : wait && keepsBrain ? (
           <PreviousThinkingLabel value={wait.providerStartingLabel ?? wait.label ?? gt`Thinking`}>
             {body}
           </PreviousThinkingLabel>
@@ -5146,7 +5212,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const openSetupDetails = () => setSetupDetailsThreadId(props.threadId);
   // LegendList caches rows across renderItem changes. Keep their shared inputs current,
   // including turn completion when the last message arrives before the turn settles.
+  const presentSends = useSyncExternalStore(props.sends.subscribe, props.sends.snapshot);
   const listAppearanceData = {
+    presentSends,
     plans,
     // Rows hold translated text, so a language switch has to invalidate them.
     locale,
@@ -5287,7 +5355,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   // Keep these derivations separate so React Compiler can reuse extraData. A fresh
   // extraData makes LegendList recheck fixed sizes for every row, including offscreen ones.
-  const presentedFeed = useMemo(
+  const ungatedFeed = useMemo(
     () =>
       appendGuestPendingMessages(
         appendPendingTurn(shownFeed, { zen: props.toolCallVisibility === "zen", startedRunId }, m),
@@ -5296,6 +5364,20 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       ),
     [appendPendingTurn, shownFeed, props.toolCallVisibility, startedRunId, m, guestShare],
   );
+  const presentedFeed = presentSends.present(
+    ungatedFeed,
+    m(msg("Working…")),
+    m(msg("Sending…")),
+    m(msg("Receipt unconfirmed")),
+    props.latestRun?.status === "running" ? latestId : null,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Capture the visible boundary before a later submission can change the feed.
+  useLayoutEffect(() => props.sends.committed(presentedFeed), [props.sends, presentedFeed]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Returning to a thread must never replay its flight, arrivals or receipts.
+  useLayoutEffect(() => {
+    if (!focused || !appActive) props.sends.leave();
+    return () => props.sends.leave();
+  }, [props.sends, focused, appActive]);
   const lastRow = presentedFeed.at(-1);
   // From the send on, so the list's end does not move again when the run starts. The list also
   // hides its rows for a moment to take in a footer that appears later.
@@ -6054,6 +6136,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     if (gapSeamsByRow.has(entry.id)) return undefined;
     if (entry.type === "guest-pending") return undefined;
     if (entry.type === "pending-fold") {
+      if (entry.reserve || entry.label) return entry.reserve ? 20 : undefined;
       return workRowSizing.fixedRowHeight === undefined
         ? undefined
         : resolveThreadFeedFixedItemSize("run-fold", minimal);
@@ -6208,6 +6291,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     <DisclosureRow
       key={info.item.id}
       row={info.item}
+      sends={props.sends}
       arrivals={arrivals}
       workRowSizing={workRowSizing}
       iconSubtleColor={iconSubtleColor}
@@ -6262,9 +6346,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             />
           ) : null}
           {renderFeedEntry(info, {
+            sends: props.sends,
+            afterLanding: props.sends.entrance(info.data, info.index) !== null,
             plans,
             arrivals,
-            reveals: EASES_ROWS && !reduceMotion ? reveals : null,
+            reveals:
+              EASES_ROWS && !reduceMotion && props.sends.entrance(info.data, info.index) === null
+                ? reveals
+                : null,
             m,
             detailRef: props.detailRef,
             formatMessageTime,
@@ -6374,7 +6463,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 : `${props.overlayCard ?? "none"}:${disclosureMoves}:${toggles}`
             }
             pinned={anchoredEndSpace !== undefined}
-            crossToEnd={props.crossToEnd}
+            launchSend={props.launchSend}
             topInset={anchorTopInset}
             following={props.followingEnd && !jumpReady}
           >

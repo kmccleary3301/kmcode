@@ -2,6 +2,7 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { ReceiptMark } from "../../features/threads/SendFeedback";
 import { AfterSend } from "../../features/threads/AfterSend";
 import { MarkdownReveals } from "../../native/markdownReveal";
 import { MOBILE_MOTION } from "../../lib/designTokens";
@@ -9,6 +10,7 @@ import { ListCell, useListArrivals } from "./ListMotion";
 import { Arrive, MotionSwap, useMobileMotion } from "./Motion";
 
 const motion = vi.hoisted(() => ({
+  announce: vi.fn(),
   duration: 200,
   reduced: false,
   measure: undefined as undefined | ((height: number) => void),
@@ -25,7 +27,13 @@ vi.mock("../../lib/easing", () => ({
   MOBILE_EASING: { move: "move", arrive: "arrive" },
   MOBILE_TRANSITION: {},
 }));
-vi.mock("react-native", () => ({ View: "div", Platform: { OS: "android", Version: 36 } }));
+vi.mock("gt-react-native", () => ({ useGT: () => String.raw }));
+vi.mock("./AppSymbol", () => ({ SymbolView: () => <span>check</span> }));
+vi.mock("react-native", () => ({
+  AccessibilityInfo: { announceForAccessibility: motion.announce },
+  View: "div",
+  Platform: { OS: "android", Version: 36 },
+}));
 vi.mock("react-native-worklets", () => ({
   scheduleOnRN: (fn: (id: string) => void, id: string) => fn(id),
 }));
@@ -86,6 +94,7 @@ vi.mock("react-native-reanimated", async () => {
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  motion.announce.mockClear();
   motion.duration = MOBILE_MOTION.enter;
   motion.reduced = false;
   motion.measure = undefined;
@@ -245,7 +254,7 @@ it("reserves a wait slot without handing it off until the preceding text finishe
   const shown = vi.fn();
   act(() =>
     root.render(
-      <AfterSend sentAt="" wait onShown={shown} reveals={reveals} runId={null}>
+      <AfterSend wait onShown={shown} reveals={reveals} runId={null}>
         Thinking
       </AfterSend>,
     ),
@@ -266,3 +275,33 @@ it("reserves a wait slot without handing it off until the preceding text finishe
   });
   expect(shown).toHaveBeenCalledTimes(1);
 });
+
+it.each([false, true])(
+  "times one receipt from first layout even after a late mount, reduced motion %s",
+  (reduced) => {
+    vi.useFakeTimers();
+    motion.reduced = reduced;
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    using _dispose = { [Symbol.dispose]: () => act(() => root.unmount()) };
+    act(() => root.render(<ReceiptMark label="Received by agent" />));
+    act(() => {
+      vi.advanceTimersByTime(450);
+    });
+    expect(motion.announce).not.toHaveBeenCalled();
+    act(() => motion.measure?.(14));
+    act(() => {
+      vi.advanceTimersByTime(720);
+    });
+    act(() => motion.measure?.(14));
+    act(() => {
+      vi.advanceTimersByTime(479);
+    });
+    expect(host.textContent).toBe("check");
+    expect(motion.announce).toHaveBeenCalledExactlyOnceWith("Received by agent");
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(host.textContent).toBe("");
+  },
+);

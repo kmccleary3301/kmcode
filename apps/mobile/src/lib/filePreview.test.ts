@@ -12,6 +12,7 @@ import { AudioFilePreview } from "../features/files/AudioFilePreview";
 import { MediaVideoPlayer } from "../components/MediaVideoPlayer";
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { acquireAudioSession, activateAudioSession, releaseAudioSession } from "./audioSession";
+import { SendPresentation } from "../features/threads/send-presentation";
 import { ThreadFeed } from "../features/threads/ThreadFeed";
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
 import type { MarkdownImageRenderer } from "../native/SelectableMarkdownText";
@@ -248,10 +249,10 @@ vi.mock("../native/SelectableMarkdownText", () => ({
 vi.mock("@legendapp/list/keyboard", () => ({
   KeyboardAwareLegendList: (props: {
     data: ThreadFeedEntry[];
-    renderItem(info: { item: ThreadFeedEntry; index: number }): ReactNode;
+    renderItem(info: { item: ThreadFeedEntry; index: number; data: ThreadFeedEntry[] }): ReactNode;
   }) =>
     props.data.map((item, index) =>
-      createElement("div", { key: item.id }, props.renderItem({ item, index })),
+      createElement("div", { key: item.id }, props.renderItem({ item, index, data: props.data })),
     ),
 }));
 vi.mock("react-native-keyboard-controller", () => ({
@@ -265,16 +266,21 @@ vi.mock("@legendapp/list/react-native", () => ({
   useViewabilityAmount: (callback: (token: { sizeVisible: number }) => void) =>
     useEffect(() => callback({ sizeVisible: 1 }), [callback]),
 }));
+vi.mock("react-native-gesture-handler", () => ({}));
+vi.mock("react-native-worklets", () => ({ scheduleOnRN: (callback: () => void) => callback() }));
 vi.mock("react-native-reanimated", () => {
   const transition = {
     delay: () => transition,
+    reduceMotion: () => transition,
     duration: () => transition,
     easing: () => transition,
   };
   return {
+    ReduceMotion: { System: "system" },
     default: { View: ({ children }: { children?: ReactNode }) => children },
     LayoutAnimationConfig: ({ children }: { children?: ReactNode }) => children,
     FadeIn: transition,
+    FadeOut: transition,
     FadeInDown: transition,
     FadeInUp: transition,
     LinearTransition: transition,
@@ -659,6 +665,8 @@ describe("ThreadFeed previews", () => {
       await act(async () =>
         root.render(
           createElement(ThreadFeed, {
+            sends: new SendPresentation(),
+            launchSend: { current: null },
             environmentId: EnvironmentId.make("environment-1"),
             threadId,
             detailRef: null,

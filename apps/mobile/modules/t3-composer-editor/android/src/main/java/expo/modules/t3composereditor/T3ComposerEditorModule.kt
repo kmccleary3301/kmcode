@@ -242,10 +242,6 @@ class T3ComposerEditorModule : Module() {
       AsyncFunction("readState") { view: T3ComposerEditorView ->
         view.readState()
       }
-      AsyncFunction("armSend") { view: T3ComposerEditorView, sentAfter: Double ->
-        view.armSend(sentAfter.toLong())
-      }
-      AsyncFunction("disarmSend") { view: T3ComposerEditorView -> view.disarmSend() }
       AsyncFunction("setSelection") { view: T3ComposerEditorView, start: Int, end: Int ->
         view.setSelection(start, end)
       }

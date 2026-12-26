@@ -1,4 +1,6 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
+import { SendPresentation, type LaunchSend, type SendKind } from "./send-presentation";
+import { InlineQueue } from "./ThreadQueueControl";
 import { ComposerSlot } from "./ComposerSlot";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -126,10 +128,12 @@ import { useGT, useLocale, useMessages, plural, part } from "gt-react-native";
 
 import {
   AppState,
+  findNodeHandle,
   Keyboard,
   Platform,
   useWindowDimensions,
   View,
+  type ViewInstance,
   type GestureResponderEvent,
   type LayoutChangeEvent,
 } from "react-native";
@@ -386,7 +390,7 @@ export interface ThreadDetailScreenProps {
       hasAttachmentsOrContext: boolean,
     ) => Promise<boolean | "responded">,
     /** Told whether the message goes to the queue's button instead of the transcript. */
-    onWillEnqueue?: (joinsQueue: boolean) => void,
+    onWillEnqueue?: (joinsQueue: boolean, id: MessageId) => void,
   ) => Promise<MessageId | null>;
   /** Queues a standalone text command, such as `/goal clear`, without touching the draft. */
   readonly onSendCommand: (text: string) => Promise<MessageId | null>;
@@ -445,7 +449,6 @@ const USAGE_LIMITS_PANEL_GAP = 12;
 const FEED_END_GAP = 16;
 const USAGE_LIMITS_PANEL_MIN_HEIGHT = 44;
 
-const SENT_ROW_LANDING_LIMIT_MS = 120;
 const LEFT_END_AFTER_MS = 250;
 
 // A card that needs an answer rises out of the composer. Notices only fade.
@@ -777,7 +780,10 @@ function ThreadDetailBody(
     return () => cancelAnimationFrame(frame);
   }, [editingRunId, composerEditorRef]);
   const listRef = useRef<LegendListRef>(null);
-  const crossToEnd = useRef<(() => Promise<boolean>) | null>(null);
+  const launchSend = useRef<LaunchSend>(null);
+  const composerEdge = useRef<ViewInstance>(null);
+  const [sends] = useState(() => new SendPresentation());
+  const promotingCard = useSyncExternalStore(sends.subscribe, sends.liftingQueueCard);
   const feedTouchStartRef = useRef<{ pageX: number; pageY: number; timestamp: number } | null>(
     null,
   );
@@ -1709,9 +1715,20 @@ function ThreadDetailBody(
       : (appAtomRegistry.get(
           environmentThreadDetails.pendingRequestsAtom(props.selectedThreadDetailRef),
         )?.approvals ?? []);
+  const launch = (id: string, kind: SendKind, keyboard = false) => {
+    const edge = findNodeHandle(composerEdge.current);
+    const animated = !reduceMotion && !keyboard;
+    const landing = launchSend.current?.(id, kind, edge ?? -1, animated);
+    if (!animated) {
+      void landing?.catch(() => undefined);
+      return undefined;
+    }
+    return landing;
+  };
   const handleSendMessage = async (
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
+    keyboard = false,
   ) => {
     const scope = threadScope.current.signal;
     const targetThreadKey = selectedThreadKey;
@@ -1764,13 +1781,20 @@ function ThreadDetailBody(
           }
         : undefined;
     let dismissingKeyboard = false;
-    let addsRow = true;
-    const messageId = await props.onSendMessage(followUp, declineBeforeDispatch, (joinsQueue) => {
-      addsRow = !joinsQueue;
-      if (scope.aborted || !hasUserMessage || !isAtEnd || !KeyboardController.isVisible()) return;
-      setSendingWithKeyboard(true);
-      dismissingKeyboard = Platform.OS === "ios";
-    });
+    const messageId = await props.onSendMessage(
+      followUp,
+      declineBeforeDispatch,
+      (joinsQueue, id) => {
+        if (Platform.OS === "android" && !scope.aborted) {
+          const flight = launch(id, joinsQueue ? "queue" : "send", keyboard);
+          if (joinsQueue) void flight?.catch(() => undefined);
+          else sends.begin(id, flight);
+        }
+        if (scope.aborted || !hasUserMessage || !isAtEnd || !KeyboardController.isVisible()) return;
+        setSendingWithKeyboard(true);
+        dismissingKeyboard = Platform.OS === "ios";
+      },
+    );
     if (messageId === null || scope.aborted) {
       return messageId;
     }
@@ -1789,43 +1813,8 @@ function ThreadDetailBody(
     // Android opens a thread on its first message with that row already in place at the top, so
     // there is nothing to scroll to.
     const opensOnMessage = Platform.OS === "android" && nextAnchorMessageId === messageId;
-    if (
-      Platform.OS === "android" &&
-      !opensOnMessage &&
-      addsRow &&
-      contentPresentationKind === "ready" &&
-      (KeyboardController.isVisible() || !isAtEnd)
-    ) {
-      // The closing keyboard holds the list's old end in place, which would keep the sent row under
-      // the composer until it finished. Bring the row up first, then close. A message sent while
-      // reading further up brings the reader to it, since its bubble needs somewhere to land.
-      const land = async () => {
-        const list = listRef.current;
-        if (!list || scope.aborted) return;
-        const state = list.getState();
-        const returning = !isAtEnd && !reduceMotion;
-        // Scroll through nearby rows. Beyond a viewport LegendList can recycle the entire
-        // starting window, so the native list keeps that frame over the new one instead.
-        const crossed =
-          returning &&
-          state.distanceFromEnd > state.scrollLength &&
-          (await crossToEnd.current?.().catch(() => false));
-        if (scope.aborted || list !== listRef.current) return;
-        await Promise.race([
-          list.scrollToEnd({ animated: returning && !crossed }),
-          new Promise((resolve) => setTimeout(resolve, SENT_ROW_LANDING_LIMIT_MS)),
-        ]);
-      };
-      requestAnimationFrame(() => {
-        void land()
-          .catch(() => undefined)
-          .finally(() => {
-            if (!scope.aborted) collapseComposer();
-          });
-      });
-    } else if (!dismissingKeyboard) {
-      collapseComposer();
-    }
+    // Native follows the end and the IME together. A late JS scroll would reclaim a drag.
+    if (!dismissingKeyboard && Platform.OS !== "android") collapseComposer();
     const followSubmission =
       contentPresentationKind === "ready" &&
       !opensOnMessage &&
@@ -2023,7 +2012,8 @@ function ThreadDetailBody(
     activeWorkStartedAt: props.activeWorkStartedAt,
     runlessWorkActive: props.runlessWorkActive ?? false,
     listRef,
-    crossToEnd,
+    launchSend,
+    sends,
     freeze,
     anchorMessageId,
     openAtLastUserMessage,
@@ -2229,8 +2219,7 @@ function ThreadDetailBody(
                         threadId: props.selectedThread.id,
                       });
                     }}
-                    queuedCount={queuedCount}
-                    queuedSend={messagesJoiningQueue.at(-1)}
+                    queuedCount={promotingCard ? 0 : queuedCount}
                     onOpenQueue={() => {
                       Keyboard.dismiss();
                       navigation.navigate("ThreadQueue", {
@@ -2448,7 +2437,22 @@ function ThreadDetailBody(
                   </ComposerPanels>
                 </View>
 
-                <ComposerSlot hidden={composerSlotHidden}>
+                {Platform.OS === "android" && !composerSlotHidden && queuedCount > 0 ? (
+                  <InlineQueue
+                    environmentId={props.environmentId}
+                    threadId={props.selectedThread.id}
+                    joining={messagesJoiningQueue}
+                    sends={sends}
+                    launch={launch}
+                    onOpen={() =>
+                      navigation.navigate("ThreadQueue", {
+                        environmentId: props.environmentId,
+                        threadId: props.selectedThread.id,
+                      })
+                    }
+                  />
+                ) : null}
+                <ComposerSlot hidden={composerSlotHidden} edge={composerEdge}>
                   {isProviderSubagent ? (
                     <View
                       className="self-center px-3 pt-1.5"

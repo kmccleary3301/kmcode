@@ -9,6 +9,18 @@ import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineToke
 
 export const REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL = msg("Remove queued message");
 
+// The inline card already shows its pictures. Keep context URLs out of the caption.
+export function inlineQueueCaption(text: string, hasPictures: boolean): string {
+  if (isAttachmentOnlyBootstrapPrompt(text)) return "";
+  return assistantCitationsToPlainText(
+    composerFileLinksToPlainText(
+      replaceComposerContextReferences(text, (reference) =>
+        hasPictures && reference.kind === "image" ? "" : reference.label,
+      ),
+    ),
+  ).trim();
+}
+
 export interface ThreadQueueRowControls {
   readonly canDismiss: boolean;
   readonly canEdit: boolean;
@@ -47,13 +59,7 @@ export function resolveThreadQueueRowControls(input: {
     canSend: mutationEnabled && (input.canPromoteToSteer || input.canSendNow) && !isEditing,
     dismissAccessibilityLabel: REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL,
     // Editing and sending keep the original text so quoted citations stay linked.
-    displayText: isAttachmentOnlyBootstrapPrompt(input.text)
-      ? ""
-      : assistantCitationsToPlainText(
-          composerFileLinksToPlainText(
-            replaceComposerContextReferences(input.text, (reference) => reference.label),
-          ),
-        ).trim(),
+    displayText: inlineQueueCaption(input.text, false),
     isEditing,
   };
 }

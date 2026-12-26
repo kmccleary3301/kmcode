@@ -1,5 +1,7 @@
 package expo.modules.t3composereditor
 
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ScrollView
@@ -13,6 +15,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], manifest = Config.NONE)
@@ -45,18 +48,49 @@ class ListEaseTest {
   }
 
   @Test
-  fun distantSendHandsOffAtLowContrast() {
-    assertEquals(1f, viewportInk(1f))
-    var previous = 1f
-    for (time in 0..250) {
-      val old = viewportInk((90f - time) / 90)
-      val incoming = viewportInk((time - 90f) / 160)
-      assertFalse(old > 0.07f && incoming > 0.07f)
-      assertFalse(old + incoming < 0.05f)
-      assertFalse(old > previous)
-      previous = old
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun aReusedDecoderBufferCannotChangeTheQueuedThumbnail() {
+    val bitmap = Bitmap.createBitmap(1024, 512, Bitmap.Config.ARGB_8888)
+    bitmap.eraseColor(Color.MAGENTA)
+    val pixels = stableThumbnail(bitmap)
+    bitmap.eraseColor(Color.BLUE)
+    assertEquals(512, pixels.width)
+    assertEquals(256, pixels.height)
+    assertEquals(Color.MAGENTA, pixels.getPixel(100, 100))
+    assertEquals(Color.BLUE, bitmap.getPixel(100, 100))
+  }
+
+  @Test
+  fun sendCutsOnlyRemoteHistoryAtAnyDensityOrOrientation() {
+    assertEquals(0, historyCut(210, 420, 1f))
+    assertEquals(211, historyCut(211, 420, 1f))
+    assertEquals(0, historyCut(720, 2200, 3f))
+    assertEquals(721, historyCut(721, 2200, 3f))
+    assertEquals(900, historyCut(900, 420, 1f))
+    assertEquals(0, historyCut(0, 0, 2.625f))
+  }
+
+  @Test
+  fun aLateMarkdownCellGetsItsOwnFirstPaintEvenWhenTheListTookLongerThanTheFlight() {
+    val cellMountedAt = 340L
+    assertTrue(awaitCaption(false, 340L - cellMountedAt))
+    assertFalse(awaitCaption(false, 356L - cellMountedAt))
+    assertTrue(awaitCaption(true, 499L - cellMountedAt))
+    assertFalse(awaitCaption(true, 500L - cellMountedAt))
+  }
+
+  @Test
+  fun horizontalTravelLeadsTheSharedVerticalAndListClock() {
+    assertEquals(.5f, travel(75, 150), .002f)
+    assertEquals(1f, travel(150, 150), 0f)
+    assertEquals(.5f, travel(120), .002f)
+    assertEquals(104f, (112 + 96) * travel(120), .5f)
+    assertEquals(1f, travel(240), 0f)
+    assertEquals(0f, travel(-1), 0f)
+    for (ms in 0L..240L) {
+      assertTrue(travel(ms) <= travel(ms + 1))
+      assertTrue(travel(ms) <= travel(ms, 150))
     }
-    assertEquals(0f, previous)
   }
 
   @Test

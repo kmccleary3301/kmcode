@@ -3,8 +3,8 @@ import { View, type StyleProp, type ViewStyle } from "react-native";
 
 export interface MessageBubbleProps {
   readonly messageId: string;
-  /** When the message was sent, as an ISO date. */
-  readonly sentAt: string;
+  readonly kind?: "text" | "draft" | "photo" | "media" | "queue" | "tile";
+  readonly ordinal?: number;
   readonly color: string | undefined;
   readonly cornerRadius: number;
   readonly style?: StyleProp<ViewStyle>;

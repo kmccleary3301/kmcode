@@ -1,3 +1,4 @@
+import { rememberSubmissionImages } from "../lib/sentImageHandoff";
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
@@ -720,7 +721,7 @@ export function useThreadComposerState(input: {
       text: string,
       hasAttachmentsOrContext: boolean,
     ) => Promise<boolean | "responded">,
-    onWillEnqueue?: (joinsQueue: boolean) => void,
+    onWillEnqueue?: (joinsQueue: boolean, id: MessageId) => void,
   ) => {
     if (
       selectedThreadShell &&
@@ -1007,10 +1008,12 @@ export function useThreadComposerState(input: {
       !keptFullHistory &&
       resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
     const messageId = MessageId.make(metadata.messageId);
+    rememberSubmissionImages(messageId, attachments);
     onWillEnqueue?.(
       followUpDispatchMode === "queue" &&
         activeThreadBusy &&
         selectedEnvironmentRuntime?.connectionState === "connected",
+      messageId,
     );
     clearThreadComposerError(threadKey);
     const enqueuePromise = enqueueThreadOutboxMessage({

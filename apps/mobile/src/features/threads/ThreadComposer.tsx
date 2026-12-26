@@ -227,6 +227,7 @@ export interface ThreadComposerProps {
   readonly onSendMessage: (
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
+    keyboard?: boolean,
   ) => Promise<MessageId | null>;
   readonly onShowUsageLimits: (report: UsageLimitsReport | null) => void;
   readonly canSwitchProvider: boolean;
@@ -303,7 +304,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const messages = useMessages();
   const project = useProject(scopeProjectRef(props.environmentId, props.selectedThread.projectId));
   const projects = useProjects();
-  const { themeVariables: materialTheme, motion, transcriptStyle } = useAppearancePreferences();
+  const { themeVariables: materialTheme, transcriptStyle } = useAppearancePreferences();
   const fadeHeight = Platform.OS === "android" && transcriptStyle === "minimal" ? 12 : 24;
   const composerPanel = materialTheme["--color-composer-panel"];
   const navigation = useNavigation();
@@ -650,6 +651,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
   const showAttachmentStrip =
     isExpanded ||
+    stripAttachments.length > 1 ||
     stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
     queuedEditAttachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   const offeredPromptSuggestion =
@@ -771,7 +773,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     settingsSheetPresentation.onEditorFocusChange(false);
     onEditorFocusChange?.(false);
   };
-  const handleSend = async (followUp?: ActiveTurnComposerAction) => {
+  const handleSend = async (followUp?: ActiveTurnComposerAction, keyboard = false) => {
     if (isSubmissionLocked || sendBlockedReason !== null) return;
     // Native can accept a paste before the render that disables Send.
     if (nativePasteSubmit.deferSend(followUp)) return;
@@ -833,16 +835,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         )
       );
     };
-    if (motion !== "immediate") inputRef.current?.armSend?.();
-    const sent = await settlePromise(() => onSendMessage(followUp, stillSendable));
+    const sent = await settlePromise(() => onSendMessage(followUp, stillSendable, keyboard));
     inFlightThreadIdsRef.current.delete(threadKey);
     if (AsyncResult.isFailure(sent)) {
-      inputRef.current?.disarmSend?.();
       console.error("[composer] send failed", squashAtomCommandFailure(sent));
       return;
     }
     if (sent.value === null) {
-      inputRef.current?.disarmSend?.();
       return;
     }
     if (isSkillReloadCommand(draftAtSend.text) && props.projectCwd) {
@@ -904,7 +903,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const editingAttachments = hasEditingAttachments ? (
     <>
       {queuedEdit !== null && queuedEditAttachments.length > 0 ? (
-        <Animated.View className="px-[14px] pb-2.5 pt-2" entering={FADE_IN} exiting={FADE_OUT}>
+        <Animated.View
+          className="px-[14px] pb-2.5 pt-2"
+          entering={FADE_IN}
+          exiting={Platform.OS === "android" ? undefined : FADE_OUT}
+        >
           <ComposerQueuedEditAttachments
             environmentId={props.environmentId}
             attachments={queuedEditAttachments}
@@ -914,7 +917,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         </Animated.View>
       ) : null}
       {stripAttachments.length > 0 || pendingNativeImageCount > 0 ? (
-        <Animated.View className="px-[14px] pb-2.5 pt-2" entering={FADE_IN} exiting={FADE_OUT}>
+        <Animated.View
+          className="px-[14px] pb-2.5 pt-2"
+          entering={FADE_IN}
+          exiting={Platform.OS === "android" ? undefined : FADE_OUT}
+        >
           <ComposerAttachmentStrip
             environmentId={props.environmentId}
             attachments={stripAttachments}
@@ -1122,21 +1129,23 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             }}
           >
             <View className="flex-row items-end">
-              <ComposerAttachmentButton
-                size={usesLargeControls ? "large" : "regular"}
-                disabled={isEditorLocked}
-                supportsFiles={
-                  props.serverConfig?.environment.capabilities.fileAttachments !== undefined
-                }
-                onPickMedia={props.onPickDraftMedia}
-                onPickFiles={props.onPickDraftFiles}
-                {...(canAddSecret
-                  ? {
-                      onAddSecret: () =>
-                        openAddSecret(captureComposerDraftInsertion(composerDraftKey)),
-                    }
-                  : {})}
-              />
+              <View onLayout={compactEditor.onLeadingLayout} className="shrink-0">
+                <ComposerAttachmentButton
+                  size={usesLargeControls ? "large" : "regular"}
+                  disabled={isEditorLocked}
+                  supportsFiles={
+                    props.serverConfig?.environment.capabilities.fileAttachments !== undefined
+                  }
+                  onPickMedia={props.onPickDraftMedia}
+                  onPickFiles={props.onPickDraftFiles}
+                  {...(canAddSecret
+                    ? {
+                        onAddSecret: () =>
+                          openAddSecret(captureComposerDraftInsertion(composerDraftKey)),
+                      }
+                    : {})}
+                />
+              </View>
               {addingSecret ? (
                 <ComposerAddSecretSheet
                   environmentId={props.environmentId}
@@ -1304,6 +1313,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       alternate && sendPresentation.alternate !== null
                         ? sendPresentation.alternate
                         : undefined,
+                      true,
                     )
                   }
                   submitTitle={sendPresentation.label}

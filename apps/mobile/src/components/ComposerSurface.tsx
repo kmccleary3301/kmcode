@@ -63,6 +63,7 @@ export function useCompactComposerEditor(
   const contentHeight = contentSize.height;
   const rowWidth = useSharedValue(0);
   const editorX = useSharedValue(0);
+  const leadingWidth = useSharedValue<number | null>(null);
   const editorWidth = useSharedValue(0);
   const inset =
     Platform.OS === "android" ? COLLAPSED_EDITOR_DEFAULT_INSET : collapsedEditorInset(text);
@@ -120,11 +121,14 @@ export function useCompactComposerEditor(
     [target, animate],
   );
   const editorStyle = useAnimatedStyle(() => {
+    // A locale change can mirror the row before I18nManager refreshes. The attachment
+    // control always precedes the input, so its measured width gives the logical start.
+    const leading = leadingWidth.value;
     const compactInsets = compactEditorInsets({
-      slotX: editorX.value,
+      slotX: leading ?? editorX.value,
       slotWidth: editorWidth.value,
       rowWidth: rowWidth.value,
-      isRTL,
+      isRTL: leading === null && isRTL,
     });
     const progress = expansion.value;
     // Hanging from the row top lets the text ride the growing edge and ignore the stale
@@ -137,9 +141,10 @@ export function useCompactComposerEditor(
       opacity: isExpanded || editorWidth.value > 0 ? 1 : 0,
       height,
       top: compactBottom * (1 - progress),
-      left: compactInsets.left + (EXPANDED_EDITOR_INSET - compactInsets.left) * progress,
-      // Snapping the far edge keeps the line from rewrapping while the near edge moves.
-      right: isExpanded ? EXPANDED_EDITOR_INSET : compactInsets.right,
+      // Android applies animated left and right as physical edges. Use logical edges so an RTL
+      // hint occupies the same measured slot as the draft, clear of both toolbar buttons.
+      start: compactInsets.left + (EXPANDED_EDITOR_INSET - compactInsets.left) * progress,
+      end: isExpanded ? EXPANDED_EDITOR_INSET : compactInsets.right,
     };
   });
   const rowHeight = useDerivedValue(
@@ -161,6 +166,9 @@ export function useCompactComposerEditor(
             .reduceMotion(ReduceMotion.System)
         : undefined,
     editorStyle,
+    onLeadingLayout: (event: { nativeEvent: { layout: { width: number } } }) => {
+      leadingWidth.set(event.nativeEvent.layout.width);
+    },
     onRowLayout: (event: { nativeEvent: { layout: { width: number } } }) => {
       rowWidth.set(event.nativeEvent.layout.width);
     },

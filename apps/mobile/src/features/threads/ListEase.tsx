@@ -1,3 +1,4 @@
+import type { LaunchSend } from "./send-presentation";
 import type { ReactNode, Ref } from "react";
 
 export interface ListEaseProps {
@@ -10,8 +11,7 @@ export interface ListEaseProps {
   readonly pinned: boolean;
   readonly following: boolean;
   readonly topInset: number;
-  /** Capture the old viewport before the virtualizer removes it on a distant send. */
-  readonly crossToEnd?: Ref<() => Promise<boolean>> | undefined;
+  readonly launchSend: Ref<LaunchSend>;
   readonly children: ReactNode;
 }
 

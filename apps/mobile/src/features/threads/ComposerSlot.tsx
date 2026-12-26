@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { Platform } from "react-native";
+import { useEffect, useState, type Ref, type ReactNode } from "react";
+import { Platform, type ViewInstance } from "react-native";
 import Animated from "react-native-reanimated";
 
 import { MOBILE_MOTION } from "../../lib/designTokens";
@@ -12,7 +12,15 @@ const CARD_DRAWS_MS = 60;
  * Holds the composer, which gives its place to a question and to some other cards. It keeps its
  * state while hidden. On Android it stays in place until the card has drawn, then fades.
  */
-export function ComposerSlot({ hidden, children }: { hidden: boolean; children: ReactNode }) {
+export function ComposerSlot({
+  hidden,
+  children,
+  edge,
+}: {
+  hidden: boolean;
+  children: ReactNode;
+  edge?: Ref<ViewInstance>;
+}) {
   const [gone, setGone] = useState(hidden);
   if (gone && !hidden) setGone(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- takes the composer out of the layout once it has faded
@@ -25,6 +33,7 @@ export function ComposerSlot({ hidden, children }: { hidden: boolean; children: 
 
   return (
     <Animated.View
+      ref={edge}
       collapsable={false}
       needsOffscreenAlphaCompositing
       pointerEvents={hidden ? "none" : "auto"}

@@ -15,7 +15,9 @@ import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { Paths } from "expo-file-system";
-import { Image, ScrollView, View } from "react-native";
+import { Image } from "expo-image";
+import { MessageBubble } from "../features/threads/MessageBubble";
+import { Platform, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "./ui/AppText";
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
@@ -200,19 +202,29 @@ function ComposerImageAttachment(
           )
         }
       >
-        <Image
-          source={previewUri === null ? undefined : { uri: previewUri }}
+        <MessageBubble
+          kind="draft"
+          messageId={attachment.id}
+          color={undefined}
+          cornerRadius={props.borderRadius}
           style={style}
-          className="bg-subtle"
-          resizeMode="cover"
-          onLoad={({ nativeEvent: { source } }) => {
-            if (previewUri !== null)
-              rememberDraftImage(attachment.id, {
-                uri: previewUri,
-                aspectRatio: source.width / source.height,
-              });
-          }}
-        />
+        >
+          <Image
+            source={previewUri === null ? undefined : { uri: previewUri }}
+            style={style}
+            className="bg-subtle"
+            contentFit="cover"
+            transition={0}
+            onLoad={({ source }) => {
+              if (previewUri !== null)
+                rememberDraftImage(attachment.id, {
+                  uri: previewUri,
+                  size: { width: source.width, height: source.height },
+                  aspectRatio: source.width / source.height,
+                });
+            }}
+          />
+        </MessageBubble>
       </PressScale>
     </PresentationSource>
   );
@@ -351,7 +363,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
             {props.attachments.map((attachment) => (
               <Animated.View
                 entering={FADE_IN}
-                exiting={FADE_OUT}
+                exiting={Platform.OS === "android" ? undefined : FADE_OUT}
                 layout={move}
                 key={attachment.id}
                 className="relative"
@@ -393,7 +405,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
             {Array.from({ length: pendingImageCount }, (_, index) => (
               <Animated.View
                 entering={FADE_IN}
-                exiting={FADE_OUT}
+                exiting={Platform.OS === "android" ? undefined : FADE_OUT}
                 layout={move}
                 key={`pending-${index}`}
                 accessibilityLabel={gt`Preparing pasted image`}

@@ -24,10 +24,6 @@ export interface ComposerEditorHandle {
   focus: () => void;
   blur: () => void;
   setSelection: (selection: ComposerEditorSelection) => void;
-  /** Android: the draft is about to be sent, so its text can travel to the message's bubble. */
-  armSend?: () => void;
-  /** The armed send was refused, so its text stays in the editor. */
-  disarmSend?: () => void;
   /** False when a native paste still needs to deliver its payload before the draft can be read. */
   flushPendingInput: () => Promise<boolean>;
 }

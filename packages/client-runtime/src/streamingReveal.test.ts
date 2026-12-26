@@ -99,12 +99,74 @@ describe("streaming reveal", () => {
     expect(holdIncompleteMarkdownTail(text, true)).toBe(text);
   });
 
+  it.each([
+    ["- **Measure once.** Keep it.", "- **Measure once.**"],
+    ["2. ***second*** pass over it", "2. ***second***"],
+    ["> ~~old~~ note", "> ~~old~~"],
+    ["- _chat_ route", "- _chat_"],
+    ["- https://example.com/docs/layout for it", "- https://example.com/docs/layout"],
+    ["| A | B |\n| --- | --- |\n| 1 | 2 |\n\nAfter", "| A | B |\n| --- | --- |\n| 1 | 2 |"],
+    ["**Cause:** it measures", "**C"],
+    ["- ~200 ms to 300 ms", "- ~"],
+    ["- 2 * 3 * 4", "- 2"],
+    ["- _chat.tsx moved", "- _"],
+  ])("types %j up to %j first", (text, shown) => {
+    const controller = createStreamingRevealController();
+    controller.updateTarget(text);
+    expect(controller.tick().text).toBe(shown);
+  });
+
+  it("draws a link or a code span whole, without waiting for what is not shown", () => {
+    const link = "[Row.tsx:42](/Users/someone/a/long/way/down/src/list/Row.tsx:42)";
+    for (const name of [link, `!${link}`, "`src/list/ThreadFeed.tsx`", "[a](/b/(group)/c.tsx)"]) {
+      const controller = createStreamingRevealController();
+      controller.updateTarget(`- ${name} keeps the height.`);
+      expect(controller.tick().text).toBe(`- ${name}`);
+      expect(controller.tick().text.length).toBeLessThan(name.length + 8);
+    }
+    const code = "```ts\nconst a = `${b}/${c}/${d}`;";
+    const controller = createStreamingRevealController();
+    controller.updateTarget(code);
+    while (!controller.snapshot.complete) {
+      const before = controller.snapshot.text.length;
+      expect(controller.tick().text.length - before).toBeLessThanOrEqual(
+        revealGraphemeCatchUp(code.length),
+      );
+    }
+  });
+
+  it.each([
+    ["See [Row", "See "],
+    ["See [Row.tsx]", "See "],
+    ["See [Row.tsx](/Users/some", "See "],
+    ["See [Row.tsx](/Users/(group)/some", "See "],
+    ["See ![shot](/tmp/a", "See "],
+    ["Before\n- [Row.tsx](/Users/some", "Before\n"],
+  ])("holds the unfinished link in %j", (text, shown) => {
+    expect(holdIncompleteMarkdownTail(text, true)).toBe(shown);
+  });
+
+  it.each([
+    "See [Row.tsx](/src/Row.tsx)",
+    "See [Row.tsx](/src/Row.tsx).",
+    "As shown in [1] and",
+    "- [ ] Measure",
+    "See [1](which is a note",
+    "Escaped \\[Row",
+    `An open [ in ${"words ".repeat(20)}`,
+    "```ts\nlist[index",
+  ])("shows %j as it is", (text) => {
+    expect(holdIncompleteMarkdownTail(text, true)).toBe(text);
+  });
+
   it("holds a code span until it closes, and lets a stray backtick through", () => {
     expect(holdIncompleteMarkdownTail("See `ThreadFe", true)).toBe("See ");
     expect(holdIncompleteMarkdownTail("See `ThreadFeed.tsx` first", true)).toBe(
       "See `ThreadFeed.tsx` first",
     );
     expect(holdIncompleteMarkdownTail("See ``a `b", true)).toBe("See ");
+    expect(holdIncompleteMarkdownTail("Before\n- `ThreadFe", true)).toBe("Before\n");
+    expect(holdIncompleteMarkdownTail("Before\n1. **`ThreadFe", true)).toBe("Before\n");
     const stray = `A lone \` in ${"words ".repeat(20)}`;
     expect(holdIncompleteMarkdownTail(stray, true)).toBe(stray);
     const fenced = "```md\nSee `ThreadFe";

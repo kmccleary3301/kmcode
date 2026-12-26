@@ -78,11 +78,20 @@ function fenceMeta(info: string): string {
 }
 
 export function MarkdownInlineCodePresentation({ node, children }: InlineNodeViewProps) {
+  if (node.kind !== "code") return children ?? null;
+  return <MarkdownInlineCode text={node.text}>{children}</MarkdownInlineCode>;
+}
+
+export function MarkdownInlineCode({
+  text: codeText,
+  children,
+}: {
+  readonly text: string;
+  readonly children?: React.ReactNode;
+}) {
   const markdownState = useChatMarkdownRendererState();
   const { cwd, imageBaseDir, inlineCodeFileLinkMetaByText, fileLinkChip } = markdownState;
   const insideLink = use(MarkdownLinkContext);
-  if (node.kind !== "code") return children ?? null;
-  const codeText = node.text;
   if (!insideLink) {
     const fileLinkMeta =
       inlineCodeFileLinkMetaByText.get(codeText.trim()) ??

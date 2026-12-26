@@ -767,7 +767,78 @@ describe("ChatMarkdown fenced Markdown previews", () => {
   });
 });
 
+it.each([
+  { surface: "assistant prose", className: "" },
+  { surface: "reasoning trace", className: "thinking-trace" },
+])(
+  "keeps $surface fallback metrics stable as its block settles",
+  async ({ surface, className }) => {
+    const text = `First-paint metrics for ${surface}.`;
+    const fallbackText = `${text}\n\n[^unused]: keep the synchronous document fallback active.`;
+    const message = (currentText: string) => (
+      <div className="km-transcript" data-transcript-style="minimal">
+        <ChatMarkdown cwd="/tmp/project" text={currentText} className={className} />
+      </div>
+    );
+    await using screen = await renderChatMarkdown(message(fallbackText));
+    const fallbackParagraph = screen.container.querySelector("[data-markdown-document] p");
+    if (!(fallbackParagraph instanceof HTMLParagraphElement)) {
+      throw new Error("Fallback Markdown paragraph was not rendered");
+    }
+    const fallbackRange = document.createRange();
+    fallbackRange.selectNodeContents(fallbackParagraph);
+    const fallbackRoot = screen.container.querySelector('[data-t3-part="markdown"]');
+    if (!fallbackRoot) throw new Error("Fallback Markdown root was not rendered");
+    const fallbackTextTop =
+      fallbackRange.getBoundingClientRect().top - fallbackRoot.getBoundingClientRect().top;
+    const fallbackBoxHeight = fallbackRoot.getBoundingClientRect().height;
+
+    await screen.rerender(message(text));
+    await waitForMarkdown(screen.container, text);
+    const settledParagraph = screen.container.querySelector(".markdown-v2-output p");
+    if (!(settledParagraph instanceof HTMLParagraphElement)) {
+      throw new Error("Settled Markdown paragraph was not rendered");
+    }
+    const settledRange = document.createRange();
+    settledRange.selectNodeContents(settledParagraph);
+    const settledRoot = screen.container.querySelector('[data-t3-part="markdown"]');
+    if (!settledRoot) throw new Error("Settled Markdown root was not rendered");
+    const settledTextTop =
+      settledRange.getBoundingClientRect().top - settledRoot.getBoundingClientRect().top;
+    const settledBoxHeight = settledRoot.getBoundingClientRect().height;
+
+    expect(Math.abs(settledTextTop - fallbackTextTop)).toBeLessThan(0.5);
+    expect(Math.abs(settledBoxHeight - fallbackBoxHeight)).toBeLessThan(0.5);
+  },
+);
+
 describe("ChatMarkdown streaming", () => {
+  it("keeps the last safe blocks until a finished Markdown snapshot is ready", async () => {
+    const initialText = "The answer is still arriving.";
+    const finalText = `${initialText}\n\n| Step | Result |\n| --- | --- |\n| Read | Ready |\n\nAll checks pass.`;
+    const message = (text: string, isStreaming: boolean) => (
+      <ChatMarkdown cwd="/tmp/project" text={text} isStreaming={isStreaming} />
+    );
+    await using screen = await renderChatMarkdown(message(initialText, true));
+    await waitForMarkdown(screen.container, initialText);
+
+    let paintedRawTableSyntax = false;
+    const observer = new MutationObserver(() => {
+      if (screen.container.querySelector('[data-t3-part="markdown"]')?.textContent?.includes("|")) {
+        paintedRawTableSyntax = true;
+      }
+    });
+    observer.observe(screen.container, { characterData: true, childList: true, subtree: true });
+    await screen.rerender(message(finalText, false));
+    await waitForMarkdown(screen.container, "All checks pass.");
+    observer.disconnect();
+
+    expect(paintedRawTableSyntax).toBe(false);
+    expect(
+      Array.from(screen.container.querySelectorAll("tbody td"), (cell) => cell.textContent),
+    ).toEqual(["Read", "Ready"]);
+  });
+
   it.each([
     { surface: "thinking", lineBreaks: true, streamWordFade: true },
     { surface: "reply", lineBreaks: false, streamWordFade: true },

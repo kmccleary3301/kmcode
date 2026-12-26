@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   createStreamingRevealController,
+  holdIncompleteMarkdownTail,
   revealGraphemeCatchUp,
   revealGraphemePrefix,
 } from "./streamingReveal.ts";
@@ -62,5 +63,45 @@ describe("streaming reveal", () => {
 
   it("reveals Prepend characters with the following grapheme", () => {
     expect(revealGraphemePrefix("\u0600A", 1)).toBe("\u0600A");
+  });
+
+  it.each([
+    ["dash", "-"],
+    ["asterisk", "*"],
+    ["number", "1."],
+    ["nested", "  - "],
+    ["task checkbox", "- [ ] "],
+    ["bold", "- **"],
+    ["code", "- `"],
+  ])("holds an empty %s list marker", (_kind, marker) => {
+    expect(holdIncompleteMarkdownTail(`Before\n${marker}`, true)).toBe("Before\n");
+  });
+
+  it("holds a possible table header until its separator arrives", () => {
+    const header = "Before\n| Step | Result |";
+
+    expect(holdIncompleteMarkdownTail(header, true)).toBe("Before\n");
+    expect(holdIncompleteMarkdownTail(`${header}\n| --- |`, true)).toBe("Before\n");
+    expect(holdIncompleteMarkdownTail(`${header}\n| --- | --- |\n`, true)).toBe(
+      `${header}\n| --- | --- |\n`,
+    );
+  });
+
+  it("releases a pipe line once the next line rules out a table", () => {
+    const text = "Before\n| this is prose |\nThis is not a separator.";
+
+    expect(holdIncompleteMarkdownTail(text, true)).toBe(text);
+  });
+
+  it("does not hold pipes inside a fenced code block", () => {
+    const text = "```md\n| Step | Result |\n- ";
+
+    expect(holdIncompleteMarkdownTail(text, true)).toBe(text);
+  });
+
+  it("returns finished text unchanged", () => {
+    const text = "Before\n- \n| Step | Result |";
+
+    expect(holdIncompleteMarkdownTail(text, false)).toBe(text);
   });
 });

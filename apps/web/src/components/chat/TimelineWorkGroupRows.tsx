@@ -437,12 +437,12 @@ export function WorkDisclosure({
 
 export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
   const { onToggleWorkGroup } = use(TimelineRowCtx);
-  const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
+  const { isWorking, isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
     use(TimelineRowActivityCtx);
   const compacting = row.compacting === true || isCompacting;
   const terminal = use(TranscriptStyleCtx) === "terminal";
   // Don't flash a new status while the reply is still resolving.
-  const finishing = useDebouncedValue(row.status === "finishing", TURN_END_HOLD_MS);
+  const finishing = useDebouncedValue(isWorking && row.status === "finishing", TURN_END_HOLD_MS);
   const status = row.status === "finishing" && !finishing ? "working" : (row.status ?? "working");
   const shimmer = !terminal && status === "working" && (isPreparingWorktree || compacting);
   const timer = row.createdAt ? (

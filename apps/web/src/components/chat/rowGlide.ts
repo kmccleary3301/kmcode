@@ -4,6 +4,8 @@ import {
   ADJUST_MS,
   DISCLOSURE_EASING,
   FEEDBACK_MS,
+  GLIDE_EASING,
+  GLIDE_MS,
   MOTION_MS,
   MOVE_EASING,
   MOVE_MS,
@@ -16,8 +18,12 @@ const GLIDE_ID = "row-glide";
 // A fold can clamp the new offset before the browser delivers the replay's scroll event.
 const replayOffsets = new WeakMap<HTMLElement, number>();
 export function advanceReplayScroll(viewport: HTMLElement, distance: number) {
-  viewport.scrollTop += distance;
-  replayOffsets.set(viewport, viewport.scrollTop);
+  const from = viewport.scrollTop;
+  viewport.scrollTop = from + distance;
+  // Several advances can precede one measurement. A temporary clamp between them
+  // must not discard the distance already travelled.
+  const previous = replayOffsets.get(viewport) ?? from;
+  replayOffsets.set(viewport, Math.max(previous, from) + (viewport.scrollTop - from));
 }
 
 /** The list can scroll a frame or two after it grew. A later scroll belongs to something else. */
@@ -91,6 +97,8 @@ export function createRowGlide(
   const doc = viewport.ownerDocument;
   const view = doc.defaultView!;
   let tops = new Map<string, number>();
+  let wait: Placed | undefined;
+  let waitOpacity = 1;
   let queued: ReadonlyMap<string, number> = new Map();
   const shown = new WeakMap<HTMLElement, string>();
   // Querying every cell's animations between writes forces layout on long tool panels.
@@ -169,6 +177,29 @@ export function createRowGlide(
     return by;
   };
 
+  // A panel can grow again before the row below it has finished making room. Follow
+  // the sum of that row's glides instead of starting a second, slower reveal.
+  const openings = new Map<HTMLElement, { edge: HTMLElement; gap: number }>();
+  let openingFrame: number | undefined;
+  const revealOpenings = () => {
+    openingFrame = undefined;
+    for (const [cell, { edge, gap }] of openings) {
+      const over = underway(cell) - underway(edge) - gap;
+      if (over > 0 && cell.isConnected && edge.isConnected) cell.style.clipPath = coveredBy(over);
+      else {
+        cell.style.clipPath = "";
+        openings.delete(cell);
+      }
+    }
+    if (openings.size) openingFrame = view.requestAnimationFrame(revealOpenings);
+  };
+  const clearOpenings = () => {
+    if (openingFrame !== undefined) view.cancelAnimationFrame(openingFrame);
+    openingFrame = undefined;
+    for (const cell of openings.keys()) cell.style.clipPath = "";
+    openings.clear();
+  };
+
   /**
    * Lets the panel of the pressed row take its new height at once, for the rows to travel over. The
    * list hears of it a frame later, so the row shows no more than the list has made room for.
@@ -211,6 +242,30 @@ export function createRowGlide(
         replayOffsets.delete(viewport);
       }
     }
+    // A brief step may have taken over the wait and still be drawing its outgoing copy.
+    const previousWait = wait;
+    const tail = rows.at(-1);
+    // A fresh, delayed wait can already sit below the row that took over the old one.
+    const inserted = rows.at(-2);
+    const thinking = tail?.cell.querySelector('[data-timeline-row-kind="thinking"]');
+    const receiver = thinking ? inserted : tail;
+    const overlay = receiver?.cell.querySelector<HTMLElement>(".timeline-reply-wait");
+    const previousOpacity = waitOpacity;
+    waitOpacity = overlay ? Number(view.getComputedStyle(overlay).opacity) : 1;
+    wait = overlay ? receiver : thinking ? tail : undefined;
+    const carryingWait =
+      previousWait !== undefined &&
+      wait !== undefined &&
+      (!!overlay || !thinking?.hasAttribute("data-waits"));
+    const openingAboveWait = carryingWait && (!!overlay || (inserted && !before.has(inserted.id)));
+    const takesOver = carryingWait && !!overlay && wait?.id !== previousWait?.id;
+    const chasing = replay && !toggled;
+    // Changes wholly above the reader change scroll coordinates, not follow speed.
+    const replayAnchor =
+      chasing && scroll > 0 && !resized && now >= readerUntil && isLive()
+        ? rows.findLast(({ id }) => (before.get(id) ?? Infinity) <= scroll)
+        : undefined;
+    const correction = replayAnchor ? replayAnchor.top - before.get(replayAnchor.id)! : 0;
     const previousSlack = slack;
     const delta = nextHeight - height;
     if (slack || delta < 0) {
@@ -238,8 +293,11 @@ export function createRowGlide(
         else if (previousSlack && viewport.scrollTop > ceiling) viewport.scrollTop = ceiling;
       } else reserve(0);
     }
-    const nextScroll = viewport.scrollTop;
     const grown = delta + slack - previousSlack;
+    // The browser may already have clamped to a smaller, estimated fold. Write the
+    // measured position before paint, even if new rows arrived in the same commit.
+    if (correction) viewport.scrollTop = scroll + correction;
+    const nextScroll = viewport.scrollTop;
     const scrolled = nextScroll - scroll;
     const seenHeight = height;
     const gone = left;
@@ -260,6 +318,7 @@ export function createRowGlide(
       // Replay owns its scroll, but the list can coalesce several panel resizes into a single
       // large step. Keep carrying reflows even while another panel is animating.
       ((!replay || toggled) &&
+        !openingAboveWait &&
         viewport.querySelector(
           ':is([data-glide="grow"], [data-glide="shrink"]):not([data-carries] .activity-disclosure-panel)',
         )) ||
@@ -271,21 +330,21 @@ export function createRowGlide(
       return;
     }
     // Replay already chases its own scroll target. Carry only reflows within the list.
-    const chasing = replay && !toggled;
     owed = (now < owedUntil ? owed : 0) + grown;
-    // A fold can still clamp the viewport upward in a single frame.
-    if (chasing) owed = Math.min(owed, 0);
     if (grown) owedUntil = now + PIN_WAIT_MS;
     if ([...waited.keys()].some((id) => !queued.has(id))) sentUntil = now + PIN_WAIT_MS;
     // The composer's space scrolls the list too, and moves on its own. The space a queued message
     // leaves takes the list a second scroll to close.
     const sent = now < sentUntil;
-    const follow = sent
-      ? scrolled
-      : Math.sign(scrolled) === Math.sign(owed)
-        ? Math.sign(owed) * Math.min(Math.abs(scrolled), Math.abs(owed))
-        : 0;
-    owed = sent ? 0 : owed - follow;
+    const follow =
+      sent || correction
+        ? scrolled
+        : chasing
+          ? Math.min(0, scrolled)
+          : Math.sign(scrolled) === Math.sign(owed)
+            ? Math.sign(owed) * Math.min(Math.abs(scrolled), Math.abs(owed))
+            : 0;
+    owed = sent || chasing ? 0 : owed - follow;
     // The list scrolls right after it grew, which nothing here would hear of before the paint.
     if (Math.abs(owed) >= 1 && !rechecking) {
       rechecking = true;
@@ -311,14 +370,31 @@ export function createRowGlide(
       const by = travelled(row);
       return by === undefined ? undefined : by - held;
     });
-    // The status line under the last row fades in again below what took its place.
-    if (rows.at(-1)?.id === LIVE_ACTIVITY_ROW_ID && ways.at(-2) === undefined)
+    if (tail?.id === LIVE_ACTIVITY_ROW_ID && ways.at(-2) === undefined)
       ways[rows.length - 1] = undefined;
+    if (carryingWait && wait && previousWait) {
+      // A reply can take over mid-glide, while the last tool also changes its bottom padding.
+      const offset = previousWait.top - wait.top;
+      // Hold the copy at the old inset when the next line starts a block.
+      if (takesOver && offset) overlay.style.translate = `0 ${offset}px`;
+      ways[rows.indexOf(wait)] = (takesOver ? 0 : offset) + follow - held;
+      // A step can be replaced while the wait is fading into it. Resume from the last paint.
+      if (!overlay && previousOpacity < 1) {
+        wait.cell.animate([{ opacity: previousOpacity }, { opacity: 1 }], {
+          id: GLIDE_ID,
+          duration: ADJUST_MS,
+          easing: ARRIVE_EASING,
+        });
+      }
+    }
     // When what stood between folds, a row that was out of sight above shows up where it belongs
     // now. It would only race down past its place while the rows below it come up.
     for (let index = rows.length - 2; index >= 0; index--) {
       const own = ways[index];
-      if (own === undefined || rows[index + 1]!.top - nextScroll + own > -LIST_HEADER_ROOM)
+      if (
+        own === undefined ||
+        rows[index + 1]!.top - nextScroll + own + underway(rows[index]!.cell) > -LIST_HEADER_ROOM
+      )
         continue;
       if (Math.abs(own - (ways[index + 1] ?? Number.POSITIVE_INFINITY)) >= 1)
         ways[index] = undefined;
@@ -337,10 +413,16 @@ export function createRowGlide(
         shown.set(row.cell, row.id);
       }
       const own = ways[index];
+      const source =
+        carryingWait && row === wait
+          ? previousWait?.cell
+          : own === undefined && !before.has(row.id)
+            ? previous
+            : undefined;
       if (own !== undefined) previous = row.cell;
-      else if (previous && !before.has(row.id) && !toggled) {
+      if (source && source !== row.cell && !toggled) {
         // An arrival shares earlier glides too, or it clips the line above until they land.
-        for (const [glide, distance] of glides.get(previous) ?? []) {
+        for (const [glide, distance] of glides.get(source) ?? []) {
           const effect = glide.effect;
           if (!(effect instanceof KeyframeEffect) || glide.playState === "idle") continue;
           const carried = row.cell.animate(effect.getKeyframes(), {
@@ -354,26 +436,43 @@ export function createRowGlide(
       }
       by = own ?? by;
       const end = (rows[index + 1]?.top ?? nextHeight) - nextScroll;
-      return { row, own, by, start: row.top - nextScroll, end, covered: 0, clear: 0 };
+      return {
+        row,
+        own,
+        by,
+        start: row.top - nextScroll,
+        end,
+        covered: 0,
+        clear: 0,
+        edge: undefined as HTMLElement | undefined,
+      };
     });
     const moves = lanes.some((lane) => Math.abs(lane.by) >= 1);
     // A row never paints over the ones below: what they still cover shows as they clear it.
     let floor = Math.min(...queued.values()) - nextScroll;
     let floorRest = floor;
-    // A row can also come in while the ones below it are still on their way.
-    if (moves || ways.includes(undefined))
+    let edge: HTMLElement | undefined;
+    // A row can also come in while the ones below it are still on their way. What takes over
+    // a wait mid-glide covers the steps above it for the rest of the way.
+    if (moves || ways.includes(undefined) || takesOver)
       for (const lane of lanes.toReversed()) {
         const from = lane.by + underway(lane.row.cell);
         lane.covered = lane.end + from - floor;
         lane.clear = Math.min(0, lane.end - floorRest);
+        lane.edge = edge;
         if (lane.start + from >= floor) continue;
         floor = lane.start + from;
         floorRest = lane.start;
+        edge = lane.row.cell;
       }
 
+    // A large fold can span most of the viewport. Give it the same soft tail as a send.
+    const largeFold = grown < 0 && lanes.some(({ by }) => by > viewHeight / 4);
     const timing = toggled
       ? { duration: grown > 0 ? MOTION_MS : FEEDBACK_MS, easing: DISCLOSURE_EASING }
-      : { duration: grown < 0 ? ARRIVE_MS : MOVE_MS, easing: MOVE_EASING };
+      : chasing || largeFold
+        ? { duration: GLIDE_MS, easing: GLIDE_EASING }
+        : { duration: grown < 0 ? ARRIVE_MS : MOVE_MS, easing: MOVE_EASING };
     // What a row can stand in for: those that left, and the status line, which moves on below.
     const vacated = [LIVE_ACTIVITY_ROW_ID, ...gone.map(({ row }) => row.dataset.timelineRowId!)]
       .map((id) => before.get(id))
@@ -386,12 +485,14 @@ export function createRowGlide(
         id: GLIDE_ID,
         fill: "backwards",
       });
-    lanes.forEach(({ row, own, by, start, end, covered, clear }, index) => {
+    lanes.forEach(({ row, own, by, start, end, covered, clear, edge }, index) => {
       // The replay can reach the next screen before the glide ends. Its rows must already
       // be travelling together or the incoming rows cover the ones still on screen.
+      // A previous glide can still hold the cell on screen after its layout box has left.
+      const from = by + underway(row.cell);
       const inView =
-        (chasing || Math.min(start, start + by) < viewHeight) &&
-        Math.max(end, end + by) > -LIST_HEADER_ROOM;
+        (chasing || Math.min(start, start + from) < viewHeight) &&
+        Math.max(end, end + from) > -LIST_HEADER_ROOM;
       if (!inView) return;
       if (row.cell === pressedCell) {
         if (Math.abs(grown) >= 1) {
@@ -400,8 +501,12 @@ export function createRowGlide(
           const clip = uncover(row.cell, from);
           if (grown > 0) reveals.push(clip);
         }
-      } else if (covered >= 1 && (moves || own === undefined))
-        reveals.push(uncover(row.cell, coveredBy(covered), coveredBy(clear)));
+      } else if (covered >= 1 && (moves || own === undefined || takesOver)) {
+        if (!toggled && edge) {
+          openings.set(row.cell, { edge, gap: -clear });
+          row.cell.style.clipPath = coveredBy(covered);
+        } else reveals.push(uncover(row.cell, coveredBy(covered), coveredBy(clear)));
+      }
       const replaces = vacated.some((top) => top === row.top || top === row.top - scrolled);
       if (
         own === undefined &&
@@ -425,6 +530,9 @@ export function createRowGlide(
       lead ??= glide;
     });
 
+    if (openings.size && openingFrame === undefined)
+      openingFrame = view.requestAnimationFrame(revealOpenings);
+
     // What folds stays where it was while the rows below close over it. Steps that fold on their
     // own let go of the eye as well, before the reply takes their place.
     const list = rows[0]?.cell.parentElement;
@@ -434,6 +542,16 @@ export function createRowGlide(
     if (Math.abs(shift) >= 1)
       for (const cell of list.querySelectorAll<HTMLElement>("[data-leaving]"))
         cell.style.top = `${Number.parseFloat(cell.style.top) + shift}px`;
+    const inset = gone.length
+      ? list.getBoundingClientRect().top - viewport.getBoundingClientRect().top + nextScroll
+      : 0;
+    const closingTurn =
+      gone.length > 0 &&
+      lanes.some(
+        (lane) =>
+          lane.own === undefined &&
+          lane.row.cell.querySelector('[data-timeline-row-kind="turn-fold"].step-row-enter'),
+      );
     const seen = [...before.values()].toSorted((first, second) => first - second);
     for (const { row, cell } of gone) {
       const id = row.dataset.timelineRowId;
@@ -442,7 +560,7 @@ export function createRowGlide(
       const place = top + shift;
       const start = place - nextScroll;
       const end = (seen.find((other) => other > top) ?? seenHeight) + start - top;
-      if (end < 0 || start > viewHeight) continue;
+      if (end + inset <= 0 || start + inset > viewHeight) continue;
       const inWay = lanes.find(
         (lane) =>
           lane.own === undefined &&
@@ -453,10 +571,8 @@ export function createRowGlide(
       );
       const below = lanes.find((lane) => lane.own !== undefined && lane.start + lane.by >= end - 1);
       const closes = below !== undefined && below.by >= 1;
-      const closingHeader =
-        row.dataset.timelineRowKind === "working" &&
-        inWay?.row.cell.querySelector('[data-timeline-row-kind="turn-fold"].step-row-enter');
-      if ((inWay && !closingHeader) || (toggled && !closes)) continue;
+      // A finish can bring the prompt and summary back over the last visible steps.
+      if ((inWay && !closingTurn) || (toggled && !closes)) continue;
       delete row.dataset.timelineRowId;
       cell.dataset.leaving = "";
       cell.ariaHidden = "true";
@@ -479,14 +595,11 @@ export function createRowGlide(
         : undefined;
       const fades = toggled
         ? undefined
-        : cell.animate(
-            [{ opacity: 1 }, closingHeader ? { opacity: 0, filter: "blur(2px)" } : { opacity: 0 }],
-            {
-              duration: ADJUST_MS,
-              easing: ARRIVE_EASING,
-              fill: "forwards",
-            },
-          );
+        : cell.animate([{ opacity: 1 }, { opacity: 0 }], {
+            duration: ADJUST_MS,
+            easing: ARRIVE_EASING,
+            fill: "forwards",
+          });
       (fades ?? leaves)!.onfinish = () => cell.remove();
     }
 
@@ -494,7 +607,7 @@ export function createRowGlide(
     // show through the one that is still leaving it. A frame late it only shows a little later.
     // What closes is best a frame early instead.
     const glide = lead;
-    if (!glide) return;
+    if (!glide || !reveals.length) return;
     for (const clip of reveals) clip.pause();
     const start = () => {
       for (const clip of reveals)
@@ -593,6 +706,7 @@ export function createRowGlide(
     }
   });
   const press = (trigger: Element, instant: boolean) => {
+    clearOpenings();
     if (tops.size === 0) settle();
     for (const cell of viewport.querySelectorAll("[data-leaving]")) cell.remove();
     // What a press before set in motion lands with a key, and once motion is reduced.
@@ -630,6 +744,7 @@ export function createRowGlide(
   });
   return () => {
     listeners.abort();
+    clearOpenings();
     replayOffsets.delete(viewport);
     carryPanel(null);
     changes.disconnect();

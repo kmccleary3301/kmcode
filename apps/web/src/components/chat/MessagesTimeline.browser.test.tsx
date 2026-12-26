@@ -373,6 +373,87 @@ it.each([false, true])("reveals only new replies at 16× (reduced motion %s)", a
   expect([...animated]).toEqual([]);
 });
 
+it.each(["minimal", "minimal-plus", "km"] as const)(
+  "keeps the outgoing wait in its column in %s",
+  async (transcriptStyle) => {
+    const runId = RunId.make("wait-inset");
+    const props = {
+      ...baseProps(),
+      transcriptStyle,
+      isWorking: true,
+      latestRun: { runId, status: "running" as const, startedAt: CREATED_AT, completedAt: null },
+    };
+    const prompt = message("Check the list", { runId });
+    const timeline = (entries: Entry[]) => (
+      <MessagesTimeline {...props} timelineEntries={entries} />
+    );
+    await using screen = await renderElement(timeline([prompt]));
+    screen.container.style.setProperty("--t3-content-gutter", "31px");
+    const position = (scope: string) =>
+      [".step-glyph", "[data-rolling-text]"].map(
+        (selector) =>
+          screen.container.querySelector(scope + " " + selector)?.getBoundingClientRect().left,
+      );
+    await expect.element(screen.getByText("Thinking").first()).toBeVisible();
+    const before = position('[data-timeline-row-kind="thinking"]');
+    expect(before).not.toContain(undefined);
+    await screen.rerender(
+      timeline([
+        prompt,
+        message("A first line", { role: "assistant", runId, streaming: true }, "answer"),
+      ]),
+    );
+    await expect.poll(() => position(".timeline-reply-wait")).toEqual(before);
+  },
+);
+
+it("crossfades a finished agent's mark and detail without fading its name", async () => {
+  const props = {
+    ...baseProps(),
+    transcriptStyle: "minimal" as const,
+    isWorking: true,
+    runningRunId: RunId.make("run-1"),
+  };
+  const timeline = (status: string) => (
+    <MessagesTimeline
+      {...props}
+      timelineEntries={["first", "second"].map((id) => ({
+        id,
+        kind: "event",
+        createdAt: CREATED_AT,
+        projectedItem: v2Item("subagent", {
+          id,
+          subagentId: id,
+          title: id,
+          driver: "pi",
+          providerInstanceId: "pi",
+          origin: "provider_native",
+          status: id === "first" ? status : "running",
+          childThreadId: null,
+          prompt: "Inspect bounds",
+          result: status === "completed" ? "All clear" : null,
+          updatedAt: DateTime.makeUnsafe(CREATED_AT),
+        }),
+      }))}
+    />
+  );
+  await using screen = await renderElement(timeline("running"));
+  const agent = '[data-subagent-id="first"]';
+  const title = () => screen.container.querySelector(agent + " .minimal-agent-title");
+  await expect.poll(title).not.toBeNull();
+  const initial = title()!;
+  const left = initial.getBoundingClientRect().left;
+  await screen.rerender(timeline("completed"));
+  await expect
+    .poll(() => screen.container.querySelectorAll(agent + " .glyph-swap-out").length)
+    .toBe(2);
+  expect(title()).toBe(initial);
+  expect(initial.getBoundingClientRect().left).toBe(left);
+  for (let el: Element | null = initial; el && !el.matches(agent); el = el.parentElement) {
+    expect(getComputedStyle(el).opacity).toBe("1");
+  }
+});
+
 it("shows a fleeting thought once as a closed step, even as the next one starts", async () => {
   const runId = RunId.make("brief-reasoning");
   const props = {

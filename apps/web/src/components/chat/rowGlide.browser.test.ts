@@ -136,6 +136,35 @@ describe("row glide", () => {
     expect(end.offsetHeight).toBe(ROW);
   });
 
+  it("keeps forward travel when a fold lands between two replay frames", async () => {
+    using glided = list(["old", ...five, "reply"], true, true);
+    glided.viewport.scrollTop = ROW;
+    await seen();
+    advanceReplayScroll(glided.viewport, ROW / 2);
+    const top = glided.cells.get("reply")!.getBoundingClientRect().top;
+    glided.show([...five, "reply"]);
+    glided.viewport.scrollTop -= 4;
+    advanceReplayScroll(glided.viewport, 2);
+    await seen();
+    expect(glided.cells.get("reply")!.getBoundingClientRect().top).toBe(top - 2);
+  });
+
+  it("corrects a browser clamp to an undersized fold before the next paint", async () => {
+    using glided = list(["old", ...five, "reply"], true, true);
+    await seen();
+    const reply = glided.cells.get("reply")!;
+    const top = reply.getBoundingClientRect().top;
+    glided.show([...five, "reply"]);
+    glided.rows.style.height = `${VIEW + ROW - 4}px`;
+    reply.style.display = "none";
+    expect(glided.viewport.scrollTop).toBe(ROW - 4);
+    reply.style.display = "";
+    glided.rows.style.height = `${VIEW + ROW}px`;
+    await seen();
+    expect(glided.viewport.scrollTop).toBe(ROW);
+    expect(reply.getBoundingClientRect().top).toBe(top);
+  });
+
   it("carries a replay row that will enter view before a fold lands", async () => {
     using glided = list([...five, "fold", "below"], true, true);
     glided.viewport.scrollTop = 0;
@@ -219,6 +248,84 @@ describe("row glide", () => {
       expect(fades).toEqual([]);
     },
   );
+
+  it.each([false, true])(
+    "carries a wait through an insertion (already handing over %s)",
+    async (handover) => {
+      const wait = "live-activity-row";
+      using glided = list(["ask", handover ? "step" : wait]);
+      const source = glided.rows.lastElementChild!.querySelector("button")!;
+      if (handover) source.innerHTML = '<span class="timeline-reply-wait">Thinking</span>';
+      else source.dataset.timelineRowKind = "thinking";
+      await seen();
+      glided.show(["ask", "group", "plan", wait]);
+      if (!handover) glided.cells.get("group")!.dataset.glide = "grow";
+      const cell = glided.cells.get(wait)!;
+      cell.querySelector("button")!.dataset.timelineRowKind = "thinking";
+      await seen();
+      expect(new Map(carried(glided.cells)).get(wait)).toBe(-2 * ROW);
+      expect(getComputedStyle(glided.cells.get("group")!).clipPath).not.toBe("none");
+      expect(getComputedStyle(glided.cells.get("plan")!).clipPath).not.toBe("none");
+    },
+  );
+
+  it("keeps the outgoing wait above the new block gap even with another wait queued", async () => {
+    const wait = "live-activity-row";
+    using glided = list(["step", wait]);
+    const label = glided.cells.get(wait)!.querySelector("button")!;
+    label.dataset.timelineRowKind = "thinking";
+    await seen();
+    const top = label.getBoundingClientRect().top;
+    glided.show(["step", "reply", wait]);
+    label.dataset.waits = "";
+    const reply = glided.cells.get("reply")!;
+    reply.style.top = `${ROW + 4}px`;
+    const copy = reply.querySelector("button")!;
+    copy.className = "timeline-reply-wait";
+    await seen();
+    expect(copy.getBoundingClientRect().top).toBe(top);
+    delete label.dataset.waits;
+    await seen();
+    glided.show(["step", "reply"]);
+    reply.style.top = `${ROW + 4}px`;
+    await seen();
+    expect(copy.getBoundingClientRect().top).toBe(top);
+  });
+
+  it("hands the wait's unfinished movement to its replacement", async () => {
+    const wait = "live-activity-row";
+    using glided = list(["ask", wait]);
+    glided.cells.get(wait)!.querySelector("button")!.dataset.timelineRowKind = "thinking";
+    await seen();
+    glided.show(["ask", "group", "step", wait]);
+    await seen();
+    const moving = glided.cells.get(wait)!.getBoundingClientRect().top;
+    glided.show(["ask", "group", "step", "reply"]);
+    const reply = glided.cells.get("reply")!;
+    reply.querySelector("button")!.innerHTML = '<span class="timeline-reply-wait">Thinking</span>';
+    await seen();
+    expect(starts(reply, "translate")).toBeDefined();
+    expect(reply.getBoundingClientRect().top).toBeGreaterThanOrEqual(moving);
+    // The steps it has not cleared yet stay under it.
+    expect(getComputedStyle(glided.cells.get("step")!).clipPath).not.toBe("none");
+  });
+
+  it("keeps the last step visible while its summary takes over after a scroll clamp", async () => {
+    using glided = list(["ask", "working", "first", "last", "reply", "more", "end"]);
+    await seen();
+    glided.show(["ask", "summary", "reply", "more", "end"]);
+    const heading = glided.cells.get("summary")!.querySelector("button")!;
+    heading.className = "step-row-enter";
+    heading.dataset.timelineRowKind = "turn-fold";
+    await seen();
+    const leaving = [...glided.rows.querySelectorAll<HTMLElement>("[data-leaving]")].find(
+      (cell) => cell.textContent === "last",
+    );
+    expect(leaving?.textContent).toBe("last");
+    expect(leaving?.offsetTop).toBe(heading.parentElement!.parentElement!.offsetTop);
+    expect(leaving?.getAnimations().length).toBeGreaterThan(0);
+    await vi.waitFor(() => expect(leaving?.isConnected).toBe(false));
+  });
 
   it("opens around the row that was pressed", async () => {
     using glided = list(["a", "b", "c"], false);

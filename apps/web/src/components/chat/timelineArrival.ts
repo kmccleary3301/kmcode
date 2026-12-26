@@ -63,6 +63,7 @@ export function showWait(row: Wait) {
 
 export interface Arrival {
   readonly wait?: Wait;
+  readonly continuingWait?: boolean;
   readonly delay: number;
   /** The step this row now stands for: it is on screen already, so only its label changes. */
   readonly settled?: LiveStepRow;
@@ -117,10 +118,25 @@ export function createTimelineArrivals() {
       const steps = source.filter((row): row is LiveStepRow => row.kind === "work-live");
       const appended = tail !== lastEntry || rows[lastPrompt]?.id !== source[previousPrompt]?.id;
       const wait = source.at(-1);
+      const nextWait = rows.at(-1);
+      // A reply takes over the wait's slot. Steps inserted above a wait that
+      // remains visible must not start a second delayed copy below them.
+      const visibleWait =
+        wait?.kind === "thinking" &&
+        !wait.groupId &&
+        (!wait.waits || visibleWaits.has(wait) || arrivals.get(wait.id)?.continuingWait);
+      const continues =
+        visibleWait &&
+        nextWait?.kind === "thinking" &&
+        !nextWait.groupId &&
+        rows[lastPrompt]?.id === source[previousPrompt]?.id &&
+        rows.at(-2)?.kind !== "message" &&
+        (rows.at(-2)?.id !== source.at(-2)?.id || arrivals.get(nextWait.id)?.continuingWait);
       let index = 0;
       for (const row of rows.slice(lastPrompt + 1)) {
         const pending = arrivals.get(row.id);
-        if (pending && !displayed.has(pending)) next.set(row.id, pending);
+        if (continues && row === nextWait) next.set(row.id, { delay: 0, continuingWait: true });
+        else if (pending && !displayed.has(pending)) next.set(row.id, pending);
         else if (previous.has(row.id) || row.kind === "thinking") continue;
         else {
           const settled = steps.find((step) => standsFor(row, step));
@@ -130,9 +146,8 @@ export function createTimelineArrivals() {
               ((row.kind === "message" && row.message.role === "assistant") ||
                 (row.kind === "work" && !row.isExpandedToolGroup) ||
                 row.kind === "work-toggle") &&
-              wait?.kind === "thinking" &&
-              !wait.groupId &&
-              (!wait.waits || visibleWaits.has(wait)) &&
+              visibleWait &&
+              !continues &&
               rows[source.length - 1] === row;
             next.set(row.id, {
               delay: Math.min(index++ * ROW_STAGGER_MS, MAX_ROW_DELAY_MS),

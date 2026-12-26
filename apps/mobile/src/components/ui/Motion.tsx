@@ -231,6 +231,7 @@ export function MotionSwap<T extends ContentValue>({
   children,
   icon = false,
   roll = false,
+  end = false,
   ...props
 }: Omit<ViewProps, "children"> & {
   readonly value: T;
@@ -241,6 +242,8 @@ export function MotionSwap<T extends ContentValue>({
   readonly children: (value: T) => ReactNode;
   readonly icon?: boolean;
   readonly roll?: boolean;
+  /** The slot ends its row, so what leaves keeps its right edge. */
+  readonly end?: boolean;
 }) {
   const [ready, setReady] = useState(!waitForLayout);
   const [pair, setPair] = useState<{ current: T; previous?: T }>({ current: from ?? value });
@@ -273,6 +276,7 @@ export function MotionSwap<T extends ContentValue>({
           ready={ready}
           icon={icon}
           roll={roll}
+          end={end}
           finish={finish}
         >
           {children(key)}
@@ -291,6 +295,7 @@ function SwapLayer({
   onLayout,
   icon,
   roll,
+  end,
   finish,
   children,
 }: {
@@ -302,6 +307,7 @@ function SwapLayer({
   readonly onLayout: ViewProps["onLayout"];
   readonly icon: boolean;
   readonly roll: boolean;
+  readonly end: boolean;
   readonly finish: (id: ContentKey) => void;
   readonly children: ReactNode;
 }) {
@@ -354,6 +360,7 @@ function SwapLayer({
       style={[
         !current && { position: "absolute", width },
         !current && fullWidth && { left: 0, right: 0 },
+        !current && end && { right: 0 },
         style,
       ]}
     >

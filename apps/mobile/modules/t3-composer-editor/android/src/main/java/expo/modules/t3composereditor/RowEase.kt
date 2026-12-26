@@ -79,6 +79,11 @@ internal class Rows {
     views.sortBy { this[it].top }
   }
 
+  /** A scroll that only replaced an equal offset of the content. No row moved on screen. */
+  fun exchanged(distance: Int) {
+    scroll += distance
+  }
+
   /** The rows share one parent, next to a header, a spacer and a footer. */
   private fun areaOf(content: ViewGroup): ViewGroup? {
     var area: ViewGroup? = null

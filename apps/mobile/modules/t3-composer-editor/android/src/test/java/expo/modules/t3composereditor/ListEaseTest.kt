@@ -2,6 +2,7 @@ package expo.modules.t3composereditor
 
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ScrollView
 import java.time.Duration
 import org.robolectric.shadows.ShadowSystemClock
 import org.junit.Assert.assertEquals
@@ -109,6 +110,27 @@ class ListEaseTest {
     assertEquals(-29f, content.translationY)
     follow(250)
     assertEquals(0f, content.translationY)
+  }
+
+  @Test
+  fun aStepThatOpensDoesNotHopWhenTheRoomBecomesScroll() {
+    val list = ScrollView(context)
+    list.addView(content)
+    list.layout(0, 0, 300, 400)
+    content.layout(0, 0, 300, 800)
+    val ease = RowEase(rows)
+    list.scrollTo(0, 100)
+    rows.note(content, 100)
+    list.scrollTo(0, 60)
+    follow(60)
+    ease.step(400, 1f, 100L, watching = false)
+    assertEquals(-40f, content.translationY)
+    space.releaseRoom(list)
+    follow(list.scrollY, following = false)
+    assertFalse(ease.step(400, 1f, 120L, watching = true))
+    assertEquals(100, list.scrollY)
+    assertEquals(0f, content.translationY)
+    assertEquals(0f, prompt.translationY)
   }
 
   @Test

@@ -2,7 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import * as DateTime from "effect/DateTime";
 import { part, plural, useGT, useMessages } from "gt-react-native";
-import { Pressable } from "react-native";
+import { useState } from "react";
+import { Pressable, View } from "react-native";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -40,6 +41,10 @@ const MAKE_ROOM = MOBILE_MOTION.press / 2;
 const LEAVE_GROUP = FadeOut.duration(MOBILE_MOTION.press).easing(MOBILE_EASING.arrive);
 const JOIN_GROUP = FadeIn.duration(MOBILE_MOTION.swap)
   .delay(MAKE_ROOM + MOBILE_MOTION.adjust)
+  .easing(MOBILE_EASING.arrive);
+// The slot it takes over only has to clear. No row has to travel out of it first.
+const REPLACE_AGENT = FadeIn.duration(MOBILE_MOTION.swap)
+  .delay(MAKE_ROOM)
   .easing(MOBILE_EASING.arrive);
 const MOVE_AGENT: LayoutAnimationFunction = (values) => {
   "worklet";
@@ -113,12 +118,16 @@ export function ThreadSubagentGroup(props: {
     };
   });
   const { reduced } = useMobileMotion();
-  const enter = reduced ? SHORT_FADE_IN : JOIN_GROUP;
+  const ids = agents.map((agent) => agent.subagentId);
+  const [order, setOrder] = useState({ ids, before: ids });
+  if (order.ids.join() !== ids.join()) setOrder({ ids, before: order.ids });
   const reach = useLinkedThreadReach(props.environmentId, agents);
   return (
     <WorkLogBlock continues={props.entry.continuesWorkLog}>
       <LayoutAnimationConfig skipEntering>
-        {agents.map((agent) => {
+        {agents.map((agent, index) => {
+          const before = order.before[index];
+          const replaces = before !== undefined && !ids.includes(before);
           const presentation = resolveSubagentRowPresentation(agent, false, messages);
           // A task in a linked environment opens there, if this app is connected to it.
           const target = subagentThreadTarget(
@@ -131,7 +140,7 @@ export function ThreadSubagentGroup(props: {
             <Animated.View
               key={agent.subagentId}
               layout={reduced ? undefined : MOVE_AGENT}
-              entering={enter}
+              entering={reduced ? SHORT_FADE_IN : replaces ? REPLACE_AGENT : JOIN_GROUP}
               exiting={reduced ? undefined : LEAVE_GROUP}
             >
               <WorkLogPressable
@@ -185,12 +194,14 @@ export function ThreadSubagentGroup(props: {
                     </Text>
                   )}
                 </MotionSwap>
-                <AgentElapsed agent={agent} />
-                <MotionSwap value={presentation.statusLabel}>
+                <MotionSwap value={presentation.statusLabel} end>
                   {(label) => (
-                    <Text numberOfLines={1} className="text-xs text-foreground-muted">
-                      {label}
-                    </Text>
+                    <View className="flex-row items-center gap-1.5">
+                      <AgentElapsed agent={agent} />
+                      <Text numberOfLines={1} className="text-xs text-foreground-muted">
+                        {label}
+                      </Text>
+                    </View>
                   )}
                 </MotionSwap>
                 <SubagentStatusDot tone={presentation.tone} />

@@ -39,6 +39,7 @@ internal class SpaceEase(private val rows: Rows) {
     val available = list.fromEnd() ?: return
     if (available < room) return
     list.scrollBy(0, room)
+    rows.exchanged(room)
     list.invalidate()
     room = 0
   }

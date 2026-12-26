@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
+import { AuthSettingsWriteScope } from "./auth.ts";
 
 import { DEFAULT_READ_ALOUD_SETTINGS } from "./readAloud.ts";
 import { type CommandId, ProjectId } from "./baseSchemas.ts";
@@ -24,6 +25,7 @@ import {
   resolveProviderInstanceEnabled,
   ServerSettings,
   ServerSettingsPatch,
+  requiredScopesForServerSettingsPatch,
   withIdleCompaction,
 } from "./settings.ts";
 
@@ -163,6 +165,55 @@ describe("storage cleanup settings", () => {
     expect(() =>
       decodeServerSettingsPatch({ storageCleanup: { worktreeKeepWhen: "unknown" } }),
     ).toThrow();
+  });
+});
+
+describe("ServerSettings embed origins", () => {
+  it("accepts exact addresses, needs the settings permission and is empty by default", () => {
+    const embedOrigins = [
+      "https://aperture.example.com",
+      "https://box.tail1234.ts.net:8443",
+      "https://192.168.1.50",
+      "http://localhost:31704",
+      "http://127.0.0.1:31704",
+    ];
+    const patch = decodeServerSettingsPatch({ embedOrigins });
+    expect(patch).toEqual({ embedOrigins });
+    expect(requiredScopesForServerSettingsPatch(patch)).toEqual([AuthSettingsWriteScope]);
+    expect(decodeServerSettings({ embedOrigins }).embedOrigins).toEqual(embedOrigins);
+    expect(decodeServerSettings({}).embedOrigins).toEqual([]);
+  });
+
+  it.each([
+    "http://aperture.example.com",
+    "http://127.example.com",
+    "https://aperture.example.com/",
+    "https://aperture.example.com/research",
+    "https://aperture.example.com?a=1",
+    "https://user@aperture.example.com",
+    "https://*.example.com",
+    "https://a;script-src",
+    "https://a.example https://b.example",
+    "https://[::1]",
+    "aperture.example.com",
+    "file:///tmp",
+    "'self'",
+    "null",
+    "*",
+    "",
+  ])("refuses to save %j and drops it from a hand-edited file", (origin) => {
+    expect(() => decodeServerSettingsPatch({ embedOrigins: [origin] })).toThrow(
+      "Use an exact address such as https://aperture.example.com",
+    );
+    expect(
+      decodeServerSettings({ embedOrigins: [origin, "https://kept.example"] }).embedOrigins,
+    ).toEqual(["https://kept.example"]);
+  });
+
+  it("refuses to save more than eight addresses", () => {
+    const embedOrigins = Array.from({ length: 9 }, (_, index) => `https://host${index}.example`);
+    expect(() => decodeServerSettingsPatch({ embedOrigins })).toThrow("At most 8 addresses");
+    expect(decodeServerSettingsPatch({ embedOrigins: embedOrigins.slice(1) })).toBeDefined();
   });
 });
 

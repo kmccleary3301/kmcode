@@ -831,15 +831,20 @@ function firstHeaderValue(value: string | undefined): string | undefined {
   return first && first.length > 0 ? first : undefined;
 }
 
-// Missing Origin allows same-origin reads and non-browser clients; otherwise require
-// same-origin Sec-Fetch-Site, this server's host (including X-Forwarded-Host), or a trusted app origin.
+// Missing Origin allows same-origin reads and non-browser clients, but not another site's image, script
+// or frame load, which a framed app's SameSite=None cookie joins. Otherwise require same-origin
+// Sec-Fetch-Site, this server's host (including X-Forwarded-Host), or a trusted app origin.
 function isBrowserOriginAllowed(
   request: HttpServerRequest.HttpServerRequest,
   trustedOrigins: ReadonlySet<string>,
 ): boolean {
   const origin = request.headers.origin;
-  if (origin === undefined) return true;
-  if (request.headers["sec-fetch-site"] === "same-origin") return true;
+  const fetchSite = request.headers["sec-fetch-site"];
+  if (origin === undefined) {
+    const fromAnotherOrigin = fetchSite === "cross-site" || fetchSite === "same-site";
+    return !fromAnotherOrigin || request.headers["sec-fetch-dest"] === "document";
+  }
+  if (fetchSite === "same-origin") return true;
   if (trustedOrigins.has(origin)) return true;
   let originHost: string;
   try {

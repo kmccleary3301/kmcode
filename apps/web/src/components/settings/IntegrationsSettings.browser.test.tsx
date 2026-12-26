@@ -207,6 +207,38 @@ it("saves only the edited Aperture fields and never displays the stored key", as
     ]);
 });
 
+it("saves exact addresses that may show KM Code and keeps a rejected draft", async () => {
+  using _environment = connectedEnvironment();
+  using updates = vi
+    .spyOn(serverEnvironment.updateSettings, "run")
+    .mockImplementation((_registry, { input: { patch } }) =>
+      Effect.succeed({
+        ...DEFAULT_SERVER_SETTINGS,
+        aperture,
+        embedOrigins: patch.embedOrigins ?? [],
+      }),
+    );
+  await using screen = await renderConnectedPanel();
+  const section = screen.getByRole("region", { name: "Aperture" });
+  const field = section.getByRole("textbox", { name: "Pages that may show KM Code" });
+  await field.fill("https://aperture.example.com/research");
+  await userEvent.tab();
+  await expect
+    .element(section.getByRole("alert"))
+    .toHaveTextContent(
+      "https://aperture.example.com/research is not an exact address. Use one like https://aperture.example.com, with no path or wildcard. http:// works only for localhost and 127.0.0.1.",
+    );
+  await expect.element(field).toHaveValue("https://aperture.example.com/research");
+  expect(updates).not.toHaveBeenCalled();
+
+  await field.fill("https://aperture.example.com\nhttp://127.0.0.1:31704\n");
+  await userEvent.tab();
+  await expect.element(section.getByRole("alert")).not.toBeInTheDocument();
+  await expect
+    .poll(() => updates.mock.calls.map(([, request]) => request.input.patch))
+    .toEqual([{ embedOrigins: ["https://aperture.example.com", "http://127.0.0.1:31704"] }]);
+});
+
 it("tests the saved Aperture connection and replaces viewer and project feedback on failure", async () => {
   using _environment = connectedEnvironment();
   const response = Promise.withResolvers<void>();

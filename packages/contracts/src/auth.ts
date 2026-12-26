@@ -195,6 +195,8 @@ export type ServerAuthDescriptor = typeof ServerAuthDescriptor.Type;
 
 export const AuthBrowserSessionRequest = Schema.Struct({
   credential: TrimmedNonEmptyString,
+  /** The web app runs inside another page's frame, so it may need a cookie kept per embedding site. */
+  framed: Schema.optionalKey(Schema.Boolean),
 });
 export type AuthBrowserSessionRequest = typeof AuthBrowserSessionRequest.Type;
 

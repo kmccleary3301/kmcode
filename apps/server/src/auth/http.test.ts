@@ -32,6 +32,7 @@ import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as AuthHttp from "./http.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
 
 const DEV_TOKEN = "reusable-dev-auth-token-that-is-long-enough";
 class AuthTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
@@ -56,7 +57,7 @@ const layerEnvironmentAuth = EnvironmentAuth.layer.pipe(
   Layer.provide(ServerEnvironment.layerIdentity),
   Layer.provide(layerConfig),
 );
-const layerRoutes = HttpApiBuilder.layer(AuthTestApi).pipe(
+const layerRoutesWithoutSettings = HttpApiBuilder.layer(AuthTestApi).pipe(
   Layer.provide(AuthHttp.layer),
   Layer.provide(AuthHttp.layerAuthenticatedAuth),
   Layer.provideMerge(layerEnvironmentAuth),
@@ -69,6 +70,8 @@ const layerRoutes = HttpApiBuilder.layer(AuthTestApi).pipe(
   ),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
+
+const layerRoutes = layerRoutesWithoutSettings.pipe(Layer.provide(ServerSettings.layerTest()));
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const postJson = (path: string, body: unknown, headers?: Readonly<Record<string, string>>) =>
@@ -186,6 +189,102 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
         Effect.promise(() => Promise.all([environmentA.dispose(), environmentB.dispose()])),
     );
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+const decodePairing = Schema.decodeUnknownSync(Schema.Struct({ credential: Schema.String }));
+const FRAMED_COOKIE = ["HttpOnly", "Partitioned", "Path=/", "SameSite=None", "Secure"];
+const PLAIN_COOKIE = ["HttpOnly", "Path=/", "SameSite=Lax"];
+
+it.effect.each([
+  { embedOrigins: [], framed: true, expected: PLAIN_COOKIE, other: FRAMED_COOKIE },
+  { embedOrigins: [], framed: false, expected: PLAIN_COOKIE, other: FRAMED_COOKIE },
+  {
+    embedOrigins: ["https://aperture.example.com"],
+    framed: true,
+    expected: FRAMED_COOKIE,
+    other: PLAIN_COOKIE,
+  },
+  {
+    embedOrigins: ["https://aperture.example.com"],
+    framed: false,
+    expected: PLAIN_COOKIE,
+    other: FRAMED_COOKIE,
+  },
+])(
+  "sets and clears the sign-in cookie for framed=$framed with embedOrigins=$embedOrigins",
+  ({ embedOrigins, framed, expected, other }) =>
+    Effect.gen(function* () {
+      const requestContext = Context.make(
+        SecureRandom.SecureRandom,
+        yield* SecureRandom.SecureRandom,
+      ).pipe(
+        Context.add(
+          ServerSecretStore.ServerSecretStore,
+          ServerSecretStore.ServerSecretStore.of({
+            get: () => Effect.succeedNone,
+            set: () => Effect.void,
+            create: () => Effect.void,
+            getOrCreateRandom: () => Effect.die("Not used by these routes."),
+            remove: () => Effect.void,
+          }),
+        ),
+      );
+      const routes = layerRoutesWithoutSettings.pipe(
+        Layer.provide(ServerSettings.layerTest({ embedOrigins })),
+      );
+      return yield* Effect.acquireUseRelease(
+        Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
+        ({ handler }) =>
+          Effect.promise(async () => {
+            const signIn = async (credential: string, cookie = "") => {
+              const response = await handler(
+                postJson(
+                  "/api/auth/browser-session",
+                  { credential, ...(framed ? { framed } : {}) },
+                  { cookie },
+                ),
+                requestContext,
+              );
+              expect(response.status).toBe(200);
+              return response.headers.getSetCookie().map((header) => {
+                const [pair = "", ...attributes] = header.split("; ");
+                return {
+                  pair,
+                  cleared: attributes.includes("Max-Age=0"),
+                  attributes: attributes
+                    .filter((attribute) => !/^(Expires|Max-Age)=/.test(attribute))
+                    .sort(),
+                };
+              });
+            };
+            const dev = await signIn(DEV_TOKEN);
+            expect(dev).toMatchObject([
+              { pair: expect.stringMatching(/^t3_dev_session_/), cleared: false },
+              { pair: expect.stringMatching(/^t3_session_[^=]*=$/), cleared: true },
+            ]);
+            for (const cookie of dev) expect(cookie.attributes).toEqual(expected);
+            const pair = async () => {
+              const response = await handler(
+                postJson("/api/auth/pairing-token", {}, { cookie: dev[0]?.pair ?? "" }),
+                requestContext,
+              );
+              return decodePairing(await response.json()).credential;
+            };
+
+            const first = await signIn(await pair());
+            expect(first).toMatchObject([{ cleared: false, attributes: expected }]);
+            const cookie = first[0]?.pair ?? "";
+            // On one site both kinds can be stored and the older is read first, so replacing one must
+            // clear the other. The clear leads: some browsers treat the two as one cookie.
+            const replaced = await signIn(await pair(), cookie);
+            expect(replaced).toMatchObject([
+              { pair: `${cookie.split("=", 1)[0]}=`, cleared: true, attributes: other },
+              { cleared: false, attributes: expected },
+            ]);
+          }),
+        ({ dispose }) => Effect.promise(() => dispose()),
+      );
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 // The web handler runs on its own runtime, so proofs need wall-clock time.

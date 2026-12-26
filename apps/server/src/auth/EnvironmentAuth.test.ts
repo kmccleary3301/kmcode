@@ -4,6 +4,7 @@ import { AuthAdministrativeClientScopes, connectDeviceVerificationCode } from "@
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Headers from "effect/http/Headers";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
@@ -960,6 +961,59 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           headers: { host: "localhost:13773", origin: "http://localhost:3000" },
         } as never);
         expect(state.authenticated).toBe(false);
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
+    );
+
+    it.effect("gives a page that frames the app no use of the framed cookie", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const pairing = yield* serverAuth.issuePairingCredential();
+        const exchanged = yield* serverAuth.createBrowserSession(
+          pairing.credential,
+          requestMetadata,
+        );
+        const send = (headers: Record<string, string>) => {
+          const request = {
+            ...makeCookieRequest(sessions.cookieName, exchanged.sessionToken),
+            url: "/ws",
+            headers: Headers.fromInput({ host: "127.0.0.1:3773", ...headers }),
+          };
+          return Effect.all([
+            Effect.exit(serverAuth.authenticateHttpRequest(request)),
+            Effect.exit(serverAuth.authenticateWebSocketUpgrade(request, "media")),
+          ]).pipe(Effect.map((exits) => exits.map((exit) => exit._tag)));
+        };
+        const accepted = ["Success", "Success"];
+        const refused = ["Failure", "Failure"];
+
+        for (const origin of ["https://aperture.example.com", "http://localhost:31704"]) {
+          expect(yield* send({ origin, "sec-fetch-site": "cross-site" })).toEqual(refused);
+          expect(yield* send({ origin })).toEqual(refused);
+        }
+        // Loads that carry no Origin: another site's image, frame and link, then the app's own read.
+        for (const site of ["cross-site", "same-site"]) {
+          for (const dest of ["image", "script", "empty", "iframe"]) {
+            expect(yield* send({ "sec-fetch-site": site, "sec-fetch-dest": dest })).toEqual(
+              refused,
+            );
+          }
+          expect(yield* send({ "sec-fetch-site": site })).toEqual(refused);
+          expect(
+            yield* send({
+              "sec-fetch-site": site,
+              "sec-fetch-mode": "navigate",
+              "sec-fetch-dest": "document",
+            }),
+          ).toEqual(accepted);
+        }
+        for (const dest of ["empty", "image"]) {
+          expect(yield* send({ "sec-fetch-site": "same-origin", "sec-fetch-dest": dest })).toEqual(
+            accepted,
+          );
+        }
+        // Older browsers, the CLI and the desktop app send no Sec-Fetch headers.
+        expect(yield* send({})).toEqual(accepted);
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web" }))),
     );
 

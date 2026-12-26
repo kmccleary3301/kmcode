@@ -27,6 +27,7 @@ import {
   TrimmedString,
 } from "./baseSchemas.ts";
 import { canonicalJsonDigest } from "./canonicalDigest.ts";
+import { EmbedOrigins, StoredEmbedOrigins } from "./embedOrigins.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import { UsageModelFilter } from "./usage.ts";
 import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
@@ -1832,6 +1833,8 @@ export const ServerSettings = Schema.Struct({
   ),
   observability: ObservabilitySettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   aperture: ApertureSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /** Exact web addresses that may show this server's web app in a frame. Empty bans framing. */
+  embedOrigins: StoredEmbedOrigins.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 
   sourceControlHosts: Schema.Record(Schema.String, SourceControlHostSettings).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
@@ -2502,6 +2505,7 @@ export const ServerSettingsPatch = Schema.Struct({
       otlpLogsUrl: Schema.optionalKey(TrimmedString),
     }),
   ),
+  embedOrigins: Schema.optionalKey(EmbedOrigins),
   aperture: Schema.optionalKey(
     Schema.Struct({
       enabled: Schema.optionalKey(Schema.Boolean),

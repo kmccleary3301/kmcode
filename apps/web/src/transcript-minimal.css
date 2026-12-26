@@ -561,6 +561,12 @@
   .motion-enter {
     animation: motion-enter var(--motion-arrive) var(--ease-arrive) backwards;
   }
+  /* The rows of a new group come into focus as it opens, not under its closed edge. */
+  .step-row-enter .minimal-agent-row {
+    animation: motion-enter var(--motion-arrive) var(--ease-arrive)
+      min(calc(sibling-index() * var(--motion-row-stagger)), var(--motion-row-delay-limit))
+      backwards;
+  }
   [data-revealing] :is(.stream-word, tr, hr) {
     animation: stream-word-in var(--motion-arrive) var(--ease-arrive) var(--sm-anim-delay, 0ms)
       backwards;
@@ -813,6 +819,7 @@
     [data-transcript-style="km"]
   ) {
     .step-row-enter,
+    .step-row-enter .minimal-agent-row,
     :is(.motion-enter, .motion-swap, .motion-swap-text, [data-revealing] :is(.stream-word, tr, hr)),
     [data-revealing] li::marker {
       animation: motion-fade var(--motion-exit) var(--ease-disclosure) !important;

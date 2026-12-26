@@ -2,11 +2,13 @@ import { EnvironmentId } from "@t3tools/contracts";
 import type { TranscriptStyle } from "@t3tools/contracts/settings";
 import type { LegendListRef } from "@legendapp/list/react";
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useGT, useMessages } from "gt-react";
 import { PauseIcon, PlayIcon } from "lucide-react";
 
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import { useTheme } from "../../hooks/useTheme";
+import { ARRIVE_EASING, FEEDBACK_MS, MOTION_MS, motionPreference } from "../../lib/motion";
 import { observeIntersection } from "../../lib/observeIntersection";
 import { MessagesTimeline } from "../chat/MessagesTimeline";
 import { ScrollToEndButton } from "../chat/TimelineOverlays";
@@ -32,6 +34,7 @@ function TranscriptReplay({ style }: { readonly style: TranscriptStyle }) {
   const listRef = useRef<LegendListRef | null>(null);
   const viewport = useReplayViewport(listRef);
   const panel = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
   const [speed, setSpeed] = useState(1);
   const [{ position, playing }, setPlayback] = useState({
     position: replayDuration,
@@ -77,6 +80,20 @@ function TranscriptReplay({ style }: { readonly style: TranscriptStyle }) {
     setPlayback({ position: next, playing: play });
     viewport.jumpToEnd();
   };
+  /** The finished recording leaves before its first moment comes in, so neither cuts to the other. */
+  const restart = async (instant: boolean) => {
+    const view = stage.current;
+    const node = view && !instant && motionPreference(view) !== "off" ? view : null;
+    const leaving = node?.animate([{}, { opacity: 0 }], {
+      duration: FEEDBACK_MS,
+      easing: ARRIVE_EASING,
+      fill: "forwards",
+    });
+    await leaving?.finished;
+    flushSync(() => seek(0, true));
+    leaving?.cancel();
+    node?.animate([{ opacity: 0 }, {}], { duration: MOTION_MS, easing: ARRIVE_EASING });
+  };
   const atEnd = position === replayDuration;
   const action = playing ? gt`Pause recording` : atEnd ? gt`Play preview` : gt`Resume`;
   return (
@@ -91,8 +108,8 @@ function TranscriptReplay({ style }: { readonly style: TranscriptStyle }) {
           variant="ghost"
           aria-label={action}
           title={action}
-          onClick={() => {
-            if (atEnd) seek(0, true);
+          onClick={(event) => {
+            if (atEnd) void restart(event.detail === 0);
             else setPlayback({ position, playing: !playing });
           }}
         >
@@ -133,7 +150,7 @@ function TranscriptReplay({ style }: { readonly style: TranscriptStyle }) {
           ))}
         </ToggleGroup>
       </div>
-      <div className="relative h-120 overflow-hidden">
+      <div ref={stage} className="relative h-120 overflow-hidden">
         <MessagesTimeline
           transcriptStyle={style}
           isWorking={latestRun !== null}

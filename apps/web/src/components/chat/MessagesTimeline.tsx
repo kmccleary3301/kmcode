@@ -37,6 +37,8 @@ import {
   createTimelineArrivals,
   TimelineArrivalCtx,
   useRowArrival,
+  useThoughtArrival,
+  showWait,
 } from "./timelineArrival";
 import { createRowGlide } from "./rowGlide";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
@@ -909,8 +911,21 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // Flat rows already show their own live state. A temporary working header
   // above the whole turn would shift every visible line when it disappears.
   const inlineActivity = accelerated && transcriptStyle === "terminal";
-  const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
+  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const animateArrivals =
+    transcriptStyle !== "terminal" &&
+    liveFollowEnabled &&
+    !syncing &&
+    !findActive &&
+    !restoringThreadPosition &&
+    !seekingReplay;
+  const thought = useThoughtArrival(
     timelineEntries,
+    listIdentityKey,
+    animateArrivals && isWorking && !reducedMotion,
+  );
+  const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
+    ...thought,
     pendingApprovalRequestIds,
     latestRun,
     runningRunId,
@@ -941,20 +956,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const { rows, onReplyDrawn, holding } = useTurnEndHold(
     useStableRows(rawRows, listIdentityKey),
     listIdentityKey,
+    replaySpeed !== undefined && animateArrivals && !reducedMotion,
   );
-  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [projectArrivals] = useState(createTimelineArrivals);
   const arrivals = projectArrivals(
     rows,
     listIdentityKey,
     isWorking || holding,
-    transcriptStyle !== "terminal" &&
-      liveFollowEnabled &&
-      !syncing &&
-      !findActive &&
-      !restoringThreadPosition &&
-      !seekingReplay,
-    timelineEntries.at(-1)?.id,
+    animateArrivals,
+    thought.timelineEntries.at(-1)?.id,
   );
   const [drawPredecessor, setDrawPredecessor] = useState<{
     readonly data: ReadonlyArray<MessagesTimelineRow>;
@@ -1575,6 +1585,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       rowsLiveUntilRef.current = performance.now() + ROWS_SETTLE_MS;
     };
   }, [isWorking]);
+  const keepEnd = useStableCallback(() => (isWorking || holding) && animateArrivals);
   const rowsGlide = useStableCallback(
     () =>
       performance.now() < rowsLiveUntilRef.current &&
@@ -1853,7 +1864,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     viewportRef.current = viewport;
     setAttachedViewport(viewport);
     const stopRowGlide = scrollNode
-      ? createRowGlide(scrollNode, rowsGlide, replaySpeed !== undefined)
+      ? createRowGlide(scrollNode, rowsGlide, replaySpeed !== undefined, keepEnd)
       : undefined;
     const stopPreservingReadingPosition = scrollNode
       ? preserveReadingPosition(scrollNode, shouldPreserveReadingPosition)
@@ -2417,6 +2428,8 @@ const TimelineRowContent = memo(function TimelineRowContent({
   replyStatus: boolean;
 }) {
   const first = useRowArrival(arrival);
+  const priorWait = first?.wait && !use(TimelineRowCtx).instantText ? first.wait : undefined;
+  const [wait, setWait] = useState(priorWait);
   const prose =
     row.kind === "message" ||
     row.kind === "sent-message" ||
@@ -2444,7 +2457,9 @@ const TimelineRowContent = memo(function TimelineRowContent({
         style={entering && first.delay ? { animationDelay: `${first.delay}ms` } : undefined}
         className={cn(
           "km-transcript-row",
+          wait && "relative",
           entering && "step-row-enter",
+          entering && priorWait && "after-wait",
           replyStatus && "min-h-8 content-center",
           (row.kind === "message" && row.message.role === "assistant") ||
             row.kind === "assistant-meta"
@@ -2457,6 +2472,13 @@ const TimelineRowContent = memo(function TimelineRowContent({
         data-streaming={row.kind === "message" && row.message.streaming ? "true" : undefined}
         data-reply-status={replyStatus || undefined}
         data-waits={(row.kind === "thinking" && row.waits) || undefined}
+        onAnimationStart={
+          row.kind === "thinking" && row.waits
+            ? (event) => {
+                if (event.currentTarget === event.target) showWait(row);
+              }
+            : undefined
+        }
         data-work-log={
           isWorkLogRow || isWorkLogEvent ? (row.continuesWorkLog ? "continues" : "end") : undefined
         }
@@ -2490,6 +2512,20 @@ const TimelineRowContent = memo(function TimelineRowContent({
           row.kind === "event" && row.projectedItem.item.type === "subagent" ? "true" : undefined
         }
       >
+        {wait && (
+          <div
+            aria-hidden
+            inert
+            className="timeline-reply-wait pointer-events-none absolute inset-x-0 top-0"
+            onAnimationEnd={(event) => {
+              if (event.currentTarget === event.target) setWait(undefined);
+            }}
+          >
+            <WorkLogBlock>
+              <ThinkingTimelineRow row={wait} />
+            </WorkLogBlock>
+          </div>
+        )}
         {isWorkLogRow ? (
           <WorkLogBlock
             continues={row.continuesWorkLog}

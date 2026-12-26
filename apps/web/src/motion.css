@@ -73,8 +73,12 @@
 
 /* A row the transcript took out fades where it was (createRowGlide). Its own arrival
  * animations would play again when it is put back for that. */
-[data-leaving] * {
+[data-leaving] :not(.stream-word) {
   animation: none !important;
+}
+
+[data-leaving] .stream-word {
+  animation-play-state: paused !important;
 }
 
 /* Status-driven text color settles instead of flipping. */

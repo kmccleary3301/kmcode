@@ -15,11 +15,11 @@ const isMessage = (row: MessagesTimelineRow, role: "assistant" | "user"): row is
 const messageRow = (rows: Rows, id: MessageId) =>
   rows.find((row): row is MessageRow => row.kind === "message" && row.message.id === id);
 
-/** The turn that was at work is over, and nothing was sent since. */
-function turnEnded(before: Rows, after: Rows) {
+/** Replay can cross into the next prompt in one paint. A real send always takes priority. */
+function turnEnded(before: Rows, after: Rows, replay: boolean) {
   const works = (row: MessagesTimelineRow) => row.kind === "working";
   const lastSent = (rows: Rows) => rows.findLast((row) => isMessage(row, "user"))?.id;
-  return before.some(works) && !after.some(works) && lastSent(before) === lastSent(after);
+  return before.some(works) && (lastSent(before) === lastSent(after) ? !after.some(works) : replay);
 }
 
 interface HeldRows {
@@ -36,32 +36,36 @@ interface HeldRows {
 export function createTurnEndHold() {
   let identity = "";
   let source: Rows = [];
+  let wasReplay = false;
   let lastDrawn: MessageId | null = null;
   let settling: MessageId | null = null;
   let base: Rows | null = null;
   let held: HeldRows = { rows: source, waitsFor: null };
-  return (rows: Rows, nextIdentity: string, drawn: MessageId | null): HeldRows => {
+  return (rows: Rows, nextIdentity: string, drawn: MessageId | null, replay = false): HeldRows => {
     const sameList = identity === nextIdentity;
-    if (sameList && source === rows && lastDrawn === drawn) return held;
+    if (sameList && source === rows && lastDrawn === drawn && replay === wasReplay) return held;
+    wasReplay = replay;
     if (!sameList) {
       settling = null;
       base = null;
-    } else if (source !== rows) {
+    } else if (source !== rows && !base) {
       const live = source.findLast((row) => isMessage(row, "assistant"));
       if (live?.kind === "message" && live.message.streaming)
         settling = messageRow(rows, live.message.id)?.message.streaming ? null : live.message.id;
       // A complete reply can still be revealing its first words when the turn ends.
+      const ended = turnEnded(source, rows, replay);
       const latest = rows.findLast((row) => isMessage(row, "assistant"));
       if (
+        !ended &&
         latest?.kind === "message" &&
         latest.id !== live?.id &&
         rows.some((row) => row.kind === "working")
       )
         settling = latest.message.streaming ? null : latest.message.id;
-      if (settling !== null && base === null && turnEnded(source, rows)) base = held.rows;
+      if (settling !== null && ended) base = held.rows;
     }
     if (settling === drawn) settling = null;
-    if (settling === null || (base !== null && !turnEnded(base, rows))) base = null;
+    if (settling === null || (base !== null && !turnEnded(base, rows, replay))) base = null;
     identity = nextIdentity;
     source = rows;
     lastDrawn = drawn;
@@ -85,10 +89,10 @@ export function createTurnEndHold() {
   };
 }
 
-export function useTurnEndHold(rows: Rows, identity: string) {
+export function useTurnEndHold(rows: Rows, identity: string, replay = false) {
   const [project] = useState(createTurnEndHold);
   const [drawn, onReplyDrawn] = useState<MessageId | null>(null);
-  const held = project(rows, identity, drawn);
+  const held = project(rows, identity, drawn, replay);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Bounds the wait for the reply's renderer in time.
   useEffect(() => {
     if (held.waitsFor === null) return;

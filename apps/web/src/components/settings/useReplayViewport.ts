@@ -1,5 +1,6 @@
 import type { LegendListRef } from "@legendapp/list/react";
 import { useRef, useState, type RefObject } from "react";
+import { advanceReplayScroll } from "../chat/rowGlide";
 import { navigationReleasesFollow, type TimelineViewport } from "../chat/timelineViewport";
 
 // Legend's animated end pins queue behind each other when several rows arrive per frame.
@@ -30,7 +31,7 @@ export function useReplayViewport(listRef: RefObject<LegendListRef | null>) {
       frame = null;
       const distance = gap();
       if (distance <= 1 || seeking || reducedMotion.matches) {
-        if (distance > 0) node.scrollTop += distance;
+        if (distance > 0) advanceReplayScroll(node, distance);
         stop();
         return;
       }
@@ -43,7 +44,7 @@ export function useReplayViewport(listRef: RefObject<LegendListRef | null>) {
       const limit = Math.max(node.clientHeight / 230, distance / 280);
       const target = Math.min(limit, distance / 128);
       velocity += (target - velocity) * (1 - Math.exp(-dt / 56));
-      node.scrollTop += Math.min(distance, Math.max(1, velocity * dt));
+      advanceReplayScroll(node, Math.min(distance, Math.max(1, velocity * dt)));
       frame = requestAnimationFrame(advance);
     };
     const schedule = () => {

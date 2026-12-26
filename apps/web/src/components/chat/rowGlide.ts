@@ -12,6 +12,14 @@ import {
 import { LIVE_ACTIVITY_ROW_ID } from "./MessagesTimeline.logic";
 
 const GLIDE_ID = "row-glide";
+
+// A fold can clamp the new offset before the browser delivers the replay's scroll event.
+const replayOffsets = new WeakMap<HTMLElement, number>();
+export function advanceReplayScroll(viewport: HTMLElement, distance: number) {
+  viewport.scrollTop += distance;
+  replayOffsets.set(viewport, viewport.scrollTop);
+}
+
 /** The list can scroll a frame or two after it grew. A later scroll belongs to something else. */
 const PIN_WAIT_MS = 120;
 /** Frames watched after the list last changed. */
@@ -78,6 +86,7 @@ export function createRowGlide(
   viewport: HTMLElement,
   isLive: () => boolean,
   replay = false,
+  keepEnd = isLive,
 ): () => void {
   const doc = viewport.ownerDocument;
   const view = doc.defaultView!;
@@ -94,6 +103,19 @@ export function createRowGlide(
     glide.oncancel = remove;
     glide.onfinish = remove;
   };
+  // A fold can take space from the end, but never from the reader's scroll position.
+  let endSpace: HTMLElement | null = null;
+  let slack = 0;
+  const reserve = (amount: number) => {
+    if (!endSpace || amount === slack) return;
+    endSpace.style.paddingBottom = amount ? `${amount}px` : "";
+    slack = amount;
+  };
+  const trim = () => {
+    if (!slack) return;
+    const gap = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    reserve(Math.max(0, slack - Math.floor(gap)));
+  };
   let height = 0;
   let frame = "";
   let scroll = viewport.scrollTop;
@@ -109,6 +131,7 @@ export function createRowGlide(
   let left: { readonly row: HTMLElement; readonly cell: HTMLElement }[] = [];
   // A box that scrolls in a row starts over when that row is put back to fade.
   const innerScroll = new WeakMap<Element, number>();
+  const wordStarts = new WeakMap<Element, number>();
   let watched = 0;
   let laidOut = false;
   let rechecking = false;
@@ -177,12 +200,47 @@ export function createRowGlide(
     for (const cut of cuts) cut.cancel();
     cuts = [];
     const nextHeight = Number.parseFloat(rows[0]?.cell.parentElement?.style.height ?? "0") || 0;
-    const nextScroll = viewport.scrollTop;
-    const grown = nextHeight - height;
-    const scrolled = nextScroll - scroll;
     const nextFrame = `${viewport.clientWidth} ${viewport.clientHeight}`;
     const resized = nextFrame !== frame;
     const before = tops;
+    const toggled = now < toggle.until;
+    if (replay) {
+      const advanced = replayOffsets.get(viewport);
+      if (advanced !== undefined) {
+        if (now >= readerUntil && isLive()) scroll = Math.max(scroll, advanced);
+        replayOffsets.delete(viewport);
+      }
+    }
+    const previousSlack = slack;
+    const delta = nextHeight - height;
+    if (slack || delta < 0) {
+      if (!endSpace?.isConnected) {
+        endSpace = viewport.querySelector("[data-timeline-end-space]");
+        slack = 0;
+      }
+      if (resized || now < readerUntil || !isLive()) trim();
+      else if (toggled || !keepEnd()) reserve(0);
+      else if (endSpace && scroll > 0) {
+        // Locate the first visible row in the old layout. Its panel may already be shorter.
+        const first = [...before].findLast(([, top]) => top <= scroll)?.[0];
+        const anchor = rows.find(({ id }) => id === first || (before.get(id) ?? -1) >= scroll);
+        const shift = anchor ? Math.min(0, anchor.top - before.get(anchor.id)!) : 0;
+        const floor = Math.max(0, scroll + shift);
+        const edge =
+          endSpace.getBoundingClientRect().bottom -
+          viewport.getBoundingClientRect().bottom +
+          viewport.scrollTop -
+          slack;
+        reserve(Math.max(0, Math.round(floor - edge)));
+        // A departing cell can still add scrollable overflow beyond the real end.
+        const ceiling = Math.max(floor, edge);
+        if (viewport.scrollTop < floor) viewport.scrollTop = floor;
+        else if (previousSlack && viewport.scrollTop > ceiling) viewport.scrollTop = ceiling;
+      } else reserve(0);
+    }
+    const nextScroll = viewport.scrollTop;
+    const grown = delta + slack - previousSlack;
+    const scrolled = nextScroll - scroll;
     const seenHeight = height;
     const gone = left;
     left = [];
@@ -193,17 +251,18 @@ export function createRowGlide(
     height = nextHeight;
     scroll = nextScroll;
 
-    const toggled = now < toggle.until;
     if (
       before.size === 0 ||
       resized ||
       now < readerUntil ||
       now < Number(viewport.dataset.carriedUntil ?? 0) ||
       !(toggled ? !toggle.instant : isLive()) ||
-      // A box that grows on its own clock already moves the rows below it.
-      viewport.querySelector(
-        ':is([data-glide="grow"], [data-glide="shrink"]):not([data-carries] .activity-disclosure-panel)',
-      ) ||
+      // Replay owns its scroll, but the list can coalesce several panel resizes into a single
+      // large step. Keep carrying reflows even while another panel is animating.
+      ((!replay || toggled) &&
+        viewport.querySelector(
+          ':is([data-glide="grow"], [data-glide="shrink"]):not([data-carries] .activity-disclosure-panel)',
+        )) ||
       motionPreference(viewport) !== "full"
     ) {
       owed = 0;
@@ -328,8 +387,11 @@ export function createRowGlide(
         fill: "backwards",
       });
     lanes.forEach(({ row, own, by, start, end, covered, clear }, index) => {
+      // The replay can reach the next screen before the glide ends. Its rows must already
+      // be travelling together or the incoming rows cover the ones still on screen.
       const inView =
-        Math.min(start, start + by) < viewHeight && Math.max(end, end + by) > -LIST_HEADER_ROOM;
+        (chasing || Math.min(start, start + by) < viewHeight) &&
+        Math.max(end, end + by) > -LIST_HEADER_ROOM;
       if (!inView) return;
       if (row.cell === pressedCell) {
         if (Math.abs(grown) >= 1) {
@@ -400,6 +462,11 @@ export function createRowGlide(
       cell.ariaHidden = "true";
       cell.inert = true;
       cell.style.top = `${place}px`;
+      // Reattaching cancels the word fades. Hold their last frame during the row's exit.
+      for (const word of row.querySelectorAll<HTMLElement>("[data-revealing] .stream-word")) {
+        const age = now - (wordStarts.get(word) ?? now);
+        word.style.animationDelay = `-${Math.max(0, age)}ms`;
+      }
       list.append(cell);
       for (const box of cell.querySelectorAll("[data-bottom-stick-viewport]"))
         box.scrollTop = innerScroll.get(box) ?? 0;
@@ -481,6 +548,7 @@ export function createRowGlide(
   });
 
   const readerScrolls = (ms = READER_SCROLL_MS) => {
+    replayOffsets.delete(viewport);
     readerUntil = view.performance.now() + ms;
   };
   const listeners = new AbortController();
@@ -493,6 +561,10 @@ export function createRowGlide(
       passive: true,
       signal: listeners.signal,
     });
+  on("animationstart", (event) => {
+    if (event.animationName === "stream-word-in" && event.target instanceof Element)
+      wordStarts.set(event.target, view.performance.now() - event.elapsedTime * 1000);
+  });
   on("wheel", () => readerScrolls());
   on("touchmove", () => readerScrolls());
   on("keydown", (event) => {
@@ -513,7 +585,12 @@ export function createRowGlide(
   });
   on("scroll", ({ target }) => {
     if (target !== viewport && target instanceof Element) innerScroll.set(target, target.scrollTop);
-    else if (watched <= 0) scroll = viewport.scrollTop;
+    else if (target === viewport) {
+      const reading = view.performance.now() < readerUntil || !isLive();
+      if (reading) trim();
+      if (reading || (!slack && (replay ? viewport.scrollTop > scroll : watched <= 0)))
+        scroll = viewport.scrollTop;
+    }
   });
   const press = (trigger: Element, instant: boolean) => {
     if (tops.size === 0) settle();
@@ -553,8 +630,10 @@ export function createRowGlide(
   });
   return () => {
     listeners.abort();
+    replayOffsets.delete(viewport);
     carryPanel(null);
     changes.disconnect();
+    reserve(0);
     frames.disconnect();
     probeRoot.remove();
   };

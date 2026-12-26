@@ -67,6 +67,31 @@ describe("turn-end hold", () => {
     expect(project(next, identity, drawn).rows).toBe(next);
   });
 
+  it("finishes a replay reply before laying out the next prompt and its steps", () => {
+    const project = createTurnEndHold();
+    project(live, "thread", null, true);
+    const next = [...settled, message("next", "user"), row("working", "working-next")];
+    const pending = project(next, "thread", null, true);
+    expect(ids(pending.rows)).toEqual(ids(live));
+    expect(pending.rows[2]).toMatchObject({ message: { streaming: false } });
+    const more = [...next, row("work", "second")];
+    expect(project(more, "thread", null, true).waitsFor).toBe(reply);
+    expect(project(more, "thread", reply, true).rows).toBe(more);
+  });
+
+  it("tracks the previous reply if the next prompt and answer arrive together", () => {
+    const project = createTurnEndHold();
+    project(live, "thread", null, true);
+    const next = [
+      ...settled,
+      message("next", "user"),
+      row("working", "working-next"),
+      message("new-reply", "assistant", true),
+    ];
+    expect(project(next, "thread", null, true).waitsFor).toBe(reply);
+    expect(project(next, "thread", reply, true).rows).toBe(next);
+  });
+
   it("lets go when a message is sent while it holds", () => {
     const project = createTurnEndHold();
     project(live, "thread", null);

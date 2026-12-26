@@ -1,4 +1,6 @@
 import { createContext, use, useLayoutEffect, useState } from "react";
+import type { TimelineEntry } from "../../session-logic";
+import { ARRIVE_MS, MAX_ROW_DELAY_MS, ROW_STAGGER_MS } from "~/lib/motion";
 import { useStreamingReveal } from "~/lib/useStreamingReveal";
 import { TimelineRowCtx } from "./timelineRowContext";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
@@ -15,9 +17,52 @@ export function useTranscriptReveal(text: string, streaming: boolean, fetched = 
   });
 }
 
+/** Keep the current status until a new thought lives long enough to open its own trace. */
+export function useThoughtArrival(
+  entries: readonly TimelineEntry[],
+  identity: string,
+  enabled: boolean,
+) {
+  const latest = entries.findLast(
+    (entry) => entry.kind === "work" && entry.entry.itemType === "reasoning",
+  );
+  const id = latest?.id;
+  const [observed, setObserved] = useState({ identity, id, arriving: false });
+  const changed = identity !== observed.identity || id !== observed.id;
+  const atEnd = latest === entries.at(-1);
+  // Leaving live follow exposes the current step. Returning must not start its reveal again.
+  const arriving = changed
+    ? enabled && identity === observed.identity && id !== undefined
+    : observed.arriving && (enabled || !atEnd);
+  if (changed || arriving !== observed.arriving) setObserved({ identity, id, arriving });
+  const pending = arriving && atEnd;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A completed step never opens a trace just to fold it again.
+  useLayoutEffect(() => {
+    if (!pending) return;
+    const timer = window.setTimeout(
+      () => setObserved({ identity, id, arriving: false }),
+      ARRIVE_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [id, identity, pending]);
+
+  return {
+    timelineEntries: pending ? entries.slice(0, -1) : entries,
+    holdThoughtClosed: arriving,
+  };
+}
+
 export type LiveStepRow = Extract<MessagesTimelineRow, { kind: "work-live" }>;
 
+type Wait = Extract<MessagesTimelineRow, { kind: "thinking" }>;
+const visibleWaits = new WeakSet<Wait>();
+export function showWait(row: Wait) {
+  visibleWaits.add(row);
+}
+
 export interface Arrival {
+  readonly wait?: Wait;
   readonly delay: number;
   /** The step this row now stands for: it is on screen already, so only its label changes. */
   readonly settled?: LiveStepRow;
@@ -70,7 +115,8 @@ export function createTimelineArrivals() {
       );
       const previous = new Set(source.slice(previousPrompt + 1).map((row) => row.id));
       const steps = source.filter((row): row is LiveStepRow => row.kind === "work-live");
-      const appended = tail !== lastEntry;
+      const appended = tail !== lastEntry || rows[lastPrompt]?.id !== source[previousPrompt]?.id;
+      const wait = source.at(-1);
       let index = 0;
       for (const row of rows.slice(lastPrompt + 1)) {
         const pending = arrivals.get(row.id);
@@ -79,8 +125,20 @@ export function createTimelineArrivals() {
         else {
           const settled = steps.find((step) => standsFor(row, step));
           if (settled) next.set(row.id, { delay: 0, settled });
-          else if (appended || working !== live)
-            next.set(row.id, { delay: Math.min(index++, 4) * 36 });
+          else if (appended || working !== live) {
+            const replacesWait =
+              ((row.kind === "message" && row.message.role === "assistant") ||
+                (row.kind === "work" && !row.isExpandedToolGroup) ||
+                row.kind === "work-toggle") &&
+              wait?.kind === "thinking" &&
+              !wait.groupId &&
+              (!wait.waits || visibleWaits.has(wait)) &&
+              rows[source.length - 1] === row;
+            next.set(row.id, {
+              delay: Math.min(index++ * ROW_STAGGER_MS, MAX_ROW_DELAY_MS),
+              ...(replacesWait && { wait }),
+            });
+          }
         }
       }
     }

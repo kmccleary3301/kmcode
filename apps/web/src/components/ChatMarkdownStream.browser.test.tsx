@@ -195,6 +195,39 @@ it.each([false, true])(
   },
 );
 
+it("keeps the colors of a code line while more of it streams in", async () => {
+  const code = "const height = heights.get(key) ?? 0;\nconst total = height + 1;";
+  const message = (length: number) => (
+    <ChatMarkdown cwd={undefined} text={`\`\`\`ts\n${code.slice(0, length)}`} isStreaming />
+  );
+  await using screen = await renderChatMarkdown(message(5));
+  const plainAgain: string[] = [];
+  const colored = new Set<string>();
+  using cleanup = new DisposableStack();
+  const observer = cleanup.adopt(
+    new MutationObserver(() => {
+      for (const line of screen.container.querySelectorAll<HTMLElement>("[data-line]")) {
+        const text = line.textContent;
+        if (!text) continue;
+        if (line.querySelector("[style]")) colored.add(line.dataset.line!);
+        else if (colored.has(line.dataset.line!)) plainAgain.push(text);
+      }
+    }),
+    (active) => active.disconnect(),
+  );
+  observer.observe(screen.container, { childList: true, characterData: true, subtree: true });
+  for (let length = 6; length <= code.length; length += 1) {
+    await screen.rerender(message(length));
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector("pre")?.textContent.trimEnd()).toBe(
+        code.slice(0, length).trimEnd(),
+      ),
+    );
+  }
+  await vi.waitFor(() => expect([...colored]).toEqual(["1", "2"]));
+  expect(plainAgain).toEqual([]);
+});
+
 it("keeps code samples literal and does not run expressions from chat widget props", async () => {
   const text = [
     "```jsx",

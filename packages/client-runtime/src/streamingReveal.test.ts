@@ -99,6 +99,18 @@ describe("streaming reveal", () => {
     expect(holdIncompleteMarkdownTail(text, true)).toBe(text);
   });
 
+  it("holds a code span until it closes, and lets a stray backtick through", () => {
+    expect(holdIncompleteMarkdownTail("See `ThreadFe", true)).toBe("See ");
+    expect(holdIncompleteMarkdownTail("See `ThreadFeed.tsx` first", true)).toBe(
+      "See `ThreadFeed.tsx` first",
+    );
+    expect(holdIncompleteMarkdownTail("See ``a `b", true)).toBe("See ");
+    const stray = `A lone \` in ${"words ".repeat(20)}`;
+    expect(holdIncompleteMarkdownTail(stray, true)).toBe(stray);
+    const fenced = "```md\nSee `ThreadFe";
+    expect(holdIncompleteMarkdownTail(fenced, true)).toBe(fenced);
+  });
+
   it("returns finished text unchanged", () => {
     const text = "Before\n- \n| Step | Result |";
 

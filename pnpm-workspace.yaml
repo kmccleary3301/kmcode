@@ -336,6 +336,9 @@ patchedDependencies:
   # knip --cache reuses a config file's result while the config is unchanged, even after a file it
   # imports changes, so warm runs report stale setup files. Config files are loaded on every run.
   knip@6.53.0: patches/knip@6.53.0.patch
+  # Appended text cleared a code line's tokens until the next highlight, so streamed code flashed to
+  # plain text on every update. The patch keeps the known colors and adds the new text plain.
+  "@stream-mdx/react@1.3.2": patches/@stream-mdx__react@1.3.2.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.

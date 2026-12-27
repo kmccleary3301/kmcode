@@ -1,4 +1,4 @@
-const { withMainActivity } = require("expo/config-plugins");
+const { AndroidConfig, withAndroidManifest, withMainActivity } = require("expo/config-plugins");
 
 // React Native converts touches and measures text at the display's density, which can differ
 // from the activity's: external displays, and One UI split screen (321 vs 420 dpi on a Galaxy
@@ -57,6 +57,14 @@ function addImport(contents, importLine) {
 }
 
 module.exports = function withAndroidWindowDisplayMetrics(config) {
+  config = withAndroidManifest(config, (nextConfig) => {
+    const activity = AndroidConfig.Manifest.getMainActivityOrThrow(nextConfig.modResults);
+    const changes = new Set(activity.$["android:configChanges"]?.split("|"));
+    changes.add("fontScale");
+    changes.add("density");
+    activity.$["android:configChanges"] = [...changes].join("|");
+    return nextConfig;
+  });
   return withMainActivity(config, (nextConfig) => {
     let contents = nextConfig.modResults.contents;
     if (nextConfig.modResults.language !== "kt") {

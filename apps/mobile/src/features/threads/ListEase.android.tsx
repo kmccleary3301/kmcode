@@ -14,6 +14,8 @@ interface NativeListEaseRef {
 const NativeListEase = requireNativeView<{
   readonly ref: Ref<NativeListEaseRef>;
   readonly cue: string | null;
+  readonly topInset: number;
+  readonly placedScale: number;
   readonly openingInset: number;
   readonly openingOffset: number;
   readonly feedEdge: number;
@@ -42,6 +44,8 @@ export function ListEase(props: ListEaseProps) {
       <NativeListEase
         ref={native}
         cue={props.cue}
+        topInset={props.topInset}
+        placedScale={props.placedScale}
         openingInset={props.openingInset}
         openingOffset={props.openingOffset}
         feedEdge={props.feedEdge}

@@ -91,7 +91,11 @@ vi.mock("@react-navigation/native", () => ({
 vi.mock("react-native", () => ({
   Platform: { OS: "android", select: (values: { android?: unknown }) => values.android },
   StyleSheet: { create: (styles: unknown) => styles },
-  useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
+  Dimensions: {
+    get: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
+    addEventListener: () => ({ remove() {} }),
+  },
+  useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
   Text: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
   AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
   AccessibilityInfo: {

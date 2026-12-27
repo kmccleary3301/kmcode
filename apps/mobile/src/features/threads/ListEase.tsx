@@ -16,6 +16,7 @@ export interface ListEaseProps {
   readonly pinned: boolean;
   readonly following: boolean;
   readonly topInset: number;
+  readonly placedScale: number;
   readonly launchSend: Ref<LaunchSend>;
   readonly children: ReactNode;
 }

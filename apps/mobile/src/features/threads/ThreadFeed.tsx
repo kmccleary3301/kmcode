@@ -202,6 +202,7 @@ import {
   type SetStateAction,
 } from "react";
 import {
+  Dimensions,
   findNodeHandle,
   Image,
   ScrollView,
@@ -4225,9 +4226,10 @@ function DisclosureRow(props: {
   const entering = !!layout && previous === undefined;
   const block =
     EASES_ROWS &&
-    row.type === "message" &&
-    props.kind === "reply" &&
-    hasWideMarkdownBlock(row.message.text, { includeOrderedLists: false });
+    (row.type === "html-render" ||
+      (row.type === "message" &&
+        props.kind === "reply" &&
+        hasWideMarkdownBlock(row.message.text, { includeOrderedLists: false })));
   const body =
     props.kind === "reply" && !props.reduced && (insertion !== null || wait) ? (
       <LiveReply value={true}>{props.children}</LiveReply>
@@ -4433,7 +4435,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const copyFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const workRowCopyRef = useRef<WorkRowCopyCoordinator | null>(null);
   const headerMaterialVisibleRef = useRef(false);
-  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const { width: windowWidth, fontScale, scale } = useWindowDimensions();
   const minimal = transcriptStyle === "minimal";
   const workRowSizing = deriveThreadWorkLogSizing({
     baseFontSize: appearance.baseFontSize,
@@ -4446,6 +4448,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const viewportWidth =
     settledPaneWidth !== null ? Math.round(settledPaneWidth) : measuredViewportWidth;
   const [viewportHeight, setViewportHeight] = useState(0);
+  const [viewportScale, setViewportScale] = useState(scale);
   const [foldMotion, setFoldMotion] = useState<{ runId: RunId; action: "open" | "close" } | null>(
     null,
   );
@@ -5791,6 +5794,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const handleViewportLayout = (event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);
     const nextHeight = Math.round(event.nativeEvent.layout.height);
+    if (EASES_ROWS) setViewportScale(Dimensions.get("window").scale);
     setViewportWidth((current) => (Math.abs(current - nextWidth) > 1 ? nextWidth : current));
     setViewportHeight((current) => (Math.abs(current - nextHeight) > 1 ? nextHeight : current));
   };
@@ -6516,24 +6520,65 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // re-caches old sizes.
   const { fontFamily, monoFontFamily } = markdownStyles.assistant.nativeTextStyle;
   const textSizeKey = `${workRowSizing.textSizeKey}:${fontFamily}:${monoFontFamily}:${mathRenderingEnabled}:${transcriptStyle}`;
-  const hasHtmlRenders = presentedFeed.some((entry) => entry.type === "html-render");
-  const previousRowGeometry = useRef({ textSizeKey, contentWidth, gapRowsKey });
+  // Density changes invalidate the physical scroll offset before the next
+  // layout. Read the old list while its scroll and row sizes still agree.
+  const density = useRef(Dimensions.get("window").scale);
+  const [displayAnchor, setDisplayAnchor] = useState<ThreadFeedReflowAnchor | null>(null);
+  const changeDisplay = useEffectEvent(({ window }: { window: { scale: number } }) => {
+    if (window.scale === density.current) return;
+    density.current = window.scale;
+    const state = listRef.current?.getState();
+    if (!state || state.isAtEnd || state.isFollowingEnd || jumpToMessageId) return;
+    const line = (anchorTopInset + state.scrollLength - bottomContentInset) / 2;
+    const anchor = resolveThreadFeedReflowAnchor(
+      groupedFeed,
+      state,
+      state.scroll - headerSizeRef.current + line,
+    );
+    if (anchor) setDisplayAnchor(anchor);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the system density before Android changes the viewport
+  useLayoutEffect(() => {
+    if (!EASES_ROWS) return;
+    const subscription = Dimensions.addEventListener("change", changeDisplay);
+    return () => subscription.remove();
+  }, []);
+  const previousRowGeometry = useRef({ textSizeKey, contentWidth, gapRowsKey, viewportScale });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears LegendList size caches after the commit that brings new row geometry
   useLayoutEffect(() => {
     const previous = previousRowGeometry.current;
     if (
       previous.textSizeKey === textSizeKey &&
       previous.contentWidth === contentWidth &&
-      previous.gapRowsKey === gapRowsKey
+      previous.gapRowsKey === gapRowsKey &&
+      previous.viewportScale === viewportScale
     )
       return;
-    previousRowGeometry.current = { textSizeKey, contentWidth, gapRowsKey };
+    previousRowGeometry.current = { textSizeKey, contentWidth, gapRowsKey, viewportScale };
     const list = listRef.current;
     // Rows re-wrap, so MVCP's hold on the first visible row's top would let a long message above
     // the reading line move the passage being read. Take the row under the line while the list
     // still has the old sizes, and put the same part of it back on the line once it re-measures.
     reflowAnchorRef.current = null;
     let reflowAnchor: ThreadFeedReflowAnchor | undefined;
+    if (list && displayAnchor) {
+      list.clearCaches({ mode: "sizes" });
+      const index = list.getState().indexByKey(displayAnchor.key);
+      const height = viewportHeight - bottomContentInset;
+      if (index !== undefined) {
+        void list
+          .scrollToIndex({
+            index,
+            viewPosition: displayAnchor.ratio,
+            viewOffset: (anchorTopInset + height) / 2 - height * displayAnchor.ratio,
+            animated: false,
+          })
+          .finally(() => {
+            setDisplayAnchor((current) => (current === displayAnchor ? null : current));
+          });
+      } else setDisplayAnchor(null);
+      return;
+    }
     if (list && (previous.textSizeKey !== textSizeKey || previous.contentWidth !== contentWidth)) {
       const state = list.getState();
       const first =
@@ -6550,14 +6595,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         );
       }
     }
-    if (
-      previous.textSizeKey !== textSizeKey ||
-      previous.contentWidth !== contentWidth ||
-      previous.gapRowsKey !== gapRowsKey ||
-      hasHtmlRenders
-    ) {
-      list?.clearCaches({ mode: "sizes" });
-    }
+    list?.clearCaches({ mode: "sizes" });
     if (list && reflowAnchor) {
       list.anchorVisibleContent({ key: reflowAnchor.key });
       const state = list.getState();
@@ -6574,10 +6612,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   }, [
     textSizeKey,
     contentWidth,
-    hasHtmlRenders,
     gapRowsKey,
     listRef,
     previousRowGeometry,
+    viewportScale,
+    viewportHeight,
+    bottomContentInset,
+    displayAnchor,
     anchorTopInset,
     groupedFeed,
     reflowAnchorRef,
@@ -6830,9 +6871,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             feedEdge={props.feedEdge}
             launchSend={props.launchSend}
             topInset={anchorTopInset}
+            placedScale={displayAnchor ? 0 : viewportScale}
             // A measured height change can make JS report "away" before native
             // draws the new end. Only a jump or a native gesture leaves it.
-            following={!jumpToMessageId}
+            following={!jumpToMessageId && !displayAnchor}
           >
             {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- ThreadFeedScrollView is passed through the iOS-only spread below; the prop rejects undefined. */}
             <KeyboardAwareLegendList
@@ -6960,6 +7002,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               onScroll={handleScroll}
               onScrollBeginDrag={(event) => {
                 cancelFoldPress();
+                if (displayAnchor) setDisplayAnchor(null);
                 isDraggingRef.current = true;
                 keyboardDismissDragOriginRef.current =
                   Platform.OS === "ios" && KeyboardController.isVisible()

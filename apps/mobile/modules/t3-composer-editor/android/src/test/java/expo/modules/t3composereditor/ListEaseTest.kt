@@ -12,6 +12,7 @@ import java.time.Duration
 import org.robolectric.shadows.ShadowSystemClock
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -110,15 +111,52 @@ class ListEaseTest {
   }
 
   @Test
-  fun aTallWidgetIsAWholePage() {
+  fun aTallPageNeedsEitherVisibleFeedbackOrAReadyRenderer() {
     containers.removeAllViews()
+    val frame = FrameLayout(context)
+    frame.setTag(com.facebook.react.R.id.view_tag_native_id, "thread-page-pending")
+    containers.addView(frame)
+    frame.layout(0, 0, 300, 800)
     val widget = WebView(context)
-    containers.addView(widget)
-    // The test runtime's WebView has no renderer, which is what sets its frame in layout().
+    frame.addView(widget)
     widget.right = 300
     widget.bottom = 800
-    rows.note(content, 0)
-    assertTrue(rows.pageReady(content, 600))
+    rows.note(content, 350)
+    assertFalse(rows.pageReady(content, 300))
+    val cover = FrameLayout(context)
+    val label = View(context)
+    frame.addView(cover)
+    cover.addView(label)
+    cover.layout(0, 0, 300, 800)
+    label.layout(0, 0, 300, 40)
+    assertTrue(rows.pageReady(content, 300, 40))
+    assertEquals(500f, label.y, 0f)
+    rows.note(content, 100)
+    assertTrue(rows.pageReady(content, 300, 40))
+    assertEquals(250f, label.y, 0f)
+    frame.removeView(cover)
+    frame.setTag(com.facebook.react.R.id.view_tag_native_id, null)
+    assertTrue(rows.pageReady(content, 300))
+  }
+
+  @Test
+  fun aRetryStartsAtTheVisibleLoadingLabelAndMovesToTheCollapsedPage() {
+    containers.removeAllViews()
+    val page = line(400, 2200, "thread-html")
+    val answer = line(2200, 2300)
+    containers.bottom = 2300
+    val ease = RowEase(rows)
+    rows.note(content, 1700)
+    ease.step(600, 1f, 0, false)
+    page.bottom = 500
+    answer.offsetTopAndBottom(-1700)
+    containers.bottom = 600
+    for (now in listOf(10L, 145L, 280L)) {
+      rows.note(content, 0)
+      ease.step(600, 1f, now, false, folding = true, inset = 60)
+      assertEquals(230f + 170f * travel(now - 10, 270), page.y, 0.1f)
+      assertEquals(500f, answer.y, 0f)
+    }
   }
 
   @Test
@@ -135,7 +173,7 @@ class ListEaseTest {
     answer.offsetTopAndBottom(-143)
     for (now in listOf(10L, 145L, 280L)) {
       rows.note(content, 0)
-      ease.step(600, 1f, now, false, closing = true)
+      ease.step(600, 1f, now, false, folding = true)
       assertEquals(260f, answer.y, 0f)
       assertEquals(-143f * (1f - travel(now - 10, 270)), heading.y, 0.1f)
       assertTrue(rows.pageReady(content, 600))
@@ -538,29 +576,71 @@ class ListEaseTest {
       prompt.layout(0, 700, 300, 800)
       list.scrollTo(0, 400)
       // 50 px fit below the row. The next 100 must be revealed.
-      val open = Disclosure("row", true, list, prompt, 60, null)
-      assertFalse(open.step(list, 0, true))
+      repeat(3) {
+        val origin = FoldOrigin("row", true, prompt.layoutTop(list), false)
+        val open = Disclosure(true, list, prompt, 60, null)
+        assertFalse(open.step(list, 0, true))
+        prompt.bottom = 950
+        assertTrue(open.step(list, 10, true))
+        assertEquals(500, list.scrollY)
+        val close = Disclosure(false, list, prompt, 60, origin)
+        prompt.bottom = 800
+        for (ms in listOf(60L, 120L, 270L)) {
+          prompt.translationY = -100f * (1 - travel(ms, 270))
+          close.step(list, ms, true)
+          assertEquals(400, list.scrollY)
+        }
+      }
+      // The body and the end move on separate commits. Neither the
+      // opener's nor its ancestor's paint belongs in the scroll target.
+      list.scrollTo(0, 750)
+      val pinned = FoldOrigin("row", true, prompt.layoutTop(list), true)
+      val reveal = Disclosure(true, list, prompt, 60, null)
       prompt.bottom = 950
-      assertTrue(open.step(list, 10, true))
-      assertTrue(open.step(list, 145, true))
-      assertEquals(450, list.scrollY)
-      assertFalse(open.step(list, 280, true))
-      assertEquals(500, list.scrollY)
-      val close = Disclosure("row", false, list, prompt, 60, open)
+      content.bottom = 1350
+      reveal.step(list, 0, true)
+      val undo = Disclosure(false, list, prompt, 60, pinned)
       prompt.bottom = 800
-      assertFalse(close.step(list, 290, false))
-      assertEquals(400, list.scrollY)
-      val reopen = Disclosure("row", true, list, prompt, 60, close)
-      prompt.bottom = 950
-      reopen.step(list, 300, true)
-      assertEquals(500, list.scrollY)
-      // A fresh disclosure without a saved position stops at the padded top.
-      val tall = Disclosure("tall", true, list, prompt, 60, null)
+      undo.step(list, 10, true)
+      content.bottom = 1200
+      containers.translationY = 170f
+      undo.step(list, 26, true)
+      assertEquals(750, list.scrollY)
+      containers.translationY = 0f
+      list.scrollTo(0, 400)
+      val closed = FoldOrigin("row", false, 1423, false)
+      val reopened = FoldOrigin("row", true, 1795, true)
+      assertTrue(closed.reversedBy(reopened))
+      assertFalse(closed.reversedBy(reopened.copy(atEnd = false)))
+      assertFalse(closed.reversedBy(reopened.copy(key = "other")))
+      assertFalse(closed.reversedBy(closed))
+      val tall = Disclosure(true, list, prompt, 60, null)
       prompt.bottom = 1600
-      assertFalse(tall.step(list, 500, false))
+      tall.step(list, 500, false)
       assertEquals(640, list.scrollY)
     } finally {
       activity.pause().stop().destroy()
+    }
+  }
+
+  @Test
+  fun insertedStepsStayBelowTheMovingHeading() {
+    val ease = RowEase(rows)
+    rows.note(content, 0)
+    ease.step(600, 1f, 0, false)
+    val step = line(100, 220)
+    val detail = line(220, 340)
+    reply.offsetTopAndBottom(240)
+    for (now in listOf(10L, 145L, 280L)) {
+      rows.note(content, 240)
+      ease.step(600, 1f, now, false, folding = true)
+      assertEquals(prompt.y + prompt.height, step.y, 0.1f)
+      assertEquals(step.y + step.height, detail.y, 0.1f)
+      for (view in listOf(step, detail)) {
+        assertTrue(view.y + (view.clipBounds?.bottom ?: view.height) <= reply.y + 1f)
+      }
+      assertEquals(240f * (1f - travel(now - 10, 270)), prompt.y, 0.1f)
+      assertNull(prompt.clipBounds)
     }
   }
 
@@ -570,15 +650,15 @@ class ListEaseTest {
     rows.note(content, 143)
     ease.step(600, 1f, 0, false)
     rows.note(content, 0)
-    assertTrue(ease.step(600, 1f, 10, false, closing = true))
+    assertTrue(ease.step(600, 1f, 10, false, folding = true))
     assertEquals(-143f, prompt.y)
     rows.note(content, 0)
-    ease.step(600, 1f, 145, false, closing = true)
+    ease.step(600, 1f, 145, false, folding = true)
     assertEquals(-71.5f, prompt.y, 0.5f)
     val shown = prompt.y
     area.offsetTopAndBottom(40)
     rows.note(content, 0)
-    ease.step(600, 1f, 161, false, closing = true)
+    ease.step(600, 1f, 161, false, folding = true)
     assertEquals(shown, prompt.y + area.top, 0.01f)
     rows.note(content, 0)
     assertFalse(ease.step(600, 1f, 431, false))

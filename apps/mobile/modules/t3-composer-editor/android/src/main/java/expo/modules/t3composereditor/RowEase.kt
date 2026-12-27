@@ -26,11 +26,23 @@ private fun View.hasVisibleContent(): Boolean {
 private const val EMPTY = 0
 private const val INK = 1
 private const val PENDING = 2
+private const val FEEDBACK = 4
 
 private fun View.paintIn(start: Int, end: Int): Int {
-  if (height <= start || end <= 0 || width <= 0 || visibility != View.VISIBLE || alpha <= 0f ||
+  if (start >= end || height <= start || end <= 0 || width <= 0 || visibility != View.VISIBLE || alpha <= 0f ||
       (Build.VERSION.SDK_INT >= 29 && transitionAlpha <= 0f)) return EMPTY
-  val markdown = getTag(com.facebook.react.R.id.view_tag_native_id) == "thread-markdown"
+  val kind = getTag(com.facebook.react.R.id.view_tag_native_id)
+  // The opaque cover and its label are siblings of the WebView. Do not
+  // credit the renderer underneath it with any ink until the cover goes.
+  if (kind == "thread-page-pending" && this is ViewGroup) {
+    val cover = getChildAt(childCount - 1) as? ViewGroup ?: return PENDING
+    val label = cover.getChildAt(cover.childCount - 1) ?: return PENDING
+    if (label.height == 0 || cover.height == 0) return PENDING
+    val center = (maxOf(0, start) + minOf(height, end)) / 2f
+    label.translationY = center - label.height / 2f - label.top
+    return FEEDBACK
+  }
+  val markdown = kind == "thread-markdown"
   val paint = when (this) {
     is TextView -> {
       val lines = layout
@@ -72,11 +84,12 @@ internal class Row {
   var move: Int? = null
   var frame = 0
   var pendingPair = false
+  var page = false
 
   /** Where it still is, compared to its place, and since when. */
   var held = 0f
   var since = 0L
-  var closing = false
+  var folding = false
 }
 
 /** The mounted rows of the transcript, from top to bottom, as they stand in this frame. */
@@ -114,7 +127,9 @@ internal class Rows {
         val row = byView.getOrPut(view) { Row() }
         row.move = if (row.frame == frame - 1 && row.frame != 0) row.top - top else null
         if (row.frame == 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-          row.pendingPair = view.rowKind() == "thread-reply-pair"
+          val kind = view.rowKind()
+          row.pendingPair = kind == "thread-reply-pair"
+          row.page = kind == "thread-html"
         }
         row.top = top
         row.previousHeight = row.height
@@ -137,6 +152,7 @@ internal class Rows {
         if (next != null) {
           this[next].held = row.held
           this[next].since = row.since
+          this[next].folding = row.folding
         }
       }
       if (row.pendingPair) view.transitionAlpha = 1f
@@ -146,12 +162,17 @@ internal class Rows {
     views.sortBy { this[it].top }
   }
 
+  fun shrinkingPage() = views.firstOrNull {
+    val row = this[it]
+    row.page && it.isAttachedToWindow && it.height in 1 until row.height
+  }
+
   private val bounds = Rect()
 
   // Keep the last complete page until laid-out cells cover the visible
   // part of the row layer and real conversation ink is ready in that clip.
   // Headers, insets, the end spacer and the footer are outside this span.
-  fun pageReady(content: ViewGroup, viewport: Int): Boolean {
+  fun pageReady(content: ViewGroup, viewport: Int, inset: Int = 0): Boolean {
     val layer = views.firstOrNull()?.parent as? ViewGroup ?: return false
     val area = layer.parent as? ViewGroup ?: return false
     if (layer.alpha <= 0f || area.alpha <= 0f || content.alpha <= 0f) return false
@@ -161,6 +182,7 @@ internal class Rows {
     if (start >= end) return false
     var through = start
     var message = false
+    var feedback = false
     for (view in views) {
       val row = this[view]
       val top = row.top + view.translationY.roundToInt() + offset
@@ -169,8 +191,8 @@ internal class Rows {
       val last = top + if (clipped) minOf(row.height, bounds.bottom) else row.height
       // During a close the disappearing children occupy the space the
       // survivors are crossing. Check their joined layout and their actual ink.
-      val from = if (row.closing) row.top + offset else first
-      val to = if (row.closing) from + row.height else last
+      val from = if (row.folding) row.top + offset else first
+      val to = if (row.folding) from + row.height else last
       if (to > start && from < end && to > from) {
         if (from > through + AT_END_PX) return false
         through = maxOf(through, to)
@@ -179,11 +201,12 @@ internal class Rows {
       when (view.rowKind()) {
         "thread-wait", "thread-status", "thread-agents-footer" -> continue
       }
-      val paint = view.paintIn(maxOf(start, first) - top, minOf(end, last) - top)
+      val paint = view.paintIn(maxOf(start, first, inset) - top, minOf(end, last) - top)
       if (paint and PENDING != 0) return false
-      if (paint == INK) message = true
+      if (paint and INK != 0) message = true
+      if (paint and FEEDBACK != 0) feedback = true
     }
-    return message && through >= end - AT_END_PX
+    return (message || feedback) && through >= end - AT_END_PX
   }
 
   // LegendList can extend the layer one commit before it moves the cells.
@@ -318,9 +341,9 @@ internal class RowEase(private val rows: Rows) {
    * carries the anchor, so only the layout change relative to it belongs here.
    */
   fun step(height: Int, density: Float, now: Long, watching: Boolean, anchor: Int? = null,
-           closing: Boolean = false): Boolean {
+           folding: Boolean = false, inset: Int = 0): Boolean {
     val jumped = when {
-      closing -> close(now)
+      folding -> fold(now, inset, height)
       anchor != null -> reflow(height, density, now, anchor)
       else -> watching && lift(height, density, now)
     }
@@ -332,7 +355,7 @@ internal class RowEase(private val rows: Rows) {
       cover()
       return false
     }
-    if (anchor == null) keepOrder() else {
+    if (anchor == null && !folding) keepOrder() else {
       order.clear()
       order.addAll(rows.views)
     }
@@ -340,7 +363,10 @@ internal class RowEase(private val rows: Rows) {
     for (view in rows.views) {
       val row = rows[view]
       val left = left(row, now)
-      if (left != 0f) moving = true else row.held = 0f
+      if (left != 0f) moving = true else {
+        row.held = 0f
+        row.folding = false
+      }
       place(view, left)
     }
     if (moving) cover()
@@ -349,33 +375,34 @@ internal class RowEase(private val rows: Rows) {
 
   private fun left(row: Row, now: Long) =
     if (row.held == 0f || now <= row.since) row.held else
-      row.held * (1f - if (row.closing) travel(now - row.since, 270) else settle(now - row.since))
+      row.held * (1f - if (row.folding) travel(now - row.since, FOLD_MS) else settle(now - row.since))
 
   // Use each survivor's last drawn top. A close can change the height
   // before Android clamps scrollY, or retarget a still moving group.
-  private fun close(now: Long): Boolean {
+  private fun fold(now: Long, inset: Int, end: Int): Boolean {
     var changed = false
     for (view in rows.views) {
       val row = rows[view]
       val delta = (row.move ?: continue) + rows.scrolled
-      if (abs(delta) <= 1) continue
-      row.held = view.translationY + delta
+      var start = view.translationY + delta
+      if (row.page && row.height < row.previousHeight) {
+        // The retry replaces the visible label, not the offscreen top of a
+        // long document. The rows on either side keep their own drawn tops.
+        val top = row.top - rows.scroll
+        val first = maxOf(inset.toFloat(), top + start)
+        val last = minOf(end.toFloat(), top + start + row.previousHeight)
+        if (last > first) start = (first + last - row.height) / 2f - top
+      }
+      if (abs(start - view.translationY) <= 1f) continue
+      row.held = start
       row.since = now
-      row.closing = true
+      row.folding = true
       changed = true
     }
+    // Newly mounted detail rows must follow their heading. Otherwise
+    // their final tops can clip the heading while it is still moving.
+    if (changed || moving) lead()
     return changed
-  }
-
-  fun releaseClose() {
-    for (view in rows.views) {
-      val row = rows[view]
-      if (row.closing) {
-        row.closing = false
-        row.held = 0f
-        place(view, 0f)
-      }
-    }
   }
 
   // A paragraph can gain a line after the tool below it has already mounted.
@@ -392,7 +419,7 @@ internal class RowEase(private val rows: Rows) {
       // An invisible slot has no old position to preserve. Let it take the new
       // height now, so it neither clips the new line nor passes a phantom
       // offset to the first visible step that replaces it.
-      row.closing = false
+      row.folding = false
       row.held = if (view.hasVisibleContent()) left(row, now) + jump else 0f
       row.since = now
       jumped = true
@@ -419,7 +446,7 @@ internal class RowEase(private val rows: Rows) {
       val row = rows[view]
       val jump = (row.move ?: continue) + rows.scrolled - gliding
       if (abs(jump) <= least) continue
-      row.closing = false
+      row.folding = false
       row.held = left(row, now) + jump
       row.since = if (together) maxOf(now, row.since) else now + HOLD_MS
       jumped = true
@@ -440,6 +467,7 @@ internal class RowEase(private val rows: Rows) {
           ?: return
       row.held = guide.held
       row.since = guide.since
+      row.folding = guide.folding
     }
   }
 
@@ -457,20 +485,18 @@ internal class RowEase(private val rows: Rows) {
   /** Cuts a row off where the next one is, for as long as the space between them changes. */
   private fun cover() {
     var limit = Float.MAX_VALUE
-    var below: View? = null
     for (view in order.asReversed()) {
       val row = rows[view]
       val top = row.top + view.translationY
-      val opens = below != null && abs(below.translationY - view.translationY) >= 0.5f
-      if (opens || limit < top + row.height - 1f) {
+      if (limit < top + row.height - 1f) {
         clip.set(-OUTSIDE_PX, -OUTSIDE_PX, view.width + OUTSIDE_PX, (limit - top).toInt())
         if (clip.bottom < clip.top) clip.bottom = clip.top
         view.clipBounds = clip
       } else {
         view.clipBounds = null
       }
+      // A fully clipped step cannot make room behind the reply covering it.
       limit = minOf(limit, top)
-      below = view
     }
   }
 

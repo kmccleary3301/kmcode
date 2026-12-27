@@ -13,8 +13,10 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.animation.AnimationUtils
+import android.webkit.WebView
 import android.widget.ScrollView
 import androidx.core.view.ViewCompat
+import androidx.core.view.descendants
 import com.facebook.react.views.scroll.ReactScrollView
 import com.facebook.react.views.scroll.ReactScrollViewHelper.HasFlingAnimator
 import expo.modules.kotlin.AppContext
@@ -29,15 +31,30 @@ class T3ListEaseModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3ListEase")
 
-    AsyncFunction("disclose") { tag: Int, key: String, opening: Boolean, top: Double, preceding: Int ->
+    AsyncFunction("disclose") { tag: Int, key: String, opening: Boolean, top: Double ->
       val row = appContext.findView<View>(tag) ?: return@AsyncFunction
       val feed = generateSequence<View>(row) { it.parent as? View }
         .filterIsInstance<T3ListEaseView>().firstOrNull() ?: return@AsyncFunction
-      feed.disclose(row, key, opening, (top * row.resources.displayMetrics.density).roundToInt(),
-        if (preceding < 0) null else appContext.findView<View>(preceding))
+      feed.disclose(row, key, opening, (top * row.resources.displayMetrics.density).roundToInt())
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("pageReady") { tag: Int, navigation: Int, promise: Promise ->
+      val root = appContext.findView<ViewGroup>(tag)
+      val page = root?.descendants?.filterIsInstance<WebView>()?.firstOrNull()
+      if (root == null || page == null) {
+        promise.resolve(false)
+        return@AsyncFunction
+      }
+      page.postVisualStateCallback(navigation.toLong(), object : WebView.VisualStateCallback() {
+        override fun onComplete(requestId: Long) {
+          promise.resolve(page.inside(root))
+        }
+      })
     }.runOnQueue(Queues.MAIN)
 
     View(T3ListEaseView::class) {
+      Prop("topInset") { view: T3ListEaseView, value: Double -> view.topInset = value }
+      Prop("placedScale") { view: T3ListEaseView, value: Double -> view.placedScale = value.toFloat() }
       Prop("openingInset") { view: T3ListEaseView, value: Double -> view.openingInset = value }
       Prop("openingOffset") { view: T3ListEaseView, value: Double -> view.openingOffset = value }
       Prop("feedEdge") { view: T3ListEaseView, tag: Int -> view.edgeTag = tag }
@@ -66,6 +83,10 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   var reservingReply = false
   private var promotion: PromotedRow? = null
   private val flights = mutableListOf<T3SendFlight>()
+  var topInset = 0.0
+  var placedScale = resources.displayMetrics.density
+  private var lastScale = placedScale
+  private var changingScale = false
   var openingInset = -1.0
   var openingOffset = -1.0
   private var placing = false
@@ -132,10 +153,13 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   private var list: ScrollView? = null
   private var held: HeldBlock? = null
   private var disclosure: Disclosure? = null
-    set(value) {
-      field?.release()
-      field = value
-    }
+  private var previousFold: FoldOrigin? = null
+
+  private fun cancelDisclosure() {
+    disclosure = null
+    previousFold = null
+  }
+
   private var observed: ViewTreeObserver? = null
   private val beforeDraw = ViewTreeObserver.OnPreDrawListener {
     if (list?.isAttachedToWindow != true) follow(firstScrollView(this))
@@ -150,7 +174,21 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     val content = list?.getChildAt(0) as? ViewGroup
     val end = if (list == null) 0 else
       edge()?.positionIn(list)?.get(1)?.roundToInt() ?: (list.height - list.paddingBottom)
-    val ready = content != null && rows.pageReady(content, end)
+    // After a density change even a complete set of rows can describe the
+    // wrong turn. The list acknowledges the new scale after placing the
+    // saved reading line. A drag always takes over immediately.
+    val scale = resources.displayMetrics.density
+    if (scale != lastScale) {
+      lastScale = scale
+      changingScale = true
+      cancelDisclosure()
+    }
+    if (changingScale && !dragging && placedScale != scale && !pageBounds.isEmpty) {
+      holdPage = true
+      return retainPage()
+    }
+    changingScale = false
+    val ready = content != null && rows.pageReady(content, end, (topInset * scale).roundToInt())
     val now = SystemClock.uptimeMillis()
     if (ready) {
       if (heldSince != 0L) removeCallbacks(letGo)
@@ -180,7 +218,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
 
   private fun follow(next: ScrollView?) {
     endFlights()
-    disclosure = null
+    cancelDisclosure()
     destination = null
     aligning = false
     promotion = null
@@ -217,7 +255,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       // A touch fling runs in OverScroller, separately from JS scroll animations.
       (list as? ReactScrollView)?.abortAnimation()
       (list as? HasFlingAnimator)?.getFlingAnimator()?.cancel()
-      disclosure = null
+      cancelDisclosure()
       reading = false
       dragging = false
     }
@@ -324,7 +362,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     }
     if (event.actionMasked == MotionEvent.ACTION_MOVE) {
       if (!dragging) {
-        disclosure = null
+        cancelDisclosure()
         aligning = false
         held?.release()
         held = null
@@ -340,16 +378,17 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     return super.dispatchTouchEvent(event)
   }
 
-  fun disclose(row: View, key: String, opening: Boolean, top: Int, preceding: View?) {
+  fun disclose(row: View, key: String, opening: Boolean, top: Int) {
     val list = list ?: return
     if (!row.inside(list)) return
     aligning = false
     spaceEase.takeOver(list)
     watchedUntil = 0L
-    val prior = disclosure?.takeIf { it.key == key && it.row === row && it.opening != opening }
-    val next = Disclosure(key, opening, list, row, top, prior, preceding)
-    if (opening) rowEase.releaseClose()
-    disclosure = next
+    (list as? ReactScrollView)?.abortAnimation()
+    val origin = FoldOrigin(key, opening, row.layoutTop(list), list.atEnd())
+    val undo = previousFold?.takeIf { it.reversedBy(origin) }
+    previousFold = origin
+    disclosure = Disclosure(opening, list, row, top, undo, top = origin.top, pinned = origin.atEnd)
     postInvalidateOnAnimation()
   }
 
@@ -436,15 +475,23 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     // Sample the fling at this frame's animation time before measuring
     // coverage. Otherwise ScrollView can advance again during child drawing.
     if (reading && !dragging && disclosure == null) list.computeScroll()
+    // A failed page is a measured collapse too. Its first Yoga layout
+    // precedes the virtualizer's correction of the rest of the list.
+    if (!dragging && disclosure == null) {
+      rows.shrinkingPage()?.let { page ->
+        val previous = rows[page]
+        disclosure = Disclosure(false, list, page, (topInset * resources.displayMetrics.density).roundToInt(),
+          null, previous.height, previous.top - rows.scroll, !reading)
+      }
+    }
     val fold = disclosure?.takeIf { it.attached(list) }
     if (fold == null) disclosure = null
     // Android can keep the old scrollY while a cell shrinks. Clamp to
     // today's range even when the reader stopped following before the fold.
     if (!dragging && list.scrollY > 0 && (list.fromEnd() ?: 0) < 0) list.toEnd()
     val revealing = fold?.step(list, now, glides()) == true
-    // The end can be below a fully visible disclosure. Opening it is a
-    // reading gesture, even if the list still reports the pre-toggle end.
-    if (fold?.opening == true && revealing && (list.fromEnd() ?: 0) > AT_END_PX) reading = true
+    if (revealing) reading = !list.atEnd()
+    if (fold?.finished == true) disclosure = null
     val watching = now < watchedUntil
     if (reading && !dragging && (list.fromEnd() ?: 0) <= AT_END_PX) reading = false
     val follow = !dragging && !list.heldAtTop() && !revealing && following && !reading
@@ -474,8 +521,10 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     if (card == null) promotion = null
     val anchor = if (glide) card?.let { rows[it].move } ?: spaceEase.visibleJump(content) else null
     val density = resources.displayMetrics.density
-    if (rowEase.step(list.height, density, now, watching && fold == null, anchor,
-        closing = revealing && fold?.opening == false)) moving = true
+    val folding = revealing && glides()
+    val viewport = if (folding) list.height - list.paddingBottom else list.height
+    if (rowEase.step(viewport, density, now, watching && fold == null, anchor,
+        folding, (topInset * density).roundToInt())) moving = true
     if (anchor != null) {
       val reserve = if (card == null) 0 else {
         val measured = rows.measuredAfter(card)
@@ -533,65 +582,74 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   }
 }
 
-/** A disclosure owns only the movement caused by its change of height. The
- * saved position survives a reversal but never a drag, send or recycled cell. */
+// Only geometry controls scroll. Reading getLocationInWindow here would add
+// the survivor's unfinished translation back into scrollY on every draw.
+internal fun View.layoutTop(list: ScrollView): Int {
+  var view = this
+  var y = 0
+  while (view !== list) {
+    val parent = view.parent as View
+    y += view.top - parent.scrollY
+    view = parent
+  }
+  return y
+}
+
+private fun ScrollView.atEnd() = (fromEnd() ?: 0) <= AT_END_PX
+
+internal data class FoldOrigin(val key: String, val opening: Boolean, val top: Int, val atEnd: Boolean) {
+  // A close only has a scroll to undo if the shrinking end pushed its opener down.
+  fun reversedBy(next: FoldOrigin) = key == next.key && opening != next.opening &&
+    (opening || (next.atEnd && next.top > top))
+}
+
 internal class Disclosure(
-  val key: String,
-  val opening: Boolean,
+  private val opening: Boolean,
   list: ScrollView,
-  val row: View,
-  inset: Int,
-  previous: Disclosure?,
-  private val preceding: View? = null
+  private val row: View,
+  private val inset: Int,
+  private val undo: FoldOrigin?,
+  private val rowHeight: Int = row.height,
+  private val top: Int = row.layoutTop(list),
+  private val pinned: Boolean = list.atEnd()
 ) {
   private val height = list.getChildAt(0).height
-  private val rowHeight = row.height
-  private val top = row.positionIn(list)[1].roundToInt()
-  private val gap = preceding?.let { top - it.positionIn(list)[1] - it.height }
-  private val cap = maxOf(0, top - inset)
   private val room = list.height - list.paddingBottom - top - rowHeight
-  // A reversal restores the opener's screen position even if measurements
-  // further up the virtual list changed its absolute scroll offset.
-  private val restore = previous?.top
   private var began: Long? = null
-  private var finished = false
+  var finished = false
+    private set
 
   fun attached(list: ScrollView) = row.isAttachedToWindow && row.inside(list)
-  fun release() {
-    preceding?.translationY = 0f
-  }
 
-  // Yoga shrinks the body before LegendList moves its neighbour. Keep both
-  // sides of the gap together even on that first, partial commit.
-  private fun alignBottom(list: ScrollView) {
-    val body = preceding ?: return
-    if (!body.isAttachedToWindow || gap == null) return
-    val actual = row.positionIn(list)[1] - body.positionIn(list)[1] - body.height
-    body.translationY += actual - gap
-  }
-
+  // Yoga and LegendList can commit separately. Resolve the same destination
+  // against each new layout. RowEase carries all remaining screen movement.
   fun step(list: ScrollView, now: Long, animate: Boolean): Boolean {
-    if (finished) return false
-    alignBottom(list)
-    val growth = maxOf(row.height - rowHeight, list.getChildAt(0).height - height)
-    if (began == null) {
-      if (row.height == rowHeight && list.getChildAt(0).height == height) return false
-      began = now
-    }
-    val elapsed = now - (began ?: now)
-    finished = elapsed >= 270 || !animate
-    val target = restore ?: if (opening) top - (growth - room).coerceIn(0, cap) else top
-    // Commit a close at the physical limit. The rows carry precisely the
-    // displacement that scroll could not consume, including later measurements.
-    val progress = if (!animate || !opening || restore != null) 1f else travel(elapsed, 270)
-    val visible = row.positionIn(list)[1].roundToInt()
-    val destination = top + ((target - top) * progress).roundToInt()
+    val extent = list.getChildAt(0).height - height
+    val body = row.height - rowHeight
+    if (began == null && body == 0 && extent == 0) return false
+    if (began == null) began = now
     val limit = maxOf(0, list.scrollY + (list.fromEnd() ?: 0))
-    list.scrollTo(0, (list.scrollY + visible - destination).coerceIn(0, limit))
-    if (finished) release()
-    return !finished
+    val origin = list.scrollY + row.layoutTop(list)
+    val target = when {
+      undo?.atEnd == true -> limit
+      undo != null -> origin - undo.top
+      !opening && pinned -> limit
+      opening -> origin - top +
+        (maxOf(body, extent) - room).coerceIn(0, maxOf(0, top - inset))
+      else -> origin - top -
+        minOf(maxOf(0, inset - top), maxOf(0, -body, -extent))
+    }
+    val y = target.coerceIn(0, limit)
+    if (list.scrollY != y) {
+      list.scrollTo(0, y)
+      list.invalidate()
+    }
+    finished = !animate || now - checkNotNull(began) >= FOLD_MS
+    return true
   }
 }
+
+internal const val FOLD_MS = 270L
 
 /** Keeps the bottom of [block] where it is until the list's [content] has caught up. */
 private class HeldBlock(

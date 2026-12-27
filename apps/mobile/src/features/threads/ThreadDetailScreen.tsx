@@ -64,7 +64,6 @@ import {
   deriveContentSideInsets,
   type NativeLayoutMetrics,
 } from "../../lib/reserved-regions";
-import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type {
@@ -117,7 +116,6 @@ import * as Haptics from "expo-haptics";
 import {
   useCallback,
   useEffect,
-  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -223,7 +221,6 @@ import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-e
 import {
   buildThreadFeed,
   createThreadFeedCache,
-  threadFeedEntryMatchesSource,
   type PendingApproval,
   type PendingUserInput,
   type ThreadFeedEntry,
@@ -1229,67 +1226,10 @@ function ThreadDetailBody(
     browserTabCount > 0;
   const showFloatingStatus = hasStatusContent || (minimalStrip && showScrollToEndButton);
   const selectedThreadFeed = props.selectedThreadFeed;
-  const rowsRef = selectedThreadFeed === undefined ? props.selectedThreadDetailRef : null;
-  // A palette message result opens the thread at that message: earlier
-  // history loads until the message is in the feed, which then scrolls to it.
+  const rowsRef = props.selectedThreadFeed === undefined ? props.selectedThreadDetailRef : null;
   const jumpMessageId = useSyncExternalStore(subscribeThreadMessageJump, () =>
     pendingThreadMessageJump(selectedThreadKey),
   );
-  const selectJumpMessageInRows = useMemo(
-    () => (rows: ReadonlyArray<ThreadStructureVisibleTurnItem>) =>
-      rows.some(({ item }) => {
-        if (item.type === "user_message" || item.type === "assistant_message") {
-          return item.messageId === jumpMessageId;
-        }
-        return (
-          String(item.id) === String(jumpMessageId) &&
-          (item.type === "proposed_plan" ||
-            (item.type === "dynamic_tool" &&
-              item.status === "completed" &&
-              htmlRenderFromToolItem(item) !== undefined))
-        );
-      }),
-    [jumpMessageId],
-  );
-  const jumpMessageInRows = useQuietVisibleTurnItemsValue(
-    jumpMessageId === null ? null : rowsRef,
-    selectJumpMessageInRows,
-  );
-  const jumpMessageLoaded =
-    jumpMessageId !== null &&
-    (selectedThreadFeed !== undefined
-      ? selectedThreadFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpMessageId))
-      : props.pendingCreationMessage?.messageId === jumpMessageId || jumpMessageInRows);
-  const historyForJump = props.historyControls;
-  // History down to the message in one request; another page if it is not
-  // there yet.
-  const loadEarlierForJump = useEffectEvent(() => {
-    if (jumpMessageId !== null) historyForJump?.onLoadThrough(jumpMessageId);
-  });
-  // A message the feed lacks is above its top, in a gap an earlier jump left, or inside a deferred turn.
-  const jumpHistoryUnloaded =
-    historyForJump !== undefined &&
-    (historyForJump.hasMoreHistory ||
-      historyForJump.gaps.length > 0 ||
-      historyForJump.hasDeferredTurnWork);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests earlier history from the server until the jump target message loads, or ends the jump
-  useEffect(() => {
-    if (jumpMessageId === null || jumpMessageLoaded || contentPresentationKind !== "ready") return;
-    if (historyForJump?.loading) return;
-    if (!jumpHistoryUnloaded || historyForJump?.error !== null) {
-      finishThreadMessageJump(selectedThreadKey);
-      return;
-    }
-    loadEarlierForJump();
-  }, [
-    contentPresentationKind,
-    historyForJump?.error,
-    historyForJump?.loading,
-    jumpHistoryUnloaded,
-    jumpMessageId,
-    jumpMessageLoaded,
-    selectedThreadKey,
-  ]);
   const canRunThreadCommand =
     !props.draftMode &&
     props.canOperateThread &&
@@ -1360,10 +1300,28 @@ function ThreadDetailBody(
   } | null>(null);
   const activeUserInputRequestId = props.activePendingUserInput?.requestId ?? null;
   const questionInFlow = Platform.OS === "android" && activeUserInputRequestId !== null;
-  const [openingQuestionId] = useState(activeUserInputRequestId);
-  const opensWithQuestion = questionInFlow && activeUserInputRequestId === openingQuestionId;
+  // Chats can know the request before the detail subscription supplies its choices.
+  // Capture the first request only. A later request still enters normally.
+  const requestId = props.activePendingApproval?.requestId ?? activeUserInputRequestId;
+  const expectsPanel =
+    props.selectedThread.hasPendingApprovals || props.selectedThread.hasPendingUserInput;
+  const [openingRequest, setOpeningRequest] = useState<RuntimeRequestId | null | undefined>();
+  if (
+    openingRequest === undefined &&
+    (requestId !== null || (!expectsPanel && contentPresentationKind === "ready"))
+  ) {
+    setOpeningRequest(requestId);
+  }
+  const openingPanel =
+    Platform.OS === "android" &&
+    openingRequest !== null &&
+    (openingRequest === undefined ? expectsPanel : openingRequest === requestId);
+  const [measuredPanel, setMeasuredPanel] = useState<RuntimeRequestId | null>(null);
+  const waitingForPanel = openingPanel && (requestId === null || measuredPanel !== requestId);
+  const opensWithQuestion = questionInFlow && openingPanel;
   const composerSlotHidden =
     activeUserInputRequestId !== null ||
+    (waitingForPanel && props.selectedThread.hasPendingUserInput) ||
     props.creationState?.kind === "failed" ||
     threadHandoffClosesComposer(props.selectedThread.handoff);
   const pendingMessageEditBlocked =
@@ -1585,16 +1543,18 @@ function ThreadDetailBody(
   const movingQueue = presentation.joining || presentation.flying;
   const floatingControlCoverage = useDerivedValue(
     () =>
-      withTiming(
-        floatingCoverageTarget,
-        minimalStrip
-          ? {
-              duration: reduceMotion || movingQueue ? 0 : 180,
-              easing: MOBILE_EASING.enter,
-            }
-          : panelTiming,
-      ),
-    [floatingCoverageTarget, minimalStrip, reduceMotion, panelTiming, movingQueue],
+      openingPanel
+        ? floatingCoverageTarget
+        : withTiming(
+            floatingCoverageTarget,
+            minimalStrip
+              ? {
+                  duration: reduceMotion || movingQueue ? 0 : 180,
+                  easing: MOBILE_EASING.enter,
+                }
+              : panelTiming,
+          ),
+    [floatingCoverageTarget, minimalStrip, reduceMotion, panelTiming, movingQueue, openingPanel],
   );
   const userInputCoverageApplies = Platform.OS === "ios" && activeUserInputRequestId !== null;
   const questionStatusSpace = useAnimatedStyle(() => ({ height: floatingControlCoverage.value }));
@@ -2055,7 +2015,8 @@ function ThreadDetailBody(
     freeze,
     anchorMessageId,
     openAtLastUserMessage,
-    jumpToMessageId: jumpMessageLoaded ? jumpMessageId : null,
+    jumpToMessageId: jumpMessageId,
+    waitingForPanel,
     onJumpedToMessage: () => finishThreadMessageJump(selectedThreadKey),
     contentInsetEndAdjustment: combinedContentInsetEndAdjustment,
     keyboardOffset: composerKeyboardOffset,
@@ -2071,7 +2032,7 @@ function ThreadDetailBody(
     usesAutomaticContentInsets: props.usesAutomaticContentInsets,
     onHeaderMaterialVisibilityChange: props.onHeaderMaterialVisibilityChange,
     followingEnd: isAtEnd,
-    awaitingAnswer: props.activePendingApproval !== null || props.activePendingUserInput !== null,
+    awaitingAnswer: requestId !== null || waitingForPanel,
     overlayCard,
     onIsAtEndChange: setIsAtEnd,
     skills: selectedProviderSkills,
@@ -2426,15 +2387,16 @@ function ThreadDetailBody(
                         onLayout={
                           Platform.OS === "ios"
                             ? (event) => userInputPanelsTop.set(event.nativeEvent.layout.y)
-                            : undefined
+                            : waitingForPanel && requestId !== null
+                              ? (event) => {
+                                  if (event.nativeEvent.layout.height > 0)
+                                    setMeasuredPanel(requestId);
+                                }
+                              : undefined
                         }
                         needsOffscreenAlphaCompositing
                         entering={
-                          opensWithQuestion
-                            ? undefined
-                            : reduceMotion
-                              ? SHORT_FADE_IN
-                              : CARD_ENTERING
+                          openingPanel ? undefined : reduceMotion ? SHORT_FADE_IN : CARD_ENTERING
                         }
                         exiting={
                           activeUserInputRequestId === null ? PANEL_EXITING : questionExiting

@@ -2,36 +2,63 @@ package expo.modules.t3composereditor
 
 import android.graphics.Rect
 import android.os.Build
+import android.view.SurfaceView
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebView
+import android.widget.ImageView
 import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private fun View.hasVisibleContent(skipFooter: Boolean = false): Boolean {
+private fun View.hasVisibleContent(): Boolean {
   if (alpha <= 0f || visibility != View.VISIBLE) return false
-  if (skipFooter && getTag(com.facebook.react.R.id.view_tag_native_id) == "thread-agents-footer") return false
   if (this !is ViewGroup) return true
   for (index in 0 until childCount) {
-    if (getChildAt(index).hasVisibleContent(skipFooter)) return true
+    if (getChildAt(index).hasVisibleContent()) return true
   }
   return false
 }
 
-// Android may measure a Markdown block before its render job supplies
-// the actual TextView or child segments. Ignore offscreen work.
-private fun View.hasPendingMarkdown(top: Int, end: Int): Boolean {
-  if (height == 0 || top >= end || top + height <= 0) return false
-  if (getTag(com.facebook.react.R.id.view_tag_native_id) == "thread-markdown") {
-    return if (this is TextView) text.isNullOrEmpty() else !hasVisibleContent()
-  }
-  if (this is ViewGroup) {
-    for (i in 0 until childCount) {
-      val child = getChildAt(i)
-      if (child.hasPendingMarkdown(top + child.top, end)) return true
+// A measured Markdown container may still have no rendered segments. Only
+// inspect leaves in the clip, including the inner scroll of a table or code block.
+private const val EMPTY = 0
+private const val INK = 1
+private const val PENDING = 2
+
+private fun View.paintIn(start: Int, end: Int): Int {
+  if (height <= start || end <= 0 || width <= 0 || visibility != View.VISIBLE || alpha <= 0f ||
+      (Build.VERSION.SDK_INT >= 29 && transitionAlpha <= 0f)) return EMPTY
+  val markdown = getTag(com.facebook.react.R.id.view_tag_native_id) == "thread-markdown"
+  val paint = when (this) {
+    is TextView -> {
+      val lines = layout
+      if (lines != null && text.isNotEmpty() && lines.height + totalPaddingTop > start &&
+          totalPaddingTop < end && currentTextColor ushr 24 != 0) INK else EMPTY
     }
+    is ImageView -> if (drawable != null) INK else EMPTY
+    // These draw by themselves. One can fill the whole page.
+    is WebView, is SurfaceView, is TextureView -> INK
+    is T3MessageBubbleView -> if (retained != null) INK else childPaint(start, end)
+    is ViewGroup -> childPaint(start, end)
+    else -> EMPTY
   }
-  return false
+  return if (markdown && paint == EMPTY) PENDING else paint
+}
+
+private fun ViewGroup.childPaint(start: Int, end: Int): Int {
+  var result = EMPTY
+  val from = maxOf(0, start) + scrollY
+  val to = minOf(height, end) + scrollY
+  for (i in 0 until childCount) {
+    val child = getChildAt(i)
+    val y = child.y.roundToInt()
+    if (y >= to || y + child.height <= from) continue
+    result = result or child.paintIn(from - y, to - y)
+    if (result and PENDING != 0) break
+  }
+  return result
 }
 
 /** One message, step or line of the transcript. The list mounts a new view for each. */
@@ -49,6 +76,7 @@ internal class Row {
   /** Where it still is, compared to its place, and since when. */
   var held = 0f
   var since = 0L
+  var closing = false
 }
 
 /** The mounted rows of the transcript, from top to bottom, as they stand in this frame. */
@@ -118,11 +146,44 @@ internal class Rows {
     views.sortBy { this[it].top }
   }
 
-  fun openingTextReady(content: ViewGroup, end: Int): Boolean {
+  private val bounds = Rect()
+
+  // Keep the last complete page until laid-out cells cover the visible
+  // part of the row layer and real conversation ink is ready in that clip.
+  // Headers, insets, the end spacer and the footer are outside this span.
+  fun pageReady(content: ViewGroup, viewport: Int): Boolean {
+    val layer = views.firstOrNull()?.parent as? ViewGroup ?: return false
+    val area = layer.parent as? ViewGroup ?: return false
+    if (layer.alpha <= 0f || area.alpha <= 0f || content.alpha <= 0f) return false
     val offset = content.translationY.roundToInt() - scroll
-    return views.isNotEmpty() && views.none {
-      it.hasPendingMarkdown(this[it].top + it.translationY.roundToInt() + offset, end)
+    val start = maxOf(0, area.top + layer.top + offset)
+    val end = minOf(viewport, area.top + layer.bottom + offset)
+    if (start >= end) return false
+    var through = start
+    var message = false
+    for (view in views) {
+      val row = this[view]
+      val top = row.top + view.translationY.roundToInt() + offset
+      val clipped = view.getClipBounds(bounds)
+      val first = top + if (clipped) maxOf(0, bounds.top) else 0
+      val last = top + if (clipped) minOf(row.height, bounds.bottom) else row.height
+      // During a close the disappearing children occupy the space the
+      // survivors are crossing. Check their joined layout and their actual ink.
+      val from = if (row.closing) row.top + offset else first
+      val to = if (row.closing) from + row.height else last
+      if (to > start && from < end && to > from) {
+        if (from > through + AT_END_PX) return false
+        through = maxOf(through, to)
+      }
+      if (last <= start || first >= end || last <= first) continue
+      when (view.rowKind()) {
+        "thread-wait", "thread-status", "thread-agents-footer" -> continue
+      }
+      val paint = view.paintIn(maxOf(start, first) - top, minOf(end, last) - top)
+      if (paint and PENDING != 0) return false
+      if (paint == INK) message = true
     }
+    return message && through >= end - AT_END_PX
   }
 
   // LegendList can extend the layer one commit before it moves the cells.
@@ -207,72 +268,6 @@ internal class Rows {
     }
   }
 
-  private val bounds = Rect()
-
-  // A snapshot can replace every key before Fabric mounts the new end.
-  // Preserve the offset used for virtualization. Clamp only the drawn
-  // position. Keep a whole short row clear of the edge fade. A tall row
-  // needs to cover only half the viewport. The Agents link can
-  // move independently of the last reply and cannot stand in for it.
-  fun keepVisible(content: View, viewport: Int) {
-    if (viewport <= 0) return
-    val y = scroll - content.translationY
-    var nearest = Float.POSITIVE_INFINITY
-    for (index in views.lastIndex downTo 0) {
-      val view = views[index]
-      val height = if (view.getClipBounds(bounds)) minOf(bounds.bottom, view.height) else view.height
-      if (height <= 0) continue
-      val top = this[view].top + view.translationY - y
-      val overlap = minOf(height.toFloat(), viewport / 2f)
-      val shift = when {
-        top + height < overlap -> overlap - top - height
-        top > viewport - overlap -> viewport - top - overlap
-        else -> 0f
-      }
-      if (abs(shift) >= abs(nearest) || !view.hasVisibleContent(skipFooter = true)) continue
-      if (shift == 0f) return
-      nearest = shift
-    }
-    if (nearest.isFinite()) content.translationY += nearest
-  }
-
-  // Prefer the closest complete span. A single newly mounted step must
-  // not displace the page behind it. Native scroll and velocity stay real.
-  var covered = false
-    private set
-
-  fun paintOffset(y: Int, viewport: Int, height: Int): Float {
-    covered = true
-    if (viewport <= 0 || height <= viewport) return 0f
-    var start = 0
-    var end = 0
-    var best = 0
-    var shift = 0
-    for (view in views) {
-      val row = this[view]
-      val top = row.top + view.translationY.roundToInt()
-      val bottom = top + if (view.getClipBounds(bounds)) minOf(row.height, bounds.bottom) else row.height
-      if (bottom <= 0 || top >= height || bottom <= top || !view.hasVisibleContent()) continue
-      if (top > end + 2 || end == 0) start = top
-      end = maxOf(end, bottom)
-      val span = minOf(viewport, end - start)
-      if (span < best) continue
-      val offset = when {
-        span < viewport -> y - (start - (viewport - span) / 2)
-        y < start -> y - start
-        y + viewport > end -> y + viewport - end
-        else -> 0
-      }
-      if (offset == 0 && span == viewport) return 0f
-      if (span > best || abs(offset) < abs(shift)) {
-        best = span
-        shift = offset
-      }
-    }
-    covered = best == viewport
-    return shift.toFloat()
-  }
-
   /** A scroll that only replaced an equal offset of the content. No row moved on screen. */
   fun exchanged(distance: Int) {
     scroll += distance
@@ -322,9 +317,13 @@ internal class RowEase(private val rows: Rows) {
   /** A fold owns the whole movement. During a live follow, SpaceEase already
    * carries the anchor, so only the layout change relative to it belongs here.
    */
-  fun step(height: Int, density: Float, now: Long, watching: Boolean, anchor: Int? = null): Boolean {
-    val jumped = if (anchor == null) watching && lift(height, density, now)
-      else reflow(height, density, now, anchor)
+  fun step(height: Int, density: Float, now: Long, watching: Boolean, anchor: Int? = null,
+           closing: Boolean = false): Boolean {
+    val jumped = when {
+      closing -> close(now)
+      anchor != null -> reflow(height, density, now, anchor)
+      else -> watching && lift(height, density, now)
+    }
     gliding = if (jumped) 0 else rows.scrolled
     if (!moving && !jumped) {
       order.clear()
@@ -349,7 +348,35 @@ internal class RowEase(private val rows: Rows) {
   }
 
   private fun left(row: Row, now: Long) =
-    if (row.held == 0f || now <= row.since) row.held else row.held * (1f - settle(now - row.since))
+    if (row.held == 0f || now <= row.since) row.held else
+      row.held * (1f - if (row.closing) travel(now - row.since, 270) else settle(now - row.since))
+
+  // Use each survivor's last drawn top. A close can change the height
+  // before Android clamps scrollY, or retarget a still moving group.
+  private fun close(now: Long): Boolean {
+    var changed = false
+    for (view in rows.views) {
+      val row = rows[view]
+      val delta = (row.move ?: continue) + rows.scrolled
+      if (abs(delta) <= 1) continue
+      row.held = view.translationY + delta
+      row.since = now
+      row.closing = true
+      changed = true
+    }
+    return changed
+  }
+
+  fun releaseClose() {
+    for (view in rows.views) {
+      val row = rows[view]
+      if (row.closing) {
+        row.closing = false
+        row.held = 0f
+        place(view, 0f)
+      }
+    }
+  }
 
   // A paragraph can gain a line after the tool below it has already mounted.
   // Hold only those neighbours that were visible before and are still nearby.
@@ -365,6 +392,7 @@ internal class RowEase(private val rows: Rows) {
       // An invisible slot has no old position to preserve. Let it take the new
       // height now, so it neither clips the new line nor passes a phantom
       // offset to the first visible step that replaces it.
+      row.closing = false
       row.held = if (view.hasVisibleContent()) left(row, now) + jump else 0f
       row.since = now
       jumped = true
@@ -391,6 +419,7 @@ internal class RowEase(private val rows: Rows) {
       val row = rows[view]
       val jump = (row.move ?: continue) + rows.scrolled - gliding
       if (abs(jump) <= least) continue
+      row.closing = false
       row.held = left(row, now) + jump
       row.since = if (together) maxOf(now, row.since) else now + HOLD_MS
       jumped = true

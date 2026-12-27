@@ -587,6 +587,7 @@ export interface ThreadFeedProps {
   readonly anchorMessageId: MessageId | null;
   /** A message to scroll to once it is in the feed; see `onJumpedToMessage`. */
   readonly jumpToMessageId?: MessageId | null;
+  readonly waitingForPanel?: boolean;
   readonly onJumpedToMessage?: () => void;
   /** Open at the last user message instead of the end. */
   readonly openAtLastUserMessage?: boolean;
@@ -2528,9 +2529,13 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
     // oxlint-disable-next-line react/set-state-in-effect -- Only once for a row born complete, never on word updates.
     if (firstPacket) setFirstPacket(false);
   }, [firstPacket]);
+  // Table rows and code lines can replace the entire page in one packet.
+  // Render those segments together, without the Markdown pacer's second fade.
+  const block = EASES_ROWS && hasWideMarkdownBlock(renderedText, { includeOrderedLists: false });
   const streaming =
-    firstPacket ||
-    (message.streaming && initialText !== renderedText && (bornLive || liveText !== null));
+    !block &&
+    (firstPacket ||
+      (message.streaming && initialText !== renderedText && (bornLive || liveText !== null)));
   // Only an agent's reply holds a Codex question block; plans and reasoning stay as written.
   const shownMarkdown = useMemo(() => blankCodexQuestionFences(renderedText), [renderedText]);
   if (renderedText.trim().length === 0 && attachments.length === 0) {
@@ -4221,6 +4226,11 @@ function DisclosureRow(props: {
   };
   const offset = useSyncExternalStore(subscribe, getOffset, getOffset);
   const entering = !!layout && previous === undefined;
+  const block =
+    EASES_ROWS &&
+    row.type === "message" &&
+    props.kind === "reply" &&
+    hasWideMarkdownBlock(row.message.text, { includeOrderedLists: false });
   const body =
     props.kind === "reply" && !props.reduced && (insertion !== null || wait) ? (
       <LiveReply value={true}>{props.children}</LiveReply>
@@ -4243,9 +4253,11 @@ function DisclosureRow(props: {
             ? "thread-open-target"
             : EASES_ROWS && (row.type === "thinking" || row.type === "pending-fold")
               ? "thread-wait"
-              : EASES_ROWS && burst === -1 && adjacentAssistantReply(props.rows, props.index)
-                ? "thread-reply-pair"
-                : undefined
+              : EASES_ROWS && row.type === "run-fold"
+                ? "thread-status"
+                : EASES_ROWS && burst === -1 && adjacentAssistantReply(props.rows, props.index)
+                  ? "thread-reply-pair"
+                  : undefined
         }
         entering={props.foldMotion === "open" ? DETAIL_IN : undefined}
         exiting={
@@ -4282,7 +4294,9 @@ function DisclosureRow(props: {
               : undefined
         }
       >
-        {burst !== null && burst >= 0 && !props.reduced ? (
+        {block ? (
+          body
+        ) : burst !== null && burst >= 0 && !props.reduced ? (
           <ResponseArrival index={burst}>{body}</ResponseArrival>
         ) : wait && keepsBrain ? (
           <PreviousThinkingLabel value={wait.providerStartingLabel ?? wait.label ?? gt`Thinking`}>
@@ -5366,7 +5380,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     props.sends.placed();
     onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
   };
-  const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
+  const handleMetricsChange = () => {
+    reportMetrics(loadedListKey === feedThreadKey);
+    checkJump.current?.();
+  };
   const historyAutoLoadRef = useRef<ThreadHistoryAutoLoadState>(
     INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
   );
@@ -5593,7 +5610,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     if (list && bottom > 0) list.reportContentInset({ bottom });
   };
   const jumpIndex = jumpReady
-    ? presentedFeed.findIndex((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId))
+    ? groupedFeed.findIndex((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId))
     : null;
   const openingIndex =
     EASES_ROWS && landedListKey !== feedThreadKey && jumpIndex !== null && jumpIndex >= 0
@@ -5624,34 +5641,101 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         viewOffset: (usesNativeAutomaticInsets ? 0 : anchorTopInset) + CHAT_LIST_ANCHOR_OFFSET,
       }
     : { viewPosition: 0.2 };
+  const viewportRef = useRef<ViewInstance>(null);
+  const checkJump = useRef<(() => void) | null>(null);
+  const sourceId = props.jumpToMessageId;
+  const sourceLoaded =
+    !!sourceId && props.feed.some((entry) => threadFeedEntryMatchesSource(entry, sourceId));
+  const history = props.historyControls;
+  const canPage =
+    !!history && (history.hasMoreHistory || history.gaps.length > 0 || history.hasDeferredTurnWork);
+  const loadJump = useEffectEvent((page: boolean) => {
+    if (!sourceId) return;
+    if (history && page) {
+      history.onLoadThrough(sourceId);
+      return;
+    }
+    void listRef.current?.scrollToEnd({ animated: false });
+    showToast(history?.error ?? gt`This message is no longer available.`);
+    props.onJumpedToMessage?.();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Only a live snapshot can establish that paging has finished. A cached page can have no history controls.
+  useEffect(() => {
+    if (
+      !sourceId ||
+      sourceLoaded ||
+      props.contentPresentation.kind !== "ready" ||
+      props.catchingUp ||
+      props.syncing ||
+      history?.loading
+    )
+      return;
+    loadJump(canPage && !history?.error);
+  }, [
+    sourceId,
+    sourceLoaded,
+    props.contentPresentation.kind,
+    props.catchingUp,
+    props.syncing,
+    history?.loading,
+    history?.error,
+    canPage,
+  ]);
   const landJump = useEffectEvent((index: number) => {
     const list = listRef.current;
-    if (!list) return;
+    const entry = groupedFeed[index];
+    if (
+      !list ||
+      !entry ||
+      !jumpToMessageId ||
+      !threadFeedEntryMatchesSource(entry, jumpToMessageId)
+    )
+      return;
     let cancelled = false;
-    const positioning =
-      index === -1 ? undefined : list.scrollToIndex({ index, ...jumpPlacement, animated: false });
-    void Promise.resolve(positioning).then(() => {
+    const arrived = () => {
       if (cancelled || listRef.current !== list) return;
-      if (jumpsToOpenAnchor) {
-        setOpenAnchorMessageId(null);
-        setLandedListKey(feedThreadKey);
-      } else {
-        if (EASES_ROWS) setLandedListKey(feedThreadKey);
-        props.onJumpedToMessage?.();
-      }
-    });
+      const state = list.getState();
+      if (state.indexByKey(entry.id) !== index) return;
+      const target = state.elementAtIndex(index)?.firstElementChild?.getBoundingClientRect();
+      const clip = viewportRef.current?.getBoundingClientRect();
+      if (
+        !target ||
+        !clip ||
+        target.height <= 0 ||
+        target.bottom <= clip.top + anchorTopInset ||
+        target.top >= clip.bottom - contentInsetEndAdjustment.get()
+      )
+        return;
+      cancelled = true;
+      checkJump.current = null;
+      setLandedListKey(feedThreadKey);
+      if (jumpsToOpenAnchor) setOpenAnchorMessageId(null);
+      else props.onJumpedToMessage?.();
+    };
+    const state = list.getState();
+    const end = feedContentEnd(state);
+    if (end !== undefined && end <= state.scrollLength - contentInsetEndAdjustment.get()) {
+      checkJump.current = arrived;
+      arrived();
+    } else {
+      void list.scrollToIndex({ index, ...jumpPlacement, animated: false }).then(() => {
+        if (cancelled) return;
+        checkJump.current = arrived;
+        arrived();
+      });
+    }
     return () => {
       cancelled = true;
+      if (checkJump.current === arrived) checkJump.current = null;
     };
   });
-  // A jump can unfold a run; keep end maintenance off until its position settles.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the native list to the jump target after the commit that rendered its row
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Position only the actual grouped cell after its fold and any missing history have been committed.
   useEffect(() => {
-    if (jumpIndex !== null && loadedListKey === feedThreadKey) return landJump(jumpIndex);
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Jumping to a different message whose row index is unchanged must still land the jump.
+    if (jumpIndex !== null && jumpIndex >= 0 && loadedListKey === feedThreadKey)
+      return landJump(jumpIndex);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A different source can occupy the same index.
   }, [jumpToMessageId, jumpIndex, loadedListKey, feedThreadKey]);
 
-  const viewportRef = useRef<ViewInstance>(null);
   const receiptViewport = useStableCallback(() => {
     const box = viewportRef.current?.getBoundingClientRect();
     if (!box) return undefined;
@@ -6109,6 +6193,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   };
 
   const handleItemSizeChanged = (info: { readonly itemKey: string; readonly size: number }) => {
+    checkJump.current?.();
     // A stream can resize rows every frame. Let an idle toggle finish if work starts mid-hold.
     if (!working && disclosureMotionRef.current && !disclosureMotionRef.current.playing) {
       settleDisclosureAfterLayout();
@@ -6506,7 +6591,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     <DisclosureRow
       key={info.item.id}
       row={info.item}
-      openingTarget={info.index === openingIndex}
+      openingTarget={
+        info.index === openingIndex &&
+        !!jumpToMessageId &&
+        threadFeedEntryMatchesSource(info.item, jumpToMessageId)
+      }
       sends={props.sends}
       arrivals={arrivals}
       workRowSizing={workRowSizing}
@@ -6683,7 +6772,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     </Animated.View>
   );
   // An empty initial scroll would leave the first populated commit without cells.
-  if (EASES_ROWS && loading) return <View className="flex-1">{placeholder}</View>;
+  if (
+    EASES_ROWS &&
+    (loading ||
+      props.waitingForPanel ||
+      (sourceId && !sourceLoaded && landedListKey !== feedThreadKey))
+  ) {
+    return <View className="flex-1">{placeholder}</View>;
+  }
   return (
     <PresentationSource identifier={fileShareSourceIdentifier} style={{ flex: 1 }}>
       <View
@@ -6938,7 +7034,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 paddingRight: contentHorizontalPadding + contentRightInset,
               }}
             />
-            {startedEmpty && settling ? placeholder : null}
+            {EASES_ROWS && settling ? placeholder : null}
           </ListEase>
           {/* Keep the fade stationary so Android can reuse it on every scroll frame. */}
           {EASES_ROWS ? (

@@ -71,13 +71,13 @@ internal class SpaceEase(private val rows: Rows) {
     // Only the measured shrink can pull the content below its previous end.
     val jump = maxOf(movement, minOf(0, rows.growth - correction))
     if (movement < jump) offset = maxOf(0f, offset + movement - jump)
-    // The list has already landed. Never translate a new viewport back over
-    // recycled history, even when several smaller updates built up the gap.
+    // Only glide overlapping pages. Rows.pageReady owns the exchange
+    // when a change leaves no common screen space.
     val list = content.parent as? ScrollView
     if (list != null &&
         abs(offset + jump) >= list.height - list.paddingBottom - list.paddingTop) {
-      reset(content)
-      if (edgeShift != null) content.translationY = edgeShift
+      reset()
+      content.translationY = edgeShift ?: 0f
       return false
     }
     if (offset != 0f) glide(density)

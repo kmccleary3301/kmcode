@@ -3,15 +3,19 @@ package expo.modules.t3composereditor
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.RenderNode
+import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.Build
+import android.os.SystemClock
 import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.animation.AnimationUtils
 import android.widget.ScrollView
 import androidx.core.view.ViewCompat
+import com.facebook.react.views.scroll.ReactScrollView
 import com.facebook.react.views.scroll.ReactScrollViewHelper.HasFlingAnimator
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.Promise
@@ -81,9 +85,16 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     ViewCompat.setWindowInsetsAnimationCallback(this, keyboard)
   }
 
-  // Keep the last hardware display list while Fabric is between windows.
-  // Drawing it does not advance ScrollView, so computeScroll still runs in step.
-  private var lastPage: RenderNode? = null
+  // A RenderNode retains references to the live children. A recycled cell
+  // can empty it even when we never record another draw. Copy the submitted
+  // pixels only on a gap, before allowing the window to submit that frame.
+  private val pageBounds = Rect()
+  private val origin = IntArray(2)
+  private var copying = false
+  private var lastPage: Bitmap? = null
+  /** Since when the page is incomplete. What never completes shows as it is. */
+  private var heldSince = 0L
+  private val letGo = Runnable { invalidate() }
   private var holdPage = false
     set(value) {
       if (field != value) invalidate()
@@ -91,22 +102,30 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     }
 
   override fun dispatchDraw(canvas: Canvas) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !canvas.isHardwareAccelerated ||
-        !reading || width == 0 || height == 0) {
-      super.dispatchDraw(canvas)
-      return
+    val page = lastPage
+    if (holdPage && page != null) canvas.drawBitmap(page, 0f, 0f, null)
+    else super.dispatchDraw(canvas)
+  }
+
+  private fun retainPage(): Boolean {
+    if (lastPage != null || pageBounds.isEmpty || !isShown) return true
+    if (copying) return false
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+    val window = appContext.currentActivity?.window ?: return true
+    val page = Bitmap.createBitmap(pageBounds.width(), pageBounds.height(), Bitmap.Config.ARGB_8888)
+    copying = true
+    try {
+      PixelCopy.request(window, Rect(pageBounds), page, { status ->
+        copying = false
+        if (holdPage && isAttachedToWindow && status == PixelCopy.SUCCESS) lastPage = page
+        invalidate()
+      }, handler)
+    } catch (_: IllegalArgumentException) {
+      // No surface during a window change.
+      copying = false
+      pageBounds.setEmpty()
     }
-    val page = lastPage ?: RenderNode("threadPage").also { lastPage = it }
-    if (!holdPage || !page.hasDisplayList() || page.width != width || page.height != height) {
-      page.setPosition(0, 0, width, height)
-      val recording = page.beginRecording()
-      try {
-        super.dispatchDraw(recording)
-      } finally {
-        page.endRecording()
-      }
-    }
-    canvas.drawRenderNode(page)
+    return false
   }
 
   private var watchedUntil = 0L
@@ -118,11 +137,45 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       field = value
     }
   private var observed: ViewTreeObserver? = null
-  // Inset progress and pending scroll requests can run after a pre-draw
-  // listener. Sample once after all of them, including on the first IME frame.
-  private val beforeDraw = ViewTreeObserver.OnDrawListener {
+  private val beforeDraw = ViewTreeObserver.OnPreDrawListener {
     if (list?.isAttachedToWindow != true) follow(firstScrollView(this))
     step()
+    presentPage()
+  }
+
+  // All paths, including IME changes and flights, hand off here. Never
+  // replace a complete conversation with a partial window or a status row.
+  private fun presentPage(): Boolean {
+    val list = list
+    val content = list?.getChildAt(0) as? ViewGroup
+    val end = if (list == null) 0 else
+      edge()?.positionIn(list)?.get(1)?.roundToInt() ?: (list.height - list.paddingBottom)
+    val ready = content != null && rows.pageReady(content, end)
+    val now = SystemClock.uptimeMillis()
+    if (ready) {
+      if (heldSince != 0L) removeCallbacks(letGo)
+      heldSince = 0L
+    } else if (heldSince == 0L) {
+      heldSince = now
+      postDelayed(letGo, HOLD_LIMIT_MS)
+    }
+    holdPage = !ready && now - heldSince < HOLD_LIMIT_MS
+    val cover = getChildAt(childCount - 1)
+    if (cover?.getTag(com.facebook.react.R.id.view_tag_native_id) == "thread-opening-bars") {
+      // Expo lays siblings in sequence. The initial bars must cover the
+      // list on the waiting draw, before there are any pixels to retain.
+      cover.layout(0, 0, width, height)
+      if (ready) cover.alpha = 0f
+    }
+    if (holdPage) return retainPage()
+    lastPage = null
+    if (!ready) {
+      pageBounds.setEmpty()
+      return true
+    }
+    getLocationInWindow(origin)
+    pageBounds.set(origin[0], origin[1], origin[0] + width, origin[1] + minOf(height, end))
+    return true
   }
 
   private fun follow(next: ScrollView?) {
@@ -133,8 +186,6 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     promotion = null
     placing = false
     openingAtMessage = false
-    lastPage = null
-    holdPage = false
     list = next
     rows.rest()
     spaceEase.reset()
@@ -160,10 +211,12 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       return
     }
     promotion = null
-    holdPage = false
     val glide = animate && glides()
     if (!glide) endFlights()
     if (!queue) {
+      // A touch fling runs in OverScroller, separately from JS scroll animations.
+      (list as? ReactScrollView)?.abortAnimation()
+      (list as? HasFlingAnimator)?.getFlingAnimator()?.cancel()
       disclosure = null
       reading = false
       dragging = false
@@ -210,7 +263,10 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     val owner = send ?: flights.last()
     val bubble = send?.destination()
     val ready = send == null || bubble != null
-    if (!ready && target?.remote == true) return
+    if (!ready && target?.remote == true) {
+      rows.note(content, list.scrollY)
+      return
+    }
     // While the bubble mounts, a keyboard scroll can already have changed
     // scrollY. Keep the same end and move the old rows with the composer.
     val atDestination = ready || (keyboard.running && target?.remote == false)
@@ -291,7 +347,9 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     spaceEase.takeOver(list)
     watchedUntil = 0L
     val prior = disclosure?.takeIf { it.key == key && it.row === row && it.opening != opening }
-    disclosure = Disclosure(key, opening, list, row, top, prior, preceding)
+    val next = Disclosure(key, opening, list, row, top, prior, preceding)
+    if (opening) rowEase.releaseClose()
+    disclosure = next
     postInvalidateOnAnimation()
   }
 
@@ -335,15 +393,6 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
         }
         openingAtMessage = !following
         placing = rows.placeOpening(content, end, (openingOffset * density).roundToInt())
-        // A cold cache read can install sized but still empty text views.
-        // Drop the original bars on the draw that has their visible content.
-        val cover = getChildAt(childCount - 1)
-        if (cover?.getTag(com.facebook.react.R.id.view_tag_native_id) == "thread-opening-bars" &&
-            cover.alpha != 0f) {
-          // ExpoView lays siblings out in a line. This child covers the list.
-          cover.layout(0, 0, width, height)
-          if (rows.openingTextReady(content, end)) cover.alpha = 0f
-        }
         return
       }
     }
@@ -382,7 +431,6 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
         spaceEase.reset()
         content.translationY = edgeShift
       }
-      rows.keepVisible(content, list.height - list.paddingBottom)
       return
     } else aligning = false
     // Sample the fling at this frame's animation time before measuring
@@ -426,7 +474,8 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     if (card == null) promotion = null
     val anchor = if (glide) card?.let { rows[it].move } ?: spaceEase.visibleJump(content) else null
     val density = resources.displayMetrics.density
-    if (rowEase.step(list.height, density, now, watching, anchor)) moving = true
+    if (rowEase.step(list.height, density, now, watching && fold == null, anchor,
+        closing = revealing && fold?.opening == false)) moving = true
     if (anchor != null) {
       val reserve = if (card == null) 0 else {
         val measured = rows.measuredAfter(card)
@@ -443,24 +492,10 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       if (spaceEase.step(content, density, anchor, reserve = reserve)) moving = true
     } else if (held == null) {
       spaceEase.reset()
-      // The virtual list still sees the real offset and velocity. Only
-      // the drawn position stops at the edge of the laid-out rows.
-      content.translationY = when {
-        !reading || revealing -> 0f
-        keyboard.running -> {
-          // KeyboardChatScrollView already consumed the inset in pre-draw.
-          // Invalidate its display list in that draw, including the first
-          // step. The scroll position also owns the choice to stay still.
-          if (rows.scrolled != 0) list.invalidate()
-          0f
-        }
-        else -> rows.paintOffset(list.scrollY, list.height - list.paddingBottom, content.height)
-      }
+      if (!revealing) content.translationY = 0f
+      if (keyboard.running && rows.scrolled != 0) list.invalidate()
     }
-    if (!reading && !revealing && held == null) rows.keepVisible(content, list.height - list.paddingBottom)
     rows.revealReplies(content, list.height - list.paddingBottom, follow)
-    holdPage = reading && !revealing && held == null && !rows.covered && !dragging &&
-      rows.scrolled != 0 && !keyboard.running
     if (moving) postInvalidateOnAnimation()
   }
 
@@ -472,23 +507,29 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
-    observed = viewTreeObserver.also { it.addOnDrawListener(beforeDraw) }
+    observed = viewTreeObserver.also { it.addOnPreDrawListener(beforeDraw) }
   }
 
   override fun onDetachedFromWindow() {
-    observed?.takeIf { it.isAlive }?.removeOnDrawListener(beforeDraw)
+    observed?.takeIf { it.isAlive }?.removeOnPreDrawListener(beforeDraw)
     observed = null
     endFlights()
     held?.release()
     held = null
     watchedUntil = 0L
     follow(null)
+    lastPage = null
+    pageBounds.setEmpty()
+    removeCallbacks(letGo)
+    heldSince = 0L
     super.onDetachedFromWindow()
   }
 
   private companion object {
     /** The card is measured, and the list told about it, some frames after it mounts. */
     const val JUMP_WAIT_MS = 600L
+    /** Longer than any gap a complete page follows, and short enough not to seem stuck. */
+    const val HOLD_LIMIT_MS = 600L
   }
 }
 
@@ -540,7 +581,9 @@ internal class Disclosure(
     val elapsed = now - (began ?: now)
     finished = elapsed >= 270 || !animate
     val target = restore ?: if (opening) top - (growth - room).coerceIn(0, cap) else top
-    val progress = if (!animate || (opening && restore != null)) 1f else travel(elapsed, 270)
+    // Commit a close at the physical limit. The rows carry precisely the
+    // displacement that scroll could not consume, including later measurements.
+    val progress = if (!animate || !opening || restore != null) 1f else travel(elapsed, 270)
     val visible = row.positionIn(list)[1].roundToInt()
     val destination = top + ((target - top) * progress).roundToInt()
     val limit = maxOf(0, list.scrollY + (list.fromEnd() ?: 0))

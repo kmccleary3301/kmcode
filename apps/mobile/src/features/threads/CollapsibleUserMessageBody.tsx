@@ -5,6 +5,7 @@ import { useMobileMotion } from "../../components/ui/Motion";
 import { MOBILE_TRANSITION } from "../../lib/easing";
 import { FOLD_OPEN_MS, FOLD_CLOSE_MS } from "./work-log-layout";
 import {
+  Platform,
   Pressable,
   useWindowDimensions,
   View,
@@ -115,7 +116,11 @@ export function CollapsibleUserMessageBody(props: {
                 transitionProperty: "maxHeight",
                 transitionTimingFunction: MOBILE_TRANSITION.enter,
                 transitionDuration:
-                  reduced || !canCollapse ? 0 : props.expanded ? FOLD_OPEN_MS : FOLD_CLOSE_MS,
+                  Platform.OS === "android" || reduced || !canCollapse
+                    ? 0
+                    : props.expanded
+                      ? FOLD_OPEN_MS
+                      : FOLD_CLOSE_MS,
               }
             : clipped
               ? { maxHeight: FOLDED_HEIGHT, overflow: "scroll" }

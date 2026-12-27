@@ -4,6 +4,7 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.view.View
+import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -63,17 +64,123 @@ class ListEaseTest {
     assertEquals(Color.BLUE, bitmap.getPixel(100, 100))
   }
 
+  private fun line(top: Int, bottom: Int, kind: String = "thread-markdown", value: String = "hello") =
+    TextView(context).apply {
+      text = value
+      setTag(com.facebook.react.R.id.view_tag_native_id, kind)
+      measure(View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY),
+        View.MeasureSpec.makeMeasureSpec(bottom - top, View.MeasureSpec.EXACTLY))
+      layout(0, top, 300, bottom)
+      containers.addView(this)
+    }
+
   @Test
-  fun coldOpeningWaitsOnlyForTextOnThePage() {
-    val text = TextView(context)
-    text.setTag(com.facebook.react.R.id.view_tag_native_id, "thread-markdown")
-    containers.addView(text)
-    text.layout(0, 800, 300, 890)
-    rows.note(content, 500)
-    assertTrue(rows.openingTextReady(content, 300))
-    assertFalse(rows.openingTextReady(content, 400))
-    text.text = "Hello"
-    assertTrue(rows.openingTextReady(content, 400))
+  fun aPageNeedsContiguousCellsAndConversationInkAtTheActualEdge() {
+    containers.removeAllViews()
+    line(0, 100, "thread-status")
+    val text = line(100, 400)
+    val footer = line(400, 800, "thread-agents-footer")
+    rows.note(content, 0)
+    assertTrue(rows.pageReady(content, 400))
+    text.alpha = 0f
+    assertFalse(rows.pageReady(content, 800))
+    text.alpha = 1f
+    text.offsetTopAndBottom(80)
+    rows.note(content, 0)
+    assertFalse(rows.pageReady(content, 800))
+    text.offsetTopAndBottom(-80)
+    rows.note(content, 0)
+    text.clipBounds = android.graphics.Rect(0, 0, 300, 120)
+    assertFalse(rows.pageReady(content, 800))
+    text.clipBounds = null
+    footer.visibility = View.INVISIBLE
+    assertTrue(rows.pageReady(content, 400))
+    containers.removeAllViews()
+    rows.note(content, 0)
+    assertFalse(rows.pageReady(content, 400))
+    line(0, 100, "thread-wait")
+    val answer = line(100, 800, value = "")
+    rows.note(content, 0)
+    assertFalse(rows.pageReady(content, 400))
+    answer.text = "new answer"
+    answer.layout(0, 100, 300, 800)
+    assertTrue(rows.pageReady(content, 400))
+    rows.note(content, 700)
+    assertFalse(rows.pageReady(content, 100))
+  }
+
+  @Test
+  fun aTallWidgetIsAWholePage() {
+    containers.removeAllViews()
+    val widget = WebView(context)
+    containers.addView(widget)
+    // The test runtime's WebView has no renderer, which is what sets its frame in layout().
+    widget.right = 300
+    widget.bottom = 800
+    rows.note(content, 0)
+    assertTrue(rows.pageReady(content, 600))
+  }
+
+  @Test
+  fun aCloseCanCrossItsOwnGapButStillNeedsRealContent() {
+    containers.removeAllViews()
+    val heading = line(0, 260, "thread-status")
+    val answer = line(403, 743)
+    containers.bottom = 743
+    val ease = RowEase(rows)
+    rows.note(content, 143)
+    ease.step(600, 1f, 0, false)
+    // Scroll consumes the full shrink below the heading. The answer stays put.
+    containers.bottom = 600
+    answer.offsetTopAndBottom(-143)
+    for (now in listOf(10L, 145L, 280L)) {
+      rows.note(content, 0)
+      ease.step(600, 1f, now, false, closing = true)
+      assertEquals(260f, answer.y, 0f)
+      assertEquals(-143f * (1f - travel(now - 10, 270)), heading.y, 0.1f)
+      assertTrue(rows.pageReady(content, 600))
+      answer.alpha = 0f
+      assertFalse(rows.pageReady(content, 600))
+      answer.alpha = 1f
+    }
+  }
+
+  @Test
+  fun resizingTheClipCannotExposeAnUnpaintedTail() {
+    containers.removeAllViews()
+    line(0, 260)
+    val next = line(260, 800, value = "")
+    rows.note(content, 0)
+    assertTrue(rows.pageReady(content, 260))
+    assertFalse(rows.pageReady(content, 600))
+    next.text = "the reply"
+    next.layout(0, 260, 300, 800)
+    assertTrue(rows.pageReady(content, 600))
+    content.translationY = -800f
+    assertFalse(rows.pageReady(content, 600))
+  }
+
+  @Test
+  fun aMeasuredTableWaitsForItsVisibleSegmentsEvenBesideAnotherMessage() {
+    containers.removeAllViews()
+    line(0, 120)
+    val table = FrameLayout(context)
+    table.setTag(com.facebook.react.R.id.view_tag_native_id, "thread-markdown")
+    containers.addView(table)
+    table.layout(0, 120, 300, 800)
+    table.addView(View(context).apply { layout(0, 0, 300, 680) })
+    rows.note(content, 0)
+    assertTrue(rows.pageReady(content, 120))
+    assertFalse(rows.pageReady(content, 550))
+    val cell = line(0, 110)
+    containers.removeView(cell)
+    table.addView(cell)
+    cell.layout(0, 0, 300, 110)
+    assertTrue(rows.pageReady(content, 220))
+    rows.note(content, 350)
+    assertFalse(rows.pageReady(content, 450))
+    cell.layout(0, 300, 300, 410)
+    assertTrue(rows.pageReady(content, 450))
   }
 
   @Test
@@ -136,31 +243,17 @@ class ListEaseTest {
   }
 
   @Test
-  fun aFlingCanPassAnUnpaintedSlotWithoutChangingTheScrollPosition() {
-    prompt.layout(0, 100, 300, 500)
-    reply.layout(0, 500, 300, 900)
-    reply.alpha = 0f
-    rows.note(content, 700)
-    assertEquals(400f, rows.paintOffset(700, 200, 1400))
-    assertEquals(700, rows.scroll)
-    reply.alpha = 1f
-    assertEquals(0f, rows.paintOffset(700, 200, 1400))
-    prompt.alpha = 0f
-    assertEquals(-300f, rows.paintOffset(200, 200, 1400))
-    assertEquals(0f, rows.paintOffset(100, 200, 200))
-  }
-
-  @Test
-  fun aNarrowToolAtTheNewOffsetCannotDisplaceTheLastCoveredPage() {
-    prompt.layout(0, 100, 300, 900)
-    reply.layout(0, 1600, 300, 1684)
+  fun aFlingWaitsForTheWindowAtTheRealScrollOffset() {
+    containers.removeAllViews()
+    containers.bottom = 2500
+    line(100, 900)
+    val next = line(1600, 1684)
     rows.note(content, 1600)
-    assertEquals(1300f, rows.paintOffset(1600, 600, 2500))
-    assertTrue(rows.covered)
+    assertFalse(rows.pageReady(content, 600))
     assertEquals(1600, rows.scroll)
-    reply.bottom = 2300
+    next.bottom = 2300
     rows.note(content, 1600)
-    assertEquals(0f, rows.paintOffset(1600, 600, 2500))
+    assertTrue(rows.pageReady(content, 600))
   }
 
   @Test
@@ -373,53 +466,10 @@ class ListEaseTest {
   }
 
   @Test
-  fun aTransparentMeasuringSlotCannotCountAsViewportCoverage() {
-    content.bottom = 27076
-    prompt.layout(0, 25256, 300, 27076)
-    prompt.alpha = 0f
-    reply.layout(0, 24100, 300, 25100)
-    rows.note(content, 25256)
-    for (offset in listOf(-83736f, 0f, 26092f)) {
-      content.translationY = offset
-      rows.keepVisible(content, 1820)
-      val top = reply.top + content.translationY - rows.scroll
-      assertTrue(top < 1820 && top + reply.height > 0)
-    }
-  }
-
-  @Test
-  fun theAgentsLinkCannotHideAnOffscreenReplyUnderTheKeyboard() {
-    content.bottom = 26414
-    prompt.layout(0, 25618, 300, 25835)
-    reply.layout(0, 25835, 300, 26052)
-    reply.alpha = 0f
-    containers.addView(View(context).apply {
-      layout(0, 26136, 300, 26251)
-      translationY = 367f
-      setTag(com.facebook.react.R.id.view_tag_native_id, "thread-agents-footer")
-    })
-    rows.note(content, 25542)
-    content.translationY = -376f
-    rows.keepVisible(content, 872)
-    val drawn = prompt.top - rows.scroll + content.translationY
-    assertTrue(drawn >= 0f && drawn + prompt.height <= 872f)
-    assertEquals(25542, rows.scroll)
-  }
-
-  @Test
-  fun aShortSurvivingLabelMustClearTheTopFadeWhileTheTailMounts() {
-    prompt.layout(0, 100, 300, 184)
-    reply.alpha = 0f
-    rows.note(content, 5000)
-    rows.keepVisible(content, 800)
-    assertEquals(0f, prompt.top + content.translationY - rows.scroll)
-  }
-
-  @Test
   fun theLastFlingOffsetCannotMoveAReplacementWindowOffscreen() {
     content.bottom = 4000
     rows.note(content, 3550)
-    content.translationY = rows.paintOffset(3550, 450, content.height)
+    content.translationY = 3200f
     assertEquals(3200f, content.translationY)
     // Fabric catches up at the same scroll offset and replaces both rows.
     containers.removeAllViews()
@@ -512,6 +562,27 @@ class ListEaseTest {
     } finally {
       activity.pause().stop().destroy()
     }
+  }
+
+  @Test
+  fun closingAtTheEndRetargetsSurvivorsFromTheirVisiblePosition() {
+    val ease = RowEase(rows)
+    rows.note(content, 143)
+    ease.step(600, 1f, 0, false)
+    rows.note(content, 0)
+    assertTrue(ease.step(600, 1f, 10, false, closing = true))
+    assertEquals(-143f, prompt.y)
+    rows.note(content, 0)
+    ease.step(600, 1f, 145, false, closing = true)
+    assertEquals(-71.5f, prompt.y, 0.5f)
+    val shown = prompt.y
+    area.offsetTopAndBottom(40)
+    rows.note(content, 0)
+    ease.step(600, 1f, 161, false, closing = true)
+    assertEquals(shown, prompt.y + area.top, 0.01f)
+    rows.note(content, 0)
+    assertFalse(ease.step(600, 1f, 431, false))
+    assertEquals(0f, prompt.translationY, 0f)
   }
 
   @Test

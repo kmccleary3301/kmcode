@@ -190,6 +190,7 @@ function UsageScreen(props: {
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
+  const accessPending = selectedEnvironments.some((environment) => environment.accessPending);
   const accessPrompts: UsageAccessPrompt[] = selectedEnvironments.flatMap((environment) =>
     environment.accessRequests.map((request) => ({
       ...request,
@@ -357,12 +358,12 @@ function UsageScreen(props: {
               />
             )}
             <MotionStage
-              phase={`${view}:${windowDays}:${metric}:${isPending}:${accessPrompts.length > 0}:${canReadDiagnostics}`}
+              phase={`${view}:${windowDays}:${metric}:${isPending}:${accessPending}:${accessPrompts.length > 0}:${canReadDiagnostics}`}
               className="gap-4"
             >
               {accessPrompts.length > 0 ? (
                 <UsageAccessCard prompts={accessPrompts} />
-              ) : showingLimits ? (
+              ) : showingLimits && accessPending ? null : showingLimits ? (
                 <UsageLimitsSection
                   now={limits.now}
                   failedLabels={limits.failedLabels}

@@ -564,12 +564,10 @@ export function MinimalAgentRow(props: {
     .join(" · ");
   const toggleLabel = open ? gt`Hide details for ${{ title }}` : gt`Show details for ${{ title }}`;
   const failed = state === "failed";
+  const finished = failed || state === "completed";
+  // The open detail repeats a finished agent's outcome in full.
   const activity =
-    failed && !open && detail
-      ? [status, detail].join(" · ")
-      : state === "working" || state === "completed"
-        ? detail
-        : status;
+    finished && open ? null : failed || state === "working" || finished ? detail || status : status;
   const subtitle = sheet ? metadata : activity;
   const split = !sheet && !activity && /^([^:\n]{1,28}:)\s+(.+)$/u.exec(title);
   const inset = mixed ? 55 : 35;
@@ -582,7 +580,7 @@ export function MinimalAgentRow(props: {
       <AgentCaret open={open} />
     </View>
   );
-  const stacked = sheet || fontScale >= 1.3;
+  const stacked = sheet || fontScale >= 1.3 || (failed && !!activity);
   const secondary = cn(
     "text-foreground-muted",
     failed && "text-danger-foreground",
@@ -621,8 +619,11 @@ export function MinimalAgentRow(props: {
                 <View className="flex-1 flex-row items-baseline">
                   <Text
                     numberOfLines={fontScale >= 1.3 ? 2 : 1}
-                    className="shrink font-t3-medium text-[14px] leading-[20px]"
-                    style={{ includeFontPadding: false }}
+                    className="shrink-0 font-t3-medium text-[14px] leading-[20px]"
+                    style={{
+                      includeFontPadding: false,
+                      maxWidth: !stacked && subtitle && subtitle !== title ? "62%" : "100%",
+                    }}
                   >
                     {split ? split[1] : title}
                     {split ? <Text className="text-foreground-muted">{` ${split[2]}`}</Text> : null}
@@ -630,8 +631,8 @@ export function MinimalAgentRow(props: {
                   {!stacked && subtitle && subtitle !== title ? (
                     <Text
                       numberOfLines={1}
-                      style={{ maxWidth: "56%", includeFontPadding: false }}
-                      className={cn("ms-[6px] shrink text-[14px] leading-[20px]", secondary)}
+                      style={{ includeFontPadding: false }}
+                      className={cn("ms-[6px] flex-1 text-[14px] leading-[20px]", secondary)}
                     >
                       {subtitle}
                     </Text>

@@ -45,9 +45,9 @@ export function ListRowLayout({
   accessory,
   tone = "default",
 }: ListRowContentProps & { readonly accessory?: ReactNode; readonly tone?: "default" | "danger" }) {
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
   const { rowPadding } = useMobilePresentation();
-  const stackDetail = fontScale >= 1.5;
+  const stackDetail = fontScale >= (width < 400 ? 1.3 : 1.5);
   return (
     <View
       className={cn(

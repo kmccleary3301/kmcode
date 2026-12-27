@@ -56,6 +56,7 @@ import {
   ScrollView,
   StyleSheet,
   Text as RNText,
+  useWindowDimensions,
   View,
 } from "react-native";
 import type { AssetImageDimensions } from "@t3tools/contracts/assets";
@@ -996,6 +997,13 @@ function ThreadReadWorkLogLink(props: {
 
 export const PreviousThinkingLabel = createContext<string | undefined>(undefined);
 
+/** Whether the one-line preview already shows a whole thought. Guesses wide, so a doubt still opens. */
+function thoughtFitsRow(text: string, windowWidth: number, fontSize: number) {
+  const thought = text.trim();
+  const room = Math.min(windowWidth, 412) - 90;
+  return /^[\x20-\u024f]+$/u.test(thought) && thought.length * fontSize * 0.48 <= room;
+}
+
 const ThreadWorkLogRow = function ThreadWorkLogRow(
   props: Omit<
     ThreadWorkLogProps,
@@ -1019,7 +1027,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   },
 ) {
   const { row, expanded } = props;
-  const { transcriptStyle, density, messageFontFamily } = useAppearancePreferences();
+  const { appearance, transcriptStyle, density, messageFontFamily } = useAppearancePreferences();
+  const { width, fontScale } = useWindowDimensions();
   const { minimal, large, stack } = props.rowSizing;
   const { reduced } = useMobileMotion();
   const terminal = transcriptStyle === "terminal";
@@ -1254,7 +1263,16 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   // A sign-in notice opens its sheet instead; a nested button would be out of VoiceOver's reach.
   const todo = minimal ? readNativeTodoPlan(shownItem) : null;
   const canExpand =
-    (row.canExpand || todo !== null) && notifiedSubagentThreadId === undefined && !opensMcpSignIn;
+    (row.canExpand || todo !== null) &&
+    notifiedSubagentThreadId === undefined &&
+    !opensMcpSignIn &&
+    !(
+      minimal &&
+      reasoning &&
+      !row.live &&
+      !reasoning.textOmitted &&
+      thoughtFitsRow(reasoning.text, width, appearance.baseFontSize * fontScale)
+    );
   const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
   const reasoningText = reasoning
     ? fetchedReasoning !== null
@@ -1366,7 +1384,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const displayText =
     terminal && workEntry.command
       ? `$ ${workEntry.command.trim()}`
-      : expanded && !step && !minimal
+      : expanded && !step && (!minimal || reasoning)
         ? (readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(workEntry, true, messages))
         : previewText;
   const expandedRetry = expanded && notice.type === "error" && notice.retry !== undefined;

@@ -363,25 +363,27 @@ function Launch({
             <SymbolView name="robot" size={15} tintColorClassName="accent-icon-muted" />
           )}
         </View>
-        <View className="min-w-0 shrink flex-row flex-wrap items-center gap-x-1.5">
-          <Text className="text-[14px] leading-[20px] text-foreground-muted">{verb}</Text>
-          <View className="flex-row items-center gap-1.5">
-            {!mixed ? (
-              <SubagentProviderMarkWithLookup agent={first} environmentId={environmentId} />
+        <View className="min-w-0 shrink flex-row items-center gap-1.5">
+          <View className="min-w-0 shrink flex-row flex-wrap items-center gap-x-1.5">
+            <Text className="text-[14px] leading-[20px] text-foreground-muted">{verb}</Text>
+            <View className="flex-row items-center gap-1.5">
+              {!mixed ? (
+                <SubagentProviderMarkWithLookup agent={first} environmentId={environmentId} />
+              ) : null}
+              <Text className="text-[14px] leading-[20px] text-foreground-secondary">{label}</Text>
+            </View>
+            {alert ? (
+              <Text
+                className={
+                  counts.failed
+                    ? "text-[13px] leading-[18px] text-danger-foreground"
+                    : "text-[13px] leading-[18px] text-warning-foreground"
+                }
+              >
+                {alert}
+              </Text>
             ) : null}
-            <Text className="text-[14px] leading-[20px] text-foreground-secondary">{label}</Text>
           </View>
-          {alert ? (
-            <Text
-              className={
-                counts.failed
-                  ? "text-[13px] leading-[18px] text-danger-foreground"
-                  : "text-[13px] leading-[18px] text-warning-foreground"
-              }
-            >
-              {alert}
-            </Text>
-          ) : null}
           <AgentCaret open={open} side />
         </View>
       </Pressable>

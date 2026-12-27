@@ -167,7 +167,6 @@ function TraceDialogContent({ titleId, ...props }: TraceDialogProps & { titleId:
   const openLink = useOpenLink(threadRef);
   const query = useEnvironmentQuery<PullRequestTrace, unknown>(traceQuery(props));
   const trace = query.data;
-  const [waited] = useState(trace === null);
   const [search, setSearch] = useState("");
   const [collapsedIds, setCollapsedIds] = useState(EMPTY_TRACE_IDS);
   const [{ window: zoomWindowState, changedAtMs: zoomChangedAtMs }, setZoom] = useState({
@@ -561,7 +560,7 @@ function TraceDialogContent({ titleId, ...props }: TraceDialogProps & { titleId:
             key={showingProvisional ? "checks" : "spans"}
             className={cn(
               "relative group-data-scrolling/trace:pointer-events-none",
-              showingProvisional ? "opacity-70" : waited && "trace-arrive",
+              showingProvisional && "opacity-70",
             )}
             aria-busy={showingProvisional || undefined}
             aria-label={showingProvisional ? gt`Loading CI trace` : undefined}

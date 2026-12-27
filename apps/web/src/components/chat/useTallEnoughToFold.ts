@@ -6,13 +6,30 @@ import { observeResize } from "~/lib/observeResize";
 // The folds clip with `max-h-44`, which is 11rem.
 export const FOLDED_HEIGHT_REM = 11;
 
+// The texts last seen tall, and how many of them to keep.
+const tallTexts = new Set<string>();
+const TALL_TEXTS = 200;
+
+/** Whether `text` was tall when it last stood on screen, or has far too many lines not to be. */
+function startsTall(text: string) {
+  if (tallTexts.has(text)) return true;
+  let lines = 0;
+  for (let from = 0, to = 0; to !== -1 && lines < 20; from = to + 1) {
+    to = text.indexOf("\n", from);
+    lines += Math.max(1, Math.ceil(((to === -1 ? text.length : to) - from) / 80));
+  }
+  return lines >= 20;
+}
+
 /**
  * Put `ref` on the unclipped content inside a fold. `tallEnough` is true when that content is at
  * least twice the folded height, so opening a fold always at least doubles what was on screen.
+ * The list reads a row's height as soon as it mounts, so `text` tells what to start with. A row
+ * that scrolls back in and only then folds would drag the page along.
  */
-export function useTallEnoughToFold(enabled = true) {
+export function useTallEnoughToFold(text: string, enabled = true) {
   const ref = useRef<HTMLDivElement>(null);
-  const [tallEnough, setTallEnough] = useState(false);
+  const [tallEnough, setTallEnough] = useState(() => startsTall(text));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the fold depends on the rendered height, which only the DOM knows
   useLayoutEffect(() => {
     const content = ref.current;
@@ -22,9 +39,15 @@ export function useTallEnoughToFold(enabled = true) {
     return observeResize(content, (entries) => {
       const height = entries.at(-1)?.borderBoxSize[0]?.blockSize ?? content.offsetHeight;
       const remPx = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-      setTallEnough(height >= FOLDED_HEIGHT_REM * 2 * remPx);
+      const tall = height >= FOLDED_HEIGHT_REM * 2 * remPx;
+      tallTexts.delete(text);
+      if (tall && text) {
+        tallTexts.add(text);
+        if (tallTexts.size > TALL_TEXTS) tallTexts.delete(tallTexts.values().next().value!);
+      }
+      setTallEnough(tall);
     });
-  }, [enabled]);
+  }, [enabled, text]);
   return { ref, tallEnough: enabled && tallEnough };
 }
 

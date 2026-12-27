@@ -204,6 +204,29 @@ it("keeps the send shortcut without sending while editing the first queued messa
   await expect.element(moveDown).not.toBeInTheDocument();
 });
 
+it("says which message it is sending when the server is slow", async () => {
+  setup();
+  const answer = Promise.withResolvers<{ _tag: "Success" }>();
+  state.commandResult = answer.promise as never;
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: ["first", "second"].map((name) => ({
+      run: { id: RunId.make(`run:${name}`), userMessageId: `message:${name}` },
+      text: name,
+      attachments: [],
+      stopBlocksPromotion: false,
+    })),
+  };
+  await using _ = await renderQueue();
+  await page.getByRole("button", { name: "Send now" }).first().click();
+  const sending = page.getByRole("button", { name: "Sending" });
+  await expect.element(sending).toHaveAttribute("aria-busy", "true");
+  await expect.element(page.getByRole("button", { name: "Send now" })).toBeDisabled();
+  answer.resolve({ _tag: "Success" });
+  await expect.element(sending).not.toBeInTheDocument();
+});
+
 it("keeps Send now in place while the turn takes in the message before it", async () => {
   setup();
   const show = (canPromoteToSteer: boolean, stopBlocksPromotion = false) => {

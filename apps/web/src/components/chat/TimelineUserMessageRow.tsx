@@ -886,7 +886,8 @@ function UserTimelineRow({
       >
         {regularImages.map((image, index) => (
           <div
-            key={image.id}
+            // oxlint-disable-next-line react/no-array-index-key -- the upload gives the same picture another id
+            key={`image:${index}`}
             data-prompt-image={image.id}
             data-image-fit={loneImage ? "contain" : "cover"}
             style={

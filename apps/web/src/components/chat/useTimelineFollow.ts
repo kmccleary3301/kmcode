@@ -514,8 +514,9 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       };
     };
     const followPrompt = (event: Event) => {
-      setExplicitSend((event as CustomEvent<string>).detail);
-      scrollToEndStable();
+      const { id, now } = (event as CustomEvent<{ id: string; now: boolean }>).detail;
+      setExplicitSend(id);
+      if (now) scrollToEndStable();
     };
     viewport.scrollNode.addEventListener(FOLLOW_PROMPT, followPrompt);
     rememberScrollTop();

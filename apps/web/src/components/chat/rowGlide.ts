@@ -1237,10 +1237,13 @@ export function createRowGlide(
     else watch();
   });
 
-  const readerScrolls = (ms = READER_SCROLL_MS) => {
-    replayOffsets.delete(viewport);
+  const letGo = () => {
     releasePress();
     lastPress = undefined;
+  };
+  const readerScrolls = (ms = READER_SCROLL_MS) => {
+    replayOffsets.delete(viewport);
+    letGo();
     readerUntil = view.performance.now() + ms;
   };
   const listeners = new AbortController();
@@ -1393,6 +1396,12 @@ export function createRowGlide(
   };
   doc.addEventListener("pointermove", leave, { passive: true, signal: listeners.signal });
   doc.documentElement.addEventListener("mouseleave", leave, { signal: listeners.signal });
+  // Text that moves while the reader selects it changes what is selected.
+  const select = () => {
+    const selection = lastPress && doc.getSelection();
+    if (selection && !selection.isCollapsed && viewport.contains(selection.focusNode)) letGo();
+  };
+  doc.addEventListener("selectionchange", select, { signal: listeners.signal });
   on("click", (event) => {
     const trigger = event.target instanceof Element && event.target.closest("[aria-expanded]");
     const keyed = event.detail === 0;

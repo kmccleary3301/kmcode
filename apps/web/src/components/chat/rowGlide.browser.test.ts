@@ -597,18 +597,27 @@ describe("row glide", () => {
     );
 
     it.each([
-      [false, 2 * ROW],
-      [true, ROW],
+      ["stayed", 2 * ROW],
+      ["scrolled", ROW],
+      ["selects text", ROW],
     ])(
-      "brings up what arrives after the press, reader moved on: %s",
-      async (movedOn, scrollTop) => {
+      "brings up what arrives after the press only while the reader stays, who %s",
+      async (reader, scrollTop) => {
         using glided = edge();
         await seen();
         const button = glided.cells.get("d")!.querySelector("button")!;
         button.dataset.awaitsOutput = "";
         glided.toggle(1, closed);
         await vi.waitFor(() => expect(glided.viewport.dataset.foldAnchored).toBeUndefined());
-        if (movedOn) glided.viewport.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+        if (reader === "scrolled")
+          glided.viewport.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+        if (reader === "selects text") {
+          const changed = new Promise((resolve) =>
+            document.addEventListener("selectionchange", resolve, { once: true }),
+          );
+          document.getSelection()!.selectAllChildren(glided.cells.get("c")!);
+          await changed;
+        }
         delete button.dataset.awaitsOutput;
         await Promise.resolve();
         glided.show(open);

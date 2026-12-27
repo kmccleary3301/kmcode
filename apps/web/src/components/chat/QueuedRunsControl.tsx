@@ -43,6 +43,7 @@ import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { ADJUST_MS, motionPreference } from "~/lib/motion";
 import { dropPrompt, keyboardSend, promotePrompt, settlePrompt } from "./promptMotion";
+import type { useQueuedFlight } from "./useQueuedFlight";
 import { GLIDE_ID, SEND_TIMING } from "./rowGlide";
 import {
   useId,
@@ -109,9 +110,11 @@ function queuedImageResources(projection: ThreadQueueProjection | undefined) {
 
 export function QueuedRunsControl({
   ref,
+  flightRef,
   ...props
 }: {
   readonly ref?: Ref<QueuedRunsControlHandle>;
+  readonly flightRef: ReturnType<typeof useQueuedFlight>;
   readonly canOperateThread: boolean;
   readonly steerShortcut?: KeybindingShortcut | null;
   readonly editShortcutLabel?: string | null;
@@ -219,17 +222,6 @@ export function QueuedRunsControl({
   ];
 
   const list = useRef<HTMLOListElement>(null);
-  const flight = useRef<{ readonly id: string; readonly cancel: () => void } | undefined>(
-    undefined,
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A card of one thread must not fly over the next.
-  useLayoutEffect(
-    () => () => flight.current?.cancel(),
-    [
-      // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A flight belongs to the thread it started in.
-      props.threadId,
-    ],
-  );
   const sendQueuedMessage = async (queuedRunId: RunId, keyboard = false) => {
     const startsOwnTurn = queued.some(
       (entry) => entry.run.id === queuedRunId && entry.startsOwnTurn,
@@ -242,7 +234,7 @@ export function QueuedRunsControl({
         `[data-queued-message-id="${CSS.escape(messageId)}"]`,
       );
     const cancelFlight = item && messageId ? promotePrompt(item, messageId, keyboard) : undefined;
-    flight.current =
+    flightRef.current =
       messageId && cancelFlight ? { id: messageId, cancel: cancelFlight } : undefined;
     steerInFlightRef.current = true;
     setBusyRunId(queuedRunId);
@@ -347,7 +339,7 @@ export function QueuedRunsControl({
     for (const card of ol.querySelectorAll<HTMLElement>(":scope > li"))
       next.set(card, card.offsetTop - bottom);
     // A message in flight holds and moves the cards along with the rows.
-    if (flight.current) settlePrompt(flight.current.id);
+    if (flightRef.current) settlePrompt(flightRef.current.id);
     if (ol.closest<HTMLElement>(".messages-timeline-scroll")?.dataset.promptScroll !== undefined)
       return;
     const instant = keyboardSend(ol.ownerDocument) || motionPreference(ol) !== "full";
@@ -367,7 +359,7 @@ export function QueuedRunsControl({
         duration: before.size === next.size ? ADJUST_MS : SEND_TIMING.duration,
       });
     }
-  }, [order, list]);
+  }, [order, list, flightRef]);
   if (empty) return null;
   const slowIndex = slowRunId === null ? -1 : items.findIndex((item) => item.runId === slowRunId);
 

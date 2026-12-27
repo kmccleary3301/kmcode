@@ -18654,7 +18654,7 @@
   ],
   "3167dea0c333f00c": ["Enter at most ", ["max"], " addresses."],
   "6b40e7b22e0f1c70": "Pages that may show KM Code",
-  "05d6d2fc015ae839": "Web addresses that may show KM Code inside them, one per line. People using those pages can act in KM Code, including approving agents. Reload the page after a change.",
+  "79606283e46df995": "Web addresses that may show KM Code inside them, one per line. People using those pages can act in KM Code, including approving what agents ask to do. Reload the page after a change.",
   "9862d1bb681af869": "Clear pages that may show KM Code",
   "81e23d46acdcd0f8": "Mixed. Enter addresses to apply to all selected targets.",
   "36e52cafc2686202": "Verbinde dich mit dieser Umgebung, um ihr Symbol zu ändern.",

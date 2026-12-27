@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import {
   ApertureConnectionError,
+  AuthAccessWriteScope,
   AuthSettingsWriteScope,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
@@ -109,7 +110,7 @@ function connectedEnvironment(writable = true) {
       AsyncResult.success({
         authenticated: true,
         auth: config.auth,
-        scopes: writable ? [AuthSettingsWriteScope] : [],
+        scopes: writable ? [AuthSettingsWriteScope, AuthAccessWriteScope] : [],
       }),
     ),
   );

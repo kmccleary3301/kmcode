@@ -658,7 +658,8 @@ type MessagesTimelineRowContent =
     }
   | {
       kind: "thinking";
-      reserved?: true;
+      /** The room kept for the response while its message is on the way. */
+      reserved?: number;
       deliveryStartedAt?: number;
       id: string;
       createdAt: string | null;

@@ -43,7 +43,7 @@ import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { ADJUST_MS, motionPreference } from "~/lib/motion";
 import { promotePrompt, keyboardSend } from "./promptMotion";
-import { SEND_TIMING } from "./rowGlide";
+import { GLIDE_ID, SEND_TIMING } from "./rowGlide";
 import {
   useId,
   useImperativeHandle,
@@ -311,20 +311,23 @@ export function QueuedRunsControl({
     const bottom = ol.offsetHeight;
     for (const card of ol.querySelectorAll<HTMLElement>(":scope > li"))
       next.set(card, card.offsetTop - bottom);
+    // A message in flight holds and moves the cards along with the rows.
+    if (ol.closest<HTMLElement>(".messages-timeline-scroll")?.dataset.promptScroll !== undefined)
+      return;
     const instant = keyboardSend(ol.ownerDocument) || motionPreference(ol) !== "full";
     for (const [card, top] of next) {
       const old = before.get(card);
       if (old === undefined) continue;
       let by = old - top;
       for (const effect of card.getAnimations()) {
-        if (effect.id !== "queue-position") continue;
+        if (effect.id !== GLIDE_ID) continue;
         by += Number.parseFloat(getComputedStyle(card).translate.split(" ")[1] ?? "0") || 0;
         effect.cancel();
       }
       if (instant || Math.abs(by) < 0.5) continue;
       card.animate([{ translate: `0px ${by}px` }, { translate: "0px 0px" }], {
         ...SEND_TIMING,
-        id: "queue-position",
+        id: GLIDE_ID,
         duration: before.size === next.size ? ADJUST_MS : SEND_TIMING.duration,
       });
     }

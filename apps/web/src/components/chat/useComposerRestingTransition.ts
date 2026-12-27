@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef } from "react";
 import { DISCLOSURE_EASING, MOTION_MS, motionPreference } from "~/lib/motion";
 import { observeResize } from "~/lib/observeResize";
 import { glideTimeline, type TimelineGlide } from "./dockMotion";
+import { scrollEnd } from "./rowGlide";
 
 export function composerCollapsedAtDistance(distance: number, collapsed: boolean) {
   return distance > (collapsed ? 16 : 32);
@@ -39,7 +40,7 @@ export function useComposerRestingTransition(
       if (!node || event.target !== node) return;
       // A fold moves the list while the reader stays put. Resizing the composer would move the pressed control.
       if (node.hasAttribute("data-fold-anchored")) return;
-      const gap = node.scrollHeight - node.clientHeight - node.scrollTop;
+      const gap = scrollEnd(node) - node.scrollTop;
       const collapsed = surface.hasAttribute("data-scroll-collapsed");
       const next = composerCollapsedAtDistance(gap, collapsed);
       if (next === collapsed) return;

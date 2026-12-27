@@ -40,7 +40,7 @@ it("only fades a prior wait over a reply to the same user message", () => {
 
 it("opens a settled burst in order once, even if the run ended during flight", () => {
   const ask = message("ask", "user");
-  const slot = { kind: "thinking", id: "landing:ask", reserved: true, createdAt: null } as const;
+  const slot = { kind: "thinking", id: "landing:ask", reserved: 36, createdAt: null } as const;
   const project = createTimelineArrivals();
   project([ask, slot], "one", true, true, "ask");
   const rows = [

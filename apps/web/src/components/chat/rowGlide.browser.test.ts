@@ -722,6 +722,80 @@ describe("row glide", () => {
   });
 });
 
+it("starts a long fold that turns around from where its answer is drawn", async () => {
+  const steps = Array.from({ length: 12 }, (_, index) => `step ${index}`);
+  using glided = list(["a", "fold", "answer"]);
+  await seen();
+  const answer = glided.cells.get("answer")!;
+  const settle = () => {
+    for (const cell of glided.cells.values())
+      for (const move of cell.getAnimations()) move.finish();
+  };
+  glided.press("fold");
+  glided.show(["a", "fold", ...steps, "answer"]);
+  await seen();
+  settle();
+  glided.press("fold");
+  glided.show(["a", "fold", "answer"]);
+  await seen();
+  const [closing] = answer.getAnimations();
+  closing!.pause();
+  closing!.currentTime = 60;
+  const drawn = answer.getBoundingClientRect().top;
+  const place = drawn - glided.cells.get("fold")!.getBoundingClientRect().top;
+  expect(place).toBeGreaterThan(ROW);
+  glided.press("fold");
+  glided.show(["a", "fold", ...steps, "answer"]);
+  await seen();
+  const moves = answer.getAnimations();
+  expect(moves).toHaveLength(1);
+  moves[0]!.pause();
+  moves[0]!.currentTime = 0;
+  const fold = glided.cells.get("fold")!.getBoundingClientRect().top;
+  expect(answer.getBoundingClientRect().top - fold).toBeCloseTo(place, 0);
+});
+
+it("holds the queue under the list until the message it gave up is there", () => {
+  using glided = list(["a", "b", "c", "d", "e", "f"]);
+  const { viewport } = glided;
+  const queue = document.createElement("ol");
+  queue.style.cssText = "margin:0;padding:0;list-style:none";
+  for (const id of ["one", "two", "three"]) {
+    const card = document.createElement("li");
+    card.dataset.queuedMessageId = id;
+    card.style.height = `${ROW}px`;
+    queue.append(card);
+  }
+  // As the transcript's own content box: a card held past the end does not lengthen the scroll.
+  const content = document.createElement("div");
+  content.style.overflowY = "clip";
+  content.append(glided.rows, queue);
+  viewport.append(content);
+  viewport.scrollTop = viewport.scrollHeight - VIEW - ROW / 2;
+  const [first, second, third] = [...queue.children] as HTMLElement[];
+  const tops = () => [first!, third!].map((card) => card.getBoundingClientRect().top);
+  const before = tops();
+  const taken = second!.getBoundingClientRect().top;
+  const rows = holdPromptRows(
+    viewport,
+    viewport.getBoundingClientRect().bottom,
+    "two",
+    true,
+    false,
+  );
+  rows.track();
+  expect(viewport.scrollTop).toBe(viewport.scrollHeight - VIEW);
+  expect(second!.getBoundingClientRect().top).toBeCloseTo(taken);
+  expect(tops()[0]).toBeCloseTo(before[0]!);
+  second!.remove();
+  glided.show(["a", "b", "c", "d", "e", "f", "two"]);
+  rows.track();
+  expect(tops()[0]).toBeCloseTo(before[0]!);
+  expect(tops()[1]).toBeCloseTo(before[1]!);
+  rows.finish(false);
+  expect(first!.getAnimations()).toHaveLength(0);
+});
+
 it("cuts only distant history and gives the current visual position to the first manual scroll", () => {
   expect(historyCut(210, 420)).toBe(0);
   expect(historyCut(211, 420)).toBe(211);

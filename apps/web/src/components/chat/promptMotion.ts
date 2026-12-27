@@ -15,6 +15,7 @@ import {
   releasePromptImages,
 } from "./attachmentMotion";
 import { beginDelivery, endDelivery, holdPromptResponse } from "./timelineArrival";
+import { LIVE_ACTIVITY_ROW_ID } from "./MessagesTimeline.logic";
 import { observeResize } from "~/lib/observeResize";
 import { FOLDED_HEIGHT_REM } from "./useTallEnoughToFold";
 import { matchWords, offsetBox, placeWords, type Box, type PlacedWord } from "./promptWords";
@@ -200,8 +201,14 @@ function fly(
       : null;
   const moving = !instant && (!!draft || photos.length > 0);
   if (!queued) beginDelivery(id, instant);
-  const landed = !queued && moving ? holdPromptResponse(id) : undefined;
-  const rows = moving && viewport ? holdPromptRows(viewport, edge, id, !queued) : null;
+  // The work under way moves below the message once it lands, and takes the room kept for it.
+  const working = viewport?.querySelector<HTMLElement>(
+    `[data-timeline-row-id="${LIVE_ACTIVITY_ROW_ID}"]`,
+  );
+  const landed =
+    !queued && moving ? holdPromptResponse(id, working?.offsetHeight || undefined) : undefined;
+  const rows =
+    moving && viewport ? holdPromptRows(viewport, edge, id, !queued, path === "send") : null;
   const key = CSS.escape(id);
   const selector = queued ? `[data-queued-message-id="${key}"]` : `[data-message-id="${key}"]`;
   const abort = new AbortController();
@@ -242,10 +249,12 @@ function fly(
     releasePromptImages(id, photos);
     landed?.();
   };
-  const cancel = () => finish();
+  // A queued card that never took off leaves the reader where they were.
+  const cancel = () => finish(promote && !travel);
   const interrupt = () => finish(true);
   const lift = () => {
     if (well || !moving) return;
+    view.cancelAnimationFrame(frame);
     layer = makeBox(doc);
     layer.className = "prompt-flight";
     layer.ariaHidden = "true";
@@ -318,12 +327,15 @@ function fly(
       well.animate([{ clipPath: opening(upper) }, { clipPath: opening(r.top) }], SEND_TIMING);
   };
   const step = () => {
-    if (!layer || !well || abort.signal.aborted) return;
-    if (!canvas.isConnected || !surface.isConnected || !layer.isConnected) return finish();
+    if (abort.signal.aborted) return;
+    if (!canvas.isConnected || !surface.isConnected || layer?.isConnected === false)
+      return finish();
     if (!destination) {
+      rows?.track();
       frame = view.requestAnimationFrame(step);
       return;
     }
+    if (!layer || !well) return;
     const bubble = destination.querySelector<HTMLElement>(
       "[data-user-message-bubble], [data-queued-message-bubble]",
     );
@@ -383,6 +395,7 @@ function fly(
       if (!row) {
         if (destination) return finish();
         if (moving && (item ? !item.isConnected : editor?.textContent !== typed)) lift();
+        rows?.track();
         return;
       }
       destination = row;
@@ -427,6 +440,7 @@ function fly(
         ({ target }) =>
           target instanceof HTMLElement &&
           (target === viewport ||
+            target.parentElement?.hasAttribute("data-timeline-end-space") ||
             target.firstElementChild?.classList.contains("messages-timeline-row-frame")),
       )
     )
@@ -451,6 +465,8 @@ function fly(
       });
     }
     viewport?.dispatchEvent(new CustomEvent(FOLLOW_PROMPT, { detail: id }));
+    // The list goes to its end at once. What is on screen stays put until the message is there.
+    if (moving) step();
   }
   const reject = () => {
     endDelivery(id);
@@ -592,6 +608,15 @@ function formBubble(
   const tint = { duration: ADJUST_MS, easing: DISCLOSURE_EASING };
   paint.animate([{ opacity: 0 }, { opacity: 1 }], tint);
   if (draft.card) {
+    // It passes over the cards that stood above it.
+    const back = makeBox(doc);
+    Object.assign(back.style, {
+      position: "absolute",
+      inset: "0",
+      borderRadius: skin.borderRadius,
+      background: "var(--background)",
+    });
+    height.prepend(back);
     const dash = makeBox(doc);
     Object.assign(dash.style, {
       position: "absolute",

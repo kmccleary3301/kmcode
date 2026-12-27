@@ -282,15 +282,26 @@ function fly(
   };
   // Only ink and the selected photos can leave through the draft well. The shell and
   // the queue controls are always cut at the upper edge of the glass.
+  // What stands on the glass, the task tabs above all, covers what passes behind it as well.
+  const dockHeight = (top: number) => {
+    const shell = host.closest<HTMLElement>('[data-slot="composer-shell"]') ?? host;
+    const tabs = shell.querySelector<HTMLElement>("[data-composer-status-bumps]");
+    return (
+      top -
+      shell.getBoundingClientRect().top +
+      (tabs && getComputedStyle(tabs).position === "absolute" ? tabs.offsetHeight : 0)
+    );
+  };
   const clip = () => {
     if (!layer || !well) return;
     const r = host.getBoundingClientRect();
+    const dock = dockHeight(r.top);
     const base = viewport?.getBoundingClientRect();
     const top = Math.max(0, base?.top ?? 0);
     const left = base?.left ?? r.left;
     const right = base?.right ?? r.right;
     const mask = (y: number) =>
-      `inset(${top}px ${view.innerWidth - right}px ${view.innerHeight - y}px ${left}px)`;
+      `inset(${top}px ${view.innerWidth - right}px ${view.innerHeight - y + dock}px ${left}px)`;
     const upper = Math.min(edge, r.top);
     layer.style.clipPath = mask(r.top);
     if (r.top !== upper)
@@ -299,7 +310,12 @@ function fly(
       promote || editor?.textContent
         ? r.top
         : Math.max(r.top, source.bottom, ...photos.map((photo) => photo.source.bottom));
-    well.style.clipPath = `polygon(${left}px ${top}px,${right}px ${top}px,${right}px ${r.top}px,${r.right}px ${r.top}px,${r.right}px ${bottom}px,${r.left}px ${bottom}px,${r.left}px ${r.top}px,${left}px ${r.top}px)`;
+    // The field and what is above its dock, joined by a line with no width.
+    const opening = (y: number) =>
+      `polygon(${left}px ${top}px,${right}px ${top}px,${right}px ${y - dock}px,${r.right}px ${y - dock}px,${r.right}px ${bottom}px,${r.left}px ${bottom}px,${r.left}px ${y}px,${r.right}px ${y}px,${r.right}px ${y - dock}px,${left}px ${y - dock}px)`;
+    well.style.clipPath = opening(r.top);
+    if (dock && r.top !== upper)
+      well.animate([{ clipPath: opening(upper) }, { clipPath: opening(r.top) }], SEND_TIMING);
   };
   const step = () => {
     if (!layer || !well || abort.signal.aborted) return;
@@ -468,7 +484,10 @@ function fly(
   editor?.addEventListener(
     "beforeinput",
     () => {
-      if (well) well.style.clipPath = layer?.style.clipPath ?? "";
+      if (well) {
+        for (const animation of well.getAnimations()) animation.cancel();
+        well.style.clipPath = layer?.style.clipPath ?? "";
+      }
       clearHint();
     },
     options,
@@ -723,21 +742,26 @@ export function useComposerMotion(ref: RefObject<HTMLElement | null>, draftKey: 
       // The field closes behind a sent message, on the same clock.
       const sent = surface.dataset.promptLift !== undefined && from > next.blockSize;
       for (const animation of running) animation.cancel();
+      const timing = {
+        duration: sent ? SEND_TIMING.duration : from > next.blockSize ? FEEDBACK_MS : ADJUST_MS,
+        easing: sent ? SEND_TIMING.easing : DISCLOSURE_EASING,
+      };
       running = [host, shell.hasAttribute("data-context-row") ? host : shell].map(
         (element, index) =>
           element.animate(
             [{ transform: `scaleY(${from / next.blockSize})` }, { transform: "none" }],
-            {
-              pseudoElement: index === 0 ? "::after" : "::before",
-              duration: sent
-                ? SEND_TIMING.duration
-                : from > next.blockSize
-                  ? FEEDBACK_MS
-                  : ADJUST_MS,
-              easing: sent ? SEND_TIMING.easing : DISCLOSURE_EASING,
-            },
+            { ...timing, pseudoElement: index === 0 ? "::after" : "::before" },
           ),
       );
+      // The tabs stand on the glass, so they go where its edge goes.
+      const tabs = shell.querySelector<HTMLElement>("[data-composer-status-bumps]");
+      if (tabs)
+        running.push(
+          tabs.animate(
+            [{ translate: `0 ${next.blockSize - from}px` }, { translate: "0 0" }],
+            timing,
+          ),
+        );
     });
     return () => {
       events.abort();

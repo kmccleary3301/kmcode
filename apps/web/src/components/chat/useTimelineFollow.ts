@@ -632,7 +632,11 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   // The list ignores footer layout, so a new queued turn or status line there would land
   // under the composer. Follow it when the reader was following the end.
   const onTimelineFooterGrow = () => {
-    if (readFollow().mode === "following") scrollToEndStable();
+    if (readFollow().mode !== "following") return;
+    const node = viewportRef.current?.scrollNode;
+    // Before this frame paints: waiting for the list shows the new line under the composer first.
+    node?.scrollTo({ top: measuredEndOffset(node), behavior: "instant" });
+    scrollToEndStable();
   };
   const onTimelineFooterGrowStable = useStableCallback(onTimelineFooterGrow);
 

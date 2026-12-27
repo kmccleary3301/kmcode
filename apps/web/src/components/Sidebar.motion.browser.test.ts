@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { render } from "../../test/render";
 import { createSidebarListMotion } from "./Sidebar.motion";
 
@@ -28,6 +28,27 @@ describe("sidebar list motion", () => {
     expect(moveToFront(8)).toBe(0);
     viewport.style.height = "40px";
     expect(moveToFront(2)).toBe(0);
+    motion.dispose();
+  });
+
+  it("carries the row that passes the others over them, until it lands", async () => {
+    await using screen = await render(null);
+    const list = document.createElement("ul");
+    list.style.cssText = "position: relative; margin: 0";
+    for (let i = 0; i < 4; i++) {
+      const row = document.createElement("li");
+      row.style.height = "20px";
+      list.append(row);
+    }
+    screen.container.append(list);
+    const motion = createSidebarListMotion(list);
+    motion.update(false);
+    const pinned = list.children[3]!;
+    list.prepend(pinned);
+    motion.update(true);
+    expect([...list.querySelectorAll("[data-sidebar-carried]")]).toEqual([pinned]);
+    for (const animation of list.getAnimations({ subtree: true })) animation.finish();
+    await vi.waitFor(() => expect(list.querySelector("[data-sidebar-carried]")).toBeNull());
     motion.dispose();
   });
 

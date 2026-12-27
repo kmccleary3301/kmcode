@@ -131,6 +131,7 @@ export function createSidebarListMotion(parent: HTMLUListElement | HTMLOListElem
   const cancel = (node: HTMLElement) => {
     running.get(node)?.animation.cancel();
     running.delete(node);
+    delete node.dataset.sidebarCarried;
   };
   const suspend = () => {
     for (const node of running.keys()) cancel(node);
@@ -161,10 +162,22 @@ export function createSidebarListMotion(parent: HTMLUListElement | HTMLOListElem
     animation.addEventListener(
       "finish",
       () => {
-        if (running.get(node)?.animation === animation) running.delete(node);
+        if (running.get(node)?.animation !== animation) return;
+        running.delete(node);
+        delete node.dataset.sidebarCarried;
       },
       { once: true },
     );
+  };
+  /** Rows that pass each other would print over one another. The one that goes furthest is
+   * carried over the rest. */
+  const carry = (moved: ReadonlyMap<HTMLElement, number>) => {
+    const ways = [...moved.values()];
+    if (!ways.some((way) => way > 0) || !ways.some((way) => way < 0)) return;
+    const furthest = Math.max(...ways.map(Math.abs));
+    const carried = [...moved].find(([, way]) => Math.abs(way) === furthest)?.[0];
+    if (carried && !carried.hasAttribute("data-queued-message-id"))
+      carried.dataset.sidebarCarried = "";
   };
 
   return {
@@ -309,9 +322,11 @@ export function createSidebarListMotion(parent: HTMLUListElement | HTMLOListElem
           // transforms.
           if (delta !== undefined) move(node, delta);
         }
+        carry(movedDelta);
       }
       if (released !== null) {
         for (const [node, delta] of movedDelta) move(node, delta);
+        carry(movedDelta);
         released = null;
       }
       positions = next;

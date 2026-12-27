@@ -2,6 +2,7 @@ package expo.modules.t3composereditor
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Canvas
 import android.os.Build
 import android.view.MotionEvent
 import android.view.View
@@ -23,14 +24,16 @@ class T3ListEaseModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3ListEase")
 
-    AsyncFunction("disclose") { tag: Int, key: String, opening: Boolean, top: Double ->
+    AsyncFunction("disclose") { tag: Int, key: String, opening: Boolean, top: Double, preceding: Int ->
       val row = appContext.findView<View>(tag) ?: return@AsyncFunction
       val feed = generateSequence<View>(row) { it.parent as? View }
         .filterIsInstance<T3ListEaseView>().firstOrNull() ?: return@AsyncFunction
-      feed.disclose(row, key, opening, (top * row.resources.displayMetrics.density).roundToInt())
+      feed.disclose(row, key, opening, (top * row.resources.displayMetrics.density).roundToInt(),
+        if (preceding < 0) null else appContext.findView<View>(preceding))
     }.runOnQueue(Queues.MAIN)
 
     View(T3ListEaseView::class) {
+      Prop("feedEdge") { view: T3ListEaseView, tag: Int -> view.edgeTag = tag }
       Prop("cue") { view: T3ListEaseView, value: String? -> view.setCue(value) }
       Prop("pinned") { view: T3ListEaseView, value: Boolean -> view.pinned = value }
       Prop("following") { view: T3ListEaseView, value: Boolean -> view.following = value }
@@ -53,13 +56,16 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   var pinned = false
   var following = false
   private val flights = mutableListOf<T3SendFlight>()
-  private var cut = 0
+  var edgeTag = -1
+  private var destination: SendDestination? = null
+  private var aligning = false
+  private fun edge() = if (edgeTag < 0) null else appContext.findView<View>(edgeTag)
   private var dragging = false
   private var reading = false
   private val rows = Rows()
   private val rowEase = RowEase(rows)
   private val spaceEase = SpaceEase(rows)
-  private val keyboard = KeyboardFollow { list?.takeIf { following && !reading && !pinned && flights.isEmpty() } }
+  private val keyboard = KeyboardFollow()
 
   init {
     ViewCompat.setWindowInsetsAnimationCallback(this, keyboard)
@@ -69,17 +75,35 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   private var list: ScrollView? = null
   private var held: HeldBlock? = null
   private var disclosure: Disclosure? = null
+    set(value) {
+      field?.release()
+      field = value
+    }
   private var observed: ViewTreeObserver? = null
+  private var drawWithKeyboard = false
   private val beforeDraw = ViewTreeObserver.OnPreDrawListener {
-    // A cold feed is transparent until the tail has landed, so dispatchDraw may be skipped.
     if (list?.isAttachedToWindow != true) follow(firstScrollView(this))
-    step()
+    // Android can deliver the first IME progress after our pre-draw
+    // listener. Sample once, after the sticky composer has moved. A cold
+    // feed still needs pre-draw because its transparent parent skips draw.
+    drawWithKeyboard = keyboard.running && cue != null
+    if (drawWithKeyboard) invalidate() else step()
     true
+  }
+
+  override fun dispatchDraw(canvas: Canvas) {
+    if (drawWithKeyboard) {
+      drawWithKeyboard = false
+      step()
+    }
+    super.dispatchDraw(canvas)
   }
 
   private fun follow(next: ScrollView?) {
     endFlights()
     disclosure = null
+    destination = null
+    aligning = false
     list = next
     rows.rest()
     spaceEase.reset()
@@ -110,16 +134,20 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       disclosure = null
       reading = false
       dragging = false
-      val distance = maxOf(0, list.fromEnd() ?: 0)
-      cut = historyCut(distance, list.height - list.paddingBottom - list.paddingTop, resources.displayMetrics.density)
     }
-    val from = if (flights.isEmpty()) content.translationY else 0f
+    if (flights.isEmpty() || !queue) {
+      val distance = maxOf(0, list.fromEnd() ?: 0)
+      val cut = historyCut(distance, list.height - list.paddingBottom - list.paddingTop, resources.displayMetrics.density)
+      destination = if (queue && (reading || !following)) null else SendDestination(
+        list, content, composer, edge(), rows, distance, cut
+      )
+    }
     spaceEase.reset()
     held?.release()
     held = null
     watchedUntil = 0L
     flights.add(T3SendFlight(id, surface, composer, content, queue, kind == "promote", glide,
-      promise, from) { endFlights() })
+      promise) { endFlights() })
     postInvalidateOnAnimation()
   }
 
@@ -139,24 +167,28 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     }
     flights.forEach { it.finish(false) }
     flights.clear()
-    cut = 0
+    destination = null
   }
 
   private fun stepFlights(list: ScrollView, content: ViewGroup, now: Long) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
     val send = flights.lastOrNull { !it.queue }
-    if (cut != 0 && send != null && !send.hasDestination()) return
-    val follow = send != null || (!reading && following)
-    if (follow) list.toEnd()
+    val target = destination
+    val owner = send ?: flights.last()
+    val bubble = send?.destination()
+    val ready = send == null || bubble != null
+    if (!ready && target?.remote == true) return
+    if (ready && target != null) list.toEnd()
     rows.note(content, list.scrollY)
-    val jump = (if (cut == 0) spaceEase.visibleJump(content) else 0) + rows.scrolled - cut
-    cut = 0
-    if (follow) (send ?: flights.last()).displacement += jump
+    val correction = target?.correction(ready && !list.heldAtTop()) ?: 0f
+    if (target != null) {
+      owner.displacement = target.remaining(rows, bubble, correction)
+    }
     val iterator = flights.listIterator(flights.size)
     var offset = 0f
     while (iterator.hasPrevious()) {
       val flight = iterator.previous()
-      flight.laterOffset = offset
+      flight.laterOffset = offset + correction
       if (!flight.step(now, glides())) {
         flight.finish(true)
         iterator.remove()
@@ -164,11 +196,12 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
         offset += flight.displacement * (1f - flight.progress)
       }
     }
-    // The history cut has already been subtracted. Even a local insertion can
-    // be taller than the old viewport while the thumbnail strip collapses.
-    // Dropping that displacement would reveal only the hidden destination.
-    content.translationY = offset
-    if (flights.isNotEmpty()) postInvalidateOnAnimation() else postInvalidate()
+    content.translationY = correction + offset
+    if (flights.isNotEmpty()) postInvalidateOnAnimation() else {
+      aligning = target != null
+      destination = null
+      postInvalidate()
+    }
   }
 
   fun setCue(value: String?) {
@@ -195,6 +228,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     if (event.actionMasked == MotionEvent.ACTION_MOVE) {
       if (!dragging) {
         disclosure = null
+        aligning = false
         held?.release()
         held = null
         list?.let { spaceEase.takeOver(it) }
@@ -209,13 +243,14 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     return super.dispatchTouchEvent(event)
   }
 
-  fun disclose(row: View, key: String, opening: Boolean, top: Int) {
+  fun disclose(row: View, key: String, opening: Boolean, top: Int, preceding: View?) {
     val list = list ?: return
     if (!row.inside(list)) return
+    aligning = false
     spaceEase.takeOver(list)
     watchedUntil = 0L
     val prior = disclosure?.takeIf { it.key == key && it.row === row && it.opening != opening }
-    disclosure = Disclosure(key, opening, list, row, top, prior)
+    disclosure = Disclosure(key, opening, list, row, top, prior, preceding)
     postInvalidateOnAnimation()
   }
 
@@ -236,6 +271,35 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       stepFlights(list, content, now)
       return
     }
+    // The IME and virtual list can finish on different frames. Hand back
+    // only when the physical scroll range reaches the same presented edge.
+    // The sticky composer can move before the platform dispatches
+    // onPrepare or JS launches a simultaneous send. At the physical
+    // end use the measured baseline from that first frame too.
+    if (!aligning && !reading && !dragging && !pinned && disclosure == null && held == null) {
+      val atEnd = kotlin.math.abs(list.fromEnd() ?: Int.MAX_VALUE) <= AT_END_PX
+      aligning = (keyboard.running && (following || atEnd)) ||
+        (atEnd && glides() && kotlin.math.abs(edge().endCorrection(list, content)) > AT_END_PX)
+    }
+    if (aligning && !dragging && !reading && !list.heldAtTop()) {
+      list.toEnd()
+      rows.note(content, list.scrollY)
+      val shift = edge().endCorrection(list, content)
+      aligning = keyboard.running || kotlin.math.abs(shift) > 2f
+      val edgeShift = if (aligning) shift else 0f
+      if (glides()) {
+        if (spaceEase.step(content, resources.displayMetrics.density, edgeShift = edgeShift)) {
+          postInvalidateOnAnimation()
+        }
+      } else {
+        spaceEase.reset()
+        content.translationY = edgeShift
+      }
+      return
+    } else aligning = false
+    // Sample the fling at this frame's animation time before measuring
+    // coverage. Otherwise ScrollView can advance again during child drawing.
+    if (reading && !dragging && disclosure == null) list.computeScroll()
     val fold = disclosure?.takeIf { it.attached(list) }
     if (fold == null) disclosure = null
     // Android can keep the old scrollY while a cell shrinks. Clamp to
@@ -267,8 +331,12 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     if (anchor != null) {
       if (spaceEase.step(content, density, anchor)) moving = true
     } else if (held == null) {
-      spaceEase.reset(content)
-      if (follow && keyboard.running) keyboard.step(list, content)
+      spaceEase.reset()
+      // The virtual list still sees the real offset and velocity. Only
+      // the drawn position stops at the edge of the laid-out rows.
+      content.translationY = if (reading && !revealing) {
+        rows.paintOffset(list.scrollY, list.height - list.paddingBottom, content.height)
+      } else 0f
     }
     if (moving) postInvalidateOnAnimation()
   }
@@ -310,11 +378,13 @@ internal class Disclosure(
   list: ScrollView,
   val row: View,
   inset: Int,
-  previous: Disclosure?
+  previous: Disclosure?,
+  private val preceding: View? = null
 ) {
   private val height = list.getChildAt(0).height
   private val rowHeight = row.height
   private val top = row.positionIn(list)[1].roundToInt()
+  private val gap = preceding?.let { top - it.positionIn(list)[1] - it.height }
   private val cap = maxOf(0, top - inset)
   private val room = list.height - list.paddingBottom - top - rowHeight
   // A reversal restores the opener's screen position even if measurements
@@ -324,9 +394,22 @@ internal class Disclosure(
   private var finished = false
 
   fun attached(list: ScrollView) = row.isAttachedToWindow && row.inside(list)
+  fun release() {
+    preceding?.translationY = 0f
+  }
+
+  // Yoga shrinks the body before LegendList moves its neighbour. Keep both
+  // sides of the gap together even on that first, partial commit.
+  private fun alignBottom(list: ScrollView) {
+    val body = preceding ?: return
+    if (!body.isAttachedToWindow || gap == null) return
+    val actual = row.positionIn(list)[1] - body.positionIn(list)[1] - body.height
+    body.translationY += actual - gap
+  }
 
   fun step(list: ScrollView, now: Long, animate: Boolean): Boolean {
     if (finished) return false
+    alignBottom(list)
     val growth = maxOf(row.height - rowHeight, list.getChildAt(0).height - height)
     if (began == null) {
       if (row.height == rowHeight && list.getChildAt(0).height == height) return false
@@ -340,6 +423,7 @@ internal class Disclosure(
     val destination = top + ((target - top) * progress).roundToInt()
     val limit = maxOf(0, list.scrollY + (list.fromEnd() ?: 0))
     list.scrollTo(0, (list.scrollY + visible - destination).coerceIn(0, limit))
+    if (finished) release()
     return !finished
   }
 }

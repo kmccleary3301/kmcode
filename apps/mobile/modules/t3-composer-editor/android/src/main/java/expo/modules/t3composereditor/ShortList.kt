@@ -54,27 +54,34 @@ internal class SpaceEase(private val rows: Rows) {
     offset += distance
   }
 
-  /** Translation only represents forward travel still to be drawn. If a provisional
-   * row shrinks, cancel that much travel. Never save a negative resting position. */
+  /** Ease both sides of a measured height change. A scroll correction by
+   * itself can consume a pending glide but cannot start a reverse one. */
   fun step(
     content: ViewGroup,
     density: Float,
-    anchor: Int = visibleJump(content)
+    anchor: Int = visibleJump(content),
+    edgeShift: Float? = null
   ): Boolean {
-    val movement = anchor + rows.scrolled
-    if (movement < 0) offset = maxOf(0f, offset + movement)
-    val jump = maxOf(0, movement)
+    // At the moving composer, measure from the content end. Keyboard
+    // padding changes scrollY but only the incoming reply changes that distance.
+    val movement = anchor + (if (edgeShift == null) rows.scrolled else rows.growth)
+    // The footer and the first reply can commit in different frames. If
+    // space really disappeared, hold its pixels just as we do for growth.
+    // Only the measured shrink can pull the content below its previous end.
+    val jump = maxOf(movement, minOf(0, rows.growth))
+    if (movement < jump) offset = maxOf(0f, offset + movement - jump)
     // The list has already landed. Never translate a new viewport back over
     // recycled history, even when several smaller updates built up the gap.
     val list = content.parent as? ScrollView
     if (list != null &&
-        offset + jump >= list.height - list.paddingBottom - list.paddingTop) {
+        abs(offset + jump) >= list.height - list.paddingBottom - list.paddingTop) {
       reset(content)
+      if (edgeShift != null) content.translationY = edgeShift
       return false
     }
     if (offset != 0f) glide(density)
     if (abs(jump) > 1) hold(jump.toFloat())
-    if (placed || offset != 0f) content.translationY = offset
+    if (edgeShift != null || placed || offset != 0f) content.translationY = offset + (edgeShift ?: 0f)
     placed = offset != 0f
     return offset != 0f
   }
@@ -127,73 +134,26 @@ internal class SpaceEase(private val rows: Rows) {
   }
 }
 
-/**
- * Keeps the last row of a list shorter than the screen at the same distance from the composer while
- * the keyboard opens or closes. The list itself takes its new padding in one step, and JavaScript
- * fills or empties the space above the rows some frames later.
- */
-internal class KeyboardFollow(private val list: () -> ScrollView?) :
+/** Both the travelling bubble and the scrolling rows use the same physical
+ * baseline while the keyboard and LegendList commit their changes. */
+internal fun View?.endCorrection(list: ScrollView, content: View) =
+  if (this?.isAttachedToWindow == true) positionIn(list)[1] - (content.bottom - list.scrollY) else 0f
+
+internal class KeyboardFollow :
   WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
-  var follows = false
-    private set
-
-  /** Whether the keyboard is opening or closing over any list. */
-  var running = false
-    private set
-
-  /** The list's bottom padding while the keyboard is down, and before this move. */
-  private var closedPadding = -1
-  private var height = 0
-  private var shown = 0f
+  private var current: WindowInsetsAnimationCompat? = null
+  val running get() = current != null
 
   override fun onPrepare(animation: WindowInsetsAnimationCompat) {
-    if (animation.typeMask and IME == 0) return
-    running = true
-    follows = false
-    val list = list() ?: return
-    val content = list.getChildAt(0) ?: return
-    if (shown == 0f) closedPadding = list.paddingBottom
-    val fits = closedPadding >= 0 && content.height <= list.height - closedPadding + ROUNDING_PX
-    if (!fits || abs(list.fromEnd() ?: return) > ROUNDING_PX) return
-    follows = true
-  }
-
-  override fun onStart(
-    animation: WindowInsetsAnimationCompat,
-    bounds: WindowInsetsAnimationCompat.BoundsCompat
-  ): WindowInsetsAnimationCompat.BoundsCompat {
-    if (animation.typeMask and IME != 0) height = bounds.upperBound.bottom
-    return bounds
+    if (animation.typeMask and WindowInsetsCompat.Type.ime() != 0) current = animation
   }
 
   override fun onProgress(
     insets: WindowInsetsCompat,
     running: List<WindowInsetsAnimationCompat>
-  ): WindowInsetsCompat {
-    if (height > 0 && running.any { it.typeMask and IME != 0 }) {
-      shown = (insets.getInsets(IME).bottom.toFloat() / height).coerceIn(0f, 1f)
-    }
-    return insets
-  }
+  ) = insets
 
   override fun onEnd(animation: WindowInsetsAnimationCompat) {
-    if (animation.typeMask and IME == 0) return
-    running = false
-    shown = if (shown < 0.5f) 0f else 1f
-    follows = false
-  }
-
-  /** Returns whether it placed the rows. Once [follows] is over they are free to settle. */
-  fun step(list: ScrollView, content: View): Boolean {
-    if (!follows) return false
-    val padding = closedPadding + shown * (maxOf(list.paddingBottom, closedPadding) - closedPadding)
-    val gap = list.height - padding - content.height + list.scrollY
-    content.translationY = if (abs(gap) > ROUNDING_PX) gap else 0f
-    return true
-  }
-
-  private companion object {
-    val IME = WindowInsetsCompat.Type.ime()
-    const val ROUNDING_PX = 2
+    if (current === animation) current = null
   }
 }

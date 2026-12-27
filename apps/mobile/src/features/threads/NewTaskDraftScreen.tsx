@@ -1148,7 +1148,7 @@ export function NewTaskDraftScreen(props: {
         selectedThreadQueueCount={0}
         queuedMessages={[]}
         messagesJoiningQueue={[]}
-        queuedCount={0}
+        queuedMessageIds={[]}
         dispatchingMessageId={null}
         serverConfig={selectedEnvironmentServerConfig}
         usesAutomaticContentInsets

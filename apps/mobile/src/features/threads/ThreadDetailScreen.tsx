@@ -364,7 +364,7 @@ export interface ThreadDetailScreenProps {
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
   /** Sent, and held by the running turn. The queue's button counts them, not the transcript. */
   readonly messagesJoiningQueue: ReadonlyArray<QueuedThreadMessage>;
-  readonly queuedCount: number;
+  readonly queuedMessageIds: readonly string[];
   readonly dispatchingMessageId: MessageId | null;
   readonly serverConfig: T3ServerConfig | null;
   readonly layoutVariant?: LayoutVariant;
@@ -740,7 +740,7 @@ function ThreadDetailBody(
   const openAtLastUserMessage = AsyncResult.isSuccess(preferences)
     ? preferences.value.openThreadsAtLastUserMessage === true
     : false;
-  const { messagesJoiningQueue, queuedCount } = props;
+  const { messagesJoiningQueue, queuedMessageIds } = props;
   const { themeAppearance, themeVariables, transcriptStyle } = useAppearancePreferences();
   const minimalStrip = Platform.OS === "android" && transcriptStyle === "minimal";
   const stripCoverage = minimalStrip ? 48 + FEED_END_GAP : FLOATING_WORKING_CONTROL_COVERAGE;
@@ -781,10 +781,15 @@ function ThreadDetailBody(
   }, [editingRunId, composerEditorRef]);
   const listRef = useRef<LegendListRef>(null);
   const launchSend = useRef<LaunchSend>(null);
+  const [feedEdge, setFeedEdge] = useState(-1);
+  const bindFeedEdge = useCallback((view: ViewInstance | null) => {
+    setFeedEdge(findNodeHandle(view) ?? -1);
+  }, []);
   const composerEdge = useRef<ViewInstance>(null);
   const composerTop = useStableCallback(() => composerEdge.current?.getBoundingClientRect().top);
   const [sends] = useState(() => new SendPresentation(composerTop));
-  const promotingCard = useSyncExternalStore(sends.subscribe, sends.liftingQueueCard);
+  const presentation = useSyncExternalStore(sends.subscribe, sends.snapshot);
+  const queuedCount = queuedMessageIds.filter((id) => !presentation.ids.has(id)).length;
   const feedTouchStartRef = useRef<{ pageX: number; pageY: number; timestamp: number } | null>(
     null,
   );
@@ -1575,15 +1580,19 @@ function ThreadDetailBody(
   const reservesStatusSpace =
     Platform.OS === "android" && !questionInFlow ? hasStatusContent : showFloatingStatus;
   const floatingCoverageTarget = reservesStatusSpace ? stripCoverage : 0;
+  const movingQueue = presentation.joining || presentation.flying;
   const floatingControlCoverage = useDerivedValue(
     () =>
       withTiming(
         floatingCoverageTarget,
         minimalStrip
-          ? { duration: reduceMotion ? 0 : 180, easing: MOBILE_EASING.enter }
+          ? {
+              duration: reduceMotion || movingQueue ? 0 : 180,
+              easing: MOBILE_EASING.enter,
+            }
           : panelTiming,
       ),
-    [floatingCoverageTarget, minimalStrip, reduceMotion, panelTiming],
+    [floatingCoverageTarget, minimalStrip, reduceMotion, panelTiming, movingQueue],
   );
   const userInputCoverageApplies = Platform.OS === "ios" && activeUserInputRequestId !== null;
   const questionStatusSpace = useAnimatedStyle(() => ({ height: floatingControlCoverage.value }));
@@ -1721,6 +1730,24 @@ function ThreadDetailBody(
           environmentThreadDetails.pendingRequestsAtom(props.selectedThreadDetailRef),
         )?.approvals ?? []);
   const launch = (id: string, kind: SendKind, keyboard = false) => {
+    const list = listRef.current;
+    if (list && kind !== "queue") {
+      list.cancelScroll();
+      const state = list.getState();
+      const keys: string[] = [];
+      for (let i = state.start; i <= state.end; i++) {
+        const id = state.data[i]?.id;
+        if (id) keys.push(id);
+      }
+      // A far return also needs the previous end. Use measured heights so
+      // one tall answer doesn't mount a whole page of earlier turns.
+      let room = state.scrollLength;
+      for (let i = state.data.length - 1; i > state.end && room > 0; i--) {
+        keys.push(state.data[i].id);
+        room -= state.sizeAtIndex(i);
+      }
+      sends.retain(keys);
+    }
     const edge = findNodeHandle(composerEdge.current);
     const animated = !reduceMotion && !keyboard;
     return launchSend.current?.(id, kind, edge ?? -1, animated);
@@ -1787,7 +1814,7 @@ function ThreadDetailBody(
       (joinsQueue, id) => {
         if (Platform.OS === "android" && !scope.aborted) {
           const flight = launch(id, joinsQueue ? "queue" : "send", keyboard);
-          if (joinsQueue) void flight?.catch(() => undefined);
+          if (joinsQueue) sends.joinQueue(id, flight);
           else sends.begin(id, flight);
         }
         if (
@@ -2019,6 +2046,7 @@ function ThreadDetailBody(
     activeWorkStartedAt: props.activeWorkStartedAt,
     runlessWorkActive: props.runlessWorkActive ?? false,
     listRef,
+    feedEdge,
     launchSend,
     sends,
     freeze,
@@ -2191,6 +2219,17 @@ function ThreadDetailBody(
                 onLayout={handleComposerOverlayLayout}
                 className="w-full"
               >
+                {Platform.OS === "android" && !questionInFlow ? (
+                  <View
+                    ref={bindFeedEdge}
+                    collapsable={false}
+                    pointerEvents="none"
+                    style={{
+                      position: "absolute",
+                      top: -Math.max(FEED_END_GAP, floatingCoverageTarget),
+                    }}
+                  />
+                ) : null}
                 <View className="w-full self-center" style={{ maxWidth: contentMaxWidth }}>
                   <FloatingWorkingControl
                     minimal={minimalStrip}
@@ -2226,7 +2265,7 @@ function ThreadDetailBody(
                         threadId: props.selectedThread.id,
                       });
                     }}
-                    queuedCount={promotingCard ? 0 : queuedCount}
+                    queuedCount={presentation.joining ? 0 : queuedCount}
                     onOpenQueue={() => {
                       Keyboard.dismiss();
                       navigation.navigate("ThreadQueue", {

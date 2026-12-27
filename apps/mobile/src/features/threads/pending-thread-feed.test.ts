@@ -556,17 +556,23 @@ describe("local send handoff", () => {
     expect([RECEIPT_ENTER_MS, RECEIPT_VISIBLE_MS]).toEqual([120, 1200]);
   });
 
-  it("hides the queue counter during promotion and restores it on rejection", () => {
+  it("reserves joining cards through landing and excludes only the promoted ID until rejection", async () => {
     vi.useFakeTimers();
     const sends = new SendPresentation();
+    const joining = Promise.withResolvers<boolean>();
+    sends.joinQueue("second", joining.promise);
+    expect(sends.snapshot().joining).toBe(true);
+    joining.resolve(true);
+    await joining.promise;
+    expect(sends.snapshot().joining).toBe(false);
     sends.begin(
       "card",
       Promise.withResolvers<boolean>().promise,
       promotedPrompt(prompt("card").message),
     );
-    expect(sends.liftingQueueCard()).toBe(true);
+    expect(["card", "second"].filter((id) => !sends.snapshot().ids.has(id))).toEqual(["second"]);
     sends.remove("card");
-    expect(sends.liftingQueueCard()).toBe(false);
+    expect(sends.snapshot().ids.has("card")).toBe(false);
   });
 
   it("keeps a steer after earlier work, rejects duplicate promotion, and restores the queue after rejection", () => {

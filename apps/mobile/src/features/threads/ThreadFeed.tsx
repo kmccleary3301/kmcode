@@ -575,6 +575,7 @@ export interface ThreadFeedProps {
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly activeWorkStartedAt: string | null;
   readonly runlessWorkActive?: boolean;
+  readonly feedEdge: number;
   readonly launchSend: RefObject<LaunchSend | null>;
   readonly sends: SendPresentation;
   readonly listRef: RefObject<LegendListRef | null>;
@@ -2665,13 +2666,14 @@ function renderFeedEntry(
     readonly onCancelPendingWorkRowCopy: () => void;
     readonly onCopyWorkRow: (request: WorkRowCopyRequest) => void;
     readonly onToggleWorkGroup: (groupId: string, anchorKey: string) => void;
-    readonly onToggleWorkRow: (rowId: string, anchorKey: string, defaultOpen?: boolean) => void;
-    readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
-    readonly onToggleUserMessage: (
+    readonly onToggleWorkRow: (
       rowId: string,
       anchorKey: string,
-      event: GestureResponderEvent,
+      defaultOpen?: boolean,
+      opener?: ViewInstance | null,
     ) => void;
+    readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
+    readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
     readonly onToggleTurnFold: (runId: RunId) => void;
     readonly onPressPreview: (source: FilePreviewSource) => void;
     readonly onPlaybackStart: () => void;
@@ -3358,9 +3360,7 @@ function renderFeedEntry(
                 collapsedHeight={minimal ? styles.nativeTextStyle.lineHeight * 6 : undefined}
                 collapsible={foldRowId === null}
                 expanded={props.expandedWorkRows[`message:${message.id}`] ?? false}
-                onToggle={(event) =>
-                  props.onToggleUserMessage(`message:${message.id}`, entry.id, event)
-                }
+                onToggle={() => props.onToggleUserMessage(`message:${message.id}`, entry.id)}
                 bubbleColor={userBubbleColor}
               >
                 <UserMessageContent
@@ -3627,7 +3627,7 @@ function renderFeedEntry(
               runId={message.runId}
               plan={props.plans?.recaps.get(message.runId)}
               open={props.expandedWorkRows[recapId] ?? false}
-              onToggle={() => props.onToggleWorkRow(recapId, entry.id)}
+              onToggle={(opener) => props.onToggleWorkRow(recapId, entry.id, false, opener)}
               onReview={(summary) =>
                 setReviewSelectedSectionIdForThread(owner, getReviewSectionIdForCheckpoint(summary))
               }
@@ -4080,7 +4080,13 @@ const EASES_ROWS = Platform.OS === "android";
 const SECOND_TAP_MS = 500;
 const nativeDisclosures = EASES_ROWS
   ? requireOptionalNativeModule<{
-      disclose(tag: number, key: string, opening: boolean, top: number): Promise<void>;
+      disclose(
+        tag: number,
+        key: string,
+        opening: boolean,
+        top: number,
+        preceding: number,
+      ): Promise<void>;
     }>("T3ListEase")
   : null;
 
@@ -5893,7 +5899,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     anchorKey: string,
     mode: "hold" | "toggle" | "automatic" = "toggle",
     opening?: boolean,
-    inline?: { key: string; opening: boolean },
+    inline?: {
+      key: string;
+      opening: boolean;
+      opener?: ViewInstance | null | undefined;
+      preceding?: string;
+    },
   ) => {
     const list = listRef.current;
     if (nativeDisclosures && list && mode !== "automatic") {
@@ -5902,16 +5913,20 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       // Fabric can flatten LegendList's positioning view. Its first child
       // is DisclosureRow's non-collapsible native view, keyed by item ID.
       const row = index === undefined ? undefined : state.elementAtIndex(index)?.firstElementChild;
-      const tag = row && findNodeHandle(row);
+      const tag = row && findNodeHandle(inline?.opener ?? row);
       if (tag != null) {
         // The same change can resize one cell or replace the following cells.
         // Let native follow the measured row through both commits. An explicit
         // list anchor would scroll back to its old offset after the reveal.
+        const previous = inline?.preceding && state.indexByKey(inline.preceding);
+        const paired =
+          typeof previous === "number" ? state.elementAtIndex(previous)?.firstElementChild : null;
         void nativeDisclosures.disclose(
           tag,
           inline?.key ?? anchorKey,
           inline?.opening ?? opening ?? false,
           anchorTopInset,
+          findNodeHandle(paired) ?? -1,
         );
         list.cancelScroll();
         return;
@@ -6086,22 +6101,64 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     });
   };
 
-  const onToggleWorkGroup = (groupId: string, anchorKey: string) => {
-    preserveDisclosurePosition(
-      anchorKey,
-      "hold",
-      minimal && groupId.startsWith("agents:") ? undefined : !expandedWorkGroups[groupId],
-      { key: groupId, opening: !expandedWorkGroups[groupId] },
-    );
-    setInteractionState((current) => ({
-      ...current,
-      expandedWorkGroups: {
-        ...current.expandedWorkGroups,
-        [groupId]: !(current.expandedWorkGroups[groupId] ?? false),
-      },
-    }));
+  // Remember the physical tap before a disclosure can move a different
+  // button under it. A captured pair never reaches that new child.
+  type FoldPoint = { x: number; y: number; at: number };
+  const pressed = useRef<FoldPoint | null>(null);
+  const lastFold = useRef<(FoldPoint & { reverse: () => void }) | null>(null);
+  const cancelFoldPress = () => {
+    lastFold.current = null;
+    pressed.current = null;
+  };
+  const rememberFold = (reverse: () => void) => {
+    if (pressed.current) lastFold.current = { ...pressed.current, reverse };
+    pressed.current = null;
+  };
+  const foldPress =
+    <Args extends unknown[]>(toggle: (...args: Args) => void) =>
+    (...args: Args) => {
+      rememberFold(() => toggle(...args));
+      toggle(...args);
+    };
+  const captureFoldReversal = (event: GestureResponderEvent) => {
+    const { pageX: x, pageY: y, timestamp: at } = event.nativeEvent;
+    const tap = lastFold.current;
+    if (
+      tap &&
+      at >= tap.at &&
+      at - tap.at <= SECOND_TAP_MS &&
+      Math.abs(tap.x - x) <= 22 &&
+      Math.abs(tap.y - y) <= 22
+    ) {
+      return true;
+    }
+    lastFold.current = null;
+    pressed.current = { x, y, at };
+    return false;
+  };
+  const reverseFold = () => {
+    const tap = lastFold.current;
+    cancelFoldPress();
+    tap?.reverse();
   };
 
+  const onToggleWorkGroup = foldPress(
+    useStableCallback((groupId: string, anchorKey: string) => {
+      preserveDisclosurePosition(
+        anchorKey,
+        "hold",
+        minimal && groupId.startsWith("agents:") ? undefined : !expandedWorkGroups[groupId],
+        { key: groupId, opening: !expandedWorkGroups[groupId] },
+      );
+      setInteractionState((current) => ({
+        ...current,
+        expandedWorkGroups: {
+          ...current.expandedWorkGroups,
+          [groupId]: !(current.expandedWorkGroups[groupId] ?? false),
+        },
+      }));
+    }),
+  );
   // Lone rows share their group's disclosure state so opened details survive a second call joining.
   const toggleWorkRow = (rowId: string, groupId?: string, defaultOpen = false) => {
     setInteractionState((current) => {
@@ -6116,74 +6173,52 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     });
   };
 
-  const onToggleWorkRow = (rowId: string, anchorKey: string, defaultOpen = false) => {
-    preserveDisclosurePosition(anchorKey, minimal ? "hold" : "toggle", undefined, {
-      key: rowId,
-      opening: !(expandedWorkRows[rowId] ?? defaultOpen),
-    });
-    toggleWorkRow(rowId, undefined, defaultOpen);
-  };
-
-  const onToggleToolRow = (rowId: string, anchorKey: string, groupId?: string) => {
-    preserveDisclosurePosition(anchorKey, "hold", undefined, {
-      key: rowId,
-      opening: !expandedWorkRows[rowId],
-    });
-    toggleWorkRow(rowId, groupId);
-  };
-
-  // Opening moves the button away from the finger. A second tap this soon was meant for it, so it
-  // closes the message from where the finger pressed. A drag or any other tap ends that.
-  const messagePress = useRef<{
-    rowId: string;
-    anchorKey: string;
-    x: number;
-    y: number;
-    at: number;
-  } | null>(null);
-  const onToggleUserMessage = useStableCallback(
-    (rowId: string, anchorKey: string, event: GestureResponderEvent) => {
-      if (EASES_ROWS && !expandedWorkRows[rowId]) {
-        const { pageX: x, pageY: y, timestamp: at } = event.nativeEvent;
-        messagePress.current = { rowId, anchorKey, x, y, at };
-      }
-      const list = listRef.current;
-      if (expandedWorkRows[rowId] && list) {
-        const anchor = list.anchorVisibleContent({ key: anchorKey, hold: false });
-        const nextKey = groupedFeed[groupedFeed.findIndex((item) => item.id === anchorKey) + 1]?.id;
-        // Once the message top is scrolled away, collapse toward it like the web: what follows stays put.
-        if (anchor && anchor.offset > 0 && nextKey) {
-          onToggleWorkRow(rowId, nextKey);
-          return;
-        }
-      }
-      onToggleWorkRow(rowId, anchorKey);
-    },
+  const onToggleWorkRow = foldPress(
+    useStableCallback(
+      (
+        rowId: string,
+        anchorKey: string,
+        defaultOpen: boolean = false,
+        opener?: ViewInstance | null,
+      ) => {
+        preserveDisclosurePosition(anchorKey, minimal ? "hold" : "toggle", undefined, {
+          key: rowId,
+          opener,
+          opening: !(expandedWorkRows[rowId] ?? defaultOpen),
+        });
+        toggleWorkRow(rowId, undefined, defaultOpen);
+      },
+    ),
   );
 
-  const captureMessageReversal = (event: GestureResponderEvent) => {
-    const tap = messagePress.current;
-    if (!tap) return false;
-    const { pageX, pageY, timestamp } = event.nativeEvent;
-    if (
-      expandedWorkRows[tap.rowId] &&
-      timestamp - tap.at <= SECOND_TAP_MS &&
-      Math.abs(tap.x - pageX) <= 22 &&
-      Math.abs(tap.y - pageY) <= 22
-    ) {
-      return true;
+  const onToggleToolRow = foldPress(
+    useStableCallback((rowId: string, anchorKey: string, groupId?: string) => {
+      preserveDisclosurePosition(anchorKey, "hold", undefined, {
+        key: rowId,
+        opening: !expandedWorkRows[rowId],
+      });
+      toggleWorkRow(rowId, groupId);
+    }),
+  );
+
+  const onToggleUserMessage = useStableCallback((rowId: string, anchorKey: string) => {
+    const list = listRef.current;
+    if (expandedWorkRows[rowId] && list) {
+      const anchor = list.anchorVisibleContent({ key: anchorKey, hold: false });
+      const nextKey = groupedFeed[groupedFeed.findIndex((item) => item.id === anchorKey) + 1]?.id;
+      if (anchor && anchor.offset > 0 && nextKey) {
+        rememberFold(() => onToggleWorkRow(rowId, anchorKey));
+        preserveDisclosurePosition(nextKey, "hold", undefined, {
+          key: rowId,
+          opening: false,
+          preceding: anchorKey,
+        });
+        toggleWorkRow(rowId);
+        return;
+      }
     }
-    messagePress.current = null;
-    return false;
-  };
-  const reverseMessage = () => {
-    const tap = messagePress.current;
-    if (tap) onToggleWorkRow(tap.rowId, tap.anchorKey);
-    messagePress.current = null;
-  };
-  const cancelMessagePress = () => {
-    messagePress.current = null;
-  };
+    onToggleWorkRow(rowId, anchorKey);
+  });
 
   const toggleTurn = useStableCallback((runId: RunId) => {
     preserveDisclosurePosition(
@@ -6210,16 +6245,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     });
     return () => cancelAnimationFrame(frame);
   }, [foldMotion, toggleTurn]);
-  const onToggleTurnFold = (runId: RunId) => {
-    const closing = expandedTurnIds.has(runId);
-    if (!EASES_ROWS || reduceMotion || (minimal && !closing)) return toggleTurn(runId);
-    if (minimal && foldMotion?.runId === runId && foldMotion.action === "close") {
-      setFoldMotion(null);
-      return;
-    }
-    setFoldMotion({ runId, action: closing ? "close" : "open" });
-    if (!closing) toggleTurn(runId);
-  };
+  const onToggleTurnFold = foldPress(
+    useStableCallback((runId: RunId) => {
+      const closing = expandedTurnIds.has(runId);
+      if (!EASES_ROWS || reduceMotion || (minimal && !closing)) return toggleTurn(runId);
+      if (minimal && foldMotion?.runId === runId && foldMotion.action === "close") {
+        setFoldMotion(null);
+        return;
+      }
+      setFoldMotion({ runId, action: closing ? "close" : "open" });
+      if (!closing) toggleTurn(runId);
+    }),
+  );
 
   const onPressPreview = useStableCallback((source: FilePreviewSource) => {
     markdownLinkRequest.current?.abort();
@@ -6543,9 +6580,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         onLayout={handleViewportLayout}
         {...(EASES_ROWS
           ? {
-              onStartShouldSetResponderCapture: captureMessageReversal,
-              onResponderRelease: reverseMessage,
-              onResponderTerminate: cancelMessagePress,
+              onStartShouldSetResponderCapture: captureFoldReversal,
+              onResponderRelease: reverseFold,
+              onResponderTerminate: cancelFoldPress,
             }
           : {})}
       >
@@ -6571,6 +6608,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 : `${props.overlayCard ?? "none"}:${disclosureMoves}:${toggles}`
             }
             pinned={anchoredEndSpace !== undefined}
+            feedEdge={props.feedEdge}
             launchSend={props.launchSend}
             topInset={anchorTopInset}
             following={(settling || props.followingEnd) && !jumpToMessageId}
@@ -6620,13 +6658,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               }}
               getFixedItemSize={getFixedItemSize}
               drawDistance={500}
-              // During a send, mount the destination alongside the current window.
-              // Include the new prompt and its reserved row in addition to a screen of steps.
+              // Keep the visible cells and the two new rows until handoff.
               {...(retainedMediaRowId || presentSends.flying
                 ? {
                     alwaysRender: {
-                      keys: retainedMediaRowId ? [retainedMediaRowId] : [],
-                      bottom: presentSends.flying ? Math.ceil(viewportHeight / 44) + 2 : 0,
+                      keys: [
+                        ...(retainedMediaRowId ? [retainedMediaRowId] : []),
+                        ...(presentSends.flying ? presentSends.retained : []),
+                      ],
+                      bottom: presentSends.flying ? 2 : 0,
                     },
                   }
                 : {})}
@@ -6683,7 +6723,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               onItemSizeChanged={handleItemSizeChanged}
               onScroll={handleScroll}
               onScrollBeginDrag={(event) => {
-                cancelMessagePress();
+                cancelFoldPress();
                 isDraggingRef.current = true;
                 keyboardDismissDragOriginRef.current =
                   Platform.OS === "ios" && KeyboardController.isVisible()

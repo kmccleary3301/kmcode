@@ -373,12 +373,11 @@ function WorkingControl(props: FloatingWorkingControlProps) {
   );
 
   if (minimal) {
-    // The backing occupies the same inset as the strip. Keep jump independent
-    // of the horizontally scrollable actions, even with a large system font.
+    // Only the capsule and jump disc have a backing.
     return (
       <Animated.View
         pointerEvents="box-none"
-        className="absolute inset-x-0 z-20 flex-row items-center justify-center gap-1 bg-screen px-3"
+        className="absolute inset-x-0 z-20 flex-row items-center justify-center gap-1 px-3"
         style={[{ top: -48, height: 48 }, liftStyle]}
         onLayout={(e) => setOverlayWidth(e.nativeEvent.layout.width)}
       >

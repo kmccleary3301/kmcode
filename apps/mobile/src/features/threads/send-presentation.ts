@@ -54,6 +54,8 @@ export function confirmedInput(
 export class SendPresentation {
   private listeners = new Set<() => void>();
   private attempts = new Map<string, Attempt>();
+  private joining = new Set<string>();
+  private retained: string[] = [];
   private view = this.makeSnapshot();
   private placements = new Set<() => void>();
 
@@ -80,8 +82,14 @@ export class SendPresentation {
     for (const notify of this.placements) notify();
   }
 
+  retain(keys: string[]) {
+    this.retained = keys;
+  }
+
   private makeSnapshot() {
     return {
+      joining: this.joining.size > 0,
+      retained: this.retained,
       present: this.present.bind(this),
       ids: new Set(this.attempts.keys()),
       flying: [...this.attempts.values()].some((attempt) => attempt.phase === "flying"),
@@ -97,14 +105,19 @@ export class SendPresentation {
     };
   };
   snapshot = () => this.view;
-  liftingQueueCard = () => {
-    for (const attempt of this.attempts.values()) {
-      if (attempt.promoted && attempt.phase === "flying") return true;
-    }
-    return false;
-  };
+  joinQueue(id: string, flight: Promise<boolean> | undefined) {
+    if (!flight) return;
+    this.joining.add(id);
+    this.changed();
+    const landed = () => {
+      if (this.joining.delete(id)) this.changed();
+    };
+    void flight.then(landed, landed);
+  }
+
   private changed() {
     this.view = this.makeSnapshot();
+    if (!this.view.flying) this.retained = [];
     for (const notify of this.listeners) notify();
   }
 
@@ -165,6 +178,10 @@ export class SendPresentation {
   }
 
   leave() {
+    if (this.joining.size) {
+      this.joining.clear();
+      this.changed();
+    }
     for (const id of this.attempts.keys()) this.remove(id);
     this.prior = [];
     this.mounted.clear();

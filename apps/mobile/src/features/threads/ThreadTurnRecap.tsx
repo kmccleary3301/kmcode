@@ -9,7 +9,8 @@ import {
 import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { part, plural, useGT } from "gt-react-native";
-import { Pressable, View } from "react-native";
+import { useRef } from "react";
+import { Pressable, View, type ViewInstance } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { environmentThreadDetails } from "../../state/threads";
@@ -23,9 +24,10 @@ export function ThreadTurnRecap(props: {
   runId: RunId;
   plan: NativeTodoPlan | undefined;
   open: boolean;
-  onToggle: () => void;
+  onToggle: (opener: ViewInstance | null) => void;
   onReview: (summary: ThreadCheckpointSummary) => void;
 }) {
+  const opener = useRef<ViewInstance>(null);
   const gt = useGT();
   const navigation = useNavigation();
   const checkpoints = useAtomValue(environmentThreadDetails.checkpointSummariesAtom(props.owner));
@@ -63,11 +65,11 @@ export function ThreadTurnRecap(props: {
     });
   }
   return (
-    <View className="mt-[8px]">
+    <View ref={opener} collapsable={false} className="mt-[8px]">
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: props.open }}
-        onPress={props.onToggle}
+        onPress={() => props.onToggle(opener.current)}
         className="min-h-[44px] flex-row flex-wrap items-center gap-1.5 active:bg-subtle"
       >
         {tasks.length ? <Text className="text-[13px] text-foreground-muted">{label}</Text> : null}

@@ -1755,7 +1755,7 @@ function ThreadRouteContent(
             : composer.selectedThreadQueuedMessages
         }
         messagesJoiningQueue={composer.messagesJoiningQueue}
-        queuedCount={composer.threadQueuedCount}
+        queuedMessageIds={composer.queuedMessageIds}
         dispatchingMessageId={composer.dispatchingQueuedMessageId}
         layoutVariant={layout.variant}
         usesAutomaticContentInsets={usesNativeHeaderGlass}

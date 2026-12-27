@@ -5,6 +5,15 @@ import android.view.View
 import android.view.ViewGroup
 import kotlin.math.abs
 
+private fun View.hasVisibleContent(): Boolean {
+  if (alpha <= 0f || visibility != View.VISIBLE) return false
+  if (this !is ViewGroup) return true
+  for (index in 0 until childCount) {
+    if (getChildAt(index).hasVisibleContent()) return true
+  }
+  return false
+}
+
 /** One message, step or line of the transcript. The list mounts a new view for each. */
 internal class Row {
   /** Its place in the content, not on screen. */
@@ -30,6 +39,9 @@ internal class Rows {
     private set
   var scrolled = 0
     private set
+  private var bottom = 0
+  var growth = 0
+    private set
 
   operator fun get(view: View): Row = byView.getValue(view)
 
@@ -40,6 +52,8 @@ internal class Rows {
     // Opening a thread at its end establishes the origin, not a fling.
     scrolled = if (frame == 1) 0 else scrollY - scroll
     scroll = scrollY
+    growth = if (frame == 1) 0 else content.bottom - bottom
+    bottom = content.bottom
     views.clear()
     val area = areaOf(content)
     val containers = area?.getChildAt(0) as? ViewGroup
@@ -77,6 +91,48 @@ internal class Rows {
       each.remove()
     }
     views.sortBy { this[it].top }
+  }
+
+  // A measuring slot can have a height but still be transparent. Find
+  // the painted interval nearest the viewport, skipping gaps between
+  // independently mounted groups. Keep both ends of the list reachable.
+  fun paintOffset(y: Int, viewport: Int, height: Int): Float {
+    if (viewport <= 0 || height <= viewport) return 0f
+    val bottom = y + viewport
+    val middle = y + viewport / 2
+    var before = 0
+    var after = height
+    // Check the neighbors around the middle. A retained distant row
+    // cannot hide a gap in this window.
+    var index = views.indexOfFirst { this[it].top > middle }
+    if (index < 0) index = views.size
+    for (i in index - 1 downTo 0) {
+      val view = views[i]
+      val row = this[view]
+      val end = row.top + row.height
+      if (end <= 0 || !view.hasVisibleContent()) continue
+      if (row.top > y && row.top > viewport / 2) {
+        val previous = views.getOrNull(i - 1)
+        if (previous == null || this[previous].top + previous.height < y - viewport / 2) {
+          return (y - row.top).toFloat()
+        }
+      }
+      if (end >= bottom) return 0f
+      before = end
+      break
+    }
+    for (i in index until views.size) {
+      val view = views[i]
+      if (!view.hasVisibleContent()) continue
+      after = this[view].top
+      break
+    }
+    if (before == 0 && after == height) return 0f
+    if (before == 0) return minOf(0, y - after).toFloat()
+    if (after - before < viewport / 2) return 0f
+    if (after == height) return maxOf(0, bottom - before).toFloat()
+    return if (middle - before <= after - middle) maxOf(0, bottom - before).toFloat()
+      else minOf(0, y - after).toFloat()
   }
 
   /** A scroll that only replaced an equal offset of the content. No row moved on screen. */
@@ -174,16 +230,6 @@ internal class RowEase(private val rows: Rows) {
     }
     if (jumped) lead()
     return jumped
-  }
-
-  // Only inspect rows that just moved relative to the anchor, never the steady list.
-  private fun View.hasVisibleContent(): Boolean {
-    if (alpha <= 0f || visibility != View.VISIBLE) return false
-    if (this !is ViewGroup) return true
-    for (index in 0 until childCount) {
-      if (getChildAt(index).hasVisibleContent()) return true
-    }
-    return false
   }
 
   /** Holds every row that jumped where it was. Returns whether one did. */

@@ -572,7 +572,7 @@ export function MinimalAgentRow(props: {
   const split = !sheet && !activity && /^([^:\n]{1,28}:)\s+(.+)$/u.exec(title);
   const inset = mixed ? 55 : 35;
   const showTime =
-    (state === "working" || (sheet && agent.completedAt)) &&
+    (state === "working" || !!agent.completedAt) &&
     fontScale < 1.3 &&
     width - inset - 44 - 48 >= 120 * fontScale;
   const caret = (
@@ -580,7 +580,9 @@ export function MinimalAgentRow(props: {
       <AgentCaret open={open} />
     </View>
   );
-  const stacked = sheet || fontScale >= 1.3 || (failed && !!activity);
+  const [wrapped, setWrapped] = useState<string | null>(null);
+  const measureKey = `${width}:${inset}:${fontScale}:${showTime}:${title}:${subtitle}`;
+  const stacked = sheet || fontScale >= 1.3 || (failed && !!activity) || wrapped === measureKey;
   const secondary = cn(
     "text-foreground-muted",
     failed && "text-danger-foreground",
@@ -630,7 +632,10 @@ export function MinimalAgentRow(props: {
                   </Text>
                   {!stacked && subtitle && subtitle !== title ? (
                     <Text
-                      numberOfLines={1}
+                      numberOfLines={2}
+                      onTextLayout={(event) => {
+                        if (width && event.nativeEvent.lines.length > 1) setWrapped(measureKey);
+                      }}
                       style={{ includeFontPadding: false }}
                       className={cn("ms-[6px] flex-1 text-[14px] leading-[20px]", secondary)}
                     >

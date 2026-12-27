@@ -8,7 +8,6 @@ import {
   Pressable,
   useWindowDimensions,
   View,
-  type GestureResponderEvent,
   type LayoutChangeEvent,
   type ViewInstance,
 } from "react-native";
@@ -63,7 +62,7 @@ export function CollapsibleUserMessageBody(props: {
   readonly typographyKey: string;
   readonly collapsible: boolean;
   readonly expanded: boolean;
-  readonly onToggle: (event: GestureResponderEvent) => void;
+  readonly onToggle: () => void;
   readonly bubbleColor: string;
   readonly children: ReactNode;
 }) {

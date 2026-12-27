@@ -17,6 +17,7 @@ import android.text.style.UnderlineSpan
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.PathInterpolator
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.RequiresApi
 import expo.modules.kotlin.Promise
@@ -133,6 +134,46 @@ private val T3MessageBubbleView.queueRow: ViewGroup?
 
 private class Picture(val from: RectF, val radius: Float, val pixels: PicturePixels)
 
+/** All coordinates are relative to the list. The marker sits above the
+ * composer, remaining queue cards, status strip and final gap. Its movement
+ * with the keyboard belongs to both endpoints, never to the insertion. */
+internal class SendDestination(
+  private val list: ScrollView,
+  private val content: ViewGroup,
+  private val composer: View,
+  private val edge: View?,
+  rows: Rows,
+  distance: Int,
+  cut: Int
+) {
+  private fun bottom() = composer.positionIn(list)[1] + composer.height
+  private val origin = bottom()
+  private val start = list.height - list.paddingBottom + distance - cut + content.translationY
+  // Pin the keyed child, not its reusable LegendList positioner.
+  val remote = cut != 0
+  private val anchors = if (remote) emptyList() else rows.views.mapNotNull { container ->
+    val row = (container as? ViewGroup)?.getChildAt(0) ?: return@mapNotNull null
+    val y = row.positionIn(list)[1]
+    if (y + row.height > 0 && y < list.height - list.paddingBottom) row to y else null
+  }
+
+  fun correction(follow: Boolean): Float =
+    if (follow) edge.endCorrection(list, content) else 0f
+
+  fun remaining(rows: Rows, bubble: View?, correction: Float): Float {
+    val lift = bottom() - origin
+    val anchor = anchors.lastOrNull { it.first.isAttachedToWindow && it.first.inside(content) }
+    if (anchor != null) {
+      return anchor.second + lift - (anchor.first.positionIn(list)[1] - content.translationY + correction)
+    }
+    // Remote history has no shared rows. Travel only the newly inserted
+    // block, independent of all estimated sizes above the prompt.
+    val row = bubble?.let { target -> rows.views.firstOrNull { target.inside(it) } }
+    val top = if (row != null) rows[row].top - list.scrollY else content.bottom - list.scrollY
+    return start + lift - top - correction
+  }
+}
+
 @RequiresApi(Build.VERSION_CODES.Q)
 internal class T3SendFlight(
   val id: String,
@@ -143,7 +184,6 @@ internal class T3SendFlight(
   private val promote: Boolean,
   private val animated: Boolean,
   private val promise: Promise,
-  var displacement: Float,
   private val timeout: () -> Unit
 ) : Drawable() {
   private val density = root.resources.displayMetrics.density
@@ -189,6 +229,7 @@ internal class T3SendFlight(
   private var departure: ((Canvas) -> Unit)? = null
   private val overTime = Runnable { timeout() }
   // An earlier bubble rides the remaining displacement of any later insertions.
+  var displacement = 0f
   var laterOffset = 0f
   val progress get() = if (animated) travel(elapsed) else 1f
   private val horizontal get() = if (promote) progress else travel(elapsed, 150L)
@@ -215,7 +256,7 @@ internal class T3SendFlight(
 
   // Far sends pin the end while history is still on screen. Only cut to the
   // new window once the real prompt has been laid out in that same list.
-  fun hasDestination() = T3MessageBubbleView.attached.any {
+  fun destination() = T3MessageBubbleView.attached.firstOrNull {
     it.messageId == id && it.width > 0 && it.height > 0 && it.inside(content)
   }
 

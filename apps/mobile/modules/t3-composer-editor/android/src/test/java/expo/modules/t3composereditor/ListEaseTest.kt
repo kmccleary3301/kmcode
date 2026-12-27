@@ -73,6 +73,82 @@ class ListEaseTest {
   }
 
   @Test
+  fun aFlingCanPassAnUnpaintedSlotWithoutChangingTheScrollPosition() {
+    prompt.layout(0, 100, 300, 500)
+    reply.layout(0, 500, 300, 900)
+    reply.alpha = 0f
+    rows.note(content, 700)
+    assertEquals(400f, rows.paintOffset(700, 200, 1400))
+    assertEquals(700, rows.scroll)
+    reply.alpha = 1f
+    assertEquals(0f, rows.paintOffset(700, 200, 1400))
+    prompt.alpha = 0f
+    assertEquals(-300f, rows.paintOffset(200, 200, 1400))
+    assertEquals(0f, rows.paintOffset(100, 200, 200))
+  }
+
+  @Test
+  fun replyGrowthDuringDismissalKeepsItsOwnMotion() {
+    rows.note(content, 300)
+    content.bottom += 160
+    rows.note(content, 460)
+    assertTrue(space.step(content, 1f, edgeShift = 120f))
+    assertEquals(280f, content.translationY)
+    // The list takes the same 120 px in its scroll range.
+    rows.note(content, 340)
+    assertTrue(space.step(content, 1f, edgeShift = 0f))
+    assertEquals(160f, content.translationY, 0.1f)
+  }
+
+  @Test
+  fun sendFollowsThePresentedEdgeAcrossKeyboardAndQueueChanges() {
+    val activity = Robolectric.buildActivity(Activity::class.java).setup()
+    try {
+      val root = FrameLayout(activity.get())
+      activity.get().setContentView(root)
+      val list = ScrollView(activity.get())
+      val composer = View(context)
+      val edge = View(context)
+      root.addView(list)
+      root.addView(composer)
+      root.addView(edge)
+      list.addView(content)
+      root.layout(0, 0, 300, 800)
+      list.layout(0, 0, 300, 800)
+      list.setPadding(0, 0, 0, 400)
+      content.layout(0, 0, 300, 800)
+      area.layout(0, 0, 300, 800)
+      containers.layout(0, 0, 300, 800)
+      composer.layout(0, 464, 300, 500)
+      edge.layout(0, 400, 300, 400)
+      list.scrollTo(0, 340)
+      rows.note(content, list.scrollY)
+      val target = SendDestination(list, content, composer, edge, rows, 60, 0)
+
+      // A 100 px insertion follows a 60 px return. The keyboard drops
+      // 300 px and the last queue strip releases 48 px before padding updates.
+      containers.addView(View(context).apply { layout(0, 800, 300, 900) })
+      val bubble = containers.getChildAt(2)
+      content.bottom = 900
+      list.scrollTo(0, 500)
+      rows.note(content, list.scrollY)
+      composer.offsetTopAndBottom(300)
+      edge.offsetTopAndBottom(348)
+      val shift = target.correction(true)
+      assertEquals(348f, shift)
+      assertEquals(112f, target.remaining(rows, bubble, shift))
+
+      list.setPadding(0, 0, 0, 52)
+      list.scrollTo(0, 152)
+      rows.note(content, list.scrollY)
+      assertEquals(0f, target.correction(true))
+      assertEquals(112f, target.remaining(rows, bubble, 0f))
+    } finally {
+      activity.pause().stop().destroy()
+    }
+  }
+
+  @Test
   fun incompatibleLinesNeverShareInk() {
     for (ms in 0L..240L) assertEquals(0f, outgoingInk(ms) * incomingInk(ms))
     assertEquals(1f, outgoingInk(90))
@@ -273,6 +349,26 @@ class ListEaseTest {
     ease.step(800, 1f, 240L, watching = true)
     assertEquals((reply.y - step.y).toInt(), step.clipBounds?.bottom)
     assertEquals(null, reply.clipBounds)
+  }
+
+  @Test
+  fun replacingTheFooterWithTheReplyAcrossCommitsKeepsThePromptStill() {
+    rows.note(content, 300)
+    content.bottom -= 162
+    rows.note(content, 138)
+    assertTrue(space.step(content, 2.625f))
+    assertEquals(300f, rows.scroll - content.translationY)
+    ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+    content.bottom += 233
+    rows.note(content, 371)
+    assertTrue(space.step(content, 2.625f))
+    assertEquals(300f, rows.scroll - content.translationY, 8f)
+    repeat(60) {
+      ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+      rows.note(content, 371)
+      space.step(content, 2.625f)
+    }
+    assertEquals(0f, content.translationY)
   }
 
   @Test

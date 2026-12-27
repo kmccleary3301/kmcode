@@ -524,7 +524,10 @@ export function useThreadComposerState(input: {
     },
   );
   // Both from one snapshot, so a send that reaches the queue is never counted twice.
-  const threadQueuedCount = (queueWorkflow?.queuedRuns.length ?? 0) + messagesJoiningQueue.length;
+  const queuedMessageIds = [
+    ...(queueWorkflow?.queuedRuns ?? []).map((run) => run.messageId),
+    ...messagesJoiningQueue.map((message) => message.messageId),
+  ];
   const threadIdle =
     !activeThreadBusy &&
     !runlessWorkActive &&
@@ -1178,7 +1181,7 @@ export function useThreadComposerState(input: {
     selectedThreadQueuedMessages,
     selectedThreadPendingAcknowledgedMessages,
     messagesJoiningQueue,
-    threadQueuedCount,
+    queuedMessageIds,
     dispatchingQueuedMessageId,
     activeWorkStartedAt,
     runlessWorkActive,

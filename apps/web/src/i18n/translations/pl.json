@@ -12520,6 +12520,7 @@
       }
     ]
   ],
+  "e8d2d9bc3912cf86": ["Wysyłanie wiadomości w kolejce: ", ["position"], " z ", ["count"]],
   "6b837ae5c11a4055": ["Wiadomość w kolejce ", ["position"], " z ", ["total"], ", niewysłana"],
   "6c0182b471cc57c5": ["Rozpocznij turę tą wiadomością (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["Pomiń kompaktowanie i wyślij tę wiadomość (", ["shortcut"], ")"],

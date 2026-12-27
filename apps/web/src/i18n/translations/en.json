@@ -11344,6 +11344,7 @@
       }
     ]
   ],
+  "e8d2d9bc3912cf86": ["Sending queued message ", ["position"], " of ", ["count"]],
   "6b837ae5c11a4055": ["Queued message ", ["position"], " of ", ["total"], ", not sent"],
   "6c0182b471cc57c5": ["Start a turn with this message (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["Skip compaction and send this message (", ["shortcut"], ")"],

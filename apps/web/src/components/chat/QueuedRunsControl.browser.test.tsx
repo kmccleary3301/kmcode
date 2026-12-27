@@ -223,8 +223,10 @@ it("says which message it is sending when the server is slow", async () => {
   const sending = page.getByRole("button", { name: "Sending" });
   await expect.element(sending).toHaveAttribute("aria-busy", "true");
   await expect.element(page.getByRole("button", { name: "Send now" })).toBeDisabled();
+  await expect.element(page.getByRole("status")).toHaveTextContent("Sending queued message 1 of 2");
   answer.resolve({ _tag: "Success" });
   await expect.element(sending).not.toBeInTheDocument();
+  await expect.element(page.getByRole("status")).toBeEmptyDOMElement();
 });
 
 it("keeps Send now in place while the turn takes in the message before it", async () => {

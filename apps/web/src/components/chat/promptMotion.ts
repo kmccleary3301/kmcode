@@ -141,7 +141,12 @@ const inside = (boxes: readonly Box[]) =>
     )
     .join("");
 
-const active = new Map<string, { surface: HTMLElement; cancel: () => void; sync: () => void }>();
+const active = new Map<
+  string,
+  { surface: HTMLElement; cancel: () => void; sync: () => void; clip: () => void }
+>();
+/** The composer's drawn edge on its way: how far above its place it set out, and on what clock. */
+const edges = new WeakMap<HTMLElement, { readonly clock: Animation; readonly by: number }>();
 const keyboardUntil = new WeakMap<Document, number>();
 const queuing = new Set<string>();
 
@@ -163,7 +168,7 @@ export function startPromptFlight(surface: HTMLElement | null, id: string) {
   if (surface) fly(surface, id, queuing.has(id) ? "queue" : "send");
 }
 
-/** Names the message a press sent, and takes the reader to the end once it is there. */
+/** Names the message a press sent, and with `now` takes the reader to the end. */
 const followPrompt = (viewport: HTMLElement, id: string, now: boolean) =>
   viewport.dispatchEvent(new CustomEvent(FOLLOW_PROMPT, { detail: { id, now } }));
 
@@ -255,6 +260,7 @@ function fly(
   let readyAt = 0;
   const rem = parseFloat(getComputedStyle(doc.documentElement).fontSize) || 16;
   let place: DOMRect | undefined;
+  let typing = false;
   const clearHint = () => {
     if (surface.dataset.promptLift === id) delete surface.dataset.promptLift;
   };
@@ -354,20 +360,28 @@ function fly(
     const right = base?.right ?? r.right;
     const mask = (y: number) =>
       `inset(${top}px ${view.innerWidth - right}px ${view.innerHeight - y + dock}px ${left}px)`;
-    const upper = Math.min(edge, r.top);
-    layer.style.clipPath = mask(r.top);
-    if (r.top !== upper)
-      layer.animate([{ clipPath: mask(upper) }, { clipPath: mask(r.top) }], SEND_TIMING);
-    const bottom =
-      promote || editor?.textContent
-        ? r.top
-        : Math.max(r.top, source.bottom, ...photos.map((photo) => photo.source.bottom));
+    const bottom = Math.max(r.top, source.bottom, ...photos.map((photo) => photo.source.bottom));
     // The field and what is above its dock, joined by a line with no width.
     const opening = (y: number) =>
       `polygon(${left}px ${top}px,${right}px ${top}px,${right}px ${y - dock}px,${r.right}px ${y - dock}px,${r.right}px ${bottom}px,${r.left}px ${bottom}px,${r.left}px ${y}px,${r.right}px ${y}px,${r.right}px ${y - dock}px,${left}px ${y - dock}px)`;
-    well.style.clipPath = opening(r.top);
-    if (dock && r.top !== upper)
-      well.animate([{ clipPath: opening(upper) }, { clipPath: opening(r.top) }], SEND_TIMING);
+    const glass = edges.get(host);
+    const moves = glass?.clock.playState === "running" ? glass : undefined;
+    const cut = (node: HTMLElement, shape: (y: number) => string) => {
+      for (const previous of node.getAnimations()) previous.cancel();
+      node.style.clipPath = shape(r.top);
+      if (!moves) return;
+      const { duration, easing } = moves.clock.effect!.getTiming();
+      shareClock(
+        node.animate([{ clipPath: shape(r.top - moves.by) }, { clipPath: shape(r.top) }], {
+          duration: duration!,
+          easing: easing!,
+        }),
+        moves.clock,
+      );
+    };
+    cut(layer, mask);
+    // The field is only open while nothing new stands in it.
+    cut(well, promote || typing || editor?.textContent ? mask : opening);
   };
   const step = () => {
     if (abort.signal.aborted) return;
@@ -430,6 +444,14 @@ function fly(
       view.setTimeout(clearHint, HINT_MS);
     travel.finished.then(cancel, cancel);
   };
+  // Without a flight the list still goes to a sent card only once the server took it.
+  const land = () => {
+    if (promote && viewport) {
+      carryTranscript(viewport, view.performance.now() + SEND_TIMING.duration);
+      followPrompt(viewport, id, true);
+    }
+    finish();
+  };
   const sync = () => {
     if (abort.signal.aborted) return;
     if (!surface.isConnected || !canvas.isConnected) return finish();
@@ -438,12 +460,13 @@ function fly(
       const row = canvas.querySelector<HTMLElement>(selector);
       if (!row) {
         if (destination) return finish();
+        if (item && !moving && !item.isConnected) return land();
         if (moving && (item ? !item.isConnected : editor?.textContent !== typed)) lift();
         rows?.track();
         return;
       }
       destination = row;
-      if (!moving) return finish();
+      if (!moving) return land();
       readyAt = view.performance.now();
       row.dataset.promptLanding = "";
       lift();
@@ -492,18 +515,19 @@ function fly(
   });
   if (instant) {
     for (const flight of active.values()) if (flight.surface === surface) flight.cancel();
-    if (viewport) carryTranscript(viewport, view.performance.now() + SEND_TIMING.duration);
+    if (viewport && !promote)
+      carryTranscript(viewport, view.performance.now() + SEND_TIMING.duration);
   }
   if (item) {
-    if (viewport) followPrompt(viewport, id, !moving);
+    if (viewport) followPrompt(viewport, id, false);
     if (moving) step();
   }
   const reject = () => {
     endDelivery(id);
     cancel();
   };
-  if (!moving && !photos.length) return reject;
-  active.set(id, { surface, cancel, sync });
+  if (!moving && !photos.length && !promote) return reject;
+  active.set(id, { surface, cancel, sync, clip });
   observer.observe(canvas, { childList: true, characterData: true, subtree: true });
   if (viewport && moving)
     layout.observe(viewport, { attributes: true, attributeFilter: ["style"], subtree: true });
@@ -532,10 +556,8 @@ function fly(
     () => {
       // A copy with nowhere to go yet would lie over the new words.
       if (well && !travel) return cancel();
-      if (well) {
-        for (const animation of well.getAnimations()) animation.cancel();
-        well.style.clipPath = layer?.style.clipPath ?? "";
-      }
+      typing = true;
+      clip();
       clearHint();
     },
     options,
@@ -772,6 +794,7 @@ export function useComposerMotion(ref: RefObject<HTMLElement | null>, draftKey: 
     });
     let previous: ResizeObserverSize | undefined;
     let running: Animation[] = [];
+    let closing: Animation | undefined;
     const detach = observeResize(host, (entries) => {
       const next = entries.at(-1)?.borderBoxSize[0];
       const last = previous;
@@ -796,8 +819,12 @@ export function useComposerMotion(ref: RefObject<HTMLElement | null>, draftKey: 
       // Keep the growing outline outside the new first line, even after pasting a whole file.
       const previousSize = last.blockSize * (current === "none" ? 1 : new DOMMatrix(current).m22);
       const from = Math.max(previousSize, next.blockSize - 8);
-      // The field closes behind a sent message, on the same clock.
+      // The field closes behind a sent message, on the same clock. It can shrink in two steps, and
+      // then what is left of the way bends to the new size.
       const sent = surface.dataset.promptLift !== undefined && from > next.blockSize;
+      const clock = sent && closing?.playState === "running" ? closing : undefined;
+      const since = clock?.startTime ?? null;
+      const by = (from - next.blockSize) / (clock ? Math.max(0.01, unfinished(clock)) : 1);
       for (const animation of running) animation.cancel();
       const timing = {
         duration: sent ? SEND_TIMING.duration : from > next.blockSize ? FEEDBACK_MS : ADJUST_MS,
@@ -806,19 +833,18 @@ export function useComposerMotion(ref: RefObject<HTMLElement | null>, draftKey: 
       running = [host, shell.hasAttribute("data-context-row") ? host : shell].map(
         (element, index) =>
           element.animate(
-            [{ transform: `scaleY(${from / next.blockSize})` }, { transform: "none" }],
+            [{ transform: `scaleY(${1 + by / next.blockSize})` }, { transform: "none" }],
             { ...timing, pseudoElement: index === 0 ? "::after" : "::before" },
           ),
       );
       // The tabs stand on the glass, so they go where its edge goes.
       const tabs = shell.querySelector<HTMLElement>("[data-composer-status-bumps]");
       if (tabs)
-        running.push(
-          tabs.animate(
-            [{ translate: `0 ${next.blockSize - from}px` }, { translate: "0 0" }],
-            timing,
-          ),
-        );
+        running.push(tabs.animate([{ translate: `0 ${-by}px` }, { translate: "0 0" }], timing));
+      if (since !== null) for (const animation of running) animation.startTime = since;
+      closing = sent ? running[0] : undefined;
+      edges.set(host, { clock: running[0]!, by });
+      for (const flight of active.values()) if (flight.surface === surface) flight.clip();
     });
     return () => {
       events.abort();

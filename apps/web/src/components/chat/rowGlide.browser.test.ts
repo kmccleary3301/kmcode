@@ -577,6 +577,7 @@ describe("row glide", () => {
         const above = glided.cells.get("d")!;
         const gap = () => next.getBoundingClientRect().top - above.getBoundingClientRect().top;
         glided.toggle();
+        await seen();
         await vi.waitFor(() => expect(gap()).toBeGreaterThanOrEqual(ROW + 2 * ROW * progress), {
           interval: 4,
         });
@@ -595,6 +596,51 @@ describe("row glide", () => {
       },
     );
 
+    it.each([
+      [false, 2 * ROW],
+      [true, ROW],
+    ])(
+      "brings up what arrives after the press, reader moved on: %s",
+      async (movedOn, scrollTop) => {
+        using glided = edge();
+        await seen();
+        const button = glided.cells.get("d")!.querySelector("button")!;
+        button.dataset.awaitsOutput = "";
+        glided.toggle(1, closed);
+        await vi.waitFor(() => expect(glided.viewport.dataset.foldAnchored).toBeUndefined());
+        if (movedOn) glided.viewport.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+        delete button.dataset.awaitsOutput;
+        await Promise.resolve();
+        glided.show(open);
+        glided.viewport.scrollTop = ROW;
+        await seen();
+        await vi.waitFor(() => expect(glided.viewport.dataset.foldAnchored).toBeUndefined());
+        expect(glided.viewport.scrollTop).toBe(scrollTop);
+      },
+    );
+
+    it("stops at a second press until the list has laid it out", async () => {
+      using glided = edge();
+      await seen();
+      const next = glided.cells.get("e")!;
+      const above = glided.cells.get("d")!;
+      const gap = () => next.getBoundingClientRect().top - above.getBoundingClientRect().top;
+      glided.toggle();
+      await seen();
+      await vi.waitFor(() => expect(gap()).toBeGreaterThan(1.5 * ROW), { interval: 4 });
+      glided.press("d");
+      const stopped = gap();
+      for (let frame = 0; frame < 2; frame += 1) {
+        await seen();
+        expect(gap()).toBeCloseTo(stopped, 0);
+      }
+      above.querySelector("button")!.ariaExpanded = "false";
+      glided.show(closed);
+      await vi.waitFor(() => expect(glided.viewport.dataset.foldAnchored).toBeUndefined());
+      expect(gap()).toBeCloseTo(ROW, 0);
+      expect(glided.viewport.getAnimations({ subtree: true })).toEqual([]);
+    });
+
     it("lands at once from the keyboard", async () => {
       using glided = edge();
       await seen();
@@ -603,14 +649,26 @@ describe("row glide", () => {
       expect(glided.viewport.scrollTop).toBe(2 * ROW);
     });
 
-    it("stops where the reader takes over", async () => {
+    it.each([
+      [
+        "wheel",
+        (cell: HTMLElement) => cell.dispatchEvent(new WheelEvent("wheel", { bubbles: true })),
+      ],
+      [
+        "key, with what was pressed still focused",
+        (cell: HTMLElement) =>
+          cell
+            .querySelector("button")!
+            .dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", bubbles: true })),
+      ],
+    ])("stops where the reader takes over with a %s", async (_, takeOver) => {
       using glided = edge();
       await seen();
       glided.toggle();
       await vi.waitFor(() => expect(glided.viewport.scrollTop).toBeGreaterThan(ROW), {
         interval: 4,
       });
-      glided.viewport.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+      takeOver(glided.cells.get("d")!);
       const { scrollTop } = glided.viewport;
       expect(scrollTop).toBeLessThan(2 * ROW);
       // Each of these is a drawn frame, in which the way would have gone on.

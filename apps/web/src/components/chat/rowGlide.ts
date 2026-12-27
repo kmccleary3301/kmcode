@@ -193,6 +193,21 @@ const SCROLL_KEYS = new Set([
   "Spacebar",
 ]);
 
+/** Whether a key scrolls the transcript, and nothing that has the focus in it. */
+function scrollsPage({ key, target }: KeyboardEvent, viewport: Element) {
+  if (!SCROLL_KEYS.has(key) || !(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable || target.matches("input, textarea, select")) return false;
+  if ((key === " " || key === "Spacebar") && target.closest("button, a, summary, [role]"))
+    return target === viewport;
+  for (let node: Element | null = target; node && node !== viewport; node = node.parentElement)
+    if (
+      node.scrollHeight > node.clientHeight + 1 &&
+      /auto|scroll/.test(getComputedStyle(node).overflowY)
+    )
+      return false;
+  return true;
+}
+
 /** How far a hand moves the pointer between two presses in one place. */
 const SAME_PLACE_PX = 3;
 const FRAME_MS = 17;
@@ -344,6 +359,7 @@ export function createRowGlide(
   let lastPress:
     | {
         trigger: Element;
+        instant: boolean;
         top: number;
         revealed: number;
         /** Where the pointer pressed it. */
@@ -438,15 +454,35 @@ export function createRowGlide(
    * Lets the panel of the pressed row take its new height at once, for the rows to travel over. The
    * list hears of it a frame later, so the row shows no more than the list has made room for.
    */
-  const carryPanel = (cell: HTMLElement | null) => {
+  const carryPanel = (cell: HTMLElement | null, room?: number) => {
     if (pressedCell) {
       pressedCell.querySelector("[data-leaving]")?.remove();
       delete pressedCell.dataset.carries;
     }
     pressedCell = cell;
     if (!cell) return;
-    cell.style.setProperty("--row-room", `${cell.getBoundingClientRect().height}px`);
+    cell.style.setProperty("--row-room", `${room ?? cell.getBoundingClientRect().height}px`);
     cell.dataset.carries = "";
+  };
+
+  // What a second press on the same row stopped, until the list has laid out where it goes now.
+  const stopped: Animation[] = [];
+  const stopRows = () => {
+    for (const animation of viewport.getAnimations({ subtree: true })) {
+      if (animation.id !== GLIDE_ID || animation.playState !== "running") continue;
+      const { effect } = animation;
+      if (!(effect instanceof KeyframeEffect)) continue;
+      if (effect.getKeyframes().some((frame) => "opacity" in frame)) continue;
+      // A pause alone takes effect a frame later.
+      const { currentTime } = animation;
+      animation.pause();
+      animation.currentTime = currentTime;
+      stopped.push(animation);
+    }
+  };
+  const goOn = () => {
+    for (const animation of stopped.splice(0))
+      if (animation.playState === "paused") animation.play();
   };
 
   // The frame in which what was laid out a frame earlier starts to move.
@@ -455,6 +491,7 @@ export function createRowGlide(
     for (const cut of cuts) cut.cancel();
     cuts = [];
     carryPanel(null);
+    goOn();
     if (!toggle) return;
     for (const { clock } of toggle.reveal.parts) clock.cancel();
     toggle = undefined;
@@ -754,6 +791,7 @@ export function createRowGlide(
     };
     // How far the list moved a row that a press turned around, which is not how far it still has to go.
     const turned = new Map<Placed, number>();
+    let takenOver = false;
     const ways = rows.map((row) => {
       // A newly measured predecessor must not inherit a glide through the heading.
       if (pressed && row.top <= pressed.top) return 0;
@@ -773,6 +811,7 @@ export function createRowGlide(
       const painted = by + underway(row.cell);
       for (const glide of glides.get(row.cell)?.keys() ?? []) glide.cancel();
       glides.delete(row.cell);
+      takenOver = true;
       return Math.min(seenFrom(row.top + Math.min(0, painted)), painted);
     });
     if (tail?.id === LIVE_ACTIVITY_ROW_ID && ways.at(-2) === undefined)
@@ -997,6 +1036,7 @@ export function createRowGlide(
 
     if (openings.size && openingFrame === undefined)
       openingFrame = view.requestAnimationFrame(revealOpenings);
+    if (takenOver) for (const animation of stopped.splice(0)) animation.cancel();
 
     // What folds stays where it was while the rows below close over it. Steps that fold on their
     // own let go of the eye as well, before the reply takes their place.
@@ -1133,8 +1173,12 @@ export function createRowGlide(
     // Nothing moved along with this part, so it goes by itself.
     if (revealing && starting === undefined)
       startPaused(toggle!.reveal.parts.map(({ clock }) => clock));
-    if (watched-- > 0 || revealing) view.requestAnimationFrame(watch);
-    else if (toggle && toggle.trigger.getAttribute("aria-busy") !== "true") {
+    if (watched-- > 0 || revealing) {
+      view.requestAnimationFrame(watch);
+      return;
+    }
+    goOn();
+    if (toggle && toggle.trigger.getAttribute("aria-busy") !== "true") {
       const moving = viewport
         .getAnimations({ subtree: true })
         .some(
@@ -1150,6 +1194,13 @@ export function createRowGlide(
   // Hears what the list writes in resize callbacks that run after the probe's.
   const changes = new MutationObserver((records) => {
     startOver();
+    if (
+      records.some(
+        ({ target, attributeName }) =>
+          attributeName === "data-awaits-output" && target === lastPress?.trigger,
+      )
+    )
+      pressOn();
     if (!toggle && !isLive()) {
       tops.clear();
       return;
@@ -1209,7 +1260,7 @@ export function createRowGlide(
   on("wheel", () => readerScrolls());
   on("touchmove", () => readerScrolls());
   on("keydown", (event) => {
-    if (SCROLL_KEYS.has(event.key) && event.target === viewport) readerScrolls();
+    if (scrollsPage(event, viewport)) readerScrolls();
     // A native button answers a key with a click.
     if ((event.key === "Enter" || event.key === " ") && event.target instanceof Element)
       if (event.target.matches('[role="button"][aria-expanded]:not(button)'))
@@ -1233,7 +1284,13 @@ export function createRowGlide(
         scroll = viewport.scrollTop;
     }
   });
-  const press = (trigger: Element, instant: boolean, at?: Point) => {
+  // A picture has no height until it is there.
+  on("load", ({ target }) => {
+    const panel = lastPress?.trigger.getAttribute("aria-controls");
+    if (panel && target instanceof Element && doc.getElementById(panel)?.contains(target))
+      pressOn();
+  });
+  const press = (trigger: Element, instant: boolean, at?: Point, late = false) => {
     const row = trigger.closest<HTMLElement>("[data-timeline-row-id]");
     if (!row || trigger.hasAttribute("aria-haspopup")) return;
     clearOpenings();
@@ -1251,7 +1308,7 @@ export function createRowGlide(
     const known = lastPress?.trigger === trigger ? lastPress : undefined;
     const top = known && Math.abs(known.top - measured) <= 0.5 ? known.top : measured;
     const given = known?.revealed ?? 0;
-    lastPress = { trigger, top, revealed: given, at };
+    lastPress = { trigger, top, revealed: given, at, instant };
     const card = trigger.closest("[data-draws-foot]");
     const canvas = viewport.closest('[data-t3-surface="canvas"]');
     const covers = [
@@ -1261,7 +1318,7 @@ export function createRowGlide(
       const box = node?.getBoundingClientRect();
       return box?.height ? [box.top] : [];
     });
-    const opening = trigger.getAttribute("aria-expanded") === "false";
+    const opening = late || trigger.getAttribute("aria-expanded") === "false";
     const panel = doc.getElementById(trigger.getAttribute("aria-controls") ?? "") ?? trigger;
     // Anything in the row under the panel would jump, so there the panel keeps its own clock.
     const last =
@@ -1269,12 +1326,15 @@ export function createRowGlide(
     const ids = [...tops.keys()];
     const id = row.dataset.timelineRowId!;
     for (const { clock } of toggle?.reveal.parts ?? []) clock.cancel();
+    const turned = toggle?.trigger === trigger;
+    if (turned) stopRows();
+    else goOn();
     toggle = {
       instant: still,
       row: id,
       trigger,
       opening,
-      turned: toggle?.trigger === trigger,
+      turned,
       card: opening ? card : null,
       last,
       below: ids[ids.indexOf(id) + 1],
@@ -1286,11 +1346,23 @@ export function createRowGlide(
       reveal: { to: 0, now: 0, parts: [] },
     };
     viewport.dataset.foldAnchored = "";
-    onPress?.(toggle.row, opening);
+    if (!late) onPress?.(toggle.row, opening);
     watched = WATCHED_FRAMES;
     watch();
     // A card draws its foot, which has to move with what it holds.
-    carryPanel(last && !card && !still ? cell : null);
+    const next = late ? (tops.get(toggle.below ?? "") ?? height) : undefined;
+    carryPanel(
+      last && !card && !still ? cell : null,
+      next === undefined ? undefined : next - (tops.get(id) ?? next),
+    );
+  };
+  // What a press opened can get its content much later. That still belongs to the press while the
+  // reader has left the page where it was.
+  const pressOn = () => {
+    if (toggle || !lastPress?.trigger.isConnected) return;
+    const { trigger, top, at, instant } = lastPress;
+    if (trigger.getAttribute("aria-expanded") !== "true") return;
+    if (Math.abs(trigger.getBoundingClientRect().top - top) <= 1) press(trigger, instant, at, true);
   };
   // What opens near the edge moves up from under the pointer. A second press in the same place
   // is still meant for it, and not for the row that happened to stop there.
@@ -1332,7 +1404,7 @@ export function createRowGlide(
   frames.observe(probe);
   changes.observe(viewport, {
     attributes: true,
-    attributeFilter: ["style", "aria-busy"],
+    attributeFilter: ["style", "aria-busy", "data-awaits-output"],
     childList: true,
     subtree: true,
   });

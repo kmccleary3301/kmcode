@@ -1408,19 +1408,23 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   const revealForFind = () => setExpanded(true);
   const revealRef = findRevealRef(revealForFind);
   const hasVisibleBody = props.text.trim().length > 0 || props.quotes.length > 0;
-  const { ref: contentRef, tallEnough: canCollapse } = useTallEnoughToFold(
-    props.text,
-    props.collapsible !== false && hasVisibleBody,
-  );
+  const {
+    ref: contentRef,
+    tallEnough: canCollapse,
+    mayFold,
+  } = useTallEnoughToFold(props.text, props.collapsible !== false && hasVisibleBody);
   const isCollapsed = canCollapse && !expanded;
   const pressFold = usePressedFold(contentRef);
 
   return (
-    <div>
+    <div data-fold data-tall={canCollapse || undefined}>
       {hasVisibleBody ? (
         <div
           ref={revealRef}
-          className={cn("relative", isCollapsed && "max-h-44 overflow-hidden")}
+          className={cn(
+            "relative",
+            !expanded && "in-data-tall:max-h-44 in-data-tall:overflow-hidden",
+          )}
           data-user-message-body="true"
           data-thread-find-text="true"
           data-thread-find-fold={isCollapsed ? "" : undefined}
@@ -1454,8 +1458,11 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
           </div>
         </div>
       ) : null}
-      {canCollapse ? (
-        <div className="mt-1.5 flex items-center justify-end gap-2" data-user-message-footer="true">
+      {mayFold ? (
+        <div
+          className="mt-1.5 hidden items-center justify-end gap-2 in-data-tall:flex"
+          data-user-message-footer="true"
+        >
           <Button
             type="button"
             size="xs"

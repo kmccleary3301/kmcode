@@ -11508,6 +11508,7 @@
       }
     ]
   ],
+  "e8d2d9bc3912cf86": ["Enviando el mensaje en cola ", ["position"], " de ", ["count"]],
   "6b837ae5c11a4055": ["Mensaje en cola ", ["position"], " de ", ["total"], ", sin enviar"],
   "6c0182b471cc57c5": ["Iniciar un turno con este mensaje (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["Omitir la compactación y enviar este mensaje (", ["shortcut"], ")"],

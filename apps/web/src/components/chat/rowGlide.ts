@@ -15,6 +15,9 @@ import { LIVE_ACTIVITY_ROW_ID } from "./MessagesTimeline.logic";
 
 export const GLIDE_ID = "row-glide";
 
+/** How long a press takes to scroll what it opened into view, and back. */
+const REVEAL_MS = 270;
+
 export const SEND_TIMING = { duration: ARRIVE_MS, easing: MOVE_EASING };
 export const FOLLOW_PROMPT = "follow-prompt";
 
@@ -190,6 +193,8 @@ const SCROLL_KEYS = new Set([
   "Spacebar",
 ]);
 
+/** How far a hand moves the pointer between two presses in one place. */
+const SAME_PLACE_PX = 3;
 const FRAME_MS = 17;
 const PROBE_DEPTH = 64;
 /** Room a row keeps under what it holds. */
@@ -204,11 +209,20 @@ const ROW_EDGE = 8;
 /** The list parks containers it does not use far above the first row. */
 const PARKED_TOP = -1_000_000;
 
+interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+
 interface Placed {
   readonly id: string;
   readonly cell: HTMLElement;
   readonly top: number;
 }
+
+/** `MOVE_EASING` for what has to move by scrolling. */
+const moveProgress = (part: number) =>
+  part >= 1 ? 1 : part < 0.5 ? 4 * part ** 3 : 1 - (2 - 2 * part) ** 3 / 2;
 
 /** Cuts off the foot of a cell. The other sides leave room for focus rings and menus. */
 const coveredBy = (height: number) => `inset(-200px -200px ${height}px)`;
@@ -295,20 +309,39 @@ export function createRowGlide(
   let owedUntil = 0;
   let sentUntil = 0;
   let readerUntil = 0;
-  let toggle:
-    | {
-        row: string;
-        trigger: Element;
-        card: Element | null;
-        bottom: number;
-        top: number;
-        offset: number;
-        instant: boolean;
-      }
-    | undefined;
+  type Toggle = {
+    row: string;
+    trigger: Element;
+    opening: boolean;
+    /** What draws its own foot, and grows with what it holds. */
+    card: Element | null;
+    /** Whether what opens ends its row. In the middle of one it keeps its own clock. */
+    last: boolean;
+    /** The row that stood under the pressed one. */
+    below: string | undefined;
+    /** Where the composer covers the rows. */
+    bottom: number;
+    top: number;
+    offset: number;
+    instant: boolean;
+    /** What earlier presses of it scrolled into view, which closing can take back. */
+    given: number;
+    /** Room to leave over the opener. */
+    head: number;
+    reveal: { from: number; to: number; start: number; now: number };
+  };
+  let toggle: Toggle | undefined;
   // Scroll offsets round to device pixels. Reusing the requested position stops a
   // half-pixel rounding error from becoming the next press's starting point.
-  let lastPress: { trigger: Element; top: number } | undefined;
+  let lastPress:
+    | {
+        trigger: Element;
+        top: number;
+        revealed: number;
+        /** Where the pointer pressed it. */
+        at: Point | undefined;
+      }
+    | undefined;
   let pressedCell: HTMLElement | null = null;
   // What the list took out, still as it was drawn.
   let left: { readonly row: HTMLElement; readonly cell: HTMLElement }[] = [];
@@ -428,6 +461,41 @@ export function createRowGlide(
     cuts.push(cell.animate([{ translate }, { translate }], { fill: "both" }));
   };
 
+  /** Where the pressed row's new content ends, or what the pressed card holds. */
+  const openedEnd = (pressed: Toggle, rows: readonly Placed[]) => {
+    if (pressed.card) return pressed.card.getBoundingClientRect().bottom;
+    if (!pressed.last) {
+      const panel = doc.getElementById(pressed.trigger.getAttribute("aria-controls") ?? "");
+      return (panel ?? pressed.trigger).getBoundingClientRect().bottom;
+    }
+    const container = rows[0]!.cell.parentElement!.getBoundingClientRect().top;
+    const tail = rows.at(-1)!;
+    const below = rows.find(({ id }) => id === pressed.below);
+    return container + (below?.top ?? tail.top + tail.cell.offsetHeight);
+  };
+
+  /**
+   * How far the press has scrolled by now. What opens under the composer comes up, no further than
+   * takes the opener to the top. A close gives that back where the rows would end short of the view.
+   */
+  const revealed = (pressed: Toggle, to: number, now: number) => {
+    const { reveal } = pressed;
+    // What grows by itself is followed as it grows.
+    if (pressed.instant || pressed.card || !pressed.last || motionPreference(viewport) !== "full")
+      Object.assign(reveal, { from: to, to, now: to });
+    else {
+      const left = 1 - moveProgress((now - reveal.start) / REVEAL_MS);
+      if (Math.abs(to - reveal.to) > 0.5) {
+        // A later measurement bends what is left of the way, from where it is now.
+        const at = reveal.to + (reveal.from - reveal.to) * left;
+        reveal.from = to + (at - to) / Math.max(0.01, left);
+        reveal.to = to;
+      }
+      reveal.now = reveal.to + (reveal.from - reveal.to) * left;
+    }
+    return reveal.now;
+  };
+
   /** What opens at once is drawn a frame before the list makes room for it. */
   const cutToRoom = (rows: readonly Placed[], held: Placed | undefined) => {
     rows.forEach(({ cell, top }, index) => {
@@ -495,6 +563,7 @@ export function createRowGlide(
     const correction = replayAnchor ? replayAnchor.top - before.get(replayAnchor.id)! : 0;
     const previousSlack = slack;
     const delta = nextHeight - height;
+    let brought = 0;
     if (viewport.dataset.promptScroll !== undefined) reserve(0);
     else if (slack || delta < 0 || toggle) {
       if (!endSpace?.isConnected) {
@@ -512,7 +581,12 @@ export function createRowGlide(
           viewport.getBoundingClientRect().bottom +
           viewport.scrollTop -
           slack;
-        reserve(target > 0 ? Math.max(0, Math.round(target - edge)) : 0);
+        const short = target > 0 ? Math.max(0, Math.round(target - edge)) : 0;
+        if (!toggle.opening) {
+          const before = toggle.reveal.now;
+          brought = revealed(toggle, -Math.min(short, toggle.given), now) - before;
+        }
+        reserve(Math.max(0, short + Math.min(0, Math.round(toggle.reveal.now))));
       } else if (resized || now < readerUntil || !isLive()) trim();
       else if (!keepEnd()) reserve(0);
       else if (endSpace && scroll > 0) {
@@ -546,20 +620,23 @@ export function createRowGlide(
     if (toggle && pressed) {
       const top = toggle.trigger.getBoundingClientRect().top;
       const box = pressed.cell.getBoundingClientRect();
-      const overflow = toggle.card
-        ? toggle.card.getBoundingClientRect().bottom - top + toggle.top - toggle.bottom
-        : 0;
-      const reveal =
-        overflow > 0
-          ? Math.min(overflow, Math.max(0, toggle.top - viewport.getBoundingClientRect().top))
-          : 0;
-      const target = viewport.scrollTop + top - toggle.top + reveal;
-      if (Math.abs(target - viewport.scrollTop) > 0.25) viewport.scrollTop = target;
       const clip = pressed.cell.querySelector('[data-glide="grow"], [data-glide="shrink"]');
-      if (
+      const follows =
         Math.abs(top - box.top - toggle.offset) > 0.5 ||
-        (clip && clip.compareDocumentPosition(toggle.trigger) & Node.DOCUMENT_POSITION_FOLLOWING)
-      ) {
+        (clip && clip.compareDocumentPosition(toggle.trigger) & Node.DOCUMENT_POSITION_FOLLOWING);
+      if (toggle.opening && (toggle.card || !follows)) {
+        const overflow = openedEnd(toggle, rows) - top + toggle.top - toggle.bottom;
+        const room = toggle.top - viewport.getBoundingClientRect().top - toggle.head;
+        const before = toggle.reveal.now;
+        brought = revealed(toggle, Math.max(0, Math.min(overflow, room)), now) - before;
+      }
+      const target = viewport.scrollTop + top - toggle.top + toggle.reveal.now;
+      if (Math.abs(target - viewport.scrollTop) > 0.25) viewport.scrollTop = target;
+      if (lastPress?.trigger === toggle.trigger) {
+        lastPress.top = toggle.top - toggle.reveal.now;
+        lastPress.revealed = toggle.given + toggle.reveal.now;
+      }
+      if (follows) {
         movingFoot = pressed;
         carryPanel(null);
         const correction = viewport.scrollTop - target;
@@ -584,7 +661,8 @@ export function createRowGlide(
     }
     const nextScroll = viewport.scrollTop;
     if (toggle && nextHeight !== height) watched = WATCHED_FRAMES;
-    const scrolled = nextScroll - scroll;
+    // The way a press scrolls to what it opened is no part of how the rows move among themselves.
+    const scrolled = nextScroll - scroll - brought;
     const seenHeight = height;
     const gone = left;
     left = [];
@@ -834,7 +912,8 @@ export function createRowGlide(
           const from = view.getComputedStyle(row.cell).clipPath;
           row.cell.style.setProperty("--row-room", `${end - start}px`);
           const clip = uncover(row.cell, from);
-          if (opened > 0) reveals.push(clip);
+          // A long fold moves the rows below it with layout, which starts at once.
+          if (opened > 0 || largeFold) reveals.push(clip);
         }
       } else if (index !== delivered && covered >= 1 && (moves || own === undefined || takesOver)) {
         // For a long answer only the visible stretch travels, and a fold that turned around
@@ -997,7 +1076,11 @@ export function createRowGlide(
       laidOut = false;
     });
     settle();
-    if (watched-- > 0) view.requestAnimationFrame(watch);
+    const revealing =
+      toggle &&
+      toggle.reveal.now !== toggle.reveal.to &&
+      view.performance.now() < toggle.reveal.start + REVEAL_MS + PIN_WAIT_MS;
+    if (watched-- > 0 || revealing) view.requestAnimationFrame(watch);
     else if (toggle && toggle.trigger.getAttribute("aria-busy") !== "true") {
       const moving = viewport
         .getAnimations({ subtree: true })
@@ -1097,7 +1180,7 @@ export function createRowGlide(
         scroll = viewport.scrollTop;
     }
   });
-  const press = (trigger: Element, instant: boolean) => {
+  const press = (trigger: Element, instant: boolean, at?: Point) => {
     const row = trigger.closest<HTMLElement>("[data-timeline-row-id]");
     if (!row || trigger.hasAttribute("aria-haspopup")) return;
     clearOpenings();
@@ -1112,39 +1195,75 @@ export function createRowGlide(
     const cell = row.closest(".messages-timeline-row-frame")?.parentElement;
     if (!cell) return;
     const measured = trigger.getBoundingClientRect().top;
-    const top =
-      lastPress?.trigger === trigger && Math.abs(lastPress.top - measured) <= 0.5
-        ? lastPress.top
-        : measured;
-    lastPress = { trigger, top };
+    const known = lastPress?.trigger === trigger ? lastPress : undefined;
+    const top = known && Math.abs(known.top - measured) <= 0.5 ? known.top : measured;
+    const given = known?.revealed ?? 0;
+    lastPress = { trigger, top, revealed: given, at };
     const card = trigger.closest("[data-draws-foot]");
-    const composer =
-      card &&
-      viewport.closest('[data-t3-surface="canvas"]')?.querySelector("[data-chat-composer-surface]");
+    const canvas = viewport.closest('[data-t3-surface="canvas"]');
+    const covers = [
+      canvas?.querySelector('[data-slot="composer-shell"]'),
+      canvas?.querySelector("[data-composer-status-bumps]"),
+    ].flatMap((node) => {
+      const box = node?.getBoundingClientRect();
+      return box?.height ? [box.top] : [];
+    });
     const opening = trigger.getAttribute("aria-expanded") === "false";
+    const panel = doc.getElementById(trigger.getAttribute("aria-controls") ?? "") ?? trigger;
+    // Anything in the row under the panel would jump, so there the panel keeps its own clock.
+    const last =
+      cell.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom < ROW_PADDING;
+    const ids = [...tops.keys()];
+    const id = row.dataset.timelineRowId!;
     toggle = {
       instant: still,
-      row: row.dataset.timelineRowId!,
+      row: id,
       trigger,
+      opening,
       card: opening ? card : null,
-      bottom: composer?.getBoundingClientRect().top ?? viewport.getBoundingClientRect().bottom,
+      last,
+      below: ids[ids.indexOf(id) + 1],
+      bottom: Math.min(viewport.getBoundingClientRect().bottom, ...covers),
       top,
       offset: measured - cell.getBoundingClientRect().top,
+      given,
+      head: card ? 0 : ROW_PADDING,
+      reveal: { from: 0, to: 0, start: view.performance.now(), now: 0 },
     };
     viewport.dataset.foldAnchored = "";
     onPress?.(toggle.row, opening);
     watched = WATCHED_FRAMES;
     watch();
-    const panel = doc.getElementById(trigger.getAttribute("aria-controls") ?? "") ?? trigger;
-    // Anything in the row under the panel would jump, so there the panel keeps its own clock.
-    const last =
-      cell.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom < ROW_PADDING;
     // A card draws its foot, which has to move with what it holds.
     carryPanel(last && !card && !still ? cell : null);
   };
+  // What opens near the edge moves up from under the pointer. A second press in the same place
+  // is still meant for it, and not for the row that happened to stop there.
+  const pressAgain = (event: MouseEvent) => {
+    const { detail, clientX, clientY } = event;
+    if (
+      !detail ||
+      !lastPress?.at ||
+      Math.hypot(clientX - lastPress.at.x, clientY - lastPress.at.y) > SAME_PLACE_PX ||
+      Math.abs(lastPress.revealed) < 1 ||
+      !lastPress.trigger.isConnected ||
+      (event.target instanceof Node && lastPress.trigger.contains(event.target))
+    )
+      return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.type !== "click") return;
+    lastPress.trigger.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true, view, detail, clientX, clientY }),
+    );
+  };
+  for (const type of ["mousedown", "click"] as const)
+    viewport.addEventListener(type, pressAgain, { capture: true, signal: listeners.signal });
   on("click", (event) => {
     const trigger = event.target instanceof Element && event.target.closest("[aria-expanded]");
-    if (trigger) press(trigger, event.detail === 0);
+    const keyed = event.detail === 0;
+    if (trigger) press(trigger, keyed, keyed ? undefined : { x: event.clientX, y: event.clientY });
+    else if (lastPress) lastPress.at = undefined;
   });
 
   doc.body.append(probeRoot);

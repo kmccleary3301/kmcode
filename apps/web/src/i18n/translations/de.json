@@ -11585,6 +11585,13 @@
       }
     ]
   ],
+  "e8d2d9bc3912cf86": [
+    "Eingereihte Nachricht ",
+    ["position"],
+    " von ",
+    ["count"],
+    " wird gesendet"
+  ],
   "6b837ae5c11a4055": [
     "Eingereihte Nachricht ",
     ["position"],

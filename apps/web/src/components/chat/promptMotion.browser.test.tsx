@@ -1,7 +1,8 @@
+import { useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import "~/index.css";
-import { promotePrompt, startPromptFlight } from "./promptMotion";
+import { promotePrompt, startPromptFlight, useComposerMotion } from "./promptMotion";
 
 import {
   capturePromptImages,
@@ -346,6 +347,162 @@ it("holds nothing while a queued card waits, and takes off from where the reader
   expect(follows).toEqual([false, false, true]);
 });
 
+const visiblePicture = ({ bitmap }: ReturnType<typeof capturePromptImages>[number]) => {
+  const { left, top, width, height } = bitmap.getBoundingClientRect();
+  const [y = 0, x = y] = getComputedStyle(bitmap)
+    .clipPath.replace(/^inset\(| round.*$/g, "")
+    .split(" ")
+    .map((part) => parseFloat(part) * (width / bitmap.width));
+  return { left: left + x, top: top + y, right: left + width - x, bottom: top + height - y };
+};
+/** At no time of their way may one picture lie over another. */
+function expectApart(photos: ReturnType<typeof capturePromptImages>, layer: HTMLElement) {
+  const animations = layer.getAnimations({ subtree: true });
+  for (let time = 0; time < 240; time += 10) {
+    for (const animation of animations) {
+      animation.pause();
+      animation.currentTime = time;
+    }
+    const boxes = photos.map(visiblePicture);
+    for (const [i, a] of boxes.entries())
+      for (const b of boxes.slice(i + 1))
+        expect(
+          Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 &&
+            Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5,
+          `${time} ms ${JSON.stringify([a, b])}`,
+        ).toBe(false);
+  }
+  return animations;
+}
+
+it.each([
+  [5, 4],
+  [5, 3],
+  [6, 5],
+  [7, 4],
+])("keeps %i pictures apart that stood %i to a row", async (count, across) => {
+  await using screen = await render(<div data-chat-composer-expanded-image="true" />);
+  const source = screen.container.querySelector<HTMLElement>(
+    "[data-chat-composer-expanded-image]",
+  )!;
+  source.style.cssText = `position:absolute;top:300px;display:grid;grid-template-columns:repeat(${across},64px);gap:8px`;
+  const destination = document.createElement("div");
+  destination.style.cssText =
+    "position:absolute;top:0;left:80px;display:grid;grid-template-columns:160px 160px;grid-auto-rows:96px;gap:1px";
+  const layer = document.createElement("div");
+  screen.container.append(destination, layer);
+  for (let index = 0; index < count; index++) {
+    const image = new Image(64, 64);
+    image.src = PIXEL;
+    await image.decode();
+    source.append(image);
+    destination.insertAdjacentHTML("beforeend", `<div data-prompt-image="server${index}"></div>`);
+  }
+  const photos = capturePromptImages(screen.container, "rows");
+  const from = photos.map(({ source: box }) => [box.left, box.top]);
+  movePromptImages(photos, destination, layer, false);
+  const animations = expectApart(photos, layer);
+  for (const animation of animations) animation.currentTime = 0;
+  photos.map(visiblePicture).forEach(({ left, top }, index) => {
+    expect(left).toBeCloseTo(from[index]![0]!, 0);
+    expect(top).toBeCloseTo(from[index]![1]!, 0);
+  });
+  releasePromptImages("rows", photos);
+});
+
+it("leaves the list alone from the keyboard until the server took the card", async () => {
+  await using screen = await render(<Draft />);
+  const canvas = screen.container.firstElementChild!;
+  const viewport = document.createElement("div");
+  viewport.className = "messages-timeline-scroll";
+  viewport.innerHTML =
+    '<ol><li data-queued-message-id="outgoing"><div data-queued-message-bubble><p data-queued-message-text>Keep bold and code</p></div></li></ol>';
+  canvas.prepend(viewport);
+  const follows: boolean[] = [];
+  viewport.addEventListener("follow-prompt", (event) =>
+    follows.push((event as CustomEvent<{ now: boolean }>).detail.now),
+  );
+  const card = viewport.querySelector<HTMLElement>("li")!;
+  const row = canvas.querySelector<HTMLElement>('[data-message-id="outgoing"]')!;
+  row.remove();
+  promotePrompt(card, "outgoing", true)!();
+  expect(viewport.dataset.carriedUntil).toBeUndefined();
+  promotePrompt(card, "outgoing", true);
+  viewport.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+  card.remove();
+  await Promise.resolve();
+  // Refused, or the reader has scrolled since.
+  expect(follows).toEqual([false, false]);
+  viewport.querySelector("ol")!.append(card);
+  promotePrompt(card, "outgoing", true);
+  await Promise.resolve();
+  expect(follows).toEqual([false, false, false]);
+  card.remove();
+  viewport.append(row);
+  await Promise.resolve();
+  expect(follows).toEqual([false, false, false, true]);
+});
+
+function Dock() {
+  const ref = useRef<HTMLDivElement>(null);
+  useComposerMotion(ref, "draft");
+  return (
+    <div data-t3-surface="canvas">
+      <div data-message-id="outgoing" className="km-transcript" />
+      <div data-slot="composer-shell" style={{ position: "fixed", bottom: 0, width: 300 }}>
+        <div
+          data-composer-status-bumps=""
+          style={{ position: "absolute", bottom: "100%", height: 26, width: 300 }}
+        />
+        <div data-slot="composer-host" style={{ height: 200 }}>
+          <div ref={ref} data-chat-composer-surface="">
+            <div
+              className="composer-tiptap ProseMirror"
+              contentEditable
+              suppressContentEditableWarning
+            >
+              <p>Keep bold and code</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+it("cuts what leaves at the task tab, also when the field closes in two steps", async () => {
+  await using screen = await render(<Dock />);
+  const surface = screen.container.querySelector<HTMLElement>("[data-chat-composer-surface]")!;
+  const host = surface.parentElement!;
+  const tabs = screen.container.querySelector<HTMLElement>("[data-composer-status-bumps]")!;
+  await vi.waitFor(() => expect(surface.hasAttribute("data-composer-ready")).toBe(true));
+  startPromptFlight(surface, "outgoing");
+  surface.querySelector("p")!.textContent = "";
+  host.style.height = "120px";
+  appendBubble(screen.container);
+  await vi.waitFor(() => expect(document.querySelector(".prompt-flight-shell")).not.toBeNull());
+  await vi.waitFor(() => expect(tabs.getAnimations()[0]?.startTime).not.toBeNull());
+  const started = tabs.getAnimations()[0]!;
+  host.style.height = "100px";
+  await vi.waitFor(() => expect(tabs.getAnimations()[0]).not.toBe(started));
+  const clocks = [
+    tabs,
+    ...document.querySelectorAll<HTMLElement>(".prompt-flight, .prompt-flight-well"),
+  ].flatMap((node) => node.getAnimations());
+  expect(clocks).toHaveLength(3);
+  for (const clock of clocks) clock.pause();
+  for (let time = 0; time < 240; time += 20) {
+    for (const clock of clocks) clock.currentTime = time;
+    const top = tabs.getBoundingClientRect().top;
+    const shell = getComputedStyle(document.querySelector(".prompt-flight")!).clipPath;
+    const below = parseFloat(shell.replace("inset(", "").split(" ")[2]!);
+    expect(window.innerHeight - below, `${time} ms`).toBeCloseTo(top, 0);
+    // The line over the tabs in the way out of the field.
+    const open = getComputedStyle(document.querySelector(".prompt-flight-well")!).clipPath;
+    expect(parseFloat(open.split(",")[2]!.trim().split(" ")[1]!), `${time} ms`).toBeCloseTo(top, 0);
+  }
+});
+
 it("keeps all four decoded pictures in order through upload ID changes and slow replacement", async () => {
   await using screen = await render(<div data-chat-composer-expanded-image="true" />);
   const source = screen.container.querySelector<HTMLElement>(
@@ -379,29 +536,7 @@ it("keeps all four decoded pictures in order through upload ID changes and slow 
   const clock = movePromptImages(photos, destination, layer, false);
   expect(clock?.effect?.getTiming().duration).toBe(240);
   expect(layer.querySelectorAll("canvas")).toHaveLength(4);
-  const visible = ({ bitmap }: (typeof photos)[number]) => {
-    const { left, top, width, height } = bitmap.getBoundingClientRect();
-    const [y = 0, x = y] = getComputedStyle(bitmap)
-      .clipPath.replace(/^inset\(| round.*$/g, "")
-      .split(" ")
-      .map((part) => parseFloat(part) * (width / bitmap.width));
-    return { left: left + x, top: top + y, right: left + width - x, bottom: top + height - y };
-  };
-  const animations = layer.getAnimations({ subtree: true });
-  for (let time = 0; time < 240; time += 10) {
-    for (const animation of animations) {
-      animation.pause();
-      animation.currentTime = time;
-    }
-    const boxes = photos.map(visible);
-    for (const [i, a] of boxes.entries())
-      for (const b of boxes.slice(i + 1))
-        expect(
-          Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 &&
-            Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5,
-          `${time} ms ${JSON.stringify([a, b])}`,
-        ).toBe(false);
-  }
+  const animations = expectApart(photos, layer);
   for (const animation of animations) animation.finish();
   layer.remove();
   handOffImages(photos, destination);

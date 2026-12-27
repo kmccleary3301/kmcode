@@ -11534,6 +11534,7 @@
       }
     ]
   ],
+  "e8d2d9bc3912cf86": ["Enviando a mensagem na fila ", ["position"], " de ", ["count"]],
   "6b837ae5c11a4055": ["Mensagem ", ["position"], " de ", ["total"], " na fila, não enviada"],
   "6c0182b471cc57c5": ["Iniciar um turno com esta mensagem (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["Pular a compactação e enviar esta mensagem (", ["shortcut"], ")"],

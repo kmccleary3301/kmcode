@@ -8,6 +8,8 @@ import {
 } from "~/lib/motion";
 
 const PART_MS = 90;
+/** Pictures that change rows and columns at once fade over instead of crossing. */
+const REGROUP_MS = 160;
 
 /**
  * Ref for a list of attachments. The one just removed fades where it was while the others close
@@ -210,6 +212,14 @@ const centre = (rect: DOMRect) => ({
   y: rect.top + rect.height / 2,
 });
 
+/** Whether two of them share a row in `rows` and not in `others`. */
+const splits = (rows: readonly number[], others: readonly number[]) =>
+  rows.some((row, index) =>
+    rows.some(
+      (other, at) => Math.abs(row - other) < 2 && Math.abs(others[index]! - others[at]!) > 2,
+    ),
+  );
+
 /** One uniform bitmap scale and a rounded mask. The crop changes without ever stretching
  * the picture. Its centre has the same two independent clocks as the words. A strip that
  * lands as several rows parts into those rows before its pictures cross columns. */
@@ -222,14 +232,14 @@ export function movePromptImages(
   let travel: Animation | undefined;
   const found = targets(photos, destination).filter(({ box }) => box.width && box.height);
   const paths = found.map(({ photo, box }) => ({ from: centre(photo.source), to: centre(box) }));
-  const spread = (values: number[]) => Math.max(...values) - Math.min(...values);
-  const parts =
-    paths.length > 1 &&
-    spread(paths.map(({ from }) => from.y)) < 2 &&
-    spread(paths.map(({ to }) => to.y)) > 2;
+  const left = paths.map(({ from }) => from.y);
+  const landed = paths.map(({ to }) => to.y);
+  const regroups = splits(landed, left);
+  const parts = !regroups && splits(left, landed);
   const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
   const across = mean(paths.map(({ from, to }) => from.x - to.x));
-  const lowest = Math.max(...paths.map(({ to }) => to.y));
+  const up = mean(paths.map(({ from, to }) => from.y - to.y));
+  const lowest = Math.max(...landed);
   for (const [index, { photo, slot, image, box }] of found.entries()) {
     const { source, node, bitmap, radius } = photo;
     const style = getComputedStyle(slot);
@@ -244,8 +254,8 @@ export function movePromptImages(
       pictureIn(bitmap, box, toRadius, !!contain),
     );
     const { from, to } = paths[index]!;
-    const dx = parts ? across : from.x - to.x;
-    const dy = parts ? from.y - lowest : from.y - to.y;
+    const dx = parts || regroups ? across : from.x - to.x;
+    const dy = regroups ? up : parts ? from.y - lowest : from.y - to.y;
     Object.assign(node.style, {
       left: `${box.left + box.width / 2}px`,
       top: `${box.top + box.height / 2}px`,
@@ -269,13 +279,32 @@ export function movePromptImages(
       duration: straight ? SEND_TIMING.duration : ADJUST_MS,
     });
     travel = node.animate([{ translate: `0px ${dy}px` }, { translate: "0px 0px" }], SEND_TIMING);
-    if (!parts) {
+    if (!parts && !regroups) {
       bitmap.animate(shapes, { ...SEND_TIMING, fill: "both" });
       continue;
     }
     const cell = node.ownerDocument.createElement("div");
     cell.append(bitmap);
     node.append(cell);
+    if (regroups) {
+      const old = { translate: `${from.x - to.x - dx}px ${from.y - to.y - dy}px` };
+      const place = { translate: "0px 0px" };
+      cell.animate(
+        [
+          { ...old, opacity: 1, easing: "ease-out" },
+          { ...old, opacity: 0, offset: 0.45 },
+          { ...place, opacity: 0, offset: 0.45, easing: "ease-out" },
+          { ...place, opacity: 1 },
+        ],
+        REGROUP_MS,
+      );
+      const [first, last] = [shapes[0]!, shapes.at(-1)!];
+      bitmap.animate([first, { ...first, offset: 0.45 }, { ...last, offset: 0.45 }, last], {
+        duration: REGROUP_MS,
+        fill: "both",
+      });
+      continue;
+    }
     cell.animate([{ translate: `0px ${lowest - to.y}px` }, { translate: "0px 0px" }], {
       duration: PART_MS,
       easing: MOVE_EASING,

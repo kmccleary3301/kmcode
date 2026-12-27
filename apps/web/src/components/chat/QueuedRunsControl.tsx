@@ -369,6 +369,7 @@ export function QueuedRunsControl({
     }
   }, [order, list]);
   if (empty) return null;
+  const slowIndex = slowRunId === null ? -1 : items.findIndex((item) => item.runId === slowRunId);
 
   const remove = async (runId: RunId) => {
     setBusyRunId(runId);
@@ -417,6 +418,12 @@ export function QueuedRunsControl({
             other: part`${{ count: items.length }} queued`,
           },
         )}`}
+      </span>
+      {/* The pressed button is disabled by then, and only its label would tell. */}
+      <span className="sr-only" role="status" aria-atomic>
+        {slowIndex < 0
+          ? null
+          : gt`Sending queued message ${{ position: slowIndex + 1 }} of ${{ count: items.length }}`}
       </span>
       <ol ref={list} className="relative flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map((item, position) => {

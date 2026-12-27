@@ -11461,6 +11461,7 @@
       }
     ]
   ],
+  "e8d2d9bc3912cf86": ["Skickar köat meddelande ", ["position"], " av ", ["count"]],
   "6b837ae5c11a4055": ["Köat meddelande ", ["position"], " av ", ["total"], ", inte skickat"],
   "6c0182b471cc57c5": ["Starta en omgång med det här meddelandet (", ["shortcut"], ")"],
   "26b4f468ec940d81": [

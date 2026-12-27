@@ -11225,7 +11225,6 @@
   "9b2c4fa142382ab3": "No receipt from the agent yet. Check the connection before resending.",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " jetons"],
   "be8f34b3eb795bd9": "Impossible de charger le travail. Cliquez pour réessayer.",
-  "af6bc7ae73374c91": "Chargement de l’historique du travail",
   "557ad530b49a32cc": "1 earlier update",
   "346f64957de750e5": [["_gt_1"], " earlier updates"],
   "015a485547489ae6": "Pas encore de messages",
@@ -11468,8 +11467,8 @@
   "edc383735f7efaa6": "Actions du plan",
   "b873028b281c2720": "Copié !",
   "493f112918702671": "Copier dans le presse-papiers",
-  "83573caaca81c9e4": "Réduire le plan",
   "ab327fb1fdb92a79": "Développer le plan",
+  "83573caaca81c9e4": "Réduire le plan",
   "0a9329ecdd07ae0d": "Enregistrement...",
   "ac670afc4c280e6f": "Télécharger en Markdown",
   "7b4d16e6e203579d": "Enregistrer dans l’espace de travail",
@@ -12377,6 +12376,7 @@
       }
     ]
   ],
+  "af6bc7ae73374c91": "Chargement de l’historique du travail",
   "f4863adc6ba72b82": "Script de configuration",
   "573cc24c455d486e": [
     "La configuration en arrière-plan est toujours en cours : ",

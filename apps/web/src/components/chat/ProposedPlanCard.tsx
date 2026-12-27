@@ -1,7 +1,8 @@
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { memo, useState, useId, type ComponentProps } from "react";
+import { memo, useRef, useState, useId, type ComponentProps } from "react";
 import { AssistantCitationSource } from "./AssistantCitationSource";
+import { usePressedFold } from "./useTallEnoughToFold";
 import { findRevealRef } from "./markdownFindContext";
 import {
   isAtomCommandInterrupted,
@@ -105,7 +106,12 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
     : null;
   const isCollapsed = canCollapse && !expanded;
   // Mount clipped plans during find to count hidden matches without revealing them.
-  const showPreview = isCollapsed && !findActive;
+  // The first preview is cheap. Once opened, clip the actual plan to the same
+  // height so its last lines stay in place while a close runs or reverses.
+  const content = useRef<HTMLDivElement>(null);
+  const pressFold = usePressedFold(content);
+  const [previewHeight, setPreviewHeight] = useState<number>();
+  const showPreview = isCollapsed && !findActive && previewHeight === undefined;
   const revealRef = findRevealRef(() => setExpanded(true));
   const downloadFilename = buildProposedPlanMarkdownFilename(planMarkdown);
   const saveContents = normalizePlanMarkdownForExport(planMarkdown);
@@ -216,21 +222,35 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
       <div className="mt-4">
         <div
           ref={revealRef}
+          style={
+            isCollapsed && previewHeight !== undefined ? { maxHeight: previewHeight } : undefined
+          }
           className={cn("relative", isCollapsed && "max-h-104 overflow-hidden")}
           data-thread-find-text="true"
           data-thread-find-fold={isCollapsed ? "" : undefined}
         >
-          {showPreview ? (
-            <ChatMarkdown
-              text={collapsedPreview ?? ""}
-              cwd={cwd}
-              environmentId={environmentId}
-              threadRef={threadRef}
-              isStreaming={false}
-              headingLevelOffset={3}
-            />
-          ) : citationSource ? (
-            <AssistantCitationSource {...citationSource}>
+          <div ref={content}>
+            {showPreview ? (
+              <ChatMarkdown
+                text={collapsedPreview ?? ""}
+                cwd={cwd}
+                environmentId={environmentId}
+                threadRef={threadRef}
+                isStreaming={false}
+                headingLevelOffset={3}
+              />
+            ) : citationSource ? (
+              <AssistantCitationSource {...citationSource}>
+                <ChatMarkdown
+                  text={displayedPlanMarkdown}
+                  cwd={cwd}
+                  environmentId={environmentId}
+                  threadRef={threadRef}
+                  isStreaming={false}
+                  headingLevelOffset={3}
+                />
+              </AssistantCitationSource>
+            ) : (
               <ChatMarkdown
                 text={displayedPlanMarkdown}
                 cwd={cwd}
@@ -239,17 +259,8 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
                 isStreaming={false}
                 headingLevelOffset={3}
               />
-            </AssistantCitationSource>
-          ) : (
-            <ChatMarkdown
-              text={displayedPlanMarkdown}
-              cwd={cwd}
-              environmentId={environmentId}
-              threadRef={threadRef}
-              isStreaming={false}
-              headingLevelOffset={3}
-            />
-          )}
+            )}
+          </div>
           {isCollapsed ? (
             <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-linear-to-t from-card/95 via-card/80 to-transparent" />
           ) : null}
@@ -260,9 +271,22 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
               size="sm"
               variant="outline"
               data-scroll-anchor-ignore
-              onClick={() => setExpanded((value) => !value)}
+              aria-expanded={expanded}
+              onClick={(event) => {
+                if (showPreview)
+                  setPreviewHeight(content.current?.parentElement?.getBoundingClientRect().height);
+                pressFold(event);
+                setExpanded((value) => !value);
+              }}
             >
-              {expanded ? gt`Collapse plan` : gt`Expand plan`}
+              <span className="grid *:[grid-area:1/1]">
+                <span className={cn(expanded && "invisible")} aria-hidden={expanded || undefined}>
+                  {gt`Expand plan`}
+                </span>
+                <span className={cn(!expanded && "invisible")} aria-hidden={!expanded || undefined}>
+                  {gt`Collapse plan`}
+                </span>
+              </span>
             </Button>
           </div>
         ) : null}

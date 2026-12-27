@@ -12170,7 +12170,6 @@
   "9b2c4fa142382ab3": "No receipt from the agent yet. Check the connection before resending.",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokenów"],
   "be8f34b3eb795bd9": "Nie udało się wczytać pracy. Kliknij, aby ponowić.",
-  "af6bc7ae73374c91": "Wczytywanie historii pracy",
   "557ad530b49a32cc": "1 earlier update",
   "346f64957de750e5": [["_gt_1"], " earlier updates"],
   "015a485547489ae6": "Nie ma jeszcze wiadomości",
@@ -12415,8 +12414,8 @@
   "edc383735f7efaa6": "Akcje planu",
   "b873028b281c2720": "Skopiowano!",
   "493f112918702671": "Skopiuj do schowka",
-  "83573caaca81c9e4": "Zwiń plan",
   "ab327fb1fdb92a79": "Rozwiń plan",
+  "83573caaca81c9e4": "Zwiń plan",
   "0a9329ecdd07ae0d": "Zapisywanie...",
   "ac670afc4c280e6f": "Pobierz jako markdown",
   "7b4d16e6e203579d": "Zapisz w obszarze roboczym",
@@ -13336,6 +13335,7 @@
       }
     ]
   ],
+  "af6bc7ae73374c91": "Wczytywanie historii pracy",
   "f4863adc6ba72b82": "Skrypt konfiguracji",
   "573cc24c455d486e": [
     "Konfiguracja w tle nadal działa: ",

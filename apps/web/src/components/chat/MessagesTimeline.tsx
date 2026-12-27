@@ -106,7 +106,6 @@ import {
   ChevronRightIcon,
 } from "lucide-react";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
-import { Skeleton } from "../ui/skeleton";
 import { ExpandedImagePreview } from "./ExpandedImagePreview";
 import {
   CHAT_TIMELINE_ANCHOR_OFFSET,
@@ -626,17 +625,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const normalizedFindQuery = findQuery.trim();
   const findActive = findExpanded;
 
-  const preserveDisclosurePosition = (anchorKey: string, pauseLiveFollow = false) => {
-    setUnfoldedListIdentity(listIdentityKey);
-    const list = listRef.current;
-    if (!list || (!pauseLiveFollow && isWorking && list.getState().isFollowingEnd)) return;
-    list.cancelScroll();
-    list.anchorVisibleContent({ key: anchorKey });
-  };
-
   // Turn and attempt folds reveal later rows rather than growing their own row.
   const onToggleTurnFold = (runId: RunId) => {
-    preserveDisclosurePosition(`turn-fold:${runId}`);
+    setUnfoldedListIdentity(listIdentityKey);
     setExpandedRunIds((existing) => {
       const next = new Set(existing);
       if (next.has(runId)) {
@@ -647,8 +638,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
       return next;
     });
   };
-  const onToggleWorkGroup = (groupId: string, anchorKey: string, expanded: boolean) => {
-    preserveDisclosurePosition(anchorKey, true);
+  const onToggleWorkGroup = (groupId: string, _anchorKey: string, expanded: boolean) => {
+    setUnfoldedListIdentity(listIdentityKey);
     setExpandedWorkGroupIds((existing) => {
       const next = new Set(existing);
       if (expanded) next.delete(groupId);
@@ -663,7 +654,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   };
   const onToggleAttemptFold = (attemptId: RunAttemptId) => {
-    preserveDisclosurePosition(`attempt-fold:${attemptId}`);
+    setUnfoldedListIdentity(listIdentityKey);
     setExpandedAttemptIds((existing) => {
       const next = new Set(existing);
       if (next.has(attemptId)) {
@@ -1100,6 +1091,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // release follow where nothing listens.
   const [attachedViewport, setAttachedViewport] = useState<TimelineViewport | null>(null);
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
+  const preserveDisclosurePosition = useStableCallback((anchorKey: string) => {
+    const list = listRef.current;
+    if (!list || (isWorking && list.getState().isFollowingEnd)) return;
+    navigateTimeline();
+    list.cancelScroll();
+    list.anchorVisibleContent({ key: anchorKey });
+  });
+
   const restoreReady = restoringThreadPosition && rows.length > 0;
   const claimPositionAnchor = useStableCallback(() => {
     anchorOwnsPositionRef.current = true;
@@ -1748,7 +1747,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onToggleTurnFold,
     onToggleAttemptFold,
     onToggleWorkGroup,
-    onToggleWorkEntry: (anchorKey) => preserveDisclosurePosition(anchorKey, true),
+    onToggleWorkEntry: () => setUnfoldedListIdentity(listIdentityKey),
     onCancelWorktreeSetup: onCancelWorktreeSetup ?? null,
     retryableWorkspacePreparationRunIds,
     onRetryWorkspacePreparation: onRetryWorkspacePreparation ?? null,
@@ -1875,6 +1874,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const stopRowGlide = scrollNode
       ? createRowGlide(scrollNode, {
           isLive: rowsGlide,
+          onPress: preserveDisclosurePosition,
           keepEnd,
           replay: replaySpeed !== undefined,
           transcript: shownTranscript,
@@ -2807,23 +2807,6 @@ function useDeferredWorkLoading(
   return { loading, error, toggle };
 }
 
-function WorkHistorySkeleton() {
-  const gt = useGT();
-  return (
-    <div role="status" aria-label={gt`Loading work history`} className="space-y-2 px-1 pb-1 pt-3">
-      {[0, 1, 2].map((index) => (
-        <div key={index} className="flex items-center gap-2" aria-hidden="true">
-          <Skeleton className="size-3 shrink-0" />
-          <Skeleton
-            shape="pill"
-            className={index === 0 ? "h-2.5 w-2/5" : index === 1 ? "h-2.5 w-3/5" : "h-2.5 w-1/3"}
-          />
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-fold" }> }) {
   const ctx = use(TimelineRowCtx);
   const { loading, error, toggle } = useDeferredWorkLoading(row, () =>
@@ -2849,7 +2832,6 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
           className="ms-auto"
         />
       </div>
-      {loading ? <WorkHistorySkeleton /> : null}
     </div>
   );
 }
@@ -2934,7 +2916,6 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
           </span>
         )}
       </button>
-      {loading ? <WorkHistorySkeleton /> : null}
     </div>
   );
 }

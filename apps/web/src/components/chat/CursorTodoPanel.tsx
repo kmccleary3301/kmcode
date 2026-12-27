@@ -126,7 +126,9 @@ export function CursorTodoPanel(props: {
           <ChevronDownIcon data-chevron className="size-3.5 shrink-0" aria-hidden />
         </button>
       )}
+      {/* The moving card edge reveals the tasks. A separate fade leaves an empty card on reversal. */}
       <ActivityDisclosurePanel
+        className="[&_.activity-disclosure-content]:opacity-100!"
         open={isTerminal || disclosure.open}
         instant={isTerminal || disclosure.instant}
         id={rowsId}

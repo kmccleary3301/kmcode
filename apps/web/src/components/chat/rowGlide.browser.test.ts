@@ -396,6 +396,81 @@ describe("row glide", () => {
     );
   });
 
+  it("holds Show less through a shrink before the list measures it and a reversal", async () => {
+    using glided = list(["old", ...five, "reply"], false);
+    const cell = glided.cells.get("b")!;
+    const footer = cell.querySelector("button")!;
+    const body = document.createElement("div");
+    body.style.height = "24px";
+    body.dataset.glide = "shrink";
+    footer.before(body);
+    await seen();
+    const top = footer.getBoundingClientRect().top;
+    glided.press("b");
+    await seen();
+    // A height animation can tick before the next list measurement.
+    body.style.height = "4px";
+    cell.style.height = "20px";
+    expect(footer.getBoundingClientRect().top).toBeCloseTo(top, 0);
+    await seen();
+    expect(footer.getBoundingClientRect().top).toBeCloseTo(top, 0);
+    glided.press("b");
+    body.dataset.glide = "grow";
+    body.style.height = "24px";
+    cell.style.height = "40px";
+    await seen();
+    expect(footer.getBoundingClientRect().top).toBeCloseTo(top, 0);
+  });
+
+  it("keeps a to-do header in place when the list follows its growing foot", async () => {
+    using glided = list(["old", ...five], false);
+    const cell = glided.cells.get("c")!;
+    cell.dataset.drawsFoot = "";
+    cell.dataset.glide = "grow";
+    await seen();
+    const top = cell.getBoundingClientRect().top;
+    glided.press("c");
+    glided.show(["old", "a", "b", "c", "tasks", "d", "e"]);
+    await seen();
+    expect(cell.getBoundingClientRect().top).toBe(top);
+    expect(glided.cells.get("d")!.getBoundingClientRect().top).toBe(top + 2 * ROW);
+  });
+
+  it("scrolls only the part of a growing card below the visible edge", async () => {
+    using glided = list(["old", ...five], false);
+    const card = glided.cells.get("e")!;
+    card.dataset.drawsFoot = "";
+    card.dataset.glide = "grow";
+    await seen();
+    const top = glided.viewport.scrollTop;
+    glided.press("e");
+    card.style.height = `${ROW + 25}px`;
+    await seen();
+    expect(glided.viewport.scrollTop).toBe(top + 25);
+  });
+
+  it("shows the first screen of work without a second text arrival", async () => {
+    using glided = list(["old", "header", "answer"], false);
+    await seen();
+    glided.press("header");
+    // Measuring history also mounts the preceding turn. It must never cross the header.
+    glided.show(["old", "earlier", "header", ...five, "more", "answer"]);
+    await seen();
+    expect(starts(glided.cells.get("earlier")!, "translate")).toBeUndefined();
+    const first = glided.cells.get("a")!;
+    expect(first.getBoundingClientRect().top).toBe(
+      glided.cells.get("header")!.getBoundingClientRect().bottom,
+    );
+    expect(getComputedStyle(first).opacity).toBe("1");
+    expect(
+      first
+        .getAnimations()
+        .some(({ effect }) =>
+          (effect as KeyframeEffect).getKeyframes().some((frame) => frame.opacity === "0"),
+        ),
+    ).toBe(false);
+  });
+
   it("opens at once from the keyboard", async () => {
     using glided = list(["a", "b", "c"], false);
     await seen();
@@ -423,6 +498,33 @@ describe("row glide", () => {
     glided.show(["a", "b", "c"]);
     await seen();
     expect(carried(glided.cells)).toEqual([]);
+  });
+
+  it("keeps a removed detail under the closing edge until it is covered or reopened", async () => {
+    using glided = list(["a", "b"], false);
+    const cell = glided.cells.get("a")!;
+    const trigger = cell.querySelector("button")!;
+    const panel = document.createElement("div");
+    panel.id = "thought-detail";
+    trigger.setAttribute("aria-controls", panel.id);
+    trigger.setAttribute("aria-expanded", "true");
+    trigger.after(panel);
+    const detail = panel.appendChild(document.createElement("div"));
+    detail.textContent = "Measuring the rows";
+    detail.style.height = "20px";
+    await seen();
+    glided.press("a");
+    trigger.setAttribute("aria-expanded", "false");
+    detail.remove();
+    cell.style.height = "20px";
+    glided.cells.get("b")!.style.top = "20px";
+    glided.rows.style.height = "60px";
+    await seen();
+    expect(detail.isConnected).toBe(true);
+    expect(panel.offsetHeight).toBe(0);
+    expect(detail.closest("[inert]")).not.toBeNull();
+    glided.press("a");
+    expect(detail.isConnected).toBe(false);
   });
 
   it("opens a thought at once from the keyboard", async () => {

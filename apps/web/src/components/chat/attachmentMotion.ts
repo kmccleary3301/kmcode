@@ -1,5 +1,13 @@
 import { SEND_TIMING } from "./rowGlide";
-import { ADJUST_MS, DISCLOSURE_EASING, FEEDBACK_MS, motionPreference } from "~/lib/motion";
+import {
+  ADJUST_MS,
+  DISCLOSURE_EASING,
+  FEEDBACK_MS,
+  MOVE_EASING,
+  motionPreference,
+} from "~/lib/motion";
+
+const PART_MS = 90;
 
 /**
  * Ref for a list of attachments. The one just removed fades where it was while the others close
@@ -157,17 +165,44 @@ function targets(photos: PromptImage[], destination: HTMLElement) {
   });
 }
 
-export function imageCrop(width: number, height: number, w: number, h: number, contain: boolean) {
-  const scale = (contain ? Math.min : Math.max)(w / width, h / height);
+function pictureIn(bitmap: HTMLCanvasElement, box: DOMRect, radius: number, contain: boolean) {
+  const { width, height } = bitmap;
+  const scale = (contain ? Math.min : Math.max)(box.width / width, box.height / height);
   return {
     scale,
-    x: Math.max(0, (width - w / scale) / 2),
-    y: Math.max(0, (height - h / scale) / 2),
+    width: Math.min(box.width, width * scale),
+    height: Math.min(box.height, height * scale),
+    radius,
   };
 }
 
+/** The crop is in the picture's own pixels, so scale and crop together only move the visible
+ * edges evenly when each step works the crop out again. */
+function reshape(
+  bitmap: HTMLCanvasElement,
+  start: ReturnType<typeof pictureIn>,
+  end: ReturnType<typeof pictureIn>,
+) {
+  return Array.from({ length: 9 }, (_, step) => {
+    const at = (key: keyof typeof start) => start[key] + ((end[key] - start[key]) * step) / 8;
+    const scale = at("scale");
+    const x = (bitmap.width - at("width") / scale) / 2;
+    const y = (bitmap.height - at("height") / scale) / 2;
+    return {
+      transform: `scale(${scale})`,
+      clipPath: `inset(${Math.max(0, y)}px ${Math.max(0, x)}px round ${at("radius") / scale}px)`,
+    };
+  });
+}
+
+const centre = (rect: DOMRect) => ({
+  x: rect.left + rect.width / 2,
+  y: rect.top + rect.height / 2,
+});
+
 /** One uniform bitmap scale and a rounded mask. The crop changes without ever stretching
- * the picture. Its centre has the same two independent clocks as the words. */
+ * the picture. Its centre has the same two independent clocks as the words. A strip that
+ * lands as several rows parts into those rows before its pictures cross columns. */
 export function movePromptImages(
   photos: PromptImage[],
   destination: HTMLElement,
@@ -175,8 +210,17 @@ export function movePromptImages(
   straight: boolean,
 ) {
   let travel: Animation | undefined;
-  for (const { photo, slot, image, box } of targets(photos, destination)) {
-    if (!box.width || !box.height) continue;
+  const found = targets(photos, destination).filter(({ box }) => box.width && box.height);
+  const paths = found.map(({ photo, box }) => ({ from: centre(photo.source), to: centre(box) }));
+  const spread = (values: number[]) => Math.max(...values) - Math.min(...values);
+  const parts =
+    paths.length > 1 &&
+    spread(paths.map(({ from }) => from.y)) < 2 &&
+    spread(paths.map(({ to }) => to.y)) > 2;
+  const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+  const across = mean(paths.map(({ from, to }) => from.x - to.x));
+  const lowest = Math.max(...paths.map(({ to }) => to.y));
+  for (const [index, { photo, slot, image, box }] of found.entries()) {
     const { source, node, bitmap, radius } = photo;
     const style = getComputedStyle(slot);
     const contain =
@@ -184,17 +228,14 @@ export function movePromptImages(
       (image && getComputedStyle(image).objectFit === "contain");
     const toRadius = parseFloat(style.borderTopLeftRadius) || 0;
     const { width, height } = bitmap;
-    const frame = (rect: DOMRect, corner: number, fits: boolean) => {
-      const { scale, x, y } = imageCrop(width, height, rect.width, rect.height, fits);
-      return {
-        transform: `scale(${scale})`,
-        clipPath: `inset(${y}px ${x}px round ${corner / scale}px)`,
-      };
-    };
-    const start = frame(source, radius, false);
-    const end = frame(box, toRadius, !!contain);
-    const dx = source.left + source.width / 2 - box.left - box.width / 2;
-    const dy = source.top + source.height / 2 - box.top - box.height / 2;
+    const shapes = reshape(
+      bitmap,
+      pictureIn(bitmap, source, radius, false),
+      pictureIn(bitmap, box, toRadius, !!contain),
+    );
+    const { from, to } = paths[index]!;
+    const dx = parts ? across : from.x - to.x;
+    const dy = parts ? from.y - lowest : from.y - to.y;
     Object.assign(node.style, {
       left: `${box.left + box.width / 2}px`,
       top: `${box.top + box.height / 2}px`,
@@ -217,8 +258,29 @@ export function movePromptImages(
       ...SEND_TIMING,
       duration: straight ? SEND_TIMING.duration : ADJUST_MS,
     });
-    node.animate([{ translate: `0px ${dy}px` }, { translate: "0px 0px" }], SEND_TIMING);
-    travel = bitmap.animate([start, end], { ...SEND_TIMING, fill: "both" });
+    travel = node.animate([{ translate: `0px ${dy}px` }, { translate: "0px 0px" }], SEND_TIMING);
+    if (!parts) {
+      bitmap.animate(shapes, { ...SEND_TIMING, fill: "both" });
+      continue;
+    }
+    const cell = node.ownerDocument.createElement("div");
+    cell.append(bitmap);
+    node.append(cell);
+    cell.animate([{ translate: `0px ${lowest - to.y}px` }, { translate: "0px 0px" }], {
+      duration: PART_MS,
+      easing: MOVE_EASING,
+    });
+    const close = {
+      delay: PART_MS,
+      duration: SEND_TIMING.duration - PART_MS,
+      easing: MOVE_EASING,
+      fill: "both",
+    } as const;
+    cell.animate(
+      [{ transform: `translateX(${from.x - to.x - across}px)` }, { transform: "none" }],
+      close,
+    );
+    bitmap.animate(shapes, close);
   }
   return travel;
 }

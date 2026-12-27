@@ -1,6 +1,13 @@
 import { useLayoutEffect, type RefObject } from "react";
 import { ADJUST_MS, DISCLOSURE_EASING, FEEDBACK_MS, motionPreference } from "~/lib/motion";
-import { carryTranscript, FOLLOW_PROMPT, holdPromptRows, SEND_TIMING } from "./rowGlide";
+import {
+  carryTranscript,
+  FOLLOW_PROMPT,
+  holdPromptRows,
+  SEND_TIMING,
+  shareClock,
+  unfinished,
+} from "./rowGlide";
 import {
   capturePromptImages,
   handOffImages,
@@ -9,6 +16,7 @@ import {
 } from "./attachmentMotion";
 import { beginDelivery, endDelivery, holdPromptResponse } from "./timelineArrival";
 import { observeResize } from "~/lib/observeResize";
+import { FOLDED_HEIGHT_REM } from "./useTallEnoughToFold";
 import { matchWords, offsetBox, placeWords, type Box, type PlacedWord } from "./promptWords";
 
 const editorSelector = ".composer-tiptap.ProseMirror";
@@ -21,6 +29,7 @@ const WRAP_PX = 48;
 const HINT_MS = 90;
 const WAIT_MS = 600;
 const COMPILE_MS = 120;
+const ONE_LINE_PX = 32;
 
 /** A copy that shows the same thing but is nothing to the app: no focus, tests, or lookups by ID. */
 function bareCopy(source: HTMLElement) {
@@ -196,10 +205,14 @@ function fly(
   let destination: HTMLElement | null = null;
   let layer: HTMLElement | undefined;
   let well: HTMLElement | undefined;
+  // What the layer and the well hold travels in these, so one correction moves all of it.
+  let carriers: HTMLElement[] = [];
+  let bend = { from: { x: 0, y: 0 }, to: { x: 0, y: 0 } };
   let travel: Animation | undefined;
   let frame = 0;
   let expiry = 0;
   let readyAt = 0;
+  const rem = parseFloat(getComputedStyle(doc.documentElement).fontSize) || 16;
   let place: DOMRect | undefined;
   let controls: HTMLElement | undefined;
   const clearHint = () => {
@@ -235,9 +248,15 @@ function fly(
     layer.inert = true;
     well = layer.cloneNode(false) as HTMLElement;
     well.className = "prompt-flight-well";
+    carriers = [layer, well].map((parent) => {
+      const carrier = doc.createElement("div");
+      carrier.className = "prompt-flight-carrier";
+      parent.append(carrier);
+      return carrier;
+    });
     if (draft) {
       Object.assign(draft.node.style, { left: `${source.left}px`, top: `${source.top}px` });
-      well.append(draft.node);
+      carriers[1]!.append(draft.node);
     }
     if (!promote) surface.dataset.promptLift = id;
     canvas.append(layer, well);
@@ -246,7 +265,7 @@ function fly(
       node.style.left = `${-offset.left}px`;
       node.style.top = `${-offset.top}px`;
     }
-    for (const photo of photos) well.append(photo.node);
+    for (const photo of photos) carriers[1]!.append(photo.node);
     if (item && controls) {
       layer.append(controls);
       controls.animate([{ opacity: 1 }, { opacity: 0 }], {
@@ -290,12 +309,18 @@ function fly(
     );
     const text = bubble?.querySelector<HTMLElement>(TEXT);
     if (!bubble || bubble.closest('[data-transcript-style="terminal"]')) return finish();
-    const pending = bubble.querySelector("[data-markdown-pending]");
-    if (
-      draft &&
-      (!text || (pending && pending.textContent?.trim() !== typed.trim())) &&
-      view.performance.now() - readyAt < COMPILE_MS
-    ) {
+    const pending = bubble.querySelector<HTMLElement>("[data-markdown-pending]");
+    const body = bubble.querySelector<HTMLElement>("[data-user-message-body]");
+    // Compiling can turn a tall draft into a short message, and a tall message folds a frame
+    // after it is there. The bubble that travels is the one that stays.
+    const content = body?.firstElementChild;
+    const unsettled = pending
+      ? pending.offsetHeight > FOLDED_HEIGHT_REM * rem ||
+        pending.textContent?.trim() !== typed.trim()
+      : content instanceof HTMLElement &&
+        content.offsetHeight >= FOLDED_HEIGHT_REM * 2 * rem !==
+          (body?.dataset.userMessageCollapsible === "true");
+    if (draft && (!text || unsettled) && view.performance.now() - readyAt < COMPILE_MS) {
       frame = view.requestAnimationFrame(step);
       return;
     }
@@ -303,20 +328,24 @@ function fly(
     const box = bubble.getBoundingClientRect();
     if (!box.width || box.top >= view.innerHeight) return finish();
     place = box;
-    well.replaceChildren();
+    const [cut, open] = carriers;
+    if (!cut || !open) return finish();
+    open.replaceChildren();
     clip();
     if (draft && text) {
       const flight = formBubble(draft, source, bubble, text, box);
-      layer.append(flight.shell);
-      well.append(flight.ink);
+      cut.append(flight.shell, flight.arriving);
+      open.append(flight.ink);
       travel = flight.travel;
     }
-    const imageTravel = movePromptImages(photos, destination, well, promote);
+    const imageTravel = movePromptImages(photos, destination, open, promote);
     travel ??= imageTravel;
     if (!travel) return finish();
     rows?.play();
     view.clearTimeout(expiry);
-    view.setTimeout(clearHint, HINT_MS);
+    // Several lines cross the whole field on their way out.
+    if (!draft || draft.text.bottom - draft.text.top <= ONE_LINE_PX)
+      view.setTimeout(clearHint, HINT_MS);
     travel.finished.then(cancel, cancel);
   };
   const sync = () => {
@@ -342,20 +371,26 @@ function fly(
       .querySelector("[data-user-message-bubble], [data-queued-message-bubble]")
       ?.getBoundingClientRect();
     if (!next) return finish();
-    const dx = next.left - place.left;
-    const dy = next.top - place.top;
-    if (Math.abs(dx) + Math.abs(dy) < 0.5) return;
-    place = next;
-    // The virtual list can refine its estimate after the flight began. Apply that
-    // difference only over the unfinished portion of the original clock.
-    for (const node of [...layer.children, ...well.children]) {
-      if (node === controls) continue;
-      const shift = node.animate([{ translate: "0px 0px" }, { translate: `${dx}px ${dy}px` }], {
-        ...SEND_TIMING,
-        composite: "add",
-        fill: "forwards",
-      });
-      if (travel.startTime !== null) shift.startTime = travel.startTime;
+    const to = { x: next.left - place.left, y: next.top - place.top };
+    if (Math.abs(to.x - bend.to.x) + Math.abs(to.y - bend.to.y) < 0.5) return;
+    // The list can refine its estimate after the flight began. What is left of the way bends to
+    // the new place on the same clock, from where everything is now.
+    const left = Math.max(0.01, unfinished(travel));
+    const start = (axis: "x" | "y") =>
+      to[axis] + ((bend.from[axis] - bend.to[axis]) * left + bend.to[axis] - to[axis]) / left;
+    bend = { from: { x: start("x"), y: start("y") }, to };
+    for (const carrier of carriers) {
+      for (const previous of carrier.getAnimations()) previous.cancel();
+      shareClock(
+        carrier.animate(
+          [
+            { translate: `${bend.from.x}px ${bend.from.y}px` },
+            { translate: `${to.x}px ${to.y}px` },
+          ],
+          { ...SEND_TIMING, fill: "both" },
+        ),
+        travel,
+      );
     }
   };
   const observer = new MutationObserver(sync);
@@ -508,10 +543,15 @@ function formBubble(
   height.append(paint);
   const { outer, inner } = dressing(bubble);
   ink.append(outer);
+  // What the draft did not show yet appears above the composer only, never over the field.
+  const arriving = ink.cloneNode(false) as HTMLElement;
+  const { outer: arrivingOuter, inner: arrivingInner } = dressing(bubble);
+  arriving.append(arrivingOuter);
   const dx = start.left - box.left;
   const dy = start.top - box.top;
   const travel = travelBy(ink, dx, dy, straight);
   travelBy(shell, dx, dy, straight);
+  travelBy(arriving, dx, dy, straight);
   width.animate([{ transform: `scaleX(${start.width / box.width})` }, { transform: "none" }], {
     ...SEND_TIMING,
     duration: straight ? SEND_TIMING.duration : ADJUST_MS,
@@ -538,7 +578,7 @@ function formBubble(
     });
   }
 
-  const landed = (clip?: string) => {
+  const landed = (clip?: string, into = inner) => {
     const copy = bareCopy(bubble);
     copy.classList.add("prompt-flight-bubble");
     Object.assign(copy.style, {
@@ -548,11 +588,11 @@ function formBubble(
       top: "0",
     });
     if (clip !== undefined) copy.style.clipPath = `path("${clip}")`;
-    inner.append(copy);
+    into.append(copy);
     if (straight && getComputedStyle(text).color !== draft.color) {
       const old = copy.cloneNode(true) as HTMLElement;
       old.querySelector<HTMLElement>(TEXT)?.style.setProperty("color", draft.color);
-      inner.append(old);
+      into.append(old);
       old.animate([{ opacity: 1 }, { opacity: 0 }], { ...tint, fill: "forwards" });
       return [copy, old];
     }
@@ -572,7 +612,12 @@ function formBubble(
     copy.style.top = `${shift.y}px`;
     if (boxes) copy.style.clipPath = `path("${inside(boxes)}")`;
     outer.append(copy);
-    copy.animate([{ opacity: 1 }, { opacity: 0 }], swap);
+    // Gone before what replaces it shows, so two texts never lie over each other.
+    copy.animate([{ opacity: 1 }, { opacity: 0 }], {
+      ...swap,
+      duration: SWAP_MS / 2,
+      delay: SWAP_MS / 2,
+    });
   };
   // Group words with the same displacement. A single unwrapped line needs just one copy.
   const groups = new Map<string, { x: number; y: number; boxes: Box[] }>();
@@ -593,7 +638,7 @@ function formBubble(
   }
   if (!match.runs.length) {
     typed();
-    for (const node of landed()) fadeIn(node);
+    for (const node of landed(undefined, arrivingInner)) fadeIn(node);
   } else {
     if (leaving.length) typed(leaving);
     const rest = !!match.arriving.length || !!bubble.querySelector(FURNITURE);
@@ -604,16 +649,16 @@ function formBubble(
         if (Math.abs(x) + Math.abs(y) > 0.5) travelBy(node, x, y, straight);
       }
     }
-    if (wrapped.length) for (const node of landed(inside(wrapped))) fadeIn(node);
+    if (wrapped.length) for (const node of landed(inside(wrapped), arrivingInner)) fadeIn(node);
     if (rest) {
       const hole = inside(match.runs.map((run) => run.to));
-      for (const node of landed()) {
+      for (const node of landed(undefined, arrivingInner)) {
         node.style.clipPath = `path(evenodd, "M0 0H${box.width}V${box.height}H0Z${hole}")`;
         fadeIn(node);
       }
     }
   }
-  return { shell, ink, travel };
+  return { shell, ink, arriving, travel };
 }
 
 /** Resize only the glass and outline. The layout, caret and footer reach their destination immediately. */

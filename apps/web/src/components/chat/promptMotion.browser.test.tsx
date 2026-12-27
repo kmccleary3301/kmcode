@@ -149,9 +149,9 @@ it("carries unchanged ink without scaling and clips the shell at the composer", 
   editor.textContent = "";
   appendBubble(screen.container);
   await vi.waitFor(() => expect(document.querySelector(".prompt-flight-shell")).not.toBeNull());
-  const ink = document.querySelector<HTMLElement>(".prompt-flight-ink")!;
+  const ink = document.querySelector<HTMLElement>(".prompt-flight-well .prompt-flight-ink")!;
   const shell = document.querySelector<HTMLElement>(".prompt-flight-shell")!;
-  expect(shell.parentElement!.style.clipPath).toContain("inset");
+  expect(shell.closest<HTMLElement>(".prompt-flight")!.style.clipPath).toContain("inset");
   const inkAnimations = ink.getAnimations();
   expect(inkAnimations.some((a) => a.effect!.getTiming().duration === 240)).toBe(true);
   expect(
@@ -165,6 +165,35 @@ it("carries unchanged ink without scaling and clips the shell at the composer", 
   viewport.dispatchEvent(new WheelEvent("wheel"));
   expect(ink.isConnected).toBe(false);
   expect(document.querySelector("[data-prompt-landing]")).toBeNull();
+});
+
+it("bends to a place that moved on the way, without a skip", async () => {
+  await using screen = await render(<Draft />);
+  const surface = screen.container.querySelector<HTMLElement>("[data-chat-composer-surface]")!;
+  startPromptFlight(surface, "outgoing");
+  surface.querySelector<HTMLElement>("[contenteditable]")!.textContent = "";
+  const bubble = appendBubble(screen.container);
+  const ink = await vi.waitFor(() => {
+    const node = document.querySelector<HTMLElement>(".prompt-flight-well .prompt-flight-ink");
+    const progress = node?.getAnimations()[0]?.effect!.getComputedTiming().progress ?? 0;
+    expect(progress).toBeGreaterThan(0.1);
+    return node!;
+  });
+  const flights = document.getAnimations();
+  for (const animation of flights) animation.pause();
+  for (const animation of flights) animation.currentTime = 120;
+  const before = ink.getBoundingClientRect().top;
+  const pushed = document.createElement("div");
+  pushed.style.height = "40px";
+  bubble.parentElement!.before(pushed);
+  await Promise.resolve();
+  const carrier = ink.parentElement!;
+  const [bend] = carrier.getAnimations();
+  bend!.pause();
+  bend!.currentTime = 120;
+  expect(ink.getBoundingClientRect().top).toBeCloseTo(before, 0);
+  for (const animation of [...flights, bend!]) animation.currentTime = 239.99;
+  expect(ink.getBoundingClientRect().top).toBeCloseTo(bubble.getBoundingClientRect().top, 0);
 });
 
 it.each([true, false])(
@@ -189,7 +218,7 @@ it.each([true, false])(
     expect(
       shell.getAnimations({ subtree: true }).map((a) => a.effect!.getTiming().duration),
     ).toContain(90);
-    expect(document.querySelector(".prompt-flight-ink")?.textContent).toContain(
+    expect(document.querySelector(".prompt-flight-well .prompt-flight-ink")?.textContent).toContain(
       "Keep bold and code",
     );
     await vi.waitFor(() => expect(shell.isConnected).toBe(false));
@@ -198,8 +227,12 @@ it.each([true, false])(
 
 it("keeps all four decoded pictures in order through upload ID changes and slow replacement", async () => {
   await using screen = await render(<div data-chat-composer-expanded-image="true" />);
-  const source = screen.container.firstElementChild!;
+  const source = screen.container.querySelector<HTMLElement>(
+    "[data-chat-composer-expanded-image]",
+  )!;
+  source.style.cssText = "display:flex;gap:8px";
   const destination = document.createElement("div");
+  destination.style.cssText = "display:grid;grid-template-columns:120px 120px;gap:1px";
   screen.container.append(destination);
   for (let i = 0; i < 4; i++) {
     const image = new Image(64, 64);
@@ -225,8 +258,30 @@ it("keeps all four decoded pictures in order through upload ID changes and slow 
   const clock = movePromptImages(photos, destination, layer, false);
   expect(clock?.effect?.getTiming().duration).toBe(240);
   expect(layer.querySelectorAll("canvas")).toHaveLength(4);
-  for (const photo of photos)
-    for (const animation of photo.bitmap.getAnimations()) animation.finish();
+  const visible = ({ bitmap }: (typeof photos)[number]) => {
+    const { left, top, width, height } = bitmap.getBoundingClientRect();
+    const [y = 0, x = y] = getComputedStyle(bitmap)
+      .clipPath.replace(/^inset\(| round.*$/g, "")
+      .split(" ")
+      .map((part) => parseFloat(part) * (width / bitmap.width));
+    return { left: left + x, top: top + y, right: left + width - x, bottom: top + height - y };
+  };
+  const animations = layer.getAnimations({ subtree: true });
+  for (let time = 0; time < 240; time += 10) {
+    for (const animation of animations) {
+      animation.pause();
+      animation.currentTime = time;
+    }
+    const boxes = photos.map(visible);
+    for (const [i, a] of boxes.entries())
+      for (const b of boxes.slice(i + 1))
+        expect(
+          Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 &&
+            Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5,
+          `${time} ms ${JSON.stringify([a, b])}`,
+        ).toBe(false);
+  }
+  for (const animation of animations) animation.finish();
   layer.remove();
   handOffImages(photos, destination);
   for (const { bitmap } of photos) {

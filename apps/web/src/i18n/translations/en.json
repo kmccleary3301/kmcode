@@ -11004,7 +11004,6 @@
   "9b2c4fa142382ab3": "No receipt from the agent yet. Check the connection before resending.",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "be8f34b3eb795bd9": "Couldn't load work. Click to retry.",
-  "af6bc7ae73374c91": "Loading work history",
   "557ad530b49a32cc": "1 earlier update",
   "346f64957de750e5": [["_gt_1"], " earlier updates"],
   "015a485547489ae6": "No messages yet",
@@ -11247,8 +11246,8 @@
   "edc383735f7efaa6": "Plan actions",
   "b873028b281c2720": "Copied!",
   "493f112918702671": "Copy to clipboard",
-  "83573caaca81c9e4": "Collapse plan",
   "ab327fb1fdb92a79": "Expand plan",
+  "83573caaca81c9e4": "Collapse plan",
   "0a9329ecdd07ae0d": "Saving...",
   "ac670afc4c280e6f": "Download as markdown",
   "7b4d16e6e203579d": "Save to workspace",
@@ -12142,6 +12141,7 @@
       }
     ]
   ],
+  "af6bc7ae73374c91": "Loading work history",
   "f4863adc6ba72b82": "Setup script",
   "573cc24c455d486e": [
     "Background setup is still running: ",

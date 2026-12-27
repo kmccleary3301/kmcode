@@ -4,7 +4,6 @@ import {
   ADJUST_MS,
   CLOSE_MS,
   DISCLOSURE_EASING,
-  FEEDBACK_MS,
   GLIDE_EASING,
   GLIDE_MS,
   OPEN_MS,
@@ -18,6 +17,22 @@ const GLIDE_ID = "row-glide";
 
 export const SEND_TIMING = { duration: ARRIVE_MS, easing: MOVE_EASING };
 export const FOLLOW_PROMPT = "follow-prompt";
+
+/** How much of a clock's eased way is still to go. */
+export const unfinished = (clock: Animation | undefined) =>
+  1 - (clock?.effect?.getComputedTiming().progress ?? 0);
+
+/** Starts `follower` with `clock`, also when the clock is still waiting for its first frame. */
+export function shareClock(follower: Animation, clock: Animation) {
+  if (clock.startTime !== null) follower.startTime = clock.startTime;
+  else
+    void clock.ready.then(
+      () => {
+        if (follower.playState !== "idle") follower.startTime = clock.startTime;
+      },
+      () => {},
+    );
+}
 
 export function historyCut(distance: number, visible: number) {
   return distance > Math.min(240, Math.floor(visible / 2)) ? distance : 0;
@@ -39,7 +54,7 @@ export function holdPromptRows(viewport: HTMLElement, edge: number, id: string, 
       cell: row.closest(".messages-timeline-row-frame")?.parentElement,
     }));
   const from = new Map<string, number>();
-  const effects = new Map<HTMLElement, { animation: Animation; distance: number }>();
+  const effects = new Map<HTMLElement, { animation: Animation; distance: number; whole: number }>();
   for (const { key, cell } of cells()) {
     if (cell) from.set(key, cell.getBoundingClientRect().top - cut);
   }
@@ -52,6 +67,7 @@ export function holdPromptRows(viewport: HTMLElement, edge: number, id: string, 
   const owns = () => viewport.dataset.promptScroll === id;
   const track = (clock?: Animation) => {
     if (!owns()) return;
+    const left = Math.max(0.01, unfinished(clock));
     const nextEnd = viewport.scrollHeight - viewport.clientHeight;
     if (follow && Math.abs(viewport.scrollTop - nextEnd) > 0.5) viewport.scrollTop = nextEnd;
     const measured = cells().flatMap(({ cell, key }) => {
@@ -59,19 +75,23 @@ export function holdPromptRows(viewport: HTMLElement, edge: number, id: string, 
       const before = from.get(key);
       const old = effects.get(cell);
       if (before === undefined && !cut && !old) return [];
-      const held = old
-        ? old.distance * (1 - (old.animation.effect?.getComputedTiming().progress ?? 0))
-        : 0;
-      const delta =
+      const held = old ? old.distance * unfinished(old.animation) : 0;
+      const whole =
         before === undefined
           ? cut
             ? nextEnd - end
             : 0
           : before - cell.getBoundingClientRect().top + held;
-      return [{ cell, distance: Math.abs(delta) < visible ? delta : 0, old }];
+      if (Math.abs(whole) >= visible) return [{ cell, whole: 0, distance: 0, old }];
+      // A late change bends what is left of the way. Only a row that was not here yet joins midway.
+      const distance =
+        before === undefined && !old
+          ? whole
+          : (old?.distance ?? 0) + (whole - (old?.whole ?? 0)) / left;
+      return [{ cell, whole, distance, old }];
     });
-    for (const { cell, distance, old } of measured) {
-      if (Math.abs(distance - (old?.distance ?? 0)) < 0.5) continue;
+    for (const { cell, whole, distance, old } of measured) {
+      if (Math.abs(whole - (old?.whole ?? 0)) < 0.5) continue;
       old?.animation.cancel();
       effects.delete(cell);
       if (Math.abs(distance) < 0.5) continue;
@@ -84,8 +104,8 @@ export function holdPromptRows(viewport: HTMLElement, edge: number, id: string, 
         },
       );
       if (!clock) animation.pause();
-      else if (clock.startTime !== null) animation.startTime = clock.startTime;
-      effects.set(cell, { animation, distance });
+      else shareClock(animation, clock);
+      effects.set(cell, { animation, distance, whole });
     }
   };
   return {
@@ -126,11 +146,6 @@ export function advanceReplayScroll(viewport: HTMLElement, distance: number) {
 const PIN_WAIT_MS = 120;
 /** Frames watched after the list last changed. */
 const WATCHED_FRAMES = 3;
-/** Text a press unfolds shows once there is room for it. As in transcript.css. */
-const UNFOLD_TEXT_MS = 140;
-const UNFOLD_TEXT_DELAY_MS = 40;
-/** What a press opens can load its content a moment later. */
-const TOGGLE_MS = 1200;
 const READER_SCROLL_MS = 200;
 const SCROLL_KEYS = new Set([
   "ArrowUp",
@@ -192,11 +207,13 @@ export function createRowGlide(
   {
     isLive,
     keepEnd = isLive,
+    onPress,
     replay = false,
     transcript = () => null,
   }: {
     readonly isLive: () => boolean;
     readonly keepEnd?: () => boolean;
+    readonly onPress?: (row: string) => void;
     readonly replay?: boolean;
     /** Which transcript the list shows. One list shows every thread in turn. */
     readonly transcript?: () => string | null;
@@ -210,9 +227,10 @@ export function createRowGlide(
   let queued: ReadonlyMap<string, number> = new Map();
   const shown = new WeakMap<HTMLElement, string>();
   // Querying every cell's animations between writes forces layout on long tool panels.
-  const glides = new WeakMap<HTMLElement, Map<Animation, number>>();
-  const track = (cell: HTMLElement, glide: Animation, distance: number) => {
-    const active = glides.get(cell) ?? new Map<Animation, number>();
+  type Travel = { from: number; to: number };
+  const glides = new WeakMap<HTMLElement, Map<Animation, Travel>>();
+  const track = (cell: HTMLElement, glide: Animation, distance: Travel) => {
+    const active = glides.get(cell) ?? new Map<Animation, Travel>();
     active.set(glide, distance);
     glides.set(cell, active);
     const remove = () => active.delete(glide);
@@ -240,9 +258,21 @@ export function createRowGlide(
   let owedUntil = 0;
   let sentUntil = 0;
   let readerUntil = 0;
-  let toggle = { until: 0, instant: false, row: "" };
+  let toggle:
+    | {
+        row: string;
+        trigger: Element;
+        card: Element | null;
+        bottom: number;
+        top: number;
+        offset: number;
+        instant: boolean;
+      }
+    | undefined;
+  // Scroll offsets round to device pixels. Reusing the requested position stops a
+  // half-pixel rounding error from becoming the next press's starting point.
+  let lastPress: { trigger: Element; top: number } | undefined;
   let pressedCell: HTMLElement | null = null;
-  let pressedTimer: number | undefined;
   // What the list took out, still as it was drawn.
   let left: { readonly row: HTMLElement; readonly cell: HTMLElement }[] = [];
   // A box that scrolls in a row starts over when that row is put back to fade.
@@ -257,6 +287,8 @@ export function createRowGlide(
   const startOver = () => {
     if (transcript() === showing) return;
     showing = transcript();
+    lastPress = undefined;
+    releasePress();
     tops.clear();
     queued = new Map();
     left = [];
@@ -294,8 +326,10 @@ export function createRowGlide(
     let by = 0;
     const active = glides.get(cell);
     if (!active) return 0;
-    for (const [glide, distance] of active)
-      by += distance * (1 - (glide.effect?.getComputedTiming().progress ?? 1));
+    for (const [glide, { from, to }] of active) {
+      const progress = glide.effect?.getComputedTiming().progress;
+      if (progress != null) by += from + (to - from) * progress;
+    }
     return by;
   };
 
@@ -327,18 +361,38 @@ export function createRowGlide(
    * list hears of it a frame later, so the row shows no more than the list has made room for.
    */
   const carryPanel = (cell: HTMLElement | null) => {
-    view.clearTimeout(pressedTimer);
-    if (pressedCell) delete pressedCell.dataset.carries;
+    if (pressedCell) {
+      pressedCell.querySelector("[data-leaving]")?.remove();
+      delete pressedCell.dataset.carries;
+    }
     pressedCell = cell;
     if (!cell) return;
     cell.style.setProperty("--row-room", `${cell.getBoundingClientRect().height}px`);
     cell.dataset.carries = "";
-    pressedTimer = view.setTimeout(() => carryPanel(null), TOGGLE_MS);
+  };
+
+  const releasePress = () => {
+    for (const cut of cuts) cut.cancel();
+    cuts = [];
+    toggle = undefined;
+    delete viewport.dataset.foldAnchored;
+    carryPanel(null);
+  };
+
+  // The list can publish the new scroll range and the next cell's position in different
+  // frames. Keep the displayed edges together until both measurements have landed.
+  const shiftUntilLayout = (cell: HTMLElement, by: number, height?: number) => {
+    if (height === undefined && Math.abs(by) <= 0.5) return;
+    // A height animation can advance before the list measures again. Subtract
+    // the actual box height in CSS to keep its foot fixed between reports.
+    const translate = height === undefined ? `0px ${by}px` : `0px calc(${height + by}px - 100%)`;
+    cuts.push(cell.animate([{ translate }, { translate }], { fill: "both" }));
   };
 
   /** What opens at once is drawn a frame before the list makes room for it. */
-  const cutToRoom = (rows: readonly Placed[]) => {
+  const cutToRoom = (rows: readonly Placed[], held: Placed | undefined) => {
     rows.forEach(({ cell, top }, index) => {
+      if (cell === held?.cell) return;
       const next = rows[index + 1];
       const over = next ? cell.getBoundingClientRect().height - (next.top - top) : 0;
       if (over < 1) return;
@@ -357,7 +411,16 @@ export function createRowGlide(
     const nextFrame = `${viewport.clientWidth} ${viewport.clientHeight}`;
     const resized = nextFrame !== frame;
     const before = tops;
-    const toggled = now < toggle.until;
+    if (
+      toggle &&
+      (resized ||
+        viewport.dataset.promptScroll !== undefined ||
+        toggle.trigger.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId !==
+          toggle.row ||
+        !viewport.contains(toggle.trigger))
+    )
+      releasePress();
+    const toggled = toggle !== undefined;
     if (replay) {
       const advanced = replayOffsets.get(viewport);
       if (advanced !== undefined) {
@@ -399,8 +462,19 @@ export function createRowGlide(
         endSpace = viewport.querySelector("[data-timeline-end-space]");
         slack = 0;
       }
-      if (resized || now < readerUntil || !isLive()) trim();
-      else if (toggled || !keepEnd()) reserve(0);
+      if (toggle && endSpace) {
+        // A header that was open at the end can lose its scroll range on close.
+        // Keep just the missing room until the next press or reader scroll uses it.
+        const top = toggle.trigger.getBoundingClientRect().top;
+        const target = viewport.scrollTop + top - toggle.top;
+        const edge =
+          endSpace.getBoundingClientRect().bottom -
+          viewport.getBoundingClientRect().bottom +
+          viewport.scrollTop -
+          slack;
+        reserve(target > 0 ? Math.max(0, Math.round(target - edge)) : 0);
+      } else if (resized || now < readerUntil || !isLive()) trim();
+      else if (!keepEnd()) reserve(0);
       else if (endSpace && scroll > 0) {
         // Locate the first visible row in the old layout. Its panel may already be shorter.
         const first = [...before].findLast(([, top]) => top <= scroll)?.[0];
@@ -427,7 +501,41 @@ export function createRowGlide(
     // The browser may already have clamped to a smaller, estimated fold. Write the
     // measured position before paint, even if new rows arrived in the same commit.
     if (correction) viewport.scrollTop = scroll + correction;
+    const pressed = toggle && rows.find((row) => row.id === toggle?.row);
+    let movingFoot: Placed | undefined;
+    if (toggle && pressed) {
+      const top = toggle.trigger.getBoundingClientRect().top;
+      const box = pressed.cell.getBoundingClientRect();
+      const overflow = toggle.card
+        ? toggle.card.getBoundingClientRect().bottom - top + toggle.top - toggle.bottom
+        : 0;
+      const reveal =
+        overflow > 0
+          ? Math.min(overflow, Math.max(0, toggle.top - viewport.getBoundingClientRect().top))
+          : 0;
+      const target = viewport.scrollTop + top - toggle.top + reveal;
+      if (Math.abs(target - viewport.scrollTop) > 0.25) viewport.scrollTop = target;
+      const clip = pressed.cell.querySelector('[data-glide="grow"], [data-glide="shrink"]');
+      if (
+        Math.abs(top - box.top - toggle.offset) > 0.5 ||
+        (clip && clip.compareDocumentPosition(toggle.trigger) & Node.DOCUMENT_POSITION_FOLLOWING)
+      ) {
+        movingFoot = pressed;
+        carryPanel(null);
+        const correction = viewport.scrollTop - target;
+        shiftUntilLayout(pressed.cell, correction, box.height);
+        const index = rows.indexOf(pressed);
+        const next = rows[index + 1];
+        if (next) {
+          const by = pressed.top + box.height + correction - next.top;
+          if (Math.abs(by) > 0.5) {
+            for (const row of rows.slice(index + 1)) shiftUntilLayout(row.cell, by);
+          }
+        }
+      }
+    }
     const nextScroll = viewport.scrollTop;
+    if (toggle && nextHeight !== height) watched = WATCHED_FRAMES;
     const scrolled = nextScroll - scroll;
     const seenHeight = height;
     const gone = left;
@@ -441,11 +549,12 @@ export function createRowGlide(
 
     if (
       viewport.dataset.promptScroll !== undefined ||
+      movingFoot ||
       before.size === 0 ||
       resized ||
       now < readerUntil ||
       now < Number(viewport.dataset.carriedUntil ?? 0) ||
-      !(toggled ? !toggle.instant : isLive()) ||
+      !(toggle ? !toggle.instant : isLive()) ||
       // Replay owns its scroll, but the list can coalesce several panel resizes into a single
       // large step. Keep carrying reflows even while another panel is animating.
       ((!replay || toggled) &&
@@ -457,7 +566,7 @@ export function createRowGlide(
     ) {
       owed = 0;
       if (grown) carryPanel(null);
-      if (toggled) cutToRoom(rows);
+      if (toggled) cutToRoom(rows, movingFoot);
       return;
     }
     // Replay already chases its own scroll target. Carry only reflows within the list.
@@ -488,18 +597,29 @@ export function createRowGlide(
     }
 
     const viewHeight = viewport.clientHeight;
-    const travelled = (row: Placed) => {
-      const from = before.get(row.id) ?? sentFrom(row, waited);
-      const by = from === undefined ? undefined : from - row.top + follow;
-      // Further than a screen there is nothing to follow with the eye.
-      return by === undefined || Math.abs(by) > viewHeight ? undefined : by;
-    };
-    // The row that was pressed stays under the pointer; the others open and close around it.
-    const pressed = toggled ? rows.find((row) => row.id === toggle.row) : undefined;
-    const held = (pressed && travelled(pressed)) ?? 0;
+    // Loading history can move the entire run by several screens in list coordinates.
+    // Test travel relative to the pressed row, after subtracting that common offset.
+    const held = pressed ? (before.get(pressed.id) ?? pressed.top) - pressed.top + follow : 0;
     const ways = rows.map((row) => {
-      const by = travelled(row);
-      return by === undefined ? undefined : by - held;
+      // A newly measured predecessor must not inherit a glide through the heading.
+      if (pressed && row.top <= pressed.top) return 0;
+      const from = before.get(row.id) ?? sentFrom(row, waited);
+      if (from === undefined) return undefined;
+      const by = from - row.top + follow - held;
+      if (Math.abs(by) <= viewHeight) return by;
+      // The answer can land many screens away. Only carry the visible stretch,
+      // starting from the old position on open and the viewport edge on close.
+      if (!pressed) return undefined;
+      // Consume a reversal when this slot actually changes. A press can
+      // cause a measurement before the new rows have committed.
+      const active = glides.get(row.cell);
+      if (active && [...active.values()].some(({ to }) => to !== 0)) {
+        const painted = by + underway(row.cell);
+        for (const glide of active.keys()) glide.cancel();
+        glides.delete(row.cell);
+        return Math.min(viewHeight, painted);
+      }
+      return Math.min(viewHeight, by);
     });
     if (tail?.id === LIVE_ACTIVITY_ROW_ID && ways.at(-2) === undefined)
       ways[rows.length - 1] = undefined;
@@ -657,7 +777,9 @@ export function createRowGlide(
           if (grown > 0) reveals.push(clip);
         }
       } else if (index !== delivered && covered >= 1 && (moves || own === undefined || takesOver)) {
-        if (!toggled && edge) {
+        // For a long answer only the visible stretch travels. Its actual edge
+        // tells each step when to show, even if measurement changes that gap.
+        if (edge && (!toggled || covered - clear > viewHeight)) {
           openings.set(row.cell, { edge, gap: -clear });
           row.cell.style.clipPath = coveredBy(covered);
         } else reveals.push(uncover(row.cell, coveredBy(covered), coveredBy(clear)));
@@ -666,24 +788,31 @@ export function createRowGlide(
       if (
         own === undefined &&
         !replaces &&
-        (toggled || index < lastSeen) &&
+        !toggled &&
+        index < lastSeen &&
         !row.cell.querySelector(".step-row-enter, .chat-markdown[data-streaming]")
       ) {
         row.cell.animate([{ opacity: 0 }, {}], {
           id: GLIDE_ID,
-          ...(toggled
-            ? { duration: UNFOLD_TEXT_MS, delay: UNFOLD_TEXT_DELAY_MS, easing: DISCLOSURE_EASING }
-            : { duration: ARRIVE_MS, easing: ARRIVE_EASING }),
+          duration: ARRIVE_MS,
+          easing: ARRIVE_EASING,
           fill: "backwards",
         });
       }
       if (Math.abs(by) < 1) return;
-      const glide = row.cell.animate([{ translate: `0px ${by}px` }, { translate: "0px 0px" }], {
+      const to = Math.min(0, by + viewHeight);
+      // Over an entire screen the compositor can be a paint behind the clips.
+      // Move that edge with layout so it and the uncovered rows paint together.
+      const frames =
+        toggled && (largeFold || Math.abs(by) >= viewHeight)
+          ? [{ top: `${by}px` }, { top: `${to}px` }]
+          : [{ translate: `0px ${by}px` }, { translate: "0px 0px" }];
+      const glide = row.cell.animate(frames, {
         ...timing,
         id: GLIDE_ID,
         composite: "add",
       });
-      track(row.cell, glide, by);
+      track(row.cell, glide, { from: by, to });
       lead ??= glide;
     });
 
@@ -743,15 +872,21 @@ export function createRowGlide(
       list.append(cell);
       for (const box of cell.querySelectorAll("[data-bottom-stick-viewport]"))
         box.scrollTop = innerScroll.get(box) ?? 0;
-      if (closes)
-        uncover(
+      if (closes) {
+        const exit = uncover(
           cell,
           coveredBy(end - below.start - underway(below.row.cell)),
           coveredBy(end - below.start),
         );
+        if (toggled) {
+          if (lead) shareClock(exit, lead);
+          exit.onfinish = exit.oncancel = () => cell.remove();
+          continue;
+        }
+      }
       const fades = cell.animate([{ opacity: 1 }, { opacity: 0 }], {
-        duration: toggled ? FEEDBACK_MS : ADJUST_MS,
-        easing: toggled ? DISCLOSURE_EASING : ARRIVE_EASING,
+        duration: ADJUST_MS,
+        easing: ARRIVE_EASING,
         fill: "forwards",
       });
       fades.onfinish = () => cell.remove();
@@ -762,6 +897,10 @@ export function createRowGlide(
     // What closes is best a frame early instead.
     const glide = lead;
     if (!glide || !reveals.length) return;
+    if (toggled) {
+      for (const clip of reveals) shareClock(clip, glide);
+      return;
+    }
     for (const clip of reveals) clip.pause();
     const start = () => {
       for (const clip of reveals)
@@ -796,27 +935,62 @@ export function createRowGlide(
     });
     settle();
     if (watched-- > 0) view.requestAnimationFrame(watch);
+    else if (toggle && toggle.trigger.getAttribute("aria-busy") !== "true") {
+      const moving = viewport
+        .getAnimations({ subtree: true })
+        .some(
+          (animation) =>
+            animation.id === GLIDE_ID ||
+            (animation.effect instanceof KeyframeEffect &&
+              animation.effect.target?.matches('[data-glide="grow"], [data-glide="shrink"]')),
+        );
+      if (moving) view.requestAnimationFrame(watch);
+      else releasePress();
+    }
   });
   // Hears what the list writes in resize callbacks that run after the probe's.
   const changes = new MutationObserver((records) => {
     startOver();
-    if (view.performance.now() >= toggle.until && !isLive()) {
+    if (!toggle && !isLive()) {
       tops.clear();
       return;
     }
-    for (const { removedNodes } of records)
+    for (const { target, removedNodes } of records)
       for (const cell of removedNodes) {
-        const row =
-          cell instanceof HTMLElement && cell.querySelector<HTMLElement>("[data-timeline-row-id]");
+        if (!(cell instanceof HTMLElement)) continue;
+        const row = cell.querySelector<HTMLElement>("[data-timeline-row-id]");
         if (row) left.push({ row, cell });
+        // Some disclosures unmount their detail immediately. The row's clip
+        // still needs that text until the next row has closed over it.
+        if (
+          pressedCell &&
+          target instanceof HTMLElement &&
+          target.id &&
+          target.id === toggle?.trigger.getAttribute("aria-controls") &&
+          toggle.trigger.getAttribute("aria-expanded") === "false" &&
+          !target.hasChildNodes() &&
+          !cell.hasAttribute("data-leaving")
+        ) {
+          const layer = target.appendChild(doc.createElement("div"));
+          layer.dataset.leaving = "";
+          layer.inert = true;
+          layer.style.height = "0";
+          layer.append(cell);
+          cell.scrollTop = innerScroll.get(cell) ?? 0;
+        }
       }
-    watched = WATCHED_FRAMES;
+    // Our own clips also write styles. Only list measurements, new children
+    // and a history response extend a press while the list settles.
+    if (!toggle || records.some((record) => record.attributeName !== "style"))
+      watched = WATCHED_FRAMES;
     if (laidOut) settle();
     else watch();
   });
 
   const readerScrolls = (ms = READER_SCROLL_MS) => {
     replayOffsets.delete(viewport);
+    releasePress();
+    lastPress = undefined;
     readerUntil = view.performance.now() + ms;
   };
   const listeners = new AbortController();
@@ -855,12 +1029,14 @@ export function createRowGlide(
     if (target !== viewport && target instanceof Element) innerScroll.set(target, target.scrollTop);
     else if (target === viewport) {
       const reading = view.performance.now() < readerUntil || !isLive();
-      if (reading) trim();
+      if (reading && !toggle) trim();
       if (reading || (!slack && (replay ? viewport.scrollTop > scroll : watched <= 0)))
         scroll = viewport.scrollTop;
     }
   });
   const press = (trigger: Element, instant: boolean) => {
+    const row = trigger.closest<HTMLElement>("[data-timeline-row-id]");
+    if (!row || trigger.hasAttribute("aria-haspopup")) return;
     clearOpenings();
     if (tops.size === 0) settle();
     for (const cell of viewport.querySelectorAll("[data-leaving]")) cell.remove();
@@ -869,22 +1045,38 @@ export function createRowGlide(
     if (still)
       for (const animation of viewport.getAnimations({ subtree: true }))
         if (animation.id === GLIDE_ID) animation.cancel();
-    const now = view.performance.now();
-    const row = trigger.closest<HTMLElement>("[data-timeline-row-id]");
+    readerUntil = 0;
+    const cell = row.closest(".messages-timeline-row-frame")?.parentElement;
+    if (!cell) return;
+    const measured = trigger.getBoundingClientRect().top;
+    const top =
+      lastPress?.trigger === trigger && Math.abs(lastPress.top - measured) <= 0.5
+        ? lastPress.top
+        : measured;
+    lastPress = { trigger, top };
+    const card = trigger.closest("[data-draws-foot]");
+    const composer =
+      card &&
+      viewport.closest('[data-t3-surface="canvas"]')?.querySelector("[data-chat-composer-surface]");
     toggle = {
-      until: now + (instant ? READER_SCROLL_MS : TOGGLE_MS),
-      instant,
-      row: row?.dataset.timelineRowId ?? "",
+      instant: still,
+      row: row.dataset.timelineRowId!,
+      trigger,
+      card: trigger.getAttribute("aria-expanded") === "false" ? card : null,
+      bottom: composer?.getBoundingClientRect().top ?? viewport.getBoundingClientRect().bottom,
+      top,
+      offset: measured - cell.getBoundingClientRect().top,
     };
-    const cell = row?.closest(".messages-timeline-row-frame")?.parentElement;
+    viewport.dataset.foldAnchored = "";
+    onPress?.(toggle.row);
+    watched = WATCHED_FRAMES;
+    watch();
     const panel = doc.getElementById(trigger.getAttribute("aria-controls") ?? "") ?? trigger;
     // Anything in the row under the panel would jump, so there the panel keeps its own clock.
     const last =
-      cell &&
       cell.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom < ROW_PADDING;
     // A card draws its foot, which has to move with what it holds.
-    const drawsFoot = trigger.closest("[data-draws-foot]") !== null;
-    carryPanel(last && !drawsFoot && !still && now >= readerUntil ? cell : null);
+    carryPanel(last && !card && !still ? cell : null);
   };
   on("click", (event) => {
     const trigger = event.target instanceof Element && event.target.closest("[aria-expanded]");
@@ -895,7 +1087,7 @@ export function createRowGlide(
   frames.observe(probe);
   changes.observe(viewport, {
     attributes: true,
-    attributeFilter: ["style"],
+    attributeFilter: ["style", "aria-busy"],
     childList: true,
     subtree: true,
   });
@@ -903,7 +1095,7 @@ export function createRowGlide(
     listeners.abort();
     clearOpenings();
     replayOffsets.delete(viewport);
-    carryPanel(null);
+    releasePress();
     changes.disconnect();
     reserve(0);
     frames.disconnect();

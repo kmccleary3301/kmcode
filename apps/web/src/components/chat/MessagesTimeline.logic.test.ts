@@ -4349,6 +4349,28 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
     });
   };
 
+  it("keeps the answer in place until all the requested work can appear together", () => {
+    const input = {
+      timelineEntries: makeEntries(true),
+      latestRun: {
+        runId: run1,
+        status: "completed" as const,
+        startedAt: DateTime.formatIso(at(0)),
+        completedAt: DateTime.formatIso(at(10)),
+      },
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    };
+    const collapsed = deriveMessagesTimelineRows(input);
+    const loading = deriveMessagesTimelineRows({ ...input, expandedRunIds: new Set([run1]) });
+    expect(loading.find((row) => row.kind === "turn-fold")).toMatchObject({
+      expanded: true,
+      deferredWorkItemIds: ["cmd-anchor"],
+    });
+    expect(loading.map((row) => row.id)).toEqual(collapsed.map((row) => row.id));
+  });
+
   it.each(["hideAll", "hideSuccessful"] as const)(
     "keeps a deferredTurn fold reachable under %s without leaking the hidden tool row",
     (toolCallVisibility) => {

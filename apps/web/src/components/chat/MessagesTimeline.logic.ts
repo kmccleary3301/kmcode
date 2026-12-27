@@ -2738,8 +2738,20 @@ export function deriveMessagesTimelineRows(
   }
   const collapsedEntryIds = new Set(turnGroups?.completedWakeIds);
   const collapsedFoldMemberIds = new Set<string>();
+  const deferredByFold = new Map<TurnFold, string[]>();
   for (const fold of foldsByAnchorEntryId.values()) {
-    if (!input.expandedRunIds?.has(fold.runId)) {
+    const deferredWorkItemIds = [...fold.entryIds].flatMap((entryId) => {
+      const entry = timelineEntryById.get(entryId);
+      return entry?.kind === "work" &&
+        entry.entry.projectedItem?.item.deferredWork &&
+        !supersededWorkItemIds.has(String(entry.entry.projectedItem.sourceItemId))
+        ? [String(entry.entry.projectedItem.sourceItemId)]
+        : [];
+    });
+    if (deferredWorkItemIds.length) deferredByFold.set(fold, deferredWorkItemIds);
+    // The header owns the request. Keep the collapsed rows until the last anchor is replaced,
+    // or a partial set of steps displaces the answer before the first screen is available.
+    if (!input.expandedRunIds?.has(fold.runId) || deferredWorkItemIds.length) {
       for (const entryId of fold.hiddenEntryIds) {
         collapsedEntryIds.add(entryId);
       }
@@ -3242,24 +3254,18 @@ export function deriveMessagesTimelineRows(
     const turnFold = foldsByAnchorEntryId.get(timelineEntry.id);
     if (turnFold) {
       const expanded = input.expandedRunIds?.has(turnFold.runId) ?? false;
-      const deferredWorkItemIds = [...turnFold.entryIds].flatMap((entryId) => {
-        const entry = timelineEntryById.get(entryId);
-        return entry?.kind === "work" &&
-          entry.entry.projectedItem?.item.deferredWork &&
-          !supersededWorkItemIds.has(String(entry.entry.projectedItem.sourceItemId))
-          ? [String(entry.entry.projectedItem.sourceItemId)]
-          : [];
-      });
+      const deferredWorkItemIds = deferredByFold.get(turnFold);
       nextRows.push({
         kind: "turn-fold",
         id: `turn-fold:${turnFold.runId}`,
-        ...(deferredWorkItemIds.length > 0 ? { deferredWorkItemIds } : {}),
+        ...(deferredWorkItemIds ? { deferredWorkItemIds } : {}),
         createdAt: turnFold.createdAt,
-        historyEndOrdinal: expanded
-          ? timelineEntryHistoryOrdinal(timelineEntry)
-          : timelineEntryHistoryOrdinal(
-              timelineEntryById.get([...turnFold.hiddenEntryIds].at(-1)!),
-            ),
+        historyEndOrdinal:
+          expanded && !deferredWorkItemIds
+            ? timelineEntryHistoryOrdinal(timelineEntry)
+            : timelineEntryHistoryOrdinal(
+                timelineEntryById.get([...turnFold.hiddenEntryIds].at(-1)!),
+              ),
         runId: turnFold.runId,
         label: turnFold.label,
         agents: agentsByRun.get(turnFold.runId),

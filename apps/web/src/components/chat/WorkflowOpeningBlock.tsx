@@ -214,7 +214,7 @@ function WorkflowScript(props: { readonly script: string }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
   const revealRef = findRevealRef(() => setExpanded(true));
-  const { ref: contentRef, tallEnough: canFold } = useTallEnoughToFold();
+  const { ref: contentRef, tallEnough: canFold } = useTallEnoughToFold(props.script);
   const folded = canFold && !expanded;
   const pressFold = usePressedFold(contentRef);
   return (

@@ -19,6 +19,8 @@ import {
   useReceipt,
 } from "./timelineArrival";
 
+const PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
 function Draft() {
   return (
     <div data-t3-surface="canvas">
@@ -92,6 +94,16 @@ it("lands two quick sends, and shows both messages and the empty composer again"
   await vi.waitFor(() => expect(document.querySelector(".prompt-flight")).toBeNull(), 3000);
   for (const bubble of [first, second]) expect(bubble.closest("[data-prompt-landing]")).toBeNull();
   expect(surface.hasAttribute("data-prompt-lift")).toBe(false);
+});
+
+it("lets the words go at the first new input while their message is still to come", async () => {
+  await using screen = await render(<Draft />);
+  startPromptFlight(screen.container.querySelector('[data-testid="surface"]'), "elsewhere");
+  const editor = screen.container.querySelector<HTMLElement>('[data-testid="draft"]')!;
+  editor.textContent = "";
+  await vi.waitFor(() => expect(document.querySelector(".prompt-flight-well")).not.toBeNull());
+  editor.dispatchEvent(new InputEvent("beforeinput", { bubbles: true }));
+  expect(document.querySelector(".prompt-flight-well")).toBeNull();
 });
 
 it("lets the words go when their message never shows up", async () => {
@@ -280,6 +292,60 @@ it.each([true, false])(
   },
 );
 
+it("holds nothing while a queued card waits, and takes off from where the reader left it", async () => {
+  await using screen = await render(<Draft />);
+  const canvas = screen.container.firstElementChild!;
+  const viewport = document.createElement("div");
+  viewport.className = "messages-timeline-scroll";
+  viewport.style.cssText = "height:300px;overflow-y:auto";
+  viewport.innerHTML =
+    '<div style="height:600px"></div><ol><li data-queued-message-id="outgoing"><div data-queued-message-bubble><p data-queued-message-text>Keep bold and code</p></div></li></ol>';
+  const row = canvas.querySelector<HTMLElement>('[data-message-id="outgoing"]')!;
+  viewport.firstElementChild!.after(row);
+  canvas.prepend(viewport);
+  viewport.scrollTop = 1000;
+  const follows: boolean[] = [];
+  viewport.addEventListener("follow-prompt", (event) =>
+    follows.push((event as CustomEvent<{ now: boolean }>).detail.now),
+  );
+  const card = viewport.querySelector<HTMLElement>("li")!;
+  // The browser has painted the scroll and the flight has read it.
+  const laidOut = () =>
+    new Promise<void>((resolve) => {
+      const observer = new ResizeObserver(() => {
+        observer.disconnect();
+        resolve();
+      });
+      observer.observe(card);
+    });
+
+  const refuse = promotePrompt(card, "outgoing", false)!;
+  viewport.scrollTop -= 40;
+  const left = viewport.scrollTop;
+  await laidOut();
+  refuse();
+  await laidOut();
+  expect(viewport.scrollTop).toBe(left);
+  expect(viewport.dataset.promptScroll).toBeUndefined();
+  expect(follows).toEqual([false]);
+
+  promotePrompt(card, "outgoing", false);
+  viewport.scrollTop -= 20;
+  await laidOut();
+  await laidOut();
+  const seen = card.querySelector("p")!.getBoundingClientRect().top;
+  card.remove();
+  appendBubble(screen.container);
+  await vi.waitFor(() => expect(document.querySelector(".prompt-flight-shell")).not.toBeNull());
+  const ink = document.querySelector<HTMLElement>(".prompt-flight-ink")!;
+  for (const animation of document.getAnimations()) {
+    animation.pause();
+    animation.currentTime = 0;
+  }
+  expect(Math.abs(ink.getBoundingClientRect().top - seen)).toBeLessThan(4);
+  expect(follows).toEqual([false, false, true]);
+});
+
 it("keeps all four decoded pictures in order through upload ID changes and slow replacement", async () => {
   await using screen = await render(<div data-chat-composer-expanded-image="true" />);
   const source = screen.container.querySelector<HTMLElement>(
@@ -347,6 +413,25 @@ it("keeps all four decoded pictures in order through upload ID changes and slow 
   expect([...destination.querySelectorAll("canvas")]).toEqual(photos.map((photo) => photo.bitmap));
   releasePromptImages("pictures", photos);
   expect(promptImageAspect("pictures", 0)).toBeUndefined();
+
+  // The draft's own copy is on loan. Only the uploaded picture takes over.
+  const [slot, other] = [...destination.children] as [Element, Element];
+  const loan = URL.createObjectURL(await (await fetch(PIXEL)).blob());
+  const show = async (place: Element, src: string) => {
+    const picture = new Image();
+    picture.src = src;
+    place.prepend(picture);
+    await picture.decode();
+    picture.dispatchEvent(new Event("load"));
+    return picture;
+  };
+  const image = await show(slot, loan);
+  await show(other, PIXEL);
+  await vi.waitFor(() => expect(other.querySelector("canvas")).toBeNull());
+  expect(slot.querySelector("canvas")).not.toBeNull();
+  image.src = PIXEL;
+  await vi.waitFor(() => expect(slot.querySelector("canvas")).toBeNull());
+  URL.revokeObjectURL(loan);
 });
 
 it("lands immediately under reduced motion", async () => {

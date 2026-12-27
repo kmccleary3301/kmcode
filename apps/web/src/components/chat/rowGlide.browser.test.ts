@@ -622,6 +622,29 @@ describe("row glide", () => {
     await vi.waitFor(() => expect(cell.dataset.carries).toBeUndefined());
   });
 
+  it("opens a step along with the next row when the list tells its height a frame early", async () => {
+    using glided = list(["a", "b"], false);
+    const { rows, cells } = glided;
+    await seen();
+    const cell = cells.get("a")!;
+    const room = () => cell.style.getPropertyValue("--row-room");
+    glided.press("a");
+    cell.style.height = "100px";
+    rows.style.height = `${100 + ROW}px`;
+    await seen();
+    expect(room()).toBe(`${ROW}px`);
+    cells.get("b")!.style.top = "100px";
+    await vi.waitFor(() => expect(room()).toBe("100px"));
+    const [reveal, travel] = [cell, cells.get("b")!].map((row) =>
+      row
+        .getAnimations()
+        .find((animation) => animation.id === "row-glide")!
+        .effect!.getTiming(),
+    );
+    expect(reveal!.duration).toBe(travel!.duration);
+    expect(reveal!.easing).toBe(travel!.easing);
+  });
+
   it("takes a sent message up from the queue it waited in, also as the queue's space closes", async () => {
     using glided = list(five);
     const { viewport, cells } = glided;

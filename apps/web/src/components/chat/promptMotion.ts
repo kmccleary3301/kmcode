@@ -1,6 +1,7 @@
 import { useLayoutEffect, type RefObject } from "react";
 import { ADJUST_MS, DISCLOSURE_EASING, FEEDBACK_MS, motionPreference } from "~/lib/motion";
 import {
+  carriedPlaces,
   carryTranscript,
   FOLLOW_PROMPT,
   holdPromptRows,
@@ -11,6 +12,7 @@ import {
 import {
   capturePromptImages,
   handOffImages,
+  movedPromptImages,
   movePromptImages,
   releasePromptImages,
 } from "./attachmentMotion";
@@ -29,6 +31,8 @@ const SWAP_MS = 90;
 const WRAP_PX = 48;
 const HINT_MS = 90;
 const WAIT_MS = 600;
+/** A queued card waits in its place, so a slow server costs nothing. */
+const PROMOTE_WAIT_MS = 15_000;
 const COMPILE_MS = 120;
 const ONE_LINE_PX = 32;
 
@@ -137,7 +141,7 @@ const inside = (boxes: readonly Box[]) =>
     )
     .join("");
 
-const active = new Map<string, { surface: HTMLElement; cancel: () => void }>();
+const active = new Map<string, { surface: HTMLElement; cancel: () => void; sync: () => void }>();
 const keyboardUntil = new WeakMap<Document, number>();
 const queuing = new Set<string>();
 
@@ -158,6 +162,17 @@ export function animateSubmission(id: string, queued: boolean, animate: () => vo
 export function startPromptFlight(surface: HTMLElement | null, id: string) {
   if (surface) fly(surface, id, queuing.has(id) ? "queue" : "send");
 }
+
+/** Names the message a press sent, and takes the reader to the end once it is there. */
+const followPrompt = (viewport: HTMLElement, id: string, now: boolean) =>
+  viewport.dispatchEvent(new CustomEvent(FOLLOW_PROMPT, { detail: { id, now } }));
+
+/** Queue cards leave with the commit that brings the message. This holds the rows before any
+ * other observer of that commit can move them. */
+export const settlePrompt = (id: string) => active.get(id)?.sync();
+
+/** The message has no place to land in, such as a card behind "Show all". */
+export const dropPrompt = (id: string) => active.get(id)?.cancel();
 
 export function promotePrompt(item: HTMLElement, id: string, keyboard: boolean) {
   const canvas = item.closest<HTMLElement>('[data-t3-surface="canvas"]');
@@ -186,8 +201,9 @@ function fly(
     keyboardSend(doc) ||
     motionPreference(surface) !== "full" ||
     !!doc.documentElement.dataset.mobileComposerRouteTransition;
-  const source = origin.getBoundingClientRect();
-  const edge = host.getBoundingClientRect().top;
+  let source = origin.getBoundingClientRect();
+  let edge = host.getBoundingClientRect().top;
+  const pressed = source;
   const promote = path === "promote";
   const queued = path === "queue";
   const textSource = promote ? origin.querySelector<HTMLElement>(TEXT) : origin;
@@ -207,8 +223,22 @@ function fly(
   );
   const landed =
     !queued && moving ? holdPromptResponse(id, working?.offsetHeight || undefined) : undefined;
-  const rows =
-    moving && viewport ? holdPromptRows(viewport, edge, id, !queued, path === "send") : null;
+  let rows =
+    moving && viewport && !promote
+      ? holdPromptRows(viewport, edge, id, !queued, path === "send")
+      : null;
+  // Nothing is held while a queued card waits for the server: the reader can scroll, and a
+  // refusal has nothing to put back. Its last frame says where everything was seen.
+  let places: Map<string, number> | undefined;
+  const actions = item?.querySelector<HTMLElement>("[data-queue-actions]");
+  let actionsAt: DOMRect | undefined;
+  const look = () => {
+    if (!viewport || !origin.isConnected) return;
+    source = origin.getBoundingClientRect();
+    edge = host.getBoundingClientRect().top;
+    actionsAt = actions?.getBoundingClientRect();
+    places = carriedPlaces(viewport);
+  };
   const key = CSS.escape(id);
   const selector = queued ? `[data-queued-message-id="${key}"]` : `[data-message-id="${key}"]`;
   const abort = new AbortController();
@@ -225,7 +255,6 @@ function fly(
   let readyAt = 0;
   const rem = parseFloat(getComputedStyle(doc.documentElement).fontSize) || 16;
   let place: DOMRect | undefined;
-  let controls: HTMLElement | undefined;
   const clearHint = () => {
     if (surface.dataset.promptLift === id) delete surface.dataset.promptLift;
   };
@@ -241,7 +270,6 @@ function fly(
     clearHint();
     layer?.remove();
     well?.remove();
-    controls?.remove();
     if (destination) {
       handOffImages(photos, destination);
       delete destination.dataset.promptLanding;
@@ -249,12 +277,18 @@ function fly(
     releasePromptImages(id, photos);
     landed?.();
   };
-  // A queued card that never took off leaves the reader where they were.
-  const cancel = () => finish(promote && !travel);
+  const cancel = () => finish();
   const interrupt = () => finish(true);
   const lift = () => {
     if (well || !moving) return;
     view.cancelAnimationFrame(frame);
+    if (promote && viewport) {
+      followPrompt(viewport, id, true);
+      rows = holdPromptRows(viewport, edge, id, true, false, places);
+      movedPromptImages(photos, source.left - pressed.left, source.top - pressed.top);
+      view.clearTimeout(expiry);
+      expiry = view.setTimeout(cancel, WAIT_MS);
+    }
     layer = makeBox(doc);
     layer.className = "prompt-flight";
     layer.ariaHidden = "true";
@@ -279,7 +313,16 @@ function fly(
       node.style.top = `${-offset.top}px`;
     }
     for (const photo of photos) carriers[1]!.append(photo.node);
-    if (item && controls) {
+    if (actions && actionsAt) {
+      const controls = bareCopy(actions);
+      for (const span of controls.querySelectorAll<HTMLElement>("span.opacity-0"))
+        span.style.opacity = "1";
+      Object.assign(controls.style, {
+        position: "absolute",
+        top: `${actionsAt.top}px`,
+        left: `${actionsAt.left}px`,
+        width: `${actionsAt.width}px`,
+      });
       layer.append(controls);
       controls.animate([{ opacity: 1 }, { opacity: 0 }], {
         duration: SWAP_MS,
@@ -331,7 +374,8 @@ function fly(
     if (!canvas.isConnected || !surface.isConnected || layer?.isConnected === false)
       return finish();
     if (!destination) {
-      rows?.track();
+      if (promote && !well) look();
+      else rows?.track();
       frame = view.requestAnimationFrame(step);
       return;
     }
@@ -451,21 +495,7 @@ function fly(
     if (viewport) carryTranscript(viewport, view.performance.now() + SEND_TIMING.duration);
   }
   if (item) {
-    const actions = item.querySelector<HTMLElement>("[data-queue-actions]");
-    if (actions && moving) {
-      const box = actions.getBoundingClientRect();
-      controls = bareCopy(actions);
-      for (const span of controls.querySelectorAll<HTMLElement>("span.opacity-0"))
-        span.style.opacity = "1";
-      Object.assign(controls.style, {
-        position: "absolute",
-        top: `${box.top}px`,
-        left: `${box.left}px`,
-        width: `${box.width}px`,
-      });
-    }
-    viewport?.dispatchEvent(new CustomEvent(FOLLOW_PROMPT, { detail: id }));
-    // The list goes to its end at once. What is on screen stays put until the message is there.
+    if (viewport) followPrompt(viewport, id, !moving);
     if (moving) step();
   }
   const reject = () => {
@@ -473,7 +503,7 @@ function fly(
     cancel();
   };
   if (!moving && !photos.length) return reject;
-  active.set(id, { surface, cancel });
+  active.set(id, { surface, cancel, sync });
   observer.observe(canvas, { childList: true, characterData: true, subtree: true });
   if (viewport && moving)
     layout.observe(viewport, { attributes: true, attributeFilter: ["style"], subtree: true });
@@ -500,6 +530,8 @@ function fly(
   editor?.addEventListener(
     "beforeinput",
     () => {
+      // A copy with nowhere to go yet would lie over the new words.
+      if (well && !travel) return cancel();
       if (well) {
         for (const animation of well.getAnimations()) animation.cancel();
         well.style.clipPath = layer?.style.clipPath ?? "";
@@ -508,7 +540,7 @@ function fly(
     },
     options,
   );
-  expiry = view.setTimeout(cancel, promote ? 4000 : WAIT_MS);
+  expiry = view.setTimeout(cancel, promote ? PROMOTE_WAIT_MS : WAIT_MS);
   return reject;
 }
 

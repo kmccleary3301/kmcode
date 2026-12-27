@@ -42,7 +42,7 @@ import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { ADJUST_MS, motionPreference } from "~/lib/motion";
-import { promotePrompt, keyboardSend } from "./promptMotion";
+import { dropPrompt, keyboardSend, promotePrompt, settlePrompt } from "./promptMotion";
 import { GLIDE_ID, SEND_TIMING } from "./rowGlide";
 import {
   useId,
@@ -86,6 +86,8 @@ export interface EditQueuedRunRequest {
 
 // A longer queue shows its first messages and a button that shows the rest.
 const QUEUE_VISIBLE_ROWS = 3;
+/** A send this slow says which message it is about. */
+const SLOW_SEND_MS = 150;
 
 export interface QueuedRunsControlHandle {
   steerNext: (repeat: boolean) => boolean;
@@ -144,6 +146,7 @@ export function QueuedRunsControl({
   const [showAll, setShowAll] = useState(false);
   const queueListId = useId();
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
+  const [slowRunId, setSlowRunId] = useState<RunId | null>(null);
   const steerInFlightRef = useRef(false);
   // Run-only acknowledgements can resurrect pending rows after cancellation or startup.
   const acknowledgedMessageIds = new Set((projection?.messages ?? []).map((message) => message.id));
@@ -216,6 +219,17 @@ export function QueuedRunsControl({
   ];
 
   const list = useRef<HTMLOListElement>(null);
+  const flight = useRef<{ readonly id: string; readonly cancel: () => void } | undefined>(
+    undefined,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A card of one thread must not fly over the next.
+  useLayoutEffect(
+    () => () => flight.current?.cancel(),
+    [
+      // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A flight belongs to the thread it started in.
+      props.threadId,
+    ],
+  );
   const sendQueuedMessage = async (queuedRunId: RunId, keyboard = false) => {
     const startsOwnTurn = queued.some(
       (entry) => entry.run.id === queuedRunId && entry.startsOwnTurn,
@@ -228,8 +242,11 @@ export function QueuedRunsControl({
         `[data-queued-message-id="${CSS.escape(messageId)}"]`,
       );
     const cancelFlight = item && messageId ? promotePrompt(item, messageId, keyboard) : undefined;
+    flight.current =
+      messageId && cancelFlight ? { id: messageId, cancel: cancelFlight } : undefined;
     steerInFlightRef.current = true;
     setBusyRunId(queuedRunId);
+    const slow = window.setTimeout(() => setSlowRunId(queuedRunId), SLOW_SEND_MS);
     const result = workflow?.canSendNow
       ? await resume({
           environmentId: props.environmentId,
@@ -242,6 +259,8 @@ export function QueuedRunsControl({
           })
         : null;
     steerInFlightRef.current = false;
+    window.clearTimeout(slow);
+    setSlowRunId(null);
     setBusyRunId(null);
     if (!result || result._tag === "Failure") cancelFlight?.();
     if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -303,6 +322,16 @@ export function QueuedRunsControl({
     "|",
   );
   const previousOrder = useRef("");
+  const collapsible = items.length > QUEUE_VISIBLE_ROWS;
+  const visibleItems = collapsible && !showAll ? items.slice(0, QUEUE_VISIBLE_ROWS - 1) : items;
+  const hidden = items
+    .slice(visibleItems.length)
+    .map((item) => item.messageId ?? item.key)
+    .join("|");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A draft on its way to a card behind "Show all" ends before the paint.
+  useLayoutEffect(() => {
+    for (const id of hidden.split("|")) dropPrompt(id);
+  }, [hidden]);
   // Measure from the fixed bottom of the list. React owns removals, so no fading deletion
   // copy competes with the promoted message, even when the list itself goes away.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure surviving queue cards before paint.
@@ -318,6 +347,7 @@ export function QueuedRunsControl({
     for (const card of ol.querySelectorAll<HTMLElement>(":scope > li"))
       next.set(card, card.offsetTop - bottom);
     // A message in flight holds and moves the cards along with the rows.
+    if (flight.current) settlePrompt(flight.current.id);
     if (ol.closest<HTMLElement>(".messages-timeline-scroll")?.dataset.promptScroll !== undefined)
       return;
     const instant = keyboardSend(ol.ownerDocument) || motionPreference(ol) !== "full";
@@ -348,9 +378,6 @@ export function QueuedRunsControl({
     });
     setBusyRunId(null);
   };
-
-  const collapsible = items.length > QUEUE_VISIBLE_ROWS;
-  const visibleItems = collapsible && !showAll ? items.slice(0, QUEUE_VISIBLE_ROWS - 1) : items;
 
   const move = async (runId: RunId, beforeRunId: RunId | null, expand: boolean) => {
     if (expand) setShowAll(true);
@@ -402,6 +429,7 @@ export function QueuedRunsControl({
               );
           const lastCollapsedRow = collapsible && !showAll && position === visibleItems.length - 1;
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
+          const sending = item.runId !== null && item.runId === slowRunId;
           // The server decides on the agent's text, and a goal command can stop the turn.
           const sentText = { text: item.message?.text ?? item.text, attachments: item.attachments };
           const movesCommandFirst = isSlashCommand(sentText) && parseGoalCommand(sentText) === null;
@@ -486,6 +514,7 @@ export function QueuedRunsControl({
                         size="xs"
                         variant="ghost-muted"
                         disabled={item.runId === null || busyRunId !== null || betweenSteers}
+                        aria-busy={sending}
                         onPointerDown={(event) => event.preventDefault()}
                         onClick={(event) => {
                           if (item.runId !== null) {
@@ -493,8 +522,16 @@ export function QueuedRunsControl({
                           }
                         }}
                       >
-                        <ArrowUpIcon />
-                        <T>Send now</T>
+                        {sending ? <Clock3Icon aria-hidden /> : <ArrowUpIcon />}
+                        {/* Both take their room, so nothing beside them moves. */}
+                        <span className="grid *:col-start-1 *:row-start-1">
+                          <span className={cn(sending && "invisible")}>
+                            <T>Send now</T>
+                          </span>
+                          <span className={cn(!sending && "invisible")}>
+                            <T>Sending</T>
+                          </span>
+                        </span>
                         {item.serverIndex === 0 && steerShortcutKeyParts ? (
                           <span aria-hidden className="inline-flex pointer-coarse:hidden">
                             <KbdGroup>

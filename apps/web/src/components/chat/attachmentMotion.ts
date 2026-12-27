@@ -77,7 +77,7 @@ export function attachRemovalMotion(list: HTMLElement | null) {
 interface PromptImage {
   readonly node: HTMLDivElement;
   readonly bitmap: HTMLCanvasElement;
-  readonly source: DOMRect;
+  source: DOMRect;
   readonly radius: number;
   readonly attachmentId: string | undefined;
   readonly index: number;
@@ -144,6 +144,16 @@ export function capturePromptImages(root: HTMLElement, id: string) {
   }
   if (photos.length) inTransit.set(id, photos);
   return photos;
+}
+
+/** The card that held the pictures moved between the press and its departure. */
+export function movedPromptImages(photos: PromptImage[], x: number, y: number) {
+  for (const photo of photos) {
+    const { left, top, width, height } = photo.source;
+    photo.source = new DOMRect(left + x, top + y, width, height);
+    photo.node.style.left = `${left + x}px`;
+    photo.node.style.top = `${top + y}px`;
+  }
 }
 
 function targets(photos: PromptImage[], destination: HTMLElement) {
@@ -299,7 +309,8 @@ export function handOffImages(photos: PromptImage[], destination: HTMLElement) {
     bitmap.ariaHidden = "true";
     const release = () => {
       const next = slot.querySelector("img");
-      if (!next?.complete || !next.naturalWidth) return;
+      // The composer's own copy goes away once the uploaded one has a URL.
+      if (!next?.complete || !next.naturalWidth || next.currentSrc.startsWith("blob:")) return;
       // A completed request can still have a pending asynchronous decode, especially
       // while its row has been fully transparent. Keep the old pixels for one paint.
       const src = next.currentSrc;

@@ -45,6 +45,25 @@ export function scrollEnd(viewport: HTMLElement) {
   return viewport.scrollHeight - pad - viewport.clientHeight;
 }
 
+/** What moves with a prompt: the Legend cells, and the queue, which stands under the list and scrolls with it. */
+const carriedCells = (viewport: HTMLElement) => [
+  ...Array.from(viewport.querySelectorAll<HTMLElement>("[data-timeline-row-id]"), (row) => ({
+    key: row.dataset.timelineRowId!,
+    cell: row.closest(".messages-timeline-row-frame")?.parentElement,
+  })),
+  ...Array.from(viewport.querySelectorAll<HTMLElement>("li[data-queued-message-id]"), (cell) => ({
+    key: `queue:${cell.dataset.queuedMessageId}`,
+    cell,
+  })),
+];
+
+export function carriedPlaces(viewport: HTMLElement) {
+  const places = new Map<string, number>();
+  for (const { key, cell } of carriedCells(viewport))
+    if (cell) places.set(key, cell.getBoundingClientRect().top);
+  return places;
+}
+
 /**
  * A prompt has to capture the old layout even after a long idle period, when the live
  * observer is asleep. Translate the Legend cells (their contents are paint-contained).
@@ -56,27 +75,15 @@ export function holdPromptRows(
   id: string,
   follow: boolean,
   cuts = follow,
+  places = carriedPlaces(viewport),
 ) {
   const end = scrollEnd(viewport);
   const gap = Math.max(0, end - viewport.scrollTop);
   const visible = Math.max(0, edge - viewport.getBoundingClientRect().top);
   const cut = cuts ? historyCut(gap, visible) : 0;
-  const cells = () => [
-    ...Array.from(viewport.querySelectorAll<HTMLElement>("[data-timeline-row-id]"), (row) => ({
-      key: row.dataset.timelineRowId!,
-      cell: row.closest(".messages-timeline-row-frame")?.parentElement,
-    })),
-    // The queue stands under the list and scrolls with it.
-    ...Array.from(viewport.querySelectorAll<HTMLElement>("li[data-queued-message-id]"), (cell) => ({
-      key: `queue:${cell.dataset.queuedMessageId}`,
-      cell,
-    })),
-  ];
-  const from = new Map<string, number>();
+  const cells = () => carriedCells(viewport);
+  const from = new Map([...places].map(([key, top]) => [key, top - cut]));
   const effects = new Map<HTMLElement, { animation: Animation; distance: number; whole: number }>();
-  for (const { key, cell } of cells()) {
-    if (cell) from.set(key, cell.getBoundingClientRect().top - cut);
-  }
   for (const { cell } of cells()) {
     for (const animation of cell?.getAnimations() ?? []) {
       if (animation.id === GLIDE_ID) animation.cancel();
@@ -136,11 +143,17 @@ export function holdPromptRows(
     finish(interrupted: boolean) {
       if (owns()) {
         if (interrupted) {
-          const anchor = [...effects.entries()].find(([cell]) => cell.isConnected)?.[1];
-          if (anchor) {
-            const remaining = 1 - (anchor.animation.effect?.getComputedTiming().progress ?? 0);
-            viewport.scrollTop -= anchor.distance * remaining;
+          // What the reader looks at stays there: the first row in view.
+          const top = viewport.getBoundingClientRect().top;
+          let anchor: { distance: number; animation: Animation } | undefined;
+          let first = Number.POSITIVE_INFINITY;
+          for (const [cell, effect] of effects) {
+            const box = cell.getBoundingClientRect();
+            if (!cell.isConnected || box.bottom <= top || box.top >= first) continue;
+            first = box.top;
+            anchor = effect;
           }
+          if (anchor) viewport.scrollTop -= anchor.distance * unfinished(anchor.animation);
         }
         delete viewport.dataset.promptScroll;
       }
@@ -758,13 +771,19 @@ export function createRowGlide(
         edge = lane.row.cell;
       }
 
+    // The list can publish its height and its rows' places in different frames, and room kept at
+    // the end can take up all of the growth. Only the pressed row itself tells which way it goes.
+    const own = pressed && pressed.cell === pressedCell ? lanes[rows.indexOf(pressed)] : undefined;
+    const opened = own
+      ? own.end - own.start - Number.parseFloat(own.row.cell.style.getPropertyValue("--row-room"))
+      : grown;
     // A large fold can span most of the viewport. Give it the same soft tail as a send.
     const largeFold = grown < 0 && lanes.some(({ by }) => by > viewHeight / 4);
     const timing =
       delivered >= 0
         ? SEND_TIMING
         : toggled
-          ? { duration: grown > 0 ? OPEN_MS : CLOSE_MS, easing: DISCLOSURE_EASING }
+          ? { duration: opened > 0 ? OPEN_MS : CLOSE_MS, easing: DISCLOSURE_EASING }
           : chasing || largeFold
             ? { duration: GLIDE_MS, easing: GLIDE_EASING }
             : { duration: grown < 0 ? ARRIVE_MS : MOVE_MS, easing: MOVE_EASING };
@@ -811,11 +830,11 @@ export function createRowGlide(
         return;
       }
       if (row.cell === pressedCell) {
-        if (Math.abs(grown) >= 1) {
+        if (Math.abs(opened) >= 1) {
           const from = view.getComputedStyle(row.cell).clipPath;
           row.cell.style.setProperty("--row-room", `${end - start}px`);
           const clip = uncover(row.cell, from);
-          if (grown > 0) reveals.push(clip);
+          if (opened > 0) reveals.push(clip);
         }
       } else if (index !== delivered && covered >= 1 && (moves || own === undefined || takesOver)) {
         // For a long answer only the visible stretch travels, and a fold that turned around

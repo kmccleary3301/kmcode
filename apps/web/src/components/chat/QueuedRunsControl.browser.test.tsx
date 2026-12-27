@@ -204,6 +204,34 @@ it("keeps the send shortcut without sending while editing the first queued messa
   await expect.element(moveDown).not.toBeInTheDocument();
 });
 
+it("keeps Send now in place while the turn takes in the message before it", async () => {
+  setup();
+  const show = (canPromoteToSteer: boolean, stopBlocksPromotion = false) => {
+    state.workflow = {
+      activeRun: { id: "run:active" },
+      canPromoteToSteer,
+      queuedRuns: [
+        {
+          run: { id: RunId.make("run:next"), userMessageId: "message:next" },
+          text: "Then this",
+          attachments: [],
+          stopBlocksPromotion,
+        },
+      ],
+    };
+  };
+  show(true);
+  await using screen = await renderQueue();
+  const button = page.getByRole("button", { name: "Send now" });
+  await expect.element(button).toBeEnabled();
+  show(false);
+  await screen.rerender(<QueuedRunsControl {...baseProps} editBlockedReason="Sending" />);
+  await expect.element(button).toBeDisabled();
+  show(false, true);
+  await screen.rerender(<QueuedRunsControl {...baseProps} />);
+  await expect.element(button).not.toBeInTheDocument();
+});
+
 it("shows a queued code fragment with its first line's indentation", async () => {
   setup();
   const fragment = "  retries: 3\n  timeout: 30";

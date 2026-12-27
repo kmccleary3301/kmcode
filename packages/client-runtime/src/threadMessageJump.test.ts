@@ -21,10 +21,13 @@ it("keeps what a jump looks for until its thread has shown it", () => {
 });
 
 it.each([
-  ["line 0\n\nline 1\n  line 2\nline 3", "…line 2 line…", 0.5],
+  ["line 0\n\nline 1\n  line 2\nline 3", "…line 2 line…", 2.5 / 4.5],
+  // Nine short lines take the page, not the long one with the most letters.
+  [`${"a\n".repeat(9)}${"word ".repeat(12)}`, "word word", 9 / 12],
+  [`${"word ".repeat(24)}\nend`, "end", 6 / 7],
   ["line 0", "somewhere else", 0],
   ["line 0", undefined, 0],
   ["", "line", 0],
-])("tells how far into a message its hit is", (message, text, progress) => {
-  expect(threadMessageJumpProgress(message, text)).toBeCloseTo(progress, 1);
+])("tells how far down a message its hit is", (message, text, progress) => {
+  expect(threadMessageJumpProgress(message, text, 20)).toBeCloseTo(progress, 5);
 });

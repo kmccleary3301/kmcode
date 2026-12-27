@@ -184,6 +184,26 @@ class ListEaseTest {
   }
 
   @Test
+  fun aTallCloseKeepsOnlyTheExposedPartOfTheLastPage() {
+    containers.removeAllViews()
+    val body = line(0, 500, value = "Body\n".repeat(40))
+    line(500, 600)
+    containers.bottom = 600
+    rows.note(content, 0)
+    val gap = android.graphics.Rect()
+    for (shift in listOf(-1200, -420, -100, 0)) {
+      body.translationY = shift.toFloat()
+      rows.exposed(content, 40, 600, gap)
+      assertEquals(minOf(-shift, 460), gap.height())
+      if (shift != 0) assertEquals(500, gap.bottom)
+    }
+    containers.removeAllViews()
+    rows.note(content, 0)
+    rows.exposed(content, 40, 600, gap)
+    assertEquals(560, gap.height())
+  }
+
+  @Test
   fun resizingTheClipCannotExposeAnUnpaintedTail() {
     containers.removeAllViews()
     line(0, 260)

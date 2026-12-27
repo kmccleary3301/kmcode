@@ -26,6 +26,7 @@ function ExpandedHtmlRender(props: {
   readonly title: string;
   readonly attachmentId: string;
   readonly initialEnhanced: boolean;
+  readonly loadEvents: ReturnType<typeof useAttachmentDocument>["loadEvents"] | undefined;
   readonly onCite?: ((text: string) => boolean) | undefined;
 }) {
   const { enhanced, setEnhanced } = useHtmlRenderAppearance(
@@ -40,6 +41,7 @@ function ExpandedHtmlRender(props: {
       enhanced={enhanced}
       setEnhanced={setEnhanced}
       nested={false}
+      {...props.loadEvents}
     />
   );
 }
@@ -139,7 +141,8 @@ export function AttachmentDocumentBody(props: {
   if (document.kind === "html") {
     return props.htmlRender ? (
       <ExpandedHtmlRender
-        key={document.uri}
+        key={`${document.uri}:${document.revision}`}
+        loadEvents={document.loadEvents}
         uri={document.uri}
         title={props.name}
         attachmentId={props.htmlAppearanceKey ?? props.name}

@@ -42,12 +42,32 @@ export function pendingThreadMessageJump(threadKey: string): ThreadMessageJump |
     : null;
 }
 
-/** How far into `message` a jump's text starts, from 0 to 1. Zero when it is not in there. */
-export function threadMessageJumpProgress(message: string, text: string | undefined): number {
-  const flat = (value: string) => value.replace(/\s+/g, " ").trim();
-  const whole = flat(message);
-  const at = whole.indexOf(flat(text?.replace(/^…|…$/g, "") ?? ""));
-  return at > 0 ? at / whole.length : 0;
+const flat = (value: string) => value.replace(/\s+/g, " ").trim();
+
+/**
+ * How far down `message` a jump's text starts, from 0 to 1, when a line holds about `columns`
+ * letters. Zero when it is not in there.
+ */
+export function threadMessageJumpProgress(
+  message: string,
+  text: string | undefined,
+  columns: number,
+): number {
+  const lines = message.split("\n").map(flat);
+  const at = lines
+    .filter(Boolean)
+    .join(" ")
+    .indexOf(flat(text?.replace(/^…|…$/g, "") ?? ""));
+  if (at <= 0) return 0;
+  let from = 0;
+  let rows = 0;
+  let above = 0;
+  for (const line of lines) {
+    if (line && from <= at) above = rows + Math.floor((at - from) / columns);
+    if (line) from += line.length + 1;
+    rows += line ? Math.ceil(line.length / columns) : 0.5;
+  }
+  return above / rows;
 }
 
 export function finishThreadMessageJump(threadKey: string): void {

@@ -154,6 +154,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import {
+  BAR_OUT,
   SHORT_FADE_IN,
   FADE_IN,
   PANEL_EXITING,
@@ -2104,11 +2105,16 @@ function ThreadDetailBody(
       ) : props.draftMode ? null : (
         <View className="flex-1" />
       )}
-      {props.draftMode?.content(
-        navigationHeaderHeight,
-        liveKeyboardHeight + estimatedOverlayHeight + 24,
-        draftViewportHeight,
-      )}
+      {/* The heading stays until the sent message takes its place. */}
+      {props.draftMode ? (
+        <Animated.View exiting={BAR_OUT} pointerEvents="box-none" className="absolute inset-0">
+          {props.draftMode.content(
+            navigationHeaderHeight,
+            liveKeyboardHeight + estimatedOverlayHeight + 24,
+            draftViewportHeight,
+          )}
+        </Animated.View>
+      ) : null}
       {showContent ? (
         <ThreadBrowserFloat
           key={selectedThreadKey}

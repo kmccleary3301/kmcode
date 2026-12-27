@@ -895,7 +895,7 @@ export function NewTaskDraftScreen(props: {
             testID="new-task-hero-scroll"
           >
             <View style={{ flexGrow: 1 }} />
-            <Animated.View style={fadeStyle(!leaving)}>{hero}</Animated.View>
+            {hero}
             <View style={{ flexGrow: 2 }} />
           </ScrollView>
         </View>

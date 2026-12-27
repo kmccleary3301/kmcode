@@ -86,6 +86,8 @@ export function useHtmlRenderAppearance(attachmentId: string, initialEnhanced = 
   return { enhanced, setEnhanced };
 }
 
+// A completed document can have a stalled font, script or compositor callback.
+const PAINT_LIMIT_MS = 1_000;
 const pagePaint =
   Platform.OS === "android"
     ? requireOptionalNativeModule<{ pageReady(tag: number, navigation: number): Promise<boolean> }>(
@@ -98,7 +100,7 @@ function PageLoading() {
     <View
       collapsable={false}
       pointerEvents="none"
-      className="absolute inset-0 overflow-hidden bg-thread-canvas"
+      className="absolute inset-0 justify-center overflow-hidden bg-thread-canvas"
     >
       <View className="absolute inset-0 justify-evenly px-4">
         {Array.from({ length: 12 }, (_, index) => (
@@ -191,6 +193,8 @@ function imagePreviewSource(message: unknown): FilePreviewSource | null {
 
 const withoutFragment = (url: string) => url.split("#", 1)[0];
 
+type PageFailure = "connection" | "missing" | "access" | "unavailable";
+
 export function HtmlRenderWebView(props: {
   readonly uri: string;
   readonly title: string;
@@ -199,7 +203,7 @@ export function HtmlRenderWebView(props: {
   readonly onLoad?: () => void;
   readonly enhanced: boolean;
   readonly setEnhanced: (enhanced: boolean) => void;
-  readonly onLoadError?: (reason?: string) => void;
+  readonly onLoadError?: (reason: PageFailure) => void;
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
@@ -213,7 +217,19 @@ export function HtmlRenderWebView(props: {
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const navigation = useRef(0);
-  const pending = props.nested && pagePaint !== null && !loaded;
+  const paintLimit = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const pending = pagePaint !== null && !loaded;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discard the deadline with the native page
+  useEffect(() => () => clearTimeout(paintLimit.current), []);
+  const invalidatePage = () => {
+    clearTimeout(paintLimit.current);
+    navigation.current++;
+  };
+  const reveal = (id: number) => {
+    if (navigation.current !== id || !container.current) return;
+    clearTimeout(paintLimit.current);
+    setLoaded(true);
+  };
   const [overflow, setOverflow] = useState(NO_OVERFLOW);
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
   const webView = useRef<WebView<object>>(null);
@@ -231,10 +247,10 @@ export function HtmlRenderWebView(props: {
     if (loaded) postAppearance(webView.current, props.enhanced);
   }, [loaded, props.enhanced]);
   const restart = () => {
-    navigation.current++;
+    invalidatePage();
     crashes.current += 1;
     if (crashes.current > 1) {
-      props.onLoadError?.();
+      props.onLoadError?.("unavailable");
       return;
     }
     setSelected("");
@@ -243,12 +259,12 @@ export function HtmlRenderWebView(props: {
     setOverflow(NO_OVERFLOW);
     setGeneration((value) => value + 1);
   };
-  const cutLoad = useCutWebViewLoad(() => props.onLoadError?.());
+  const cutLoad = useCutWebViewLoad(() => props.onLoadError?.("connection"));
   const scrollable = !props.nested || overflow.x || overflow.y;
   return (
     <View
       ref={container}
-      nativeID={pending ? "thread-page-pending" : undefined}
+      nativeID={props.nested && pending ? "thread-page-pending" : undefined}
       collapsable={false}
       style={
         props.nested
@@ -290,41 +306,44 @@ export function HtmlRenderWebView(props: {
         pointerEvents={pending ? "none" : "auto"}
         onLoadStart={() => {
           cutLoad.handleLoadStart();
-          navigation.current++;
-          if (props.nested && pagePaint) setLoaded(false);
+          invalidatePage();
+          if (pagePaint) setLoaded(false);
         }}
         onLoadProgress={cutLoad.handleLoadProgress}
         onLoad={(event) => void (event.nativeEvent.loading || props.onLoad?.())}
-        onLoadEnd={() => {
+        onLoadEnd={(event) => {
           cutLoad.handleLoadEnd();
+          if ("code" in event.nativeEvent) return;
           shownTheme.current = theme;
           if (theme !== initialTheme) postTheme(webView.current, theme);
-          if (!props.nested || !pagePaint) {
+          if (!pagePaint) {
             setLoaded(true);
             return;
           }
-          // Wait for layout in this document, then for Chromium to submit
-          // that visual state. Navigation and remount both invalidate it.
+          // Fixed and absolutely positioned pages need no in-flow content.
+          // Give layout a frame to paint before requesting Chromium's fence.
           const id = navigation.current;
+          clearTimeout(paintLimit.current);
+          paintLimit.current = setTimeout(() => reveal(id), PAINT_LIMIT_MS);
           webView.current?.injectJavaScript(`
-            document.fonts.ready.then(() => {
-              const observer = new ResizeObserver(() => {
-                const box = document.body.getBoundingClientRect();
-                if (!box.width || (!box.height && !document.body.scrollHeight)) return;
-                observer.disconnect();
-                requestAnimationFrame(() => window.ReactNativeWebView.postMessage(
-                  JSON.stringify({type:"t3-page-layout",id:${id}})
-                ));
-              });
-              observer.observe(document.body);
-            });
+            document.fonts.ready.then(() => requestAnimationFrame(() =>
+              requestAnimationFrame(() => window.ReactNativeWebView.postMessage(
+                JSON.stringify({type:"t3-page-layout",id:${id}})
+              ))
+            ));
             true;`);
         }}
-        onError={(event) => props.onLoadError?.(event.nativeEvent.description)}
+        onError={() => props.onLoadError?.("connection")}
         onHttpError={(event) => {
-          if (withoutFragment(event.nativeEvent.url) === withoutFragment(props.uri)) {
-            props.onLoadError?.(`HTTP ${event.nativeEvent.statusCode}`);
-          }
+          if (withoutFragment(event.nativeEvent.url) !== withoutFragment(props.uri)) return;
+          const status = event.nativeEvent.statusCode;
+          props.onLoadError?.(
+            status === 401 || status === 403
+              ? "access"
+              : status === 404 || status === 410
+                ? "missing"
+                : "unavailable",
+          );
         }}
         onContentProcessDidTerminate={restart}
         onRenderProcessGone={restart}
@@ -336,7 +355,6 @@ export function HtmlRenderWebView(props: {
         onMessage={(event: WebViewMessageEvent) => {
           const message = parseMessage(event.nativeEvent.data);
           if (
-            props.nested &&
             pagePaint &&
             typeof message === "object" &&
             message !== null &&
@@ -348,9 +366,12 @@ export function HtmlRenderWebView(props: {
             const id = navigation.current;
             const tag = findNodeHandle(container.current);
             if (tag != null)
-              void pagePaint.pageReady(tag, id).then((ready) => {
-                if (ready && navigation.current === id && container.current) setLoaded(true);
-              });
+              void pagePaint.pageReady(tag, id).then(
+                (ready) => {
+                  if (ready) reveal(id);
+                },
+                () => reveal(id),
+              );
             return;
           }
           const image = imagePreviewSource(message);
@@ -448,13 +469,12 @@ export function ThreadHtmlRender(props: {
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [uri, setUri] = useState<string | null>(null);
   if (uri === null && asset._tag === "Success") setUri(asset.url);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<PageFailure | null>(null);
   const [attempt, setAttempt] = useState(0);
   const retried = useRef(false);
-  const handleLoadError = (reason?: string) => {
-    const cause = reason || gt`Page unavailable`;
+  const handleLoadError = (cause: PageFailure) => {
     // Only expired credentials can be fixed by refreshing a signed URL.
-    if (retried.current || (reason !== "HTTP 401" && reason !== "HTTP 403")) {
+    if (retried.current || cause !== "access") {
       setFailure(cause);
       return;
     }
@@ -474,12 +494,17 @@ export function ThreadHtmlRender(props: {
 
   if (failure !== null || (uri === null && asset._tag === "Failure")) {
     const reason =
-      failure ??
-      (asset._tag === "Failure" && asset.reason === "disconnected"
-        ? gt`Disconnected`
-        : asset._tag === "Failure" && asset.reason === "missing-file-access"
-          ? gt`This connection cannot read host files. Pair again with a new link to view it.`
-          : gt`Could not load the page file.`);
+      failure === "connection"
+        ? gt`Connection lost while loading the page.`
+        : failure === "missing"
+          ? gt`This page is no longer available.`
+          : failure !== null
+            ? gt`Page unavailable`
+            : asset._tag === "Failure" && asset.reason === "disconnected"
+              ? gt`Disconnected`
+              : asset._tag === "Failure" && asset.reason === "missing-file-access"
+                ? gt`This connection cannot read host files. Pair again with a new link to view it.`
+                : gt`Could not load the page file.`;
     return (
       <View
         style={{ minHeight: 96, marginBottom: ROW_BOTTOM_MARGIN }}
@@ -488,15 +513,7 @@ export function ThreadHtmlRender(props: {
         {failure !== null ? (
           <NewSessionListener environmentId={props.environmentId} onSession={reload} />
         ) : null}
-        <Text className="flex-1 text-sm text-foreground-muted">
-          {reason.startsWith("HTTP ") ? (
-            <>
-              <T>Page unavailable</T> ({reason})
-            </>
-          ) : (
-            reason
-          )}
-        </Text>
+        <Text className="flex-1 text-sm text-foreground-muted">{reason}</Text>
         <View>
           <Button label={gt`Try again`} tone="secondary" onPress={reload} />
         </View>

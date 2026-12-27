@@ -209,6 +209,34 @@ internal class Rows {
     return (message || feedback) && through >= end - AT_END_PX
   }
 
+  // A fold can have continuous final layout while the presented rows
+  // are still far apart. Only fill between their actual clipped edges.
+  fun exposed(content: ViewGroup, start: Int, end: Int, gap: Rect) {
+    var through = start
+    val offset = content.translationY.roundToInt() - scroll
+    gap.setEmpty()
+    val layer = views.firstOrNull()?.parent as? ViewGroup
+    if (layer == null || layer.alpha <= 0f || (layer.parent as? View)?.alpha == 0f || content.alpha <= 0f) {
+      gap.set(0, start, content.width, end)
+      return
+    }
+    fun extend(to: Int) {
+      if (to - through > maxOf(AT_END_PX, gap.height())) gap.set(0, through, content.width, to)
+    }
+    for (view in views) {
+      val row = this[view]
+      val top = row.top + view.translationY.roundToInt() + offset
+      val clipped = view.getClipBounds(bounds)
+      val first = maxOf(start, top + if (clipped) maxOf(0, bounds.top) else 0)
+      val last = minOf(end, top + if (clipped) minOf(row.height, bounds.bottom) else row.height)
+      if (last <= first || last <= through) continue
+      if (view.paintIn(first - top, last - top) and (INK or FEEDBACK) == 0) continue
+      extend(first)
+      through = last
+    }
+    extend(end)
+  }
+
   // LegendList can extend the layer one commit before it moves the cells.
   fun endIsMeasured(): Boolean {
     val last = views.lastOrNull() ?: return false

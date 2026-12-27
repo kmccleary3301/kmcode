@@ -363,7 +363,11 @@ function UsageScreen(props: {
             >
               {accessPrompts.length > 0 ? (
                 <UsageAccessCard prompts={accessPrompts} />
-              ) : showingLimits && accessPending ? null : showingLimits ? (
+              ) : showingLimits && accessPending ? (
+                <Text className="py-16 text-center text-base text-foreground-muted">
+                  <T>Loading…</T>
+                </Text>
+              ) : showingLimits ? (
                 <UsageLimitsSection
                   now={limits.now}
                   failedLabels={limits.failedLabels}

@@ -1,6 +1,12 @@
 import { requireNativeView } from "expo";
 import { useCallback, useImperativeHandle, useRef, type ReactNode, type Ref } from "react";
-import { findNodeHandle, type StyleProp, type ViewInstance, type ViewStyle } from "react-native";
+import {
+  findNodeHandle,
+  processColor,
+  type StyleProp,
+  type ViewInstance,
+  type ViewStyle,
+} from "react-native";
 
 import type { LaunchSend } from "./send-presentation";
 import { HoldListEndContext } from "./holdListEndContext";
@@ -13,6 +19,7 @@ interface NativeListEaseRef {
 
 const NativeListEase = requireNativeView<{
   readonly ref: Ref<NativeListEaseRef>;
+  readonly barColor: number;
   readonly cue: string | null;
   readonly topInset: number;
   readonly placedScale: number;
@@ -27,6 +34,7 @@ const NativeListEase = requireNativeView<{
 }>("T3ListEase");
 
 export function ListEase(props: ListEaseProps) {
+  const color = processColor(props.barColor);
   const native = useRef<NativeListEaseRef>(null);
   useImperativeHandle(
     props.launchSend,
@@ -43,6 +51,7 @@ export function ListEase(props: ListEaseProps) {
     <HoldListEndContext value={holdEnd}>
       <NativeListEase
         ref={native}
+        barColor={typeof color === "number" ? color : 0}
         cue={props.cue}
         topInset={props.topInset}
         placedScale={props.placedScale}

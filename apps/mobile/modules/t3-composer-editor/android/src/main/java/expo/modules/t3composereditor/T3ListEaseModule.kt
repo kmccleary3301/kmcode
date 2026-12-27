@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Bitmap
+import android.graphics.Paint
 import android.graphics.Rect
 import android.os.Build
 import android.os.SystemClock
@@ -53,6 +54,7 @@ class T3ListEaseModule : Module() {
     }.runOnQueue(Queues.MAIN)
 
     View(T3ListEaseView::class) {
+      Prop("barColor") { view: T3ListEaseView, value: Int -> view.barColor = value }
       Prop("topInset") { view: T3ListEaseView, value: Double -> view.topInset = value }
       Prop("placedScale") { view: T3ListEaseView, value: Double -> view.placedScale = value.toFloat() }
       Prop("openingInset") { view: T3ListEaseView, value: Double -> view.openingInset = value }
@@ -113,7 +115,10 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   private val origin = IntArray(2)
   private var copying = false
   private var lastPage: Bitmap? = null
-  /** Since when the page is incomplete. What never completes shows as it is. */
+  private val gap = Rect()
+  private val bars = Paint(Paint.ANTI_ALIAS_FLAG)
+  var barColor = 0
+  private var crop = false
   private var heldSince = 0L
   private val letGo = Runnable { invalidate() }
   private var holdPage = false
@@ -124,21 +129,53 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
 
   override fun dispatchDraw(canvas: Canvas) {
     val page = lastPage
-    if (holdPage && page != null) canvas.drawBitmap(page, 0f, 0f, null)
-    else super.dispatchDraw(canvas)
+    if (holdPage && !crop && page != null) {
+      canvas.drawBitmap(page, 0f, 0f, null)
+      return
+    }
+    // The list may contain the old reading position while a measured
+    // scroll is outstanding. Never mix it with the placement feedback.
+    if (!changingScale || gap.isEmpty) super.dispatchDraw(canvas)
+    if (gap.isEmpty) return
+    val save = canvas.save()
+    canvas.clipRect(gap)
+    if (crop && page != null) canvas.drawBitmap(page, 0f, 0f, null)
+    else drawBars(canvas)
+    canvas.restoreToCount(save)
+  }
+
+  // Match OpeningBars even when the JS thread cannot mount a placeholder.
+  private fun drawBars(canvas: Canvas) {
+    val dp = resources.displayMetrics.density
+    val left = 20 * dp
+    val span = width - 2 * left
+    val bottom = gap.bottom - 20 * dp
+    bars.color = barColor
+    bars.alpha = 26
+    fun bar(y: Int, fraction: Float) {
+      val top = bottom - y * dp
+      canvas.drawRoundRect(left, top, left + span * fraction, top + 12 * dp, 6 * dp, 6 * dp, bars)
+    }
+    canvas.drawRoundRect(left + span * .4f, bottom - 124 * dp, width - left, bottom - 84 * dp,
+      16 * dp, 16 * dp, bars)
+    bar(60, .8f)
+    bar(36, 1f)
+    bar(12, 2f / 3f)
   }
 
   private fun retainPage(): Boolean {
     if (lastPage != null || pageBounds.isEmpty || !isShown) return true
     if (copying) return false
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
     val window = appContext.currentActivity?.window ?: return true
     val page = Bitmap.createBitmap(pageBounds.width(), pageBounds.height(), Bitmap.Config.ARGB_8888)
     copying = true
     try {
       PixelCopy.request(window, Rect(pageBounds), page, { status ->
         copying = false
-        if (holdPage && isAttachedToWindow && status == PixelCopy.SUCCESS) lastPage = page
+        if (holdPage && isAttachedToWindow) {
+          if (status == PixelCopy.SUCCESS) lastPage = page else pageBounds.setEmpty()
+        }
         invalidate()
       }, handler)
     } catch (_: IllegalArgumentException) {
@@ -172,39 +209,55 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   private fun presentPage(): Boolean {
     val list = list
     val content = list?.getChildAt(0) as? ViewGroup
-    val end = if (list == null) 0 else
+    val end = if (list == null) edge()?.positionIn(this)?.get(1)?.roundToInt() ?: height else
       edge()?.positionIn(list)?.get(1)?.roundToInt() ?: (list.height - list.paddingBottom)
-    // After a density change even a complete set of rows can describe the
-    // wrong turn. The list acknowledges the new scale after placing the
-    // saved reading line. A drag always takes over immediately.
     val scale = resources.displayMetrics.density
     if (scale != lastScale) {
       lastScale = scale
       changingScale = true
       cancelDisclosure()
     }
-    if (changingScale && !dragging && placedScale != scale && !pageBounds.isEmpty) {
-      holdPage = true
-      return retainPage()
-    }
-    changingScale = false
-    val ready = content != null && rows.pageReady(content, end, (topInset * scale).roundToInt())
+    // Scale placement shares the first incomplete frame’s deadline.
     val now = SystemClock.uptimeMillis()
+    val expired = heldSince != 0L && now - heldSince >= HOLD_LIMIT_MS
+    // Zero means JS has an actual scroll to place. Its first laid-out
+    // row can still be screens away from the requested one. Expire the
+    // picture on time, then keep feedback until that scroll completes.
+    if (dragging || placedScale == scale || (expired && placedScale != 0f)) changingScale = false
+    val inset = (topInset * scale).roundToInt()
+    val ready = content != null && rows.pageReady(content, end, inset) && !changingScale
     if (ready) {
       if (heldSince != 0L) removeCallbacks(letGo)
       heldSince = 0L
-    } else if (heldSince == 0L) {
+    } else if (heldSince == 0L && (!pageBounds.isEmpty || changingScale)) {
       heldSince = now
       postDelayed(letGo, HOLD_LIMIT_MS)
     }
-    holdPage = !ready && now - heldSince < HOLD_LIMIT_MS
-    val cover = getChildAt(childCount - 1)
-    if (cover?.getTag(com.facebook.react.R.id.view_tag_native_id) == "thread-opening-bars") {
+    val cover = getChildAt(childCount - 1)?.takeIf {
+      it.getTag(com.facebook.react.R.id.view_tag_native_id) == "thread-opening-bars"
+    }
+    if (cover != null) {
       // Expo lays siblings in sequence. The initial bars must cover the
       // list on the waiting draw, before there are any pixels to retain.
       cover.layout(0, 0, width, height)
       if (ready) cover.alpha = 0f
     }
+    val oldTop = gap.top
+    val oldBottom = gap.bottom
+    gap.setEmpty()
+    val closing = disclosure?.tallClose == true && glides()
+    val waiting = !ready && !dragging && !expired && !pageBounds.isEmpty &&
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && appContext.currentActivity?.window != null
+    // A send can already be painting above an initially empty list. Once
+    // there was a page to retain, its deadline still applies during sends.
+    val replacing = heldSince != 0L || flights.isEmpty()
+    if ((ready && closing) || (!ready && !waiting && replacing && barColor != 0 && cover?.alpha != 1f)) {
+      if (changingScale || content == null || content.width == 0) gap.set(0, inset, width, end)
+      else rows.exposed(content, inset, end, gap)
+    }
+    crop = closing && ready && !gap.isEmpty
+    holdPage = waiting || crop
+    if (oldTop != gap.top || oldBottom != gap.bottom) invalidate()
     if (holdPage) return retainPage()
     lastPage = null
     if (!ready) {
@@ -218,6 +271,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
 
   private fun follow(next: ScrollView?) {
     endFlights()
+    changingScale = false
     cancelDisclosure()
     destination = null
     aligning = false
@@ -256,6 +310,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       (list as? ReactScrollView)?.abortAnimation()
       (list as? HasFlingAnimator)?.getFlingAnimator()?.cancel()
       cancelDisclosure()
+      changingScale = false
       reading = false
       dragging = false
     }
@@ -616,6 +671,8 @@ internal class Disclosure(
   private val height = list.getChildAt(0).height
   private val room = list.height - list.paddingBottom - top - rowHeight
   private var began: Long? = null
+  var tallClose = false
+    private set
   var finished = false
     private set
 
@@ -628,6 +685,9 @@ internal class Disclosure(
     val body = row.height - rowHeight
     if (began == null && body == 0 && extent == 0) return false
     if (began == null) began = now
+    if (!opening && maxOf(rowHeight, row.height - extent) > list.height - list.paddingBottom - inset) {
+      tallClose = true
+    }
     val limit = maxOf(0, list.scrollY + (list.fromEnd() ?: 0))
     val origin = list.scrollY + row.layoutTop(list)
     val target = when {

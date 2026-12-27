@@ -69,3 +69,25 @@ index 80c68034b193a47bedb56ca527352de9548e8ac6..1fac4b40c9f376a4f6d6b7fa60e4d247
      @Override
      protected void onSizeChanged(int w, int h, int ow, int oh) {
          super.onSizeChanged(w, h, ow, oh);
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+@@ -280,4 +280,16 @@
+         webView.themedReactContext.removeLifecycleEventListener(webView)
+-        webView.cleanupCallbacksAndDestroy()
+-        webView.mWebChromeClient = null
++        // A native stack may keep drawing the outgoing screen after React drops it.
++        // Destroying an attached WebView clears the page during that transition.
++        fun destroy() {
++            webView.cleanupCallbacksAndDestroy()
++            webView.mWebChromeClient = null
++        }
++        if (!webView.isAttachedToWindow) return destroy()
++        webView.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
++            override fun onViewAttachedToWindow(view: View) = Unit
++            override fun onViewDetachedFromWindow(view: View) {
++                webView.removeOnAttachStateChangeListener(this)
++                destroy()
++            }
++        })
+     }

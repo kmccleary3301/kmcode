@@ -5368,6 +5368,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       ? !opensOnSentMessage && loadedListKey !== feedThreadKey
       : landedListKey !== feedThreadKey);
   const covered = !EASES_ROWS && settling;
+  // Until a search hit is where it belongs, any row under it is the wrong page.
+  const finding = EASES_ROWS && !!props.jumpTo && landedListKey !== feedThreadKey;
   const landingFallback = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const stopLanding = useRef<(() => void) | undefined>(undefined);
   const reportMetrics = (ready: boolean) => {
@@ -5704,9 +5706,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       return;
     let cancelled = false;
     let aiming = false;
-    let progress =
+    let aimed = jumpsToOpenAnchor;
+    const progress =
       entry.type === "message"
-        ? threadMessageJumpProgress(entry.message.text, props.jumpTo?.text)
+        ? threadMessageJumpProgress(
+            entry.message.text,
+            props.jumpTo?.text,
+            Math.max(12, Math.round((viewportWidth - 60) / (8 * fontScale))),
+          )
         : 0;
     const arrived = () => {
       if (cancelled || aiming || listRef.current !== list) return;
@@ -5717,17 +5724,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       if (!target || !clip || target.height <= 0) return;
       const top = clip.top + anchorTopInset;
       const bottom = clip.bottom - contentInsetEndAdjustment.get();
-      // The place in a message taller than the page, as far as its text tells.
-      const place = target.top + target.height * progress;
-      if (progress > 0 && place > top + (bottom - top) * 0.6) {
-        progress = 0;
-        aiming = true;
-        const offset = state.scroll + place - (top + (bottom - top) * 0.3);
-        void list.scrollToOffset({ offset, animated: false }).then(() => {
-          aiming = false;
-          arrived();
-        });
-        return;
+      // In a message taller than the page, put the hit a third of the way down.
+      if (!aimed && target.height > bottom - top) {
+        aimed = true;
+        const place = target.top + target.height * progress - (top + (bottom - top) * 0.3);
+        const by = Math.min(Math.max(place, target.top - top - 8), target.bottom - bottom + 8);
+        if (Math.abs(by) > 4) {
+          aiming = true;
+          void list.scrollToOffset({ offset: state.scroll + by, animated: false }).then(() => {
+            aiming = false;
+            arrived();
+          });
+          return;
+        }
       }
       if (target.bottom <= top || target.top >= bottom) return;
       cancelled = true;
@@ -6566,6 +6575,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       const index = list.getState().indexByKey(displayAnchor.key);
       const height = viewportHeight - bottomContentInset;
       if (index !== undefined) {
+        const placed = () =>
+          setDisplayAnchor((current) => (current === displayAnchor ? null : current));
         void list
           .scrollToIndex({
             index,
@@ -6573,9 +6584,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             viewOffset: (anchorTopInset + height) / 2 - height * displayAnchor.ratio,
             animated: false,
           })
-          .finally(() => {
-            setDisplayAnchor((current) => (current === displayAnchor ? null : current));
-          });
+          .finally(placed);
+        // Native shows bars until then, so a scroll that never reports must not keep them.
+        setTimeout(placed, 1_500);
       } else setDisplayAnchor(null);
       return;
     }
@@ -6871,6 +6882,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             feedEdge={props.feedEdge}
             launchSend={props.launchSend}
             topInset={anchorTopInset}
+            barColor={presentedFeed.length ? theme["--color-foreground"] : null}
             placedScale={displayAnchor ? 0 : viewportScale}
             // A measured height change can make JS report "away" before native
             // draws the new end. Only a jump or a native gesture leaves it.
@@ -6966,12 +6978,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 reportMetrics(true);
                 clearTimeout(landingFallback.current);
                 stopLanding.current?.();
-                if (EASES_ROWS) {
-                  if (!jumpToMessageId) setLandedListKey(feedThreadKey);
-                  return;
-                }
-                if (opensOnSentMessage) return;
                 const land = () => setLandedListKey(feedThreadKey);
+                if (EASES_ROWS && !jumpToMessageId) land();
+                if (opensOnSentMessage || (EASES_ROWS && !finding)) return;
                 if (jumpToMessageId) {
                   // Never leave the feed hidden if the jump cannot reach its row.
                   landingFallback.current = setTimeout(land, 1000);
@@ -7085,7 +7094,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 paddingRight: contentHorizontalPadding + contentRightInset,
               }}
             />
-            {EASES_ROWS && settling ? placeholder : null}
+            {EASES_ROWS && settling && !finding ? placeholder : null}
           </ListEase>
           {/* Keep the fade stationary so Android can reuse it on every scroll frame. */}
           {EASES_ROWS ? (
@@ -7097,7 +7106,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             />
           ) : null}
         </Animated.View>
-        {covered || loading ? placeholder : null}
+        {covered || finding || loading ? placeholder : null}
         {!covered &&
         !props.draft &&
         presentedFeed.length === 0 &&

@@ -140,6 +140,26 @@ class ListEaseTest {
   }
 
   @Test
+  fun aRoundedPageEdgeDoesNotStartACollapseDuringAFling() {
+    val activity = Robolectric.buildActivity(Activity::class.java).setup()
+    try {
+      activity.get().setContentView(content)
+      containers.removeAllViews()
+      val page = line(0, 4925, "thread-html")
+      rows.note(content, 1200)
+      page.bottom = 4924
+      assertNull(rows.shrinkingPage())
+      rows.note(content, 1200)
+      RowEase(rows).step(600, 1f, 10, false, folding = true)
+      assertEquals(0f, page.translationY)
+      page.bottom = 260
+      assertEquals(page, rows.shrinkingPage())
+    } finally {
+      activity.pause().stop().destroy()
+    }
+  }
+
+  @Test
   fun aRetryStartsAtTheVisibleLoadingLabelAndMovesToTheCollapsedPage() {
     containers.removeAllViews()
     val page = line(400, 2200, "thread-html")

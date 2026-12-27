@@ -534,6 +534,9 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     // precedes the virtualizer's correction of the rest of the list.
     if (!dragging && disclosure == null) {
       rows.shrinkingPage()?.let { page ->
+        // A collapse takes over scroll positioning just like an explicit fold.
+        // Otherwise ScrollView can fling past the checked rows during draw.
+        (list as? ReactScrollView)?.abortAnimation()
         val previous = rows[page]
         disclosure = Disclosure(false, list, page, (topInset * resources.displayMetrics.density).roundToInt(),
           null, previous.height, previous.top - rows.scroll, !reading)

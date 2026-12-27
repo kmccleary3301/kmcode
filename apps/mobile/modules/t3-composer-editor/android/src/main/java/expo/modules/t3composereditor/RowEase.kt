@@ -90,6 +90,10 @@ internal class Row {
   var held = 0f
   var since = 0L
   var folding = false
+
+  // Yoga rounds the two edges separately. Moving a report can change its
+  // height by a pixel without replacing it with a retry message.
+  fun pageCollapsed(before: Int, after: Int) = page && after > 0 && before - after > AT_END_PX
 }
 
 /** The mounted rows of the transcript, from top to bottom, as they stand in this frame. */
@@ -164,7 +168,7 @@ internal class Rows {
 
   fun shrinkingPage() = views.firstOrNull {
     val row = this[it]
-    row.page && it.isAttachedToWindow && it.height in 1 until row.height
+    row.pageCollapsed(row.height, it.height) && it.isAttachedToWindow
   }
 
   private val bounds = Rect()
@@ -413,7 +417,7 @@ internal class RowEase(private val rows: Rows) {
       val row = rows[view]
       val delta = (row.move ?: continue) + rows.scrolled
       var start = view.translationY + delta
-      if (row.page && row.height < row.previousHeight) {
+      if (row.pageCollapsed(row.previousHeight, row.height)) {
         // The retry replaces the visible label, not the offscreen top of a
         // long document. The rows on either side keep their own drawn tops.
         val top = row.top - rows.scroll

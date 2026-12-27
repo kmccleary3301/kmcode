@@ -184,6 +184,7 @@ import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import {
   deleteSelectedThreadEntries,
   resolveAdjacentThreadId,
+  resolveSteppedRowKey,
   isSidebarNestedLinkClick,
   isTrailingDoubleClick,
   resolveSidebarFolderDot,
@@ -3101,6 +3102,7 @@ export function LegacySidebar({ routeReveal }: { routeReveal: SidebarRouteReveal
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const reorderProjects = useUiStateStore((store) => store.reorderProjects);
   const navigate = useNavigate();
+  const router = useRouter();
   const sidebarThreadSortOrder = useClientSettings((s) => s.sidebarThreadSortOrder);
   const sidebarProjectSortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
   const sidebarThreadPreviewCount = useClientSettings(
@@ -3416,7 +3418,11 @@ export function LegacySidebar({ routeReveal }: { routeReveal: SidebarRouteReveal
       if (traversalDirection !== null) {
         const targetThreadKey = resolveAdjacentThreadId({
           threadIds: orderedSidebarThreadKeys,
-          currentThreadId: routeThreadKey,
+          currentThreadId: resolveSteppedRowKey(
+            router.latestLocation.pathname,
+            orderedSidebarThreadKeys,
+            routeThreadKey,
+          ),
           direction: traversalDirection,
         });
         if (!targetThreadKey) {
@@ -3467,6 +3473,7 @@ export function LegacySidebar({ routeReveal }: { routeReveal: SidebarRouteReveal
     orderedSidebarThreadKeys,
     platform,
     routeThreadKey,
+    router,
     sidebarThreadByKey,
     threadJumpThreadKeys,
   ]);

@@ -216,6 +216,7 @@ import {
   threadGroupDestinations,
   planSidebarThreadDrop,
   resolveAdjacentThreadId,
+  resolveSteppedRowKey,
   resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
@@ -3490,7 +3491,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         navigateToRowKey(
           resolveAdjacentThreadId({
             threadIds: orderedRowKeys,
-            currentThreadId: routeRowKey,
+            currentThreadId: resolveSteppedRowKey(
+              router.latestLocation.pathname,
+              orderedRowKeys,
+              routeRowKey,
+            ),
             direction: traversalDirection,
           }),
         );
@@ -3515,6 +3520,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     orderedRowKeys,
     routeRowKey,
     routeThreadRef,
+    router,
     threadByKey,
   ]);
 

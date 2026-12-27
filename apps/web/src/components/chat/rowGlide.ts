@@ -166,6 +166,8 @@ const ROW_PADDING = 24;
 const ROW_SEAM = 6;
 /** Rows start below the list's header, so one can still be in view a little above zero. */
 const LIST_HEADER_ROOM = 120;
+/** What a row still shows over the composer's edge as it leaves the view. */
+const ROW_EDGE = 8;
 
 /** The list parks containers it does not use far above the first row. */
 const PARKED_TOP = -1_000_000;
@@ -606,6 +608,21 @@ export function createRowGlide(
     // Loading history can move the entire run by several screens in list coordinates.
     // Test travel relative to the pressed row, after subtracting that common offset.
     const held = pressed ? (before.get(pressed.id) ?? pressed.top) - pressed.top + follow : 0;
+    // A row that lands screens away, or comes from there, moves as far as it can be seen: from its
+    // place to the composer. Any further and it is gone before the eye can follow it.
+    let reach = viewHeight;
+    const seenFrom = (y: number) => {
+      const composer = viewport
+        .closest('[data-t3-surface="canvas"]')
+        ?.querySelector('[data-slot="composer-host"]')
+        ?.getBoundingClientRect().top;
+      if (reach === viewHeight && composer !== undefined)
+        reach = Math.min(
+          viewHeight,
+          Math.max(ROW_EDGE, composer - viewport.getBoundingClientRect().top - y + ROW_EDGE),
+        );
+      return reach;
+    };
     const ways = rows.map((row) => {
       // A newly measured predecessor must not inherit a glide through the heading.
       if (pressed && row.top <= pressed.top) return 0;
@@ -616,6 +633,7 @@ export function createRowGlide(
       // The answer can land many screens away. Only carry the visible stretch,
       // starting from the old position on open and the viewport edge on close.
       if (!pressed) return undefined;
+      const far = seenFrom(row.top - nextScroll + Math.min(0, by));
       // Consume a reversal when this slot actually changes. A press can
       // cause a measurement before the new rows have committed.
       const active = glides.get(row.cell);
@@ -623,9 +641,9 @@ export function createRowGlide(
         const painted = by + underway(row.cell);
         for (const glide of active.keys()) glide.cancel();
         glides.delete(row.cell);
-        return Math.min(viewHeight, painted);
+        return Math.min(far, painted);
       }
-      return Math.min(viewHeight, by);
+      return Math.min(far, by);
     });
     if (tail?.id === LIVE_ACTIVITY_ROW_ID && ways.at(-2) === undefined)
       ways[rows.length - 1] = undefined;
@@ -806,7 +824,7 @@ export function createRowGlide(
         });
       }
       if (Math.abs(by) < 1) return;
-      const to = Math.min(0, by + viewHeight);
+      const to = Math.abs(by) <= viewHeight ? 0 : Math.min(0, by + reach);
       // Over an entire screen the compositor can be a paint behind the clips.
       // Move that edge with layout so it and the uncovered rows paint together.
       const frames =

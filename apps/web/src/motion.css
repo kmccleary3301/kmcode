@@ -538,6 +538,13 @@
   }
 }
 
+/* A thread on its way through the list, over the ones it passes. */
+[data-sidebar-carried] {
+  position: relative;
+  z-index: 1;
+  background: var(--sidebar);
+}
+
 .prompt-flight-ink :is([data-prompt-image], img, [data-send-receipt]) {
   visibility: hidden;
 }

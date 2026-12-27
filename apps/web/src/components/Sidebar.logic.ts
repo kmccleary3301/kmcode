@@ -1126,6 +1126,16 @@ export function orderItemsByPreferredIds<TItem, TId>(input: {
   return [...ordered, ...remaining];
 }
 
+/** The row a key moves on from: the one asked for last, whose page can still be loading. */
+export function resolveSteppedRowKey(
+  latestPathname: string,
+  rowKeys: readonly string[],
+  shownRowKey: string | null,
+): string | null {
+  const asked = latestPathname.split("/").slice(1).map(decodeURIComponent).join(":");
+  return rowKeys.includes(asked) ? asked : shownRowKey;
+}
+
 export function resolveAdjacentThreadId<T>(input: {
   threadIds: readonly T[];
   currentThreadId: T | null;

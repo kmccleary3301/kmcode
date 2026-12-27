@@ -86,4 +86,16 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   input.focus();
   await userEvent.keyboard("{Meta>}1{/Meta}");
   expect(router.history.location.pathname).toBe(path(second.id));
+
+  // Presses that come faster than a page opens each go one further.
+  input.blur();
+  const step = (key: string) =>
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true, cancelable: true }),
+    );
+  step("q");
+  expect(router.history.location.pathname).toBe(path(first.id));
+  step("e");
+  step("e");
+  expect(router.history.location.pathname).toBe(path(third.id));
 });

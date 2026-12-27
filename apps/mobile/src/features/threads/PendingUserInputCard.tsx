@@ -58,6 +58,7 @@ export interface PendingUserInputCardProps {
   readonly canOperateThread: boolean;
   readonly pendingUserInput: PendingUserInput;
   readonly maxHeight: DerivedValue<number>;
+  readonly inFlow: boolean;
   readonly collapsed: boolean;
   readonly onToggleCollapsed: () => void;
   readonly onStopThread?: () => void;
@@ -169,7 +170,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
     ]),
   );
 
-  const { cardCoverage, cardProgress, maxHeight } = props;
+  const { cardCoverage, cardProgress, maxHeight, inFlow } = props;
   const { reduced } = useMobileMotion();
   const barHeightRef = useRef(0);
   const cardHeightRef = useRef(0);
@@ -193,11 +194,12 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
     const travel = Platform.OS === "android" ? cardCoverage.value : cardHeight.value;
     return {
       maxHeight: maxHeight.value,
-      opacity: reduced
-        ? progress
-        : Platform.OS === "android"
-          ? Math.min(1, (progress * cardHeight.value) / Math.max(1, cardHeight.value - travel))
-          : 1,
+      opacity:
+        reduced || inFlow
+          ? progress
+          : Platform.OS === "android"
+            ? Math.min(1, (progress * cardHeight.value) / Math.max(1, cardHeight.value - travel))
+            : 1,
       transform: reduced ? [] : [{ translateY: (1 - progress) * travel }],
     };
   });
@@ -227,6 +229,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const bar = (
     <View
       onLayout={handleBarLayout}
+      style={inFlow ? { position: "absolute", bottom: 0, width: "100%", opacity: 0 } : undefined}
       pointerEvents={props.collapsed ? "auto" : "none"}
       accessibilityElementsHidden={!props.collapsed}
       importantForAccessibility={props.collapsed ? "auto" : "no-hide-descendants"}
@@ -495,18 +498,22 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       </RaisedSurface>
     </Animated.View>
   );
+  // An existing question sizes the opening page in Yoga's first pass. Measure
+  // the collapsed bar alongside it so the first toggle can slide as usual.
   return (
     <Animated.View
       className="relative"
-      style={Platform.OS === "android" ? androidBoundsStyle : undefined}
+      style={Platform.OS === "android" && !inFlow ? androidBoundsStyle : undefined}
       onLayout={props.onLayout}
     >
       {bar}
       <Animated.View
         pointerEvents={props.collapsed ? "none" : "box-none"}
         // Clips the card as it slides away, with room left for its shadow.
-        className="absolute -inset-x-4 -bottom-3 justify-end overflow-hidden px-4 pb-3"
-        style={overlayHeightStyle}
+        className={
+          inFlow ? undefined : "absolute -inset-x-4 -bottom-3 justify-end overflow-hidden px-4 pb-3"
+        }
+        style={inFlow ? undefined : overlayHeightStyle}
       >
         {card}
       </Animated.View>

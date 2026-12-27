@@ -3,12 +3,10 @@ import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeVM from "node:vm";
 
-import type { LegendListRef } from "@legendapp/list/react-native";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
   THREAD_FEED_MAINTAIN_SCROLL_AT_END,
-  landAtThreadFeedEnd,
   shouldCatchUpThreadFeed,
   threadFeedEndThreshold,
 } from "./threadFeedEndFollow";
@@ -121,84 +119,4 @@ describe("patched LegendList end detection in the thread feed", () => {
     ).toBe(false);
     expect(isAtEnd(-114), "a feed just below its start edge is 75.8pt from its end").toBe(false);
   });
-});
-
-it("keeps a cold feed covered until the mounted tail and insets settle even if follow drops", () => {
-  const onLanded = vi.fn();
-  let advance = () => {};
-  vi.stubGlobal("requestAnimationFrame", (next: () => void) => {
-    advance = next;
-    return 1;
-  });
-  let bottom = 700;
-  let tail = 0;
-  let gap = 466;
-  let length = 12400;
-  const list = {
-    getState: () => ({
-      data: [{}],
-      isFollowingEnd: false,
-      contentLength: length,
-      distanceFromEnd: gap,
-      elementAtIndex: () =>
-        tail
-          ? {
-              getBoundingClientRect: () => ({
-                top: tail - 60,
-                bottom: tail,
-                width: 400,
-                height: 60,
-              }),
-            }
-          : null,
-    }),
-  } as unknown as LegendListRef;
-  try {
-    landAtThreadFeedEnd({
-      list: () => list,
-      viewport: () => ({ top: 80, bottom }),
-      clearsCard: () => true,
-      isDragging: () => false,
-      onLanded,
-    });
-    for (let i = 0; i < 6; i++) advance();
-    gap = 0;
-    for (let i = 0; i < 6; i++) advance();
-    tail = 650;
-    for (let i = 0; i < 3; i++) advance();
-    bottom = 680;
-    // Live text keeps increasing the content length while the tail stays in place.
-    for (let i = 0; i < 3; i++) {
-      length += 18;
-      advance();
-    }
-    expect(onLanded).not.toHaveBeenCalled();
-    advance();
-    expect(onLanded).toHaveBeenCalledOnce();
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
-
-it("reveals the working state when a window has no presented rows to measure", () => {
-  const onLanded = vi.fn();
-  let advance = () => {};
-  vi.stubGlobal("requestAnimationFrame", (next: () => void) => {
-    advance = next;
-    return 1;
-  });
-  try {
-    const list = { getState: () => ({ data: [] }) } as unknown as LegendListRef;
-    landAtThreadFeedEnd({
-      list: () => list,
-      viewport: () => ({ top: 80, bottom: 700 }),
-      clearsCard: () => true,
-      isDragging: () => false,
-      onLanded,
-    });
-    advance();
-    expect(onLanded).toHaveBeenCalledOnce();
-  } finally {
-    vi.unstubAllGlobals();
-  }
 });

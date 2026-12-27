@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ScrollView
+import android.widget.TextView
 import java.time.Duration
 import org.robolectric.shadows.ShadowSystemClock
 import org.junit.Assert.assertEquals
@@ -60,6 +61,68 @@ class ListEaseTest {
     assertEquals(256, pixels.height)
     assertEquals(Color.MAGENTA, pixels.getPixel(100, 100))
     assertEquals(Color.BLUE, bitmap.getPixel(100, 100))
+  }
+
+  @Test
+  fun coldOpeningWaitsOnlyForTextOnThePage() {
+    val text = TextView(context)
+    text.setTag(com.facebook.react.R.id.view_tag_native_id, "thread-markdown")
+    containers.addView(text)
+    text.layout(0, 800, 300, 890)
+    rows.note(content, 500)
+    assertTrue(rows.openingTextReady(content, 300))
+    assertFalse(rows.openingTextReady(content, 400))
+    text.text = "Hello"
+    assertTrue(rows.openingTextReady(content, 400))
+  }
+
+  @Test
+  fun openingPlacesTheMeasuredCellsAboveTheFooterFromTheFirstDraw() {
+    containers.alpha = 0f
+    content.bottom = 840
+    prompt.layout(0, 350, 300, 490)
+    reply.layout(0, 650, 300, 735)
+    rows.note(content, 40)
+    assertTrue(rows.placeOpening(content, 520, -1))
+    fun y(view: View) = rows[view].top + view.translationY + content.translationY - rows.scroll
+    assertEquals(1f, containers.alpha)
+    assertEquals(395f, y(reply))
+    assertEquals(255f, y(prompt))
+    // The next measurement moves both virtual positions and the physical end.
+    containers.bottom = 1120
+    content.bottom = 1160
+    rows.note(content, 640)
+    assertFalse(rows.endIsMeasured())
+    rows.placeOpening(content, 520, -1)
+    assertEquals(395f, y(reply))
+    assertEquals(255f, y(prompt))
+    prompt.layout(0, 895, 300, 1035)
+    reply.layout(0, 1035, 300, 1120)
+    rows.note(content, 640)
+    rows.placeOpening(content, 520, -1)
+    assertEquals(395f, y(reply))
+    assertEquals(255f, y(prompt))
+    assertEquals(0f, content.translationY)
+    assertTrue(rows.endIsMeasured())
+    assertEquals(0f, reply.translationY)
+    assertEquals(0f, prompt.translationY)
+  }
+
+  @Test
+  fun openingAtAMessageClampsToTheRealEndWhenItsReplyIsShort() {
+    prompt.setTag(com.facebook.react.R.id.view_tag_native_id, "thread-open-target")
+    prompt.layout(0, 400, 300, 500)
+    reply.layout(0, 500, 300, 800)
+    rows.note(content, 0)
+    rows.placeOpening(content, 300, 18)
+    assertEquals(18f, prompt.y + content.translationY)
+    rows.placeOpening(content, 300, -1)
+    assertEquals(40f, prompt.y + content.translationY)
+    reply.bottom = 560
+    rows.note(content, 0)
+    rows.placeOpening(content, 300, 18)
+    assertEquals(140f, prompt.y + content.translationY)
+    assertEquals(240f, reply.y + content.translationY)
   }
 
   @Test

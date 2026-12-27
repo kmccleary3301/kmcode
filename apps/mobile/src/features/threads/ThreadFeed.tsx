@@ -262,11 +262,6 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
-import {
-  currentThreadRowPreviewText,
-  firstPlainLine,
-  useThreadRowPreview,
-} from "../../state/thread-row-previews";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   notifyClipboardWriteStart,
@@ -4165,6 +4160,7 @@ function DisclosureRow(props: {
   index: number;
   layout: DisclosureLayout | null;
   replacesViewport: boolean;
+  openingTarget: boolean;
   dimmed: boolean;
   children: ReactNode;
 }) {
@@ -4243,11 +4239,13 @@ function DisclosureRow(props: {
       <Animated.View
         collapsable={false}
         nativeID={
-          EASES_ROWS && (row.type === "thinking" || row.type === "pending-fold")
-            ? "thread-wait"
-            : EASES_ROWS && burst === -1 && adjacentAssistantReply(props.rows, props.index)
-              ? "thread-reply-pair"
-              : undefined
+          props.openingTarget
+            ? "thread-open-target"
+            : EASES_ROWS && (row.type === "thinking" || row.type === "pending-fold")
+              ? "thread-wait"
+              : EASES_ROWS && burst === -1 && adjacentAssistantReply(props.rows, props.index)
+                ? "thread-reply-pair"
+                : undefined
         }
         entering={props.foldMotion === "open" ? DETAIL_IN : undefined}
         exiting={
@@ -4320,38 +4318,6 @@ function DisclosureRow(props: {
       </Animated.View>
     </LayoutAnimationConfig>
   );
-}
-
-// Reuse only measurements from the same window and layout. Otherwise the
-// compact list has to wait for a native layout before it can size its first page.
-const feedViewports = new Map<
-  boolean,
-  { windowWidth: number; windowHeight: number; width: number; height: number }
->();
-
-function OpeningRows(
-  props: Pick<ThreadFeedProps, "environmentId" | "threadId" | "latestRun"> & {
-    rows: readonly ThreadFeedRow[];
-  },
-) {
-  const preview = useThreadRowPreview({
-    environmentId: props.environmentId,
-    threadId: props.threadId,
-  });
-  const reply = props.rows.findLast(
-    (row) =>
-      row.type === "message" && row.message.role === "assistant" && row.message.text.length > 0,
-  );
-  const text =
-    (reply?.type === "message" && firstPlainLine(reply.message.text)) ||
-    currentThreadRowPreviewText(props, preview);
-  if (text)
-    return (
-      <Text numberOfLines={5} className="mb-12 text-base leading-6 text-foreground">
-        {text}
-      </Text>
-    );
-  return <OpeningBars />;
 }
 
 function OpeningBars() {
@@ -4454,7 +4420,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const copyFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const workRowCopyRef = useRef<WorkRowCopyCoordinator | null>(null);
   const headerMaterialVisibleRef = useRef(false);
-  const { width: windowWidth, height: windowHeight, fontScale } = useWindowDimensions();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
   const minimal = transcriptStyle === "minimal";
   const workRowSizing = deriveThreadWorkLogSizing({
     baseFontSize: appearance.baseFontSize,
@@ -4463,18 +4429,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   });
   const settledPaneWidth = useWorkspaceSettledContentWidth();
   const splitLayout = (props.layoutVariant ?? "compact") !== "compact";
-  const [initialViewport] = useState(() => {
-    const previous = feedViewports.get(splitLayout);
-    return previous?.windowWidth === windowWidth && previous.windowHeight === windowHeight
-      ? previous
-      : null;
-  });
-  const [measuredViewportWidth, setViewportWidth] = useState(() =>
-    splitLayout ? (initialViewport?.width ?? 0) : windowWidth,
-  );
+  const [measuredViewportWidth, setViewportWidth] = useState(splitLayout ? 0 : windowWidth);
   const viewportWidth =
     settledPaneWidth !== null ? Math.round(settledPaneWidth) : measuredViewportWidth;
-  const [viewportHeight, setViewportHeight] = useState(() => initialViewport?.height ?? 0);
+  const [viewportHeight, setViewportHeight] = useState(0);
   const [foldMotion, setFoldMotion] = useState<{ runId: RunId; action: "open" | "close" } | null>(
     null,
   );
@@ -5330,12 +5288,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // LegendList caches rows across renderItem changes. Keep their shared inputs current,
   // including turn completion when the last message arrives before the turn settles.
   const presentSends = useSyncExternalStore(props.sends.subscribe, props.sends.snapshot);
+  // A routine cache check can start and finish within the push. Keep the
+  // header status, but don't dim and brighten the very first page.
+  const [startedEmpty] = useState(EASES_ROWS && !props.draft && props.feed.length === 0);
+  const [openingSync, setOpeningSync] = useState(EASES_ROWS && !props.draft);
+  const dimCachedRows = !openingSync && props.syncing === true;
   const listAppearanceData = {
     presentSends,
     plans,
     // Rows hold translated text, so a language switch has to invalidate them.
     locale,
-    syncing: props.syncing,
+    dimCachedRows,
     setupDetailsOpen,
     disclosureLayout,
     foldMotion,
@@ -5381,21 +5344,21 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // measure. Its bubble has to be there for the words leaving the composer.
   const [opensOnSentMessage] = useState(props.draft === true || props.anchorMessageId !== null);
   const [landedListKey, setLandedListKey] = useState(opensOnSentMessage ? feedThreadKey : null);
-  // LegendList reports ready, and shows its rows, while rows measured during its initial scroll can
-  // still leave it hundreds of points short of the end.
-  const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
+  // Android can draw the mounted cells before the virtual scroll range is final.
+  // iOS waits for the initial inset and scroll to agree.
+  const settling =
+    props.feed.length > 0 &&
+    (EASES_ROWS
+      ? !opensOnSentMessage && loadedListKey !== feedThreadKey
+      : landedListKey !== feedThreadKey);
+  const covered = !EASES_ROWS && settling;
   const landingFallback = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const stopLanding = useRef<(() => void) | undefined>(undefined);
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
     if (!state) return;
     // Opening at the last user message lands when that scroll does, not at the end it starts from.
-    if (
-      settling &&
-      ready &&
-      !jumpsToOpenAnchor &&
-      (jumpToMessageId || (!EASES_ROWS && !state.isFollowingEnd))
-    ) {
+    if (covered && ready && !jumpsToOpenAnchor && (jumpToMessageId || !state.isFollowingEnd)) {
       setLandedListKey(feedThreadKey);
     }
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
@@ -5436,9 +5399,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     () => new Map<string, ThreadWorkGroupScrollPosition>(),
   );
 
-  // Opening at a message: once the filled list has loaded, the render that sees
-  // the jump unfolds a run hiding the message and stops following the end, so
-  // the committed list holds the target row with end maintenance off.
+  // Android needs the unfolded target in its first window. Later jumps wait for a loaded list.
   // Opening at the last user message rides the same path once, from the first rows the feed shows.
   const [openAnchorMessageId, setOpenAnchorMessageId] = useState<MessageId | null | undefined>();
   if (openAnchorMessageId === undefined && props.feed.length > 0) {
@@ -5452,12 +5413,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   if (props.jumpToMessageId && openAnchorMessageId) setOpenAnchorMessageId(null);
   const jumpToMessageId = props.jumpToMessageId ?? openAnchorMessageId ?? null;
   const jumpsToOpenAnchor = !props.jumpToMessageId && jumpToMessageId !== null;
-  const jumpReady = !!jumpToMessageId && loadedListKey === feedThreadKey;
+  const jumpReady =
+    !!jumpToMessageId && (loadedListKey === feedThreadKey || (EASES_ROWS && settling));
   // Keep the first live snapshot and its measurements out of the streaming animation.
   const paused = !focused || !appActive || props.catchingUp === true;
   const [resuming, setResuming] = useState(paused);
   if (paused && !resuming) setResuming(true);
   const live = !settling && !resuming;
+  if (openingSync && live && !props.catchingUp && !props.syncing && props.feed.length > 0) {
+    setOpeningSync(false);
+  }
   // Android places the list synchronously and animates only the displayed rows.
   const animateFollow = !EASES_ROWS && live && !reduceMotion && !props.sendingWithKeyboard;
   const holdsSentRow = Platform.OS === "ios" && props.sendingWithKeyboard === true;
@@ -5630,31 +5595,50 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const jumpIndex = jumpReady
     ? presentedFeed.findIndex((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId))
     : null;
+  const openingIndex =
+    EASES_ROWS && landedListKey !== feedThreadKey && jumpIndex !== null && jumpIndex >= 0
+      ? jumpIndex
+      : null;
+  // A disk page can finish measuring before the subscription replaces it.
+  // Keep its visible cells through the change to normal overscan and the
+  // first live layout. A later reconnect never re-enters opening.
+  const openingCache =
+    startedEmpty &&
+    openingSync &&
+    !opensOnSentMessage &&
+    props.followingEnd &&
+    !presentSends.flying;
+  const pinOpeningRows = EASES_ROWS && (settling || openingCache) && !jumpToMessageId;
+  // A short answer clamps the target to the end. Keep the preceding rows
+  // on that page too, even as the list corrects its initial index estimate.
+  const openingWindow =
+    openingIndex === null
+      ? []
+      : Array.from(
+          { length: Math.min(10, groupedFeed.length) },
+          (_, index) => Math.max(0, Math.min(openingIndex - 2, groupedFeed.length - 10)) + index,
+        );
+  const jumpPlacement = jumpsToOpenAnchor
+    ? {
+        viewPosition: 0,
+        viewOffset: (usesNativeAutomaticInsets ? 0 : anchorTopInset) + CHAT_LIST_ANCHOR_OFFSET,
+      }
+    : { viewPosition: 0.2 };
   const landJump = useEffectEvent((index: number) => {
     const list = listRef.current;
     if (!list) return;
     let cancelled = false;
     const positioning =
-      index === -1
-        ? undefined
-        : list.scrollToIndex(
-            jumpsToOpenAnchor
-              ? {
-                  index,
-                  viewPosition: 0,
-                  // A native content inset already clears the bars.
-                  viewOffset:
-                    (usesNativeAutomaticInsets ? 0 : anchorTopInset) + CHAT_LIST_ANCHOR_OFFSET,
-                  animated: false,
-                }
-              : { index, viewPosition: 0.2, animated: false },
-          );
+      index === -1 ? undefined : list.scrollToIndex({ index, ...jumpPlacement, animated: false });
     void Promise.resolve(positioning).then(() => {
       if (cancelled || listRef.current !== list) return;
       if (jumpsToOpenAnchor) {
         setOpenAnchorMessageId(null);
         setLandedListKey(feedThreadKey);
-      } else props.onJumpedToMessage?.();
+      } else {
+        if (EASES_ROWS) setLandedListKey(feedThreadKey);
+        props.onJumpedToMessage?.();
+      }
     });
     return () => {
       cancelled = true;
@@ -5663,9 +5647,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // A jump can unfold a run; keep end maintenance off until its position settles.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the native list to the jump target after the commit that rendered its row
   useEffect(() => {
-    if (jumpIndex !== null) return landJump(jumpIndex);
+    if (jumpIndex !== null && loadedListKey === feedThreadKey) return landJump(jumpIndex);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Jumping to a different message whose row index is unchanged must still land the jump.
-  }, [jumpToMessageId, jumpIndex]);
+  }, [jumpToMessageId, jumpIndex, loadedListKey, feedThreadKey]);
 
   const viewportRef = useRef<ViewInstance>(null);
   const receiptViewport = useStableCallback(() => {
@@ -5702,13 +5686,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const handleViewportLayout = (event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);
     const nextHeight = Math.round(event.nativeEvent.layout.height);
-    if (nextHeight > 0 && nextWidth > 0)
-      feedViewports.set(splitLayout, {
-        windowWidth,
-        windowHeight,
-        width: nextWidth,
-        height: nextHeight,
-      });
     setViewportWidth((current) => (Math.abs(current - nextWidth) > 1 ? nextWidth : current));
     setViewportHeight((current) => (Math.abs(current - nextHeight) > 1 ? nextHeight : current));
   };
@@ -6102,7 +6079,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     transcriptStyle,
     manualWorkRows,
     props.followingEnd && !jumpReady,
-    landedListKey === feedThreadKey,
+    EASES_ROWS ? !settling : landedListKey === feedThreadKey,
     (key) => {
       const state = listRef.current?.getState();
       // An active turn can insert rows during the two-frame disclosure measurement.
@@ -6122,6 +6099,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const listExtraData = {
     appearance: listAppearanceData,
+    openingIndex,
     expandedWorkRows,
     pendingFoldMessageId,
     setupAnchorId: presentedFeed[setupAnchorIndex]?.id,
@@ -6528,6 +6506,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     <DisclosureRow
       key={info.item.id}
       row={info.item}
+      openingTarget={info.index === openingIndex}
       sends={props.sends}
       arrivals={arrivals}
       workRowSizing={workRowSizing}
@@ -6559,7 +6538,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       replacesViewport={replacesViewport}
       // Messages waiting to send are this device's own, so they stay clear.
       dimmed={
-        props.syncing === true &&
+        dimCachedRows &&
         info.item.type !== "guest-pending" &&
         info.item.type !== "pending-fold" &&
         info.item.pendingMessage === undefined
@@ -6676,6 +6655,35 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     );
   }
 
+  const loading =
+    props.contentPresentation.kind === "loading" &&
+    !props.worktreeSetup &&
+    !props.preparingWorktree &&
+    !props.draft &&
+    (EASES_ROWS
+      ? !presentedFeed.some((row) => row.type === "message")
+      : presentedFeed.length === 0);
+  const placeholder = (
+    <Animated.View
+      nativeID={EASES_ROWS ? "thread-opening-bars" : undefined}
+      entering={
+        EASES_ROWS ? undefined : reduceMotion ? FEED_PLACEHOLDER_REDUCED : FEED_PLACEHOLDER_IN
+      }
+      pointerEvents="none"
+      aria-hidden
+      className="absolute inset-0 justify-end gap-3 overflow-hidden bg-screen"
+      style={{
+        paddingTop: topContentInset,
+        paddingBottom: bottomContentInset + 20,
+        paddingLeft: contentHorizontalPadding + contentLeftInset,
+        paddingRight: contentHorizontalPadding + contentRightInset,
+      }}
+    >
+      <OpeningBars />
+    </Animated.View>
+  );
+  // An empty initial scroll would leave the first populated commit without cells.
+  if (EASES_ROWS && loading) return <View className="flex-1">{placeholder}</View>;
   return (
     <PresentationSource identifier={fileShareSourceIdentifier} style={{ flex: 1 }}>
       <View
@@ -6695,14 +6703,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             rows at their old offsets until their measurements came back. */}
         <Animated.View
           className="flex-1"
-          pointerEvents={settling ? "none" : "auto"}
-          aria-hidden={settling}
+          pointerEvents={covered ? "none" : "auto"}
+          aria-hidden={covered}
           style={[
             splitLayout && viewportWidth > 0 ? { width: viewportWidth } : undefined,
-            settling ? FEED_HIDDEN : undefined,
+            covered ? FEED_HIDDEN : undefined,
           ]}
         >
-          {perfProbe && !settling && props.feed.length > 0 ? (
+          {perfProbe && !covered && props.feed.length > 0 ? (
             <PerfContentMark key={feedThreadKey} probe={perfProbe} thread={feedThreadKey} />
           ) : null}
           <ListEase
@@ -6713,6 +6721,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             }
             reservingReply={runShown || pendingFoldMessageId !== null}
             pinned={anchoredEndSpace !== undefined}
+            openingInset={pinOpeningRows || openingIndex !== null ? bottomContentInset : -1}
+            openingOffset={jumpPlacement.viewOffset ?? -1}
             feedEdge={props.feedEdge}
             launchSend={props.launchSend}
             topInset={anchorTopInset}
@@ -6767,16 +6777,23 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               }}
               getFixedItemSize={getFixedItemSize}
               decelerationRate="normal"
-              drawDistance={500}
-              // Keep the visible cells and the two new rows until handoff.
-              {...(retainedMediaRowId || presentSends.flying
+              // A cold process has no rendered Markdown yet. Prioritise the
+              // first window over parsing another screen of offscreen history.
+              drawDistance={startedEmpty && settling ? 144 : 500}
+              // Size corrections can evict the penultimate cell for a frame.
+              // Pin the end while opening and keep the send's own pins in flight.
+              {...(pinOpeningRows ||
+              openingIndex !== null ||
+              retainedMediaRowId ||
+              presentSends.flying
                 ? {
                     alwaysRender: {
                       keys: [
                         ...(retainedMediaRowId ? [retainedMediaRowId] : []),
                         ...(presentSends.flying ? presentSends.retained : []),
                       ],
-                      bottom: presentSends.flying ? 2 : 0,
+                      indices: openingWindow,
+                      bottom: presentSends.flying ? 2 : pinOpeningRows ? (startedEmpty ? 8 : 6) : 0,
                     },
                   }
                 : {})}
@@ -6787,22 +6804,26 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               scrollsChildToFocus={false}
               fadingEdgeLength={EASES_ROWS ? 0 : SCROLL_EDGE_FADE}
               keyboardLiftBehavior={holdsSentRow ? "persistent" : "whenAtEnd"}
-              // Seed the initial viewport before native onLayout.
-              {...(viewportHeight > 0 && viewportWidth > 0
-                ? { estimatedListSize: { height: viewportHeight, width: viewportWidth } }
-                : {})}
+              showImmediately={EASES_ROWS && !opensOnSentMessage}
               scrollToOverflowEnabled
               estimatedItemSize={144}
               // The anchor's own space fills a short feed. Both at once disagree while a row measures.
               alignItemsAtEnd={!anchoredEndSpace}
               // A new thread already starts at the first prompt. End bootstrap
               // hides the mounted layer each time its footer is measured.
-              initialScrollAtEnd={!EASES_ROWS || !opensOnSentMessage}
+              initialScrollAtEnd={!EASES_ROWS || (!opensOnSentMessage && openingIndex === null)}
+              {...(openingIndex !== null
+                ? { initialScrollIndex: { index: openingIndex, ...jumpPlacement } }
+                : {})}
               onReady={() => {
                 setLoadedListKey(feedThreadKey);
                 reportMetrics(true);
                 clearTimeout(landingFallback.current);
                 stopLanding.current?.();
+                if (EASES_ROWS) {
+                  if (!jumpToMessageId) setLandedListKey(feedThreadKey);
+                  return;
+                }
                 if (opensOnSentMessage) return;
                 const land = () => setLandedListKey(feedThreadKey);
                 if (jumpToMessageId) {
@@ -6814,7 +6835,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                   list: () => listRef.current,
                   isDragging: () => isDraggingRef.current,
                   clearsCard,
-                  ...(EASES_ROWS ? { viewport: receiptViewport } : {}),
                   onLanded: land,
                 });
               }}
@@ -6918,6 +6938,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 paddingRight: contentHorizontalPadding + contentRightInset,
               }}
             />
+            {startedEmpty && settling ? placeholder : null}
           </ListEase>
           {/* Keep the fade stationary so Android can reuse it on every scroll frame. */}
           {EASES_ROWS ? (
@@ -6929,40 +6950,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             />
           ) : null}
         </Animated.View>
-        {settling ||
-        (props.contentPresentation.kind === "loading" &&
-          (EASES_ROWS
-            ? !presentedFeed.some((row) => row.type === "message")
-            : presentedFeed.length === 0) &&
-          !props.worktreeSetup &&
-          !props.preparingWorktree) ? (
-          <Animated.View
-            entering={
-              EASES_ROWS ? undefined : reduceMotion ? FEED_PLACEHOLDER_REDUCED : FEED_PLACEHOLDER_IN
-            }
-            pointerEvents="none"
-            aria-hidden
-            className="absolute inset-0 justify-end gap-3 overflow-hidden bg-screen"
-            style={{
-              paddingTop: topContentInset,
-              paddingBottom: bottomContentInset + 20,
-              paddingLeft: contentHorizontalPadding + contentLeftInset,
-              paddingRight: contentHorizontalPadding + contentRightInset,
-            }}
-          >
-            {EASES_ROWS ? (
-              <OpeningRows
-                environmentId={props.environmentId}
-                threadId={props.threadId}
-                latestRun={props.latestRun}
-                rows={presentedFeed}
-              />
-            ) : (
-              <OpeningBars />
-            )}
-          </Animated.View>
-        ) : null}
-        {!settling &&
+        {covered || loading ? placeholder : null}
+        {!covered &&
         !props.draft &&
         presentedFeed.length === 0 &&
         !props.worktreeSetup &&

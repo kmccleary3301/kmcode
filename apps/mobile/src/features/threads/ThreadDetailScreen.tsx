@@ -1360,6 +1360,8 @@ function ThreadDetailBody(
   } | null>(null);
   const activeUserInputRequestId = props.activePendingUserInput?.requestId ?? null;
   const questionInFlow = Platform.OS === "android" && activeUserInputRequestId !== null;
+  const [openingQuestionId] = useState(activeUserInputRequestId);
+  const opensWithQuestion = questionInFlow && activeUserInputRequestId === openingQuestionId;
   const composerSlotHidden =
     activeUserInputRequestId !== null ||
     props.creationState?.kind === "failed" ||
@@ -2427,7 +2429,13 @@ function ThreadDetailBody(
                             : undefined
                         }
                         needsOffscreenAlphaCompositing
-                        entering={reduceMotion ? SHORT_FADE_IN : CARD_ENTERING}
+                        entering={
+                          opensWithQuestion
+                            ? undefined
+                            : reduceMotion
+                              ? SHORT_FADE_IN
+                              : CARD_ENTERING
+                        }
                         exiting={
                           activeUserInputRequestId === null ? PANEL_EXITING : questionExiting
                         }
@@ -2459,6 +2467,7 @@ function ThreadDetailBody(
                             canOperateThread={props.canOperateThread}
                             pendingUserInput={props.activePendingUserInput}
                             maxHeight={pendingUserInputMaxHeight}
+                            inFlow={opensWithQuestion && !userInputToggled}
                             collapsed={userInputCollapsed}
                             onToggleCollapsed={handleToggleUserInputCollapsed}
                             onStopThread={props.onStopThread}

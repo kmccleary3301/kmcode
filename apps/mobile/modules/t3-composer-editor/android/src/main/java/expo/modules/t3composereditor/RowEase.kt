@@ -4,6 +4,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -13,6 +14,22 @@ private fun View.hasVisibleContent(skipFooter: Boolean = false): Boolean {
   if (this !is ViewGroup) return true
   for (index in 0 until childCount) {
     if (getChildAt(index).hasVisibleContent(skipFooter)) return true
+  }
+  return false
+}
+
+// Android may measure a Markdown block before its render job supplies
+// the actual TextView or child segments. Ignore offscreen work.
+private fun View.hasPendingMarkdown(top: Int, end: Int): Boolean {
+  if (height == 0 || top >= end || top + height <= 0) return false
+  if (getTag(com.facebook.react.R.id.view_tag_native_id) == "thread-markdown") {
+    return if (this is TextView) text.isNullOrEmpty() else !hasVisibleContent()
+  }
+  if (this is ViewGroup) {
+    for (i in 0 until childCount) {
+      val child = getChildAt(i)
+      if (child.hasPendingMarkdown(top + child.top, end)) return true
+    }
   }
   return false
 }
@@ -99,6 +116,44 @@ internal class Rows {
       each.remove()
     }
     views.sortBy { this[it].top }
+  }
+
+  fun openingTextReady(content: ViewGroup, end: Int): Boolean {
+    val offset = content.translationY.roundToInt() - scroll
+    return views.isNotEmpty() && views.none {
+      it.hasPendingMarkdown(this[it].top + it.translationY.roundToInt() + offset, end)
+    }
+  }
+
+  // LegendList can extend the layer one commit before it moves the cells.
+  fun endIsMeasured(): Boolean {
+    val last = views.lastOrNull() ?: return false
+    val layer = last.parent as? ViewGroup ?: return false
+    return abs(layer.height - last.bottom) <= AT_END_PX
+  }
+
+  // Position from the footer back, independent of the estimates for unseen
+  // history. Do not feed these paint offsets back into the virtualizer.
+  fun placeOpening(content: ViewGroup, end: Int, offset: Int): Boolean {
+    val layer = views.lastOrNull()?.parent as? ViewGroup ?: return false
+    val area = layer.parent as? ViewGroup ?: return false
+    layer.alpha = 1f
+    val layerEnd = area.top + layer.bottom
+    var next = layerEnd
+    var shift = end - (content.height - scroll)
+    for (index in views.lastIndex downTo 0) {
+      val view = views[index]
+      next -= view.height
+      place(view, (next - this[view].top).toFloat())
+      if (view.rowKind() == "thread-open-target") {
+        val top = if (offset >= 0) offset else ((end - view.height) * 0.2f).roundToInt()
+        val atStart = this[views.first()].top == area.top + layer.top
+        val limit = if (atStart) area.top + layer.top + views.take(index).sumOf { it.height } else top
+        shift = maxOf(shift, minOf(top, limit) - (next - scroll))
+      }
+    }
+    content.translationY = shift.toFloat()
+    return true
   }
 
   // LegendList can update its extent before mounting a replacement cell.

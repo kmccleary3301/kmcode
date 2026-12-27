@@ -462,6 +462,9 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         }}
       >
         <EnrichedMarkdownText
+          nativeID={
+            Platform.OS === "android" && markdown.length > 0 ? "thread-markdown" : undefined
+          }
           markdown={markdown}
           streaming={props.streaming ?? false}
           onStreamingEnd={onStreamingEnd}

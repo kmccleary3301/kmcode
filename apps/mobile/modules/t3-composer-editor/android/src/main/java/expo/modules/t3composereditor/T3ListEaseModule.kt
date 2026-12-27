@@ -34,6 +34,8 @@ class T3ListEaseModule : Module() {
     }.runOnQueue(Queues.MAIN)
 
     View(T3ListEaseView::class) {
+      Prop("openingInset") { view: T3ListEaseView, value: Double -> view.openingInset = value }
+      Prop("openingOffset") { view: T3ListEaseView, value: Double -> view.openingOffset = value }
       Prop("feedEdge") { view: T3ListEaseView, tag: Int -> view.edgeTag = tag }
       Prop("cue") { view: T3ListEaseView, value: String? -> view.setCue(value) }
       Prop("reservingReply") { view: T3ListEaseView, value: Boolean -> view.reservingReply = value }
@@ -60,6 +62,10 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   var reservingReply = false
   private var promotion: PromotedRow? = null
   private val flights = mutableListOf<T3SendFlight>()
+  var openingInset = -1.0
+  var openingOffset = -1.0
+  private var placing = false
+  private var openingAtMessage = false
   var edgeTag = -1
   private var destination: SendDestination? = null
   private var aligning = false
@@ -114,7 +120,6 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   private var observed: ViewTreeObserver? = null
   // Inset progress and pending scroll requests can run after a pre-draw
   // listener. Sample once after all of them, including on the first IME frame.
-  // The window draws even when the cold feed itself is still transparent.
   private val beforeDraw = ViewTreeObserver.OnDrawListener {
     if (list?.isAttachedToWindow != true) follow(firstScrollView(this))
     step()
@@ -126,6 +131,8 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     destination = null
     aligning = false
     promotion = null
+    placing = false
+    openingAtMessage = false
     lastPage = null
     holdPage = false
     list = next
@@ -301,6 +308,50 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     val list = list ?: return
     val content = list.getChildAt(0) as? ViewGroup ?: return
     val now = AnimationUtils.currentAnimationTimeMillis()
+    // Fabric already laid out the visible cells. Until the list has their sizes
+    // and the keyboard scroller has its inset, use those same views at the measured edge.
+    // The jump promise clears the JS target in the same commit that ends
+    // opening. Keep the native scroll position it just established.
+    if (openingAtMessage && openingInset < 0) {
+      reading = true
+      openingAtMessage = false
+    }
+    if ((openingInset >= 0 || placing) && !reading && !dragging && flights.isEmpty() && disclosure == null) {
+      // An initial index scroll can advance inside dispatchDraw too. Sample
+      // it before mapping the target into the viewport, as for a reading scroll.
+      if (following) list.toEnd() else list.computeScroll()
+      rows.note(content, list.scrollY)
+      if (openingInset >= 0 || (following && !rows.endIsMeasured())) {
+        val density = resources.displayMetrics.density
+        val physical = list.height - list.paddingBottom
+        // Match the integer inset used by the keyboard scroller. The marker
+        // itself can round to the neighbouring pixel as its tag becomes available.
+        val estimate = if (openingInset >= 0) list.height - (openingInset * density).toInt() else physical
+        val marker = edge()?.positionIn(list)?.get(1)?.roundToInt() ?: estimate
+        val end = when {
+          kotlin.math.abs(marker - estimate) <= AT_END_PX -> estimate
+          kotlin.math.abs(marker - physical) <= AT_END_PX -> physical
+          else -> marker
+        }
+        openingAtMessage = !following
+        placing = rows.placeOpening(content, end, (openingOffset * density).roundToInt())
+        // A cold cache read can install sized but still empty text views.
+        // Drop the original bars on the draw that has their visible content.
+        val cover = getChildAt(childCount - 1)
+        if (cover?.getTag(com.facebook.react.R.id.view_tag_native_id) == "thread-opening-bars" &&
+            cover.alpha != 0f) {
+          // ExpoView lays siblings out in a line. This child covers the list.
+          cover.layout(0, 0, width, height)
+          if (rows.openingTextReady(content, end)) cover.alpha = 0f
+        }
+        return
+      }
+    }
+    if (placing) {
+      rows.rest()
+      content.translationY = 0f
+      placing = false
+    }
     if (flights.isNotEmpty()) {
       stepFlights(list, content, now)
       return

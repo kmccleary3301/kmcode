@@ -15,6 +15,7 @@ const NativeListEase = requireNativeView<{
   readonly ref: Ref<NativeListEaseRef>;
   readonly cue: string | null;
   readonly feedEdge: number;
+  readonly reservingReply: boolean;
   readonly pinned: boolean;
   readonly following: boolean;
   readonly style: StyleProp<ViewStyle>;
@@ -40,6 +41,7 @@ export function ListEase(props: ListEaseProps) {
         ref={native}
         cue={props.cue}
         feedEdge={props.feedEdge}
+        reservingReply={props.reservingReply}
         pinned={props.pinned}
         following={props.following}
         style={{ flex: 1 }}

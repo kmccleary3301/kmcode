@@ -37,6 +37,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   buildThreadFeed,
   threadFeedPlans,
+  withoutAgentLaunchTools,
   foldedMessageSummary,
   createWorkRowCopyCoordinator,
   formatItemCopyText,
@@ -2525,6 +2526,39 @@ describe("retained v2 feed presentation", () => {
       ).toBeUndefined();
     },
   );
+
+  it("hides only the successful launch whose agents are visible in this run", () => {
+    const driver = ProviderDriverKind.make("omp");
+    const launch: OrchestrationV2TurnItem = {
+      ...base("launch", "2026-06-20T00:00:01.000Z", 1),
+      type: "dynamic_tool",
+      toolName: "task",
+      input: {},
+      output: "started",
+      nativeItemRef: { driver, strength: "strong", nativeId: "call" },
+    };
+    const agent: OrchestrationV2TurnItem = {
+      ...base("child", "2026-06-20T00:00:02.000Z", 2),
+      type: "subagent",
+      subagentId: NodeId.make("child"),
+      origin: "app_owned",
+      driver,
+      providerInstanceId: ProviderInstanceId.make("omp"),
+      childThreadId: ThreadId.make("child-thread"),
+      prompt: "Check the theme",
+      result: "Done",
+      nativeItemRef: { driver, strength: "strong", nativeId: "call:subagent:child" },
+    };
+    const show = (items: OrchestrationV2TurnItem[]) =>
+      withoutAgentLaunchTools(buildThreadFeed(items.map((item, i) => projected(item, i)))).flatMap(
+        (row) =>
+          row.type === "activity-group" ? row.activities.map((a) => a.projectedItem.item.id) : [],
+      );
+    expect(show([launch])).toEqual(["launch"]);
+    expect(show([launch, agent])).toEqual(["child"]);
+    expect(show([{ ...launch, status: "failed" }, agent])).toEqual(["launch", "child"]);
+    expect(show([launch, { ...agent, runId: RunId.make("other") }])).toEqual(["launch", "child"]);
+  });
 
   it("groups only adjacent subagents in the same run, keeping their child links", () => {
     const agent = (id: string, index: number, agentRunId = runId) =>

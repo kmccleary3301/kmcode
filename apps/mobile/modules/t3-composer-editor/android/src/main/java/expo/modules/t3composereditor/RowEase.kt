@@ -1,9 +1,11 @@
 package expo.modules.t3composereditor
 
 import android.graphics.Rect
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private fun View.hasVisibleContent(skipFooter: Boolean = false): Boolean {
   if (alpha <= 0f || visibility != View.VISIBLE) return false
@@ -25,6 +27,7 @@ internal class Row {
   /** How far it went up in the content since the frame before, or null when it was not there. */
   var move: Int? = null
   var frame = 0
+  var pendingPair = false
 
   /** Where it still is, compared to its place, and since when. */
   var held = 0f
@@ -65,6 +68,9 @@ internal class Rows {
         val top = area.top + containers.top + view.top
         val row = byView.getOrPut(view) { Row() }
         row.move = if (row.frame == frame - 1 && row.frame != 0) row.top - top else null
+        if (row.frame == 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          row.pendingPair = view.rowKind() == "thread-reply-pair"
+        }
         row.top = top
         row.previousHeight = row.height
         row.height = view.height
@@ -88,10 +94,62 @@ internal class Rows {
           this[next].since = row.since
         }
       }
+      if (row.pendingPair) view.transitionAlpha = 1f
       place(view, 0f)
       each.remove()
     }
     views.sortBy { this[it].top }
+  }
+
+  // LegendList can update its extent before mounting a replacement cell.
+  // Only count contiguous, laid out rows after the promoted card. A trailing
+  // wait occupies the reserved space until the reply has its own actions.
+  fun measuredAfter(cell: View): Int {
+    val start = this[cell].top + cell.height
+    var end = start
+    for (index in views.indexOf(cell) + 1 until views.size) {
+      val view = views[index]
+      val top = this[view].top
+      if (abs(top - end) > 2) break
+      if (view.rowKind() == "thread-wait") break
+      end = top + view.height
+    }
+    return end - start
+  }
+
+  private fun View.rowKind(): String? {
+    var child: View? = this
+    while (child != null) {
+      val tag = child.getTag(com.facebook.react.R.id.view_tag_native_id)
+      if (tag is String && tag.startsWith("thread-")) return tag
+      child = (child as? ViewGroup)?.getChildAt(0)
+    }
+    return null
+  }
+
+  // Consecutive replies can arrive in one commit but enter the clip
+  // separately as the list follows. Reveal both at their first shared paint.
+  fun revealReplies(content: View, viewport: Int, following: Boolean) {
+    var index = 0
+    while (index < views.size) {
+      val first = views[index++]
+      if (!this[first].pendingPair) continue
+      val second = views.getOrNull(index)?.takeIf { this[it].pendingPair }
+      if (second != null) index++
+      // Fabric can mount the last cell before the previous wait has
+      // left. A lone cell in a moving window is not a complete pair.
+      val still = content.translationY == 0f && first.translationY == 0f &&
+        (second == null || second.translationY == 0f)
+      val show = !following || still || (second != null &&
+        (this[second].top - this[first].top + first.height > viewport ||
+          this[second].top + second.translationY + content.translationY - scroll + first.height <= viewport))
+      first.transitionAlpha = if (show) 1f else 0f
+      this[first].pendingPair = !show
+      if (second != null) {
+        second.transitionAlpha = first.transitionAlpha
+        this[second].pendingPair = !show
+      }
+    }
   }
 
   private val bounds = Rect()
@@ -123,46 +181,41 @@ internal class Rows {
     if (nearest.isFinite()) content.translationY += nearest
   }
 
-  // A measuring slot can have a height but still be transparent. Find
-  // the painted interval nearest the viewport, skipping gaps between
-  // independently mounted groups. Keep both ends of the list reachable.
+  // Prefer the closest complete span. A single newly mounted step must
+  // not displace the page behind it. Native scroll and velocity stay real.
+  var covered = false
+    private set
+
   fun paintOffset(y: Int, viewport: Int, height: Int): Float {
+    covered = true
     if (viewport <= 0 || height <= viewport) return 0f
-    val bottom = y + viewport
-    val middle = y + viewport / 2
-    var before = 0
-    var after = height
-    // Check the neighbors around the middle. A retained distant row
-    // cannot hide a gap in this window.
-    var index = views.indexOfFirst { this[it].top > middle }
-    if (index < 0) index = views.size
-    for (i in index - 1 downTo 0) {
-      val view = views[i]
+    var start = 0
+    var end = 0
+    var best = 0
+    var shift = 0
+    for (view in views) {
       val row = this[view]
-      val end = row.top + row.height
-      if (end <= 0 || !view.hasVisibleContent()) continue
-      if (row.top > y && row.top > viewport / 2) {
-        val previous = views.getOrNull(i - 1)
-        if (previous == null || this[previous].top + previous.height < y - viewport / 2) {
-          return (y - row.top).toFloat()
-        }
+      val top = row.top + view.translationY.roundToInt()
+      val bottom = top + if (view.getClipBounds(bounds)) minOf(row.height, bounds.bottom) else row.height
+      if (bottom <= 0 || top >= height || bottom <= top || !view.hasVisibleContent()) continue
+      if (top > end + 2 || end == 0) start = top
+      end = maxOf(end, bottom)
+      val span = minOf(viewport, end - start)
+      if (span < best) continue
+      val offset = when {
+        span < viewport -> y - (start - (viewport - span) / 2)
+        y < start -> y - start
+        y + viewport > end -> y + viewport - end
+        else -> 0
       }
-      if (end >= bottom) return 0f
-      before = end
-      break
+      if (offset == 0 && span == viewport) return 0f
+      if (span > best || abs(offset) < abs(shift)) {
+        best = span
+        shift = offset
+      }
     }
-    for (i in index until views.size) {
-      val view = views[i]
-      if (!view.hasVisibleContent()) continue
-      after = this[view].top
-      break
-    }
-    if (before == 0 && after == height) return 0f
-    if (before == 0) return minOf(0, y - after).toFloat()
-    if (after - before < viewport / 2) return 0f
-    if (after == height) return maxOf(0, bottom - before).toFloat()
-    return if (middle - before <= after - middle) maxOf(0, bottom - before).toFloat()
-      else minOf(0, y - after).toFloat()
+    covered = best == viewport
+    return shift.toFloat()
   }
 
   /** A scroll that only replaced an equal offset of the content. No row moved on screen. */
@@ -182,7 +235,10 @@ internal class Rows {
 
   fun rest() {
     frame = 0
-    for (view in byView.keys) place(view, 0f)
+    for ((view, row) in byView) {
+      if (row.pendingPair) view.transitionAlpha = 1f
+      place(view, 0f)
+    }
     byView.clear()
     views.clear()
   }

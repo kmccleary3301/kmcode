@@ -156,7 +156,12 @@ type PreviewedThread = Pick<EnvironmentThreadShell, "environmentId" | "id" | "la
 
 /** The line for a row, or null once the thread has moved on from the page it came from. */
 export function currentThreadRowPreviewText(
-  thread: Pick<PreviewedThread, "latestRun">,
+  thread: {
+    readonly latestRun: Pick<
+      NonNullable<PreviewedThread["latestRun"]>,
+      "runId" | "completedAt"
+    > | null;
+  },
   preview: ThreadRowPreview | null,
 ): string | null {
   if (preview === null) return null;

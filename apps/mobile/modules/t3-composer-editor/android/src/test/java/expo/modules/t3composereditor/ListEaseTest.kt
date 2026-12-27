@@ -88,6 +88,78 @@ class ListEaseTest {
   }
 
   @Test
+  fun aNarrowToolAtTheNewOffsetCannotDisplaceTheLastCoveredPage() {
+    prompt.layout(0, 100, 300, 900)
+    reply.layout(0, 1600, 300, 1684)
+    rows.note(content, 1600)
+    assertEquals(1300f, rows.paintOffset(1600, 600, 2500))
+    assertTrue(rows.covered)
+    assertEquals(1600, rows.scroll)
+    reply.bottom = 2300
+    rows.note(content, 1600)
+    assertEquals(0f, rows.paintOffset(1600, 600, 2500))
+  }
+
+  @Test
+  fun adjacentRepliesEnterAtTheFirstDrawThatFitsBoth() {
+    for (view in listOf(prompt, reply)) {
+      view.setTag(com.facebook.react.R.id.view_tag_native_id, "thread-reply-pair")
+    }
+    rows.note(content, 0)
+    content.translationY = 190f
+    rows.revealReplies(content, 300, true)
+    assertEquals(0f, prompt.transitionAlpha)
+    assertEquals(0f, reply.transitionAlpha)
+    content.translationY = 100f
+    rows.revealReplies(content, 300, true)
+    assertEquals(1f, prompt.transitionAlpha)
+    assertEquals(1f, reply.transitionAlpha)
+  }
+
+  @Test
+  fun aReplyPairCanMountLastCellFirstWhileTheListIsMoving() {
+    for (view in listOf(prompt, reply)) {
+      view.setTag(com.facebook.react.R.id.view_tag_native_id, "thread-reply-pair")
+    }
+    prompt.bottom = 0
+    rows.note(content, 0)
+    content.translationY = 100f
+    rows.revealReplies(content, 300, true)
+    assertEquals(0f, reply.transitionAlpha)
+    prompt.bottom = 100
+    rows.note(content, 0)
+    rows.revealReplies(content, 300, true)
+    assertEquals(1f, reply.transitionAlpha)
+    assertEquals(1f, prompt.transitionAlpha)
+  }
+
+  @Test
+  fun aPromotedPromptWaitsForTheMeasuredReplyInsteadOfFollowingTheEstimate() {
+    val promotion = PromotedRow("photos", 214)
+    rows.note(content, 300)
+    for (size in listOf(905, 385, 301, 140)) {
+      content.bottom = 800 + size - 214
+      rows.note(content, 300 + size - 214)
+      assertFalse(space.step(content, 2.625f, reserve = promotion.correction(size, 140)))
+      assertEquals(300f, rows.scroll - content.translationY)
+    }
+    content.bottom = 872
+    rows.note(content, 372)
+    assertTrue(space.step(content, 2.625f))
+    assertEquals(300f, rows.scroll - content.translationY)
+    var previous = 300f
+    repeat(40) {
+      ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+      rows.note(content, 372)
+      space.step(content, 2.625f)
+      val position = rows.scroll - content.translationY
+      assertTrue(position in previous..372f)
+      previous = position
+    }
+    assertEquals(372f, previous)
+  }
+
+  @Test
   fun replyGrowthDuringDismissalKeepsItsOwnMotion() {
     rows.note(content, 300)
     content.bottom += 160
@@ -143,6 +215,11 @@ class ListEaseTest {
       rows.note(content, list.scrollY)
       assertEquals(0f, target.correction(true))
       assertEquals(112f, target.remaining(rows, bubble, 0f))
+
+      edge.offsetTopAndBottom(-1)
+      assertEquals(0f, target.correction(true))
+      assertEquals(-1f, target.correction(true, moving = true))
+      assertEquals(0f, edge.endCorrection(list, content))
     } finally {
       activity.pause().stop().destroy()
     }

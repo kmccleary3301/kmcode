@@ -565,11 +565,8 @@ export function MinimalAgentRow(props: {
   const toggleLabel = open ? gt`Hide details for ${{ title }}` : gt`Show details for ${{ title }}`;
   const failed = state === "failed";
   const finished = failed || state === "completed";
-  // The open detail repeats a finished agent's outcome in full.
-  const activity =
-    finished && open ? null : failed || state === "working" || finished ? detail || status : status;
+  const activity = state === "working" || finished ? detail || status : status;
   const subtitle = sheet ? metadata : activity;
-  const split = !sheet && !activity && /^([^:\n]{1,28}:)\s+(.+)$/u.exec(title);
   const inset = mixed ? 55 : 35;
   const showTime =
     (state === "working" || !!agent.completedAt) &&
@@ -627,8 +624,7 @@ export function MinimalAgentRow(props: {
                       maxWidth: !stacked && subtitle && subtitle !== title ? "62%" : "100%",
                     }}
                   >
-                    {split ? split[1] : title}
-                    {split ? <Text className="text-foreground-muted">{` ${split[2]}`}</Text> : null}
+                    {title}
                   </Text>
                   {!stacked && subtitle && subtitle !== title ? (
                     <Text

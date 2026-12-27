@@ -33,6 +33,7 @@ vi.mock("react-native", () => ({
   AccessibilityInfo: { announceForAccessibility: motion.announce },
   View: "div",
   Platform: { OS: "android", Version: 36 },
+  TurboModuleRegistry: { get: () => null },
 }));
 vi.mock("react-native-worklets", () => ({
   scheduleOnRN: (fn: (id: string) => void, id: string) => fn(id),

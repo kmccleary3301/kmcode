@@ -20,6 +20,7 @@ import kotlin.math.roundToInt
  * before the last has settled, and has a top speed, so that nobody loses their place to a table.
  */
 internal class SpaceEase(private val rows: Rows) {
+  private var previousReserve = 0
   /** How far the rows are from their place, and how fast that changes each second. */
   private var offset = 0f
   private var speed = 0f
@@ -28,6 +29,7 @@ internal class SpaceEase(private val rows: Rows) {
   fun reset(content: View? = null) {
     content?.translationY = 0f
     offset = 0f
+    previousReserve = 0
   }
 
   /** A drag starts at the pixels the reader sees, even halfway through a follow. */
@@ -56,15 +58,18 @@ internal class SpaceEase(private val rows: Rows) {
     content: ViewGroup,
     density: Float,
     anchor: Int = visibleJump(content),
-    edgeShift: Float? = null
+    edgeShift: Float? = null,
+    reserve: Int = 0
   ): Boolean {
     // At the moving composer, measure from the content end. Keyboard
     // padding changes scrollY but only the incoming reply changes that distance.
-    val movement = anchor + (if (edgeShift == null) rows.scrolled else rows.growth)
+    val correction = reserve - previousReserve
+    previousReserve = reserve
+    val movement = anchor + (if (edgeShift == null) rows.scrolled else rows.growth) - correction
     // The footer and the first reply can commit in different frames. If
     // space really disappeared, hold its pixels just as we do for growth.
     // Only the measured shrink can pull the content below its previous end.
-    val jump = maxOf(movement, minOf(0, rows.growth))
+    val jump = maxOf(movement, minOf(0, rows.growth - correction))
     if (movement < jump) offset = maxOf(0f, offset + movement - jump)
     // The list has already landed. Never translate a new viewport back over
     // recycled history, even when several smaller updates built up the gap.
@@ -78,7 +83,7 @@ internal class SpaceEase(private val rows: Rows) {
     if (offset != 0f) glide(density)
     if (abs(jump) > 1) hold(jump.toFloat())
     // A fling or the IME can leave a translation even when this spring was idle.
-    content.translationY = offset + (edgeShift ?: 0f)
+    content.translationY = offset + reserve + (edgeShift ?: 0f)
     return offset != 0f
   }
 
@@ -130,10 +135,25 @@ internal class SpaceEase(private val rows: Rows) {
   }
 }
 
-/** Both the travelling bubble and the scrolling rows use the same physical
- * baseline while the keyboard and LegendList commit their changes. */
-internal fun View?.endCorrection(list: ScrollView, content: View) =
-  if (this?.isAttachedToWindow == true) positionIn(list)[1] - (content.bottom - list.scrollY) else 0f
+/** The slot below a promoted prompt belongs to the reply until its
+ * measured body and actions replace the wait and the list footer. */
+internal class PromotedRow(val id: String, private var reserved: Int) {
+  fun correction(actual: Int, measured: Int): Int {
+    reserved = maxOf(reserved, measured)
+    return actual - reserved
+  }
+}
+
+internal const val AT_END_PX = 2
+
+/** A rounded inset can differ from the measured marker by a pixel. The
+ * flight and the resting list must agree on which edge owns that pixel.
+ * During keyboard motion the marker still owns every step. */
+internal fun View?.endCorrection(list: ScrollView, content: View, moving: Boolean = false): Float {
+  if (this?.isAttachedToWindow != true) return 0f
+  val shift = positionIn(list)[1] - (content.bottom - list.scrollY)
+  return if (!moving && abs(shift) <= AT_END_PX) 0f else shift
+}
 
 internal class KeyboardFollow :
   WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {

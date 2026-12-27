@@ -6,6 +6,7 @@ import { DraftThreadHeader } from "./DraftThreadHeader";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { submittedThreadParams } from "./thread-route-state";
+import type { ThreadDetailScreenProps } from "./ThreadDetailScreen";
 import { ThreadScreenBinding, ThreadScreenFallback } from "./ThreadScreenHost";
 import { draftThreadShell } from "./draft-thread-shell";
 import { useRememberThreadProject } from "./useRememberThreadProject";
@@ -621,7 +622,11 @@ export function NewTaskDraftScreen(props: {
     locked: isComposerInteractionLocked,
   });
 
-  async function handleStart(): Promise<import("@t3tools/contracts/baseSchemas").MessageId | null> {
+  const handleStart: ThreadDetailScreenProps["onSendMessage"] = async (
+    _followUp,
+    _beforeDispatch,
+    onWillEnqueue,
+  ) => {
     const selectedProject = flow.selectedProject;
     const draftKey = flow.draftKey;
     if (
@@ -734,6 +739,7 @@ export function NewTaskDraftScreen(props: {
       );
       return null;
     }
+    onWillEnqueue?.(false, message.messageId);
     promptInputRef.current?.blur();
     navigation.dispatch(
       CommonActions.setParams(
@@ -753,7 +759,7 @@ export function NewTaskDraftScreen(props: {
     });
     scheduleUnusedComposerAttachmentCleanup(draftSnapshot.attachments);
     return message.messageId;
-  }
+  };
 
   // Keep the current surface until the local draft selection is ready. Publishing
   // an empty loading surface here flashes between two already-cached threads.
@@ -1121,7 +1127,6 @@ export function NewTaskDraftScreen(props: {
         environmentLabel={selectedEnvironmentLabel}
         feedbackSubmissions={[]}
         onDismissFeedback={() => {}}
-        selectedThreadFeed={[]}
         activityRun={null}
         activeWorkStartedAt={null}
         isCompacting={false}

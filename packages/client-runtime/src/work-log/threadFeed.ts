@@ -2504,6 +2504,36 @@ function isAgentGroup(entry: ThreadFeedEntry): entry is ThreadFeedActivityGroup 
   );
 }
 
+/** Use the rendered roster, never the wording of a task. Native agents
+ * can arrive in a later snapshot or be hidden behind a fold. */
+export function withoutAgentLaunchTools(rows: ReadonlyArray<ThreadFeedEntry>) {
+  const calls = new Set<string>();
+  for (const row of rows) {
+    if (!isAgentGroup(row)) continue;
+    for (const {
+      projectedItem: { item },
+    } of row.agentLaunch ?? row.activities) {
+      const ref = item.nativeItemRef;
+      const call = /^(.+):subagent:.*$/u.exec(ref?.nativeId ?? "")?.[1];
+      if (call && ref) calls.add(JSON.stringify([item.runId, ref.driver, call]));
+    }
+  }
+  if (!calls.size) return rows;
+  return rows.filter((row) => {
+    if (row.type !== "activity-group" || row.activities.length !== 1) return true;
+    const activity = row.activities[0]!;
+    const item = activity.projectedItem.item;
+    const ref = item.nativeItemRef;
+    return (
+      item.type !== "dynamic_tool" ||
+      !ref ||
+      (item.status !== "running" && item.status !== "completed") ||
+      workEntryDisplayIndicatesToolFailure(activity.workEntry) ||
+      !calls.has(JSON.stringify([item.runId, ref.driver, ref.nativeId]))
+    );
+  });
+}
+
 function mobileAgentRows(
   agents: readonly ThreadFeedActivity[],
   expanded: boolean,

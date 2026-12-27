@@ -487,16 +487,73 @@ describe("local send handoff", () => {
 
   afterEach(() => vi.useRealTimers());
 
+  it("keeps the durable first row through an empty outline to timeline handoff", async () => {
+    vi.useFakeTimers();
+    const sends = new SendPresentation();
+    const creation = {
+      ...pending("first"),
+      creation: {
+        projectId: ProjectId.make("project"),
+        workspaceMode: "local" as const,
+        branch: "main",
+        worktreePath: null,
+      },
+    };
+    const local = appendAcceptedThreadMessages([], [], creation);
+    const flight = Promise.withResolvers<boolean>();
+    sends.begin(creation.messageId, flight.promise);
+    sends.committed(sends.present(local, "a", "b", "c"));
+    const during = () => sends.present([], "a", "b", "c");
+    expect(during()[0]).toBe(local[0]);
+    flight.resolve(true);
+    await vi.advanceTimersByTimeAsync(30);
+    expect(during()[0]).toBe(local[0]);
+    expect(sends.present([prompt("first")], "a", "b", "c").map((row) => row.id)).toEqual([
+      "first",
+      "delivery:first",
+    ]);
+    sends.leave();
+    expect(during()).toEqual([]);
+  });
+
+  it("holds a whole first packet only for its other half, without holding a stream", async () => {
+    vi.useFakeTimers();
+    const sends = new SendPresentation();
+    const first = answer("first");
+    const packet = { ...first, message: { ...first.message, runId: work.runId, streaming: false } };
+    const opening = [prompt("send"), { ...work, workingSince: "2026-12-25T01:00:00Z" }];
+    const single = [...opening, packet, wait];
+    const stream = { ...packet, message: { ...packet.message, streaming: true } };
+    const pair = [...opening, packet, { ...packet, id: "second" }];
+    sends.begin("send", undefined);
+    expect(sends.present(single, "a", "b", "c", work.runId)).toEqual([...opening, wait]);
+    expect(sends.present(pair, "a", "b", "c", work.runId)).toBe(pair);
+    await vi.advanceTimersByTimeAsync(120);
+    expect(sends.present(single, "a", "b", "c", work.runId)).toBe(single);
+    sends.remove("send");
+    sends.begin("send", undefined);
+    expect(sends.present(single, "a", "b", "c")).toBe(single);
+    const active = [...opening, stream];
+    expect(sends.present(active, "a", "b", "c", work.runId)).toBe(active);
+    sends.committed(active);
+    expect(sends.present(single, "a", "b", "c", work.runId)).toBe(single);
+    sends.leave();
+  });
+
   it("holds the complete burst until actual landing plus 30 ms, then reveals the latest whole answer once", async () => {
     vi.useFakeTimers();
     const sends = new SendPresentation();
     const flight = Promise.withResolvers<boolean>();
     const message = prompt("send");
     const earlier = answer("previous");
-    const reply = answer("response");
+    const packet = (id: string) => {
+      const row = answer(id);
+      return { ...row, message: { ...row.message, runId: work.runId } };
+    };
+    const reply = packet("response");
     sends.committed([earlier]);
     sends.begin(message.id, flight.promise);
-    const rows = [earlier, message, work, answer("thought"), reply, wait];
+    const rows = [earlier, message, work, packet("thought"), reply, wait];
     const visible = () => sends.present(rows, "waiting", "sending", "uncertain");
     await vi.advanceTimersByTimeAsync(650);
     expect(visible().map((row) => row.id)).toEqual(["previous", "send", "reserve:send"]);
@@ -506,7 +563,8 @@ describe("local send handoff", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(visible()).toBe(rows);
     expect(visible()[4]).toBe(reply);
-    expect([2, 3, 4, 5].map((i) => sends.entrance(rows, i))).toEqual([0, 1, 2, 2]);
+    expect([2, 3, 4, 5].map((i) => sends.entrance(rows, i))).toEqual([0, -1, -1, 2]);
+    expect(sends.entrance([earlier, message, work, reply, wait], 3)).toBe(1);
     sends.mount(reply.id);
     expect(sends.entrance(rows, 4)).toBeNull();
     sends.leave();

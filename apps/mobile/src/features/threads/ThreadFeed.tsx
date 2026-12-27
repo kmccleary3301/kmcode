@@ -262,6 +262,11 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
+import {
+  currentThreadRowPreviewText,
+  firstPlainLine,
+  useThreadRowPreview,
+} from "../../state/thread-row-previews";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   notifyClipboardWriteStart,
@@ -338,6 +343,7 @@ import {
   threadFeedCompactionLabels,
   failedFeedRunIds,
   deriveThreadFeedPresentation,
+  withoutAgentLaunchTools,
   threadFeedPlans,
   foldedMessageSummary,
   feedReplyIsInProgress,
@@ -405,6 +411,7 @@ import {
   createThreadFeedGrouping,
   isCompactionCommandFeedEntry,
   TranscriptArrivals,
+  adjacentAssistantReply,
   type GroupedThreadFeedRow,
   type ThreadFeedRow,
 } from "./pending-thread-feed";
@@ -547,6 +554,7 @@ export interface ThreadFeedHistoryControls {
 }
 
 export interface ThreadFeedProps {
+  readonly draft?: boolean;
   readonly childThreadInputs?: ThreadFeedDisplay["childThreadInputs"];
   readonly onOpenAgents?: (() => void) | undefined;
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
@@ -2249,19 +2257,30 @@ function compactionLabel(
 // Only the few inline parts of the live timer ease their widths. Row geometry belongs to ListEase.
 const CLOCK_LAYOUT = LinearTransition.duration(MOBILE_MOTION.swap).easing(MOBILE_EASING.arrive);
 
+function useRunLabel(
+  environmentId: EnvironmentId,
+  startedAt: string | undefined,
+  waiting: boolean,
+) {
+  const nowMs = toServerClock(environmentId, useVisibleSecondClock(Boolean(startedAt)));
+  const gt = useGT();
+  const messages = useMessages();
+  if (!startedAt) return waiting ? gt`Waiting for input` : gt`Working…`;
+  const seconds = Math.floor((nowMs - Date.parse(startedAt)) / 1_000);
+  const duration = seconds > 0 ? formatDuration(seconds * 1_000, messages) : gt`${{ seconds: 0 }}s`;
+  return waiting
+    ? gt`Waiting for input · Elapsed ${{ duration }}`
+    : gt`Working for ${{ duration }}`;
+}
+
 function RunFoldWorking(props: {
+  waiting: boolean;
   environmentId: EnvironmentId;
-  startedAt: string;
+  startedAt: string | undefined;
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
 }) {
   const { reduced } = useMobileMotion();
-  const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(true));
-  const seconds = Math.floor((nowMs - Date.parse(props.startedAt)) / 1_000);
-  const gt = useGT();
-  const messages = useMessages();
-  const label = gt`Working for ${{
-    duration: seconds > 0 ? formatDuration(seconds * 1_000, messages) : gt`${{ seconds: 0 }}s`,
-  }}`;
+  const label = useRunLabel(props.environmentId, props.startedAt, props.waiting);
   if (props.rowSizing.minimal)
     return <Text className="shrink text-sm tabular-nums text-foreground-muted">{label}</Text>;
   return (
@@ -2293,6 +2312,7 @@ function RunFoldWorking(props: {
 function RunFoldButton({
   entry,
   draining,
+  waiting,
   environmentId,
   threadId,
   onToggle,
@@ -2301,6 +2321,7 @@ function RunFoldButton({
 }: {
   entry: Extract<ThreadFeedEntry, { type: "run-fold" }>;
   draining: boolean;
+  waiting: boolean;
   environmentId: EnvironmentId;
   threadId: ThreadId;
   onToggle: (runId: RunId) => void;
@@ -2362,8 +2383,13 @@ function RunFoldButton({
           : "min-w-0 flex-row items-center gap-2"
       }
     >
-      {startedAt ? (
-        <RunFoldWorking environmentId={environmentId} startedAt={startedAt} rowSizing={rowSizing} />
+      {startedAt || waiting ? (
+        <RunFoldWorking
+          waiting={waiting}
+          environmentId={environmentId}
+          startedAt={startedAt}
+          rowSizing={rowSizing}
+        />
       ) : (
         <Text
           key={rowSizing.textSizeKey}
@@ -2396,7 +2422,7 @@ function RunFoldButton({
     <View className="min-w-0 flex-1">
       <Pressable
         accessible={!passive}
-        accessibilityLabel={workingSince ? undefined : settled}
+        accessibilityLabel={workingSince || waiting ? undefined : settled}
         accessibilityRole={passive ? "text" : "button"}
         accessibilityState={passive ? undefined : { expanded: entry.expanded, busy: loading }}
         disabled={passive}
@@ -2646,6 +2672,7 @@ function renderFeedEntry(
     | "workspaceRoot"
     | "worktreeSetup"
   > & {
+    readonly waitingRunId: RunId | null;
     readonly afterLanding: boolean;
     readonly plans: ReturnType<typeof threadFeedPlans> | null;
     readonly arrivals: TranscriptArrivals;
@@ -2789,6 +2816,7 @@ function renderFeedEntry(
           <RunFoldButton
             key={entry.id}
             entry={entry}
+            waiting={entry.runId === props.waitingRunId}
             draining={entry.runId === props.unsettledTurnId}
             environmentId={props.environmentId}
             threadId={props.threadId}
@@ -3981,11 +4009,16 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
   );
 }
 
+function EmptyRunLabel(props: { environmentId: EnvironmentId; startedAt: string | null }) {
+  const label = useRunLabel(props.environmentId, props.startedAt ?? undefined, true);
+  return <Text className="text-center font-t3-medium text-lg text-foreground">{label}</Text>;
+}
+
 function ThreadFeedPlaceholder(props: {
   readonly bottomInset: number;
   readonly detail?: string;
   readonly horizontalPadding: number;
-  readonly title: string;
+  readonly title: ReactNode;
   readonly topInset: number;
 }) {
   return (
@@ -4001,7 +4034,11 @@ function ThreadFeedPlaceholder(props: {
       }}
     >
       <View className="max-w-[320px] items-center gap-2">
-        <Text className="text-center font-t3-medium text-lg text-foreground">{props.title}</Text>
+        {typeof props.title === "string" ? (
+          <Text className="text-center font-t3-medium text-lg text-foreground">{props.title}</Text>
+        ) : (
+          props.title
+        )}
         {props.detail ? (
           <Text className="text-center text-sm leading-normal text-foreground-secondary">
             {props.detail}
@@ -4024,32 +4061,33 @@ function useThreadFeedPresentation(
   const [feedCache] = useState(createThreadFeedCache);
   const messages = useMessages();
   const locale = useLocale();
-  const presentation = appendPendingThreadMessages(
-    deriveThreadFeedPresentation(
-      props.feed,
-      props.latestRun,
-      expandedTurnIds,
-      new Set(
-        Object.entries(expandedWorkGroups)
-          .filter(([, expanded]) => expanded)
-          .map(([groupId]) => groupId),
-      ),
-      props.activeWorkStartedAt,
-      props.runlessWorkActive ?? false,
-      feedCache,
-      {
-        hasSubagents: props.onOpenAgents !== undefined,
-        environmentId: props.environmentId,
-        childThreadInputs: props.childThreadInputs,
-        toolCallVisibility: props.toolCallVisibility ?? "showAll",
-        individualToolRows: true,
-        minimal,
-        revealedMessageId,
-        windowsHost: props.windowsHost ?? false,
-      },
-      messages,
-      locale,
+  const rows = deriveThreadFeedPresentation(
+    props.feed,
+    props.latestRun,
+    expandedTurnIds,
+    new Set(
+      Object.entries(expandedWorkGroups)
+        .filter(([, expanded]) => expanded)
+        .map(([groupId]) => groupId),
     ),
+    props.activeWorkStartedAt,
+    props.runlessWorkActive ?? false,
+    feedCache,
+    {
+      hasSubagents: props.onOpenAgents !== undefined,
+      environmentId: props.environmentId,
+      childThreadInputs: props.childThreadInputs,
+      toolCallVisibility: props.toolCallVisibility ?? "showAll",
+      individualToolRows: true,
+      minimal,
+      revealedMessageId,
+      windowsHost: props.windowsHost ?? false,
+    },
+    messages,
+    locale,
+  );
+  const presentation = appendPendingThreadMessages(
+    minimal ? withoutAgentLaunchTools(rows) : rows,
     props.feed,
     props.queuedMessages,
   );
@@ -4101,7 +4139,7 @@ const DETAIL_DELAY_MS = 48;
 // Even the smallest card over the composer covers more than this.
 const CARD_LEAST = 24;
 
-// Keep a fast open completely clear, including when system animations are disabled.
+// iOS keeps the delayed entrance during the native push.
 const placeholderIn = (duration: number) =>
   FadeIn.delay(160)
     .duration(duration)
@@ -4204,6 +4242,13 @@ function DisclosureRow(props: {
     <LayoutAnimationConfig skipExiting={props.kind !== "thinking" && props.foldMotion !== "close"}>
       <Animated.View
         collapsable={false}
+        nativeID={
+          EASES_ROWS && (row.type === "thinking" || row.type === "pending-fold")
+            ? "thread-wait"
+            : EASES_ROWS && burst === -1 && adjacentAssistantReply(props.rows, props.index)
+              ? "thread-reply-pair"
+              : undefined
+        }
         entering={props.foldMotion === "open" ? DETAIL_IN : undefined}
         exiting={
           props.foldMotion === "close"
@@ -4277,9 +4322,48 @@ function DisclosureRow(props: {
   );
 }
 
-// A thread switch remounts the feed. Starting from the last split pane's size lays rows out once,
-// instead of at width 0 and again when the new feed's own layout reports the same width.
-let lastSplitViewport: { windowWidth: number; width: number; height: number } | null = null;
+// Reuse only measurements from the same window and layout. Otherwise the
+// compact list has to wait for a native layout before it can size its first page.
+const feedViewports = new Map<
+  boolean,
+  { windowWidth: number; windowHeight: number; width: number; height: number }
+>();
+
+function OpeningRows(
+  props: Pick<ThreadFeedProps, "environmentId" | "threadId" | "latestRun"> & {
+    rows: readonly ThreadFeedRow[];
+  },
+) {
+  const preview = useThreadRowPreview({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+  });
+  const reply = props.rows.findLast(
+    (row) =>
+      row.type === "message" && row.message.role === "assistant" && row.message.text.length > 0,
+  );
+  const text =
+    (reply?.type === "message" && firstPlainLine(reply.message.text)) ||
+    currentThreadRowPreviewText(props, preview);
+  if (text)
+    return (
+      <Text numberOfLines={5} className="mb-12 text-base leading-6 text-foreground">
+        {text}
+      </Text>
+    );
+  return <OpeningBars />;
+}
+
+function OpeningBars() {
+  return (
+    <>
+      <View className="mb-3 h-10 w-3/5 self-end rounded-2xl bg-foreground/10" />
+      <View className="h-3 w-4/5 rounded-full bg-foreground/10" />
+      <View className="h-3 w-full rounded-full bg-foreground/10" />
+      <View className="h-3 w-2/3 rounded-full bg-foreground/10" />
+    </>
+  );
+}
 
 /** Tells mobile:metrics' probe the commit that first showed this thread's rows. */
 function PerfContentMark(props: { readonly probe: PerfProbe; readonly thread: string }) {
@@ -4370,7 +4454,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const copyFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const workRowCopyRef = useRef<WorkRowCopyCoordinator | null>(null);
   const headerMaterialVisibleRef = useRef(false);
-  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight, fontScale } = useWindowDimensions();
   const minimal = transcriptStyle === "minimal";
   const workRowSizing = deriveThreadWorkLogSizing({
     baseFontSize: appearance.baseFontSize,
@@ -4379,15 +4463,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   });
   const settledPaneWidth = useWorkspaceSettledContentWidth();
   const splitLayout = (props.layoutVariant ?? "compact") !== "compact";
-  const [initialSplitViewport] = useState(() =>
-    splitLayout && lastSplitViewport?.windowWidth === windowWidth ? lastSplitViewport : null,
-  );
+  const [initialViewport] = useState(() => {
+    const previous = feedViewports.get(splitLayout);
+    return previous?.windowWidth === windowWidth && previous.windowHeight === windowHeight
+      ? previous
+      : null;
+  });
   const [measuredViewportWidth, setViewportWidth] = useState(() =>
-    splitLayout ? (initialSplitViewport?.width ?? 0) : windowWidth,
+    splitLayout ? (initialViewport?.width ?? 0) : windowWidth,
   );
   const viewportWidth =
     settledPaneWidth !== null ? Math.round(settledPaneWidth) : measuredViewportWidth;
-  const [viewportHeight, setViewportHeight] = useState(() => initialSplitViewport?.height ?? 0);
+  const [viewportHeight, setViewportHeight] = useState(() => initialViewport?.height ?? 0);
   const [foldMotion, setFoldMotion] = useState<{ runId: RunId; action: "open" | "close" } | null>(
     null,
   );
@@ -5260,6 +5347,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     dispatchingMessageId: props.dispatchingMessageId,
     canEditPending: props.onEditPendingMessage !== null,
     unsettledTurnId,
+    awaitingAnswer: props.awaitingAnswer,
     runlessWorkActive,
     copiedRowId,
     expandedWorkGroups,
@@ -5291,7 +5379,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [loadedListKey, setLoadedListKey] = useState<string | null>(null);
   // A thread this screen just created opens on the message being sent, with nothing above it to
   // measure. Its bubble has to be there for the words leaving the composer.
-  const [opensOnSentMessage] = useState(props.anchorMessageId !== null);
+  const [opensOnSentMessage] = useState(props.draft === true || props.anchorMessageId !== null);
   const [landedListKey, setLandedListKey] = useState(opensOnSentMessage ? feedThreadKey : null);
   // LegendList reports ready, and shows its rows, while rows measured during its initial scroll can
   // still leave it hundreds of points short of the end.
@@ -5614,7 +5702,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const handleViewportLayout = (event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);
     const nextHeight = Math.round(event.nativeEvent.layout.height);
-    if (splitLayout) lastSplitViewport = { windowWidth, width: nextWidth, height: nextHeight };
+    if (nextHeight > 0 && nextWidth > 0)
+      feedViewports.set(splitLayout, {
+        windowWidth,
+        windowHeight,
+        width: nextWidth,
+        height: nextHeight,
+      });
     setViewportWidth((current) => (Math.abs(current - nextWidth) > 1 ? nextWidth : current));
     setViewportHeight((current) => (Math.abs(current - nextHeight) > 1 ? nextHeight : current));
   };
@@ -6490,6 +6584,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           ) : null}
           {renderFeedEntry(info, {
             sends: props.sends,
+            waitingRunId: props.awaitingAnswer ? latestId : null,
             afterLanding: props.sends.entrance(info.data, info.index) !== null,
             plans,
             arrivals,
@@ -6616,6 +6711,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 ? null
                 : `${props.overlayCard ?? "none"}:${disclosureMoves}:${toggles}`
             }
+            reservingReply={runShown || pendingFoldMessageId !== null}
             pinned={anchoredEndSpace !== undefined}
             feedEdge={props.feedEdge}
             launchSend={props.launchSend}
@@ -6699,7 +6795,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               estimatedItemSize={144}
               // The anchor's own space fills a short feed. Both at once disagree while a row measures.
               alignItemsAtEnd={!anchoredEndSpace}
-              initialScrollAtEnd
+              // A new thread already starts at the first prompt. End bootstrap
+              // hides the mounted layer each time its footer is measured.
+              initialScrollAtEnd={!EASES_ROWS || !opensOnSentMessage}
               onReady={() => {
                 setLoadedListKey(feedThreadKey);
                 reportMetrics(true);
@@ -6833,11 +6931,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         </Animated.View>
         {settling ||
         (props.contentPresentation.kind === "loading" &&
-          presentedFeed.length === 0 &&
+          (EASES_ROWS
+            ? !presentedFeed.some((row) => row.type === "message")
+            : presentedFeed.length === 0) &&
           !props.worktreeSetup &&
           !props.preparingWorktree) ? (
           <Animated.View
-            entering={reduceMotion ? FEED_PLACEHOLDER_REDUCED : FEED_PLACEHOLDER_IN}
+            entering={
+              EASES_ROWS ? undefined : reduceMotion ? FEED_PLACEHOLDER_REDUCED : FEED_PLACEHOLDER_IN
+            }
             pointerEvents="none"
             aria-hidden
             className="absolute inset-0 justify-end gap-3 overflow-hidden bg-screen"
@@ -6848,13 +6950,20 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               paddingRight: contentHorizontalPadding + contentRightInset,
             }}
           >
-            <View className="mb-3 h-10 w-3/5 self-end rounded-2xl bg-foreground/10" />
-            <View className="h-3 w-4/5 rounded-full bg-foreground/10" />
-            <View className="h-3 w-full rounded-full bg-foreground/10" />
-            <View className="h-3 w-2/3 rounded-full bg-foreground/10" />
+            {EASES_ROWS ? (
+              <OpeningRows
+                environmentId={props.environmentId}
+                threadId={props.threadId}
+                latestRun={props.latestRun}
+                rows={presentedFeed}
+              />
+            ) : (
+              <OpeningBars />
+            )}
           </Animated.View>
         ) : null}
         {!settling &&
+        !props.draft &&
         presentedFeed.length === 0 &&
         !props.worktreeSetup &&
         !props.preparingWorktree &&
@@ -6864,12 +6973,21 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             style={[StyleSheet.absoluteFill, { left: contentLeftInset, right: contentRightInset }]}
           >
             <ThreadFeedPlaceholder
-              {...(working
-                ? { title: props.awaitingAnswer ? gt`Waiting for your answer` : gt`Working…` }
-                : {
-                    title: gt`No conversation yet`,
-                    detail: gt`Ask the agent to inspect the repo, run a command, or continue the active thread.`,
-                  })}
+              {...(props.awaitingAnswer
+                ? {
+                    title: (
+                      <EmptyRunLabel
+                        environmentId={props.environmentId}
+                        startedAt={props.activeWorkStartedAt ?? props.latestRun?.startedAt ?? null}
+                      />
+                    ),
+                  }
+                : working
+                  ? { title: gt`Working…` }
+                  : {
+                      title: gt`No conversation yet`,
+                      detail: gt`Ask the agent to inspect the repo, run a command, or continue the active thread.`,
+                    })}
               topInset={topContentInset}
               bottomInset={bottomContentInset}
               horizontalPadding={horizontalPadding}

@@ -2,6 +2,8 @@ package expo.modules.t3composereditor
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.RenderNode
 import android.os.Build
 import android.view.MotionEvent
 import android.view.View
@@ -34,6 +36,7 @@ class T3ListEaseModule : Module() {
     View(T3ListEaseView::class) {
       Prop("feedEdge") { view: T3ListEaseView, tag: Int -> view.edgeTag = tag }
       Prop("cue") { view: T3ListEaseView, value: String? -> view.setCue(value) }
+      Prop("reservingReply") { view: T3ListEaseView, value: Boolean -> view.reservingReply = value }
       Prop("pinned") { view: T3ListEaseView, value: Boolean -> view.pinned = value }
       Prop("following") { view: T3ListEaseView, value: Boolean -> view.following = value }
       AsyncFunction("launchSend") { view: T3ListEaseView, id: String, kind: String, composer: Int, animate: Boolean, promise: Promise ->
@@ -54,6 +57,8 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   /** The first message has its own space below it, so that it can sit at the top of the screen. */
   var pinned = false
   var following = false
+  var reservingReply = false
+  private var promotion: PromotedRow? = null
   private val flights = mutableListOf<T3SendFlight>()
   var edgeTag = -1
   private var destination: SendDestination? = null
@@ -68,6 +73,34 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
 
   init {
     ViewCompat.setWindowInsetsAnimationCallback(this, keyboard)
+  }
+
+  // Keep the last hardware display list while Fabric is between windows.
+  // Drawing it does not advance ScrollView, so computeScroll still runs in step.
+  private var lastPage: RenderNode? = null
+  private var holdPage = false
+    set(value) {
+      if (field != value) invalidate()
+      field = value
+    }
+
+  override fun dispatchDraw(canvas: Canvas) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !canvas.isHardwareAccelerated ||
+        !reading || width == 0 || height == 0) {
+      super.dispatchDraw(canvas)
+      return
+    }
+    val page = lastPage ?: RenderNode("threadPage").also { lastPage = it }
+    if (!holdPage || !page.hasDisplayList() || page.width != width || page.height != height) {
+      page.setPosition(0, 0, width, height)
+      val recording = page.beginRecording()
+      try {
+        super.dispatchDraw(recording)
+      } finally {
+        page.endRecording()
+      }
+    }
+    canvas.drawRenderNode(page)
   }
 
   private var watchedUntil = 0L
@@ -92,6 +125,9 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     disclosure = null
     destination = null
     aligning = false
+    promotion = null
+    lastPage = null
+    holdPage = false
     list = next
     rows.rest()
     spaceEase.reset()
@@ -116,6 +152,8 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       promise.resolve(false)
       return
     }
+    promotion = null
+    holdPage = false
     val glide = animate && glides()
     if (!glide) endFlights()
     if (!queue) {
@@ -171,7 +209,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     val atDestination = ready || (keyboard.running && target?.remote == false)
     if (atDestination && target != null) list.toEnd()
     rows.note(content, list.scrollY)
-    val correction = target?.correction(atDestination && !list.heldAtTop()) ?: 0f
+    val correction = target?.correction(atDestination && !list.heldAtTop(), keyboard.running) ?: 0f
     if (target != null) {
       owner.displacement = target.remaining(rows, bubble, correction)
     }
@@ -181,6 +219,10 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       val flight = iterator.previous()
       flight.laterOffset = offset + correction
       if (!flight.step(now, glides())) {
+        if (flight.promote && bubble != null && !list.heldAtTop()) {
+          val cell = rows.views.firstOrNull { bubble.inside(it) }
+          if (cell != null) promotion = PromotedRow(flight.id, content.height - rows[cell].top - cell.height)
+        }
         flight.finish(true)
         iterator.remove()
       } else {
@@ -198,6 +240,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   fun setCue(value: String?) {
     val changed = value != cue && value != null && cue != null
     if (value == null) {
+      promotion = null
       watchedUntil = 0L
       spaceEase.reset(list?.getChildAt(0))
       rows.rest()
@@ -273,14 +316,13 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     if (!aligning && !reading && !dragging && !pinned && disclosure == null && held == null) {
       val atEnd = kotlin.math.abs(list.fromEnd() ?: Int.MAX_VALUE) <= AT_END_PX
       aligning = (keyboard.running && (following || atEnd)) ||
-        (atEnd && glides() && kotlin.math.abs(edge().endCorrection(list, content)) > AT_END_PX)
+        (atEnd && glides() && edge().endCorrection(list, content) != 0f)
     }
     if (aligning && !dragging && !reading && !list.heldAtTop()) {
       list.toEnd()
       rows.note(content, list.scrollY)
-      val shift = edge().endCorrection(list, content)
-      aligning = keyboard.running || kotlin.math.abs(shift) > 2f
-      val edgeShift = if (aligning) shift else 0f
+      val edgeShift = edge().endCorrection(list, content, keyboard.running)
+      aligning = keyboard.running || edgeShift != 0f
       if (glides()) {
         if (spaceEase.step(content, resources.displayMetrics.density, edgeShift = edgeShift)) {
           postInvalidateOnAnimation()
@@ -320,20 +362,54 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     }
     rows.note(content, list.scrollY)
     val glide = glides() && follow && held == null && !keyboard.running && !watching
-    val anchor = if (glide) spaceEase.visibleJump(content) else null
+    if (!glide) promotion = null
+    // Anchor to the promoted card. A folded tool above it can disappear
+    // on the same frame that the reply slot changes height.
+    val promoted = promotion
+    val card = promoted?.let { held ->
+      val bubble = T3MessageBubbleView.attached.firstOrNull {
+        it.messageId == held.id && it.inside(content)
+      }
+      bubble?.let { view -> rows.views.firstOrNull { view.inside(it) } }
+    }
+    if (card == null) promotion = null
+    val anchor = if (glide) card?.let { rows[it].move } ?: spaceEase.visibleJump(content) else null
     val density = resources.displayMetrics.density
     if (rowEase.step(list.height, density, now, watching, anchor)) moving = true
     if (anchor != null) {
-      if (spaceEase.step(content, density, anchor)) moving = true
+      val reserve = if (card == null) 0 else {
+        val measured = rows.measuredAfter(card)
+        val actual = content.height - rows[card].top - card.height
+        val correction = promoted.correction(actual, measured)
+        // The wait, footer and actions can all unmount on separate commits.
+        // Hand back only once the real rows occupy the reserved space.
+        if (!reservingReply && kotlin.math.abs(actual - measured) <= 2 &&
+            kotlin.math.abs(correction) <= 2) {
+          promotion = null
+          0
+        } else correction
+      }
+      if (spaceEase.step(content, density, anchor, reserve = reserve)) moving = true
     } else if (held == null) {
       spaceEase.reset()
       // The virtual list still sees the real offset and velocity. Only
       // the drawn position stops at the edge of the laid-out rows.
-      content.translationY = if (reading && !revealing) {
-        rows.paintOffset(list.scrollY, list.height - list.paddingBottom, content.height)
-      } else 0f
+      content.translationY = when {
+        !reading || revealing -> 0f
+        keyboard.running -> {
+          // KeyboardChatScrollView already consumed the inset in pre-draw.
+          // Invalidate its display list in that draw, including the first
+          // step. The scroll position also owns the choice to stay still.
+          if (rows.scrolled != 0) list.invalidate()
+          0f
+        }
+        else -> rows.paintOffset(list.scrollY, list.height - list.paddingBottom, content.height)
+      }
     }
     if (!reading && !revealing && held == null) rows.keepVisible(content, list.height - list.paddingBottom)
+    rows.revealReplies(content, list.height - list.paddingBottom, follow)
+    holdPage = reading && !revealing && held == null && !rows.covered && !dragging &&
+      rows.scrolled != 0 && !keyboard.running
     if (moving) postInvalidateOnAnimation()
   }
 
@@ -362,7 +438,6 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   private companion object {
     /** The card is measured, and the list told about it, some frames after it mounts. */
     const val JUMP_WAIT_MS = 600L
-    const val AT_END_PX = 2
   }
 }
 

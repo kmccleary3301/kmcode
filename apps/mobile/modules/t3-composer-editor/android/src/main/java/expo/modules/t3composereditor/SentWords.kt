@@ -2,7 +2,6 @@ package expo.modules.t3composereditor
 
 import android.graphics.RectF
 import android.text.Layout
-import kotlin.math.abs
 
 /**
  * Where the words of a laid out text are. [x] and [y] place the layout in the view that draws it.
@@ -73,10 +72,7 @@ internal class SharedWords(
   val fromBaseline: Float,
   val to: RectF,
   val toBaseline: Float
-) {
-  /** Set the same way in both, so that one can stand in for the other. */
-  val alike = abs(from.width() - to.width()) < 1f && abs(from.height() - to.height()) < 2f
-}
+)
 
 /** Pairs the words of a draft with those of the bubble it became. */
 internal class WordMatch(private val draft: WordPlaces) {

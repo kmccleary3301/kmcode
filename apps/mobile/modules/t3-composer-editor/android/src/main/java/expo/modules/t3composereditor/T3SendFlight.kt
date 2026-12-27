@@ -157,8 +157,8 @@ internal class SendDestination(
     if (y + row.height > 0 && y < list.height - list.paddingBottom) row to y else null
   }
 
-  fun correction(follow: Boolean): Float =
-    if (follow) edge.endCorrection(list, content) else 0f
+  fun correction(follow: Boolean, moving: Boolean = false): Float =
+    if (follow) edge.endCorrection(list, content, moving) else 0f
 
   fun remaining(rows: Rows, bubble: View?, correction: Float): Float {
     val lift = bottom() - origin
@@ -181,7 +181,7 @@ internal class T3SendFlight(
   private val composer: View,
   private val content: ViewGroup,
   val queue: Boolean,
-  private val promote: Boolean,
+  val promote: Boolean,
   private val animated: Boolean,
   private val promise: Promise,
   private val timeout: () -> Unit
@@ -198,7 +198,7 @@ internal class T3SendFlight(
   }
   private val editor = if (promote) null else composer.descendants().filterIsInstance<SelectionAwareEditText>().firstOrNull()
   private val sent = (card?.let { firstText(it) } ?: editor)?.let {
-    if (!animated || it.text.isNullOrBlank() || it.layout == null || it.width <= 0) null
+    if (it.text.isNullOrBlank() || it.layout == null || it.width <= 0) null
     else SentText(it, it.layout, root)
   }
   private val start = card?.box(root)
@@ -239,7 +239,7 @@ internal class T3SendFlight(
     pictures.forEachIndexed { index, picture ->
       if (picture != null) PicturePixels.hold(root, id, index, picture.pixels)
     }
-    if (animated) root.overlay.add(this)
+    if (animated || sent != null) root.overlay.add(this)
     root.postDelayed(overTime, 1500)
     if (editor != null && sent != null) {
       departure = { canvas ->
@@ -258,6 +258,18 @@ internal class T3SendFlight(
   // new window once the real prompt has been laid out in that same list.
   fun destination() = T3MessageBubbleView.attached.firstOrNull {
     it.messageId == id && it.width > 0 && it.height > 0 && it.inside(content)
+  }
+
+  // A measured cell can still be inside a transparent initial layout.
+  // The flight itself hides the target, so check only its ancestors.
+  private fun canPresent(target: View): Boolean {
+    var parent = target.parent as? View
+    while (parent != null) {
+      if (parent.visibility != View.VISIBLE || parent.alpha == 0f) return false
+      if (parent === root) return true
+      parent = parent.parent as? View
+    }
+    return false
   }
 
   // Called before the list draws. The real row and the drawable transfer ownership in this frame.
@@ -284,7 +296,7 @@ internal class T3SendFlight(
     if (caption !in targets) caption = null
     if (lift == null) {
       val ready = targets.any { it.kind != "media" } && targets.all { it.width > 0 && it.height > 0 }
-      if (ready && (sent == null || caption?.let { firstText(it) } != null)) {
+      if (ready && (sent == null || caption?.let { firstText(it) != null && canPresent(it) } == true)) {
         if (!animated || (sent == null && pictures.none { it != null })) return false
         lift = now
         if (editor?.text.isNullOrEmpty()) editor?.fadeHintIn()
@@ -566,12 +578,9 @@ private class TextFlight(
       val y = lerp(inset + words.fromBaseline, words.toBaseline, vertical)
       val drawnX = x - words.to.left
       val drawnY = y - words.toBaseline
-      if (words.alike) {
-        drawPart(canvas, content, words.to, drawnX, drawnY)
-        continue
-      }
-      drawPart(canvas, sent.node, words.from, x - words.from.left, y - words.fromBaseline)
-      drawPart(canvas, arriving, words.to, drawnX, drawnY)
+      // Identical words keep one set of glyphs, even when the editor
+      // used a slightly larger font. Swapping their opacity loses a frame.
+      drawPart(canvas, content, words.to, drawnX, drawnY)
     }
   }
 

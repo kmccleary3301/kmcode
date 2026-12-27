@@ -1,7 +1,13 @@
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
-import type { PendingThreadFeedEntry, ThreadFeedRow } from "./pending-thread-feed";
+import {
+  adjacentAssistantReply,
+  type PendingThreadFeedEntry,
+  type ThreadFeedRow,
+} from "./pending-thread-feed";
 
 export const RECEIPT_VISIBLE_MS = 1200;
+/** The two halves of one provider update reach the feed up to 66 ms apart. */
+const PACKET_WAIT_MS = 120;
 export const RECEIPT_ENTER_MS = 120;
 export const RECEIPT_SIZE = 14;
 
@@ -28,9 +34,11 @@ type Attempt = {
   instant: boolean;
   consumed: boolean;
   unconfirmed: boolean;
-  promoted?: Prompt;
+  localPrompt?: Prompt;
   timer?: ReturnType<typeof setTimeout>;
   release?: ReturnType<typeof setTimeout>;
+  packet?: ReturnType<typeof setTimeout>;
+  packetDue?: boolean;
   opened?: number;
 };
 
@@ -130,7 +138,7 @@ export class SendPresentation {
       instant: !flight,
       consumed: false,
       unconfirmed: false,
-      promoted,
+      localPrompt: promoted,
     };
     this.attempts.set(id, attempt);
     if (this.attempts.size > 32) this.remove(this.attempts.keys().next().value!);
@@ -173,6 +181,7 @@ export class SendPresentation {
     if (!attempt) return;
     clearTimeout(attempt.timer);
     clearTimeout(attempt.release);
+    clearTimeout(attempt.packet);
     this.attempts.delete(id);
     this.changed();
   }
@@ -189,12 +198,15 @@ export class SendPresentation {
 
   committed(rows: readonly ThreadFeedRow[]) {
     this.prior = rows;
-    if (!this.attempts.size || ![...this.attempts.values()].some((attempt) => attempt.promoted))
-      return;
+    if (!this.attempts.size) return;
     for (const row of rows) {
-      if (row.type !== "message" || !row.message.projectedItem) continue;
+      if (row.type !== "message" || row.message.role !== "user") continue;
       const attempt = this.get(row.id);
-      if (attempt) attempt.promoted = undefined;
+      if (!attempt) continue;
+      // The thread outline can acknowledge the first message before the
+      // visible turn items contain it. Only the mounted feed hands it off.
+      if (row.message.projectedItem) attempt.localPrompt = undefined;
+      else if (row.pendingMessage?.creation) attempt.localPrompt = row;
     }
   }
 
@@ -207,11 +219,11 @@ export class SendPresentation {
     runningId: string | null = null,
   ): readonly ThreadFeedRow[] {
     if (!this.attempts.size) return rows;
-    const promotions: Prompt[] = [];
-    for (const { promoted } of this.attempts.values()) {
-      if (promoted && !rows.some((row) => row.id === promoted.id)) promotions.push(promoted);
+    const local: Prompt[] = [];
+    for (const { localPrompt } of this.attempts.values()) {
+      if (localPrompt && !rows.some((row) => row.id === localPrompt.id)) local.push(localPrompt);
     }
-    const result = promotions.length ? [...rows, ...promotions] : rows;
+    const result = local.length ? [...rows, ...local] : rows;
     const held = [...this.attempts.values()].find((item) => item.phase !== "open");
     if (held) {
       const before = this.prior.findIndex((row) => row.id === held.id);
@@ -245,6 +257,29 @@ export class SendPresentation {
     const status = prompt.message.projectedItem?.item.status;
     if (status === "cancelled" || status === "failed") return result;
     const suffix = result.slice(index + 1);
+    // A reply delivered whole can be the first half of a single provider
+    // update. While the run still shows its opening wait, let the next item
+    // or the end of the turn replace that wait. Never interrupt a live stream,
+    // and never keep an answer the agent goes on working after.
+    if (runningId !== null && !attempt.packetDue) {
+      const packet = suffix.find((row) => row.type === "message");
+      if (
+        packet?.message.role === "assistant" &&
+        packet.message.runId === runningId &&
+        !packet.message.streaming &&
+        suffix.some((row) => row.type === "run-fold" && row.workingSince) &&
+        suffix.every(
+          (row) => row === packet || row.type === "run-fold" || row.type === "thinking",
+        ) &&
+        !this.prior.some((row) => row.id === packet.id)
+      ) {
+        attempt.packet ??= setTimeout(() => {
+          attempt.packetDue = true;
+          this.changed();
+        }, PACKET_WAIT_MS);
+        return result.filter((row) => row !== packet);
+      }
+    }
     if (
       suffix.some(
         (row) =>
@@ -305,6 +340,7 @@ export class SendPresentation {
       if (previous.type !== "message" || previous.message.role !== "user") continue;
       const attempt = this.get(previous.id);
       if (!attempt || attempt.phase !== "open") return null;
+      if (adjacentAssistantReply(rows, index)) return -1;
       if (attempt.instant && Date.now() - attempt.started < 300) return -1;
       return attempt.opened !== undefined && performance.now() - attempt.opened < 240
         ? Math.min(2, index - i - 1)

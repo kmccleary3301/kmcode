@@ -10,6 +10,7 @@ export interface ListEaseProps {
   /** The view whose top is where the transcript ends, above the composer and what stands on it. */
   readonly feedEdge: number;
   /** The first message holds the top while the thread is short, so new rows move nothing. */
+  readonly reservingReply: boolean;
   readonly pinned: boolean;
   readonly following: boolean;
   readonly topInset: number;

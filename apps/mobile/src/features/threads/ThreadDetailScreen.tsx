@@ -2038,6 +2038,7 @@ function ThreadDetailBody(
     // Cancel on the edit banner would discard it.
     onEditPendingMessage:
       isProviderSubagent || pendingMessageEditBlocked ? null : handleEditPendingMessage,
+    draft: Boolean(props.draftMode),
     contentPresentation: props.contentPresentation,
     syncing: props.syncing,
     catchingUp: props.catchingUp,
@@ -2089,13 +2090,9 @@ function ThreadDetailBody(
     <View className="flex-1" onLayout={handleScreenLayout}>
       <ThreadViewEffects threadRef={props.selectedThreadDetailRef} />
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
-      {props.draftMode ? (
-        props.draftMode.content(
-          navigationHeaderHeight,
-          liveKeyboardHeight + estimatedOverlayHeight + 24,
-          draftViewportHeight,
-        )
-      ) : showContent ? (
+      {/* Keep the Android list and editor in the same native tree through
+          submission. The draft hero covers the empty list until the outbox commits. */}
+      {showContent && (Platform.OS === "android" || !props.draftMode) ? (
         <View
           style={{ flex: 1 }}
           onTouchStart={handleFeedTouchStart}
@@ -2141,10 +2138,14 @@ function ThreadDetailBody(
             </WorkspaceMutationIdProvider>
           </RenderErrorBoundary>
         </View>
-      ) : (
+      ) : props.draftMode ? null : (
         <View className="flex-1" />
       )}
-
+      {props.draftMode?.content(
+        navigationHeaderHeight,
+        liveKeyboardHeight + estimatedOverlayHeight + 24,
+        draftViewportHeight,
+      )}
       {showContent ? (
         <ThreadBrowserFloat
           key={selectedThreadKey}

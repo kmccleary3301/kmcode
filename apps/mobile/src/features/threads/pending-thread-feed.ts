@@ -109,6 +109,16 @@ export type GroupedThreadFeedRow = ThreadFeedRow & {
   readonly interruptsReply: boolean;
 };
 
+export function adjacentAssistantReply(rows: readonly ThreadFeedRow[], index: number) {
+  const row = rows[index];
+  if (row?.type !== "message" || row.message.role !== "assistant") return false;
+  const sameRun = (other: ThreadFeedRow | undefined) =>
+    other?.type === "message" &&
+    other.message.role === "assistant" &&
+    other.message.runId === row.message.runId;
+  return sameRun(rows[index - 1]) || sameRun(rows[index + 1]);
+}
+
 type WaitRow = Extract<GroupedThreadFeedRow, { type: "thinking" }>;
 
 // LegendList can mount an inserted cell either in the data commit or just after it.
@@ -198,17 +208,7 @@ export class TranscriptArrivals {
     // A catch-up window can replace every visible line with complete replies.
     // Pacing each from an empty string leaves only the footer on screen. Give
     // consecutive packets their text at mount, including before the data commit.
-    if (
-      this.immediateConsecutiveReplies &&
-      row.type === "message" &&
-      row.message.role === "assistant"
-    ) {
-      const sameReply = (other: GroupedThreadFeedRow | undefined) =>
-        other?.type === "message" &&
-        other.message.role === "assistant" &&
-        other.message.runId === row.message.runId;
-      if (sameReply(rows[index - 1]) || sameReply(rows[index + 1])) return null;
-    }
+    if (this.immediateConsecutiveReplies && adjacentAssistantReply(rows, index)) return null;
     if (this.live && this.fresh(row)) {
       let earlier = 0;
       while (index > 0 && earlier < MOBILE_MOTION.staggerLimit && this.fresh(rows[--index]!))

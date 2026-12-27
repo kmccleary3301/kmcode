@@ -116,7 +116,11 @@ export function AssistantCitationSheet(props: {
             onPress={() => {
               if (commentTooLong) return;
               close();
-              requestThreadMessageJump(scopedThreadKey(citation), citation.messageId);
+              requestThreadMessageJump(
+                scopedThreadKey(citation),
+                citation.messageId,
+                citation.text,
+              );
               openLinkedThread(citation);
             }}
           />

@@ -13,27 +13,41 @@ import {
 // the feed is there or the message cannot be found. A request whose thread
 // never showed lapses, so a later plain open does not jump, as on web.
 const PENDING_JUMP_MS = 30_000;
-let pending: {
-  readonly threadKey: string;
+export interface ThreadMessageJump {
   readonly messageId: MessageId;
-  readonly at: number;
-} | null = null;
+  /** What to show of the message: a search snippet or a quote. */
+  readonly text?: string | undefined;
+}
+let pending: (ThreadMessageJump & { readonly threadKey: string; readonly at: number }) | null =
+  null;
 const listeners = new Set<() => void>();
 
 function notify() {
   for (const listener of listeners) listener();
 }
 
-export function requestThreadMessageJump(threadKey: string, messageId: MessageId): void {
-  pending = { threadKey, messageId, at: Date.now() };
+export function requestThreadMessageJump(
+  threadKey: string,
+  messageId: MessageId,
+  text?: string,
+): void {
+  pending = { threadKey, messageId, text, at: Date.now() };
   notify();
 }
 
 /** The message this thread should open at, if a palette pick asked for one. */
-export function pendingThreadMessageJump(threadKey: string): MessageId | null {
+export function pendingThreadMessageJump(threadKey: string): ThreadMessageJump | null {
   return pending?.threadKey === threadKey && Date.now() - pending.at < PENDING_JUMP_MS
-    ? pending.messageId
+    ? pending
     : null;
+}
+
+/** How far into `message` a jump's text starts, from 0 to 1. Zero when it is not in there. */
+export function threadMessageJumpProgress(message: string, text: string | undefined): number {
+  const flat = (value: string) => value.replace(/\s+/g, " ").trim();
+  const whole = flat(message);
+  const part = flat(text?.replace(/^…|…$/g, "") ?? "");
+  return part ? Math.max(0, whole.indexOf(part)) / whole.length : 0;
 }
 
 export function finishThreadMessageJump(threadKey: string): void {

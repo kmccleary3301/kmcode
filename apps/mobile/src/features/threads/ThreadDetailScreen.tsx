@@ -1227,7 +1227,7 @@ function ThreadDetailBody(
   const showFloatingStatus = hasStatusContent || (minimalStrip && showScrollToEndButton);
   const selectedThreadFeed = props.selectedThreadFeed;
   const rowsRef = props.selectedThreadFeed === undefined ? props.selectedThreadDetailRef : null;
-  const jumpMessageId = useSyncExternalStore(subscribeThreadMessageJump, () =>
+  const jump = useSyncExternalStore(subscribeThreadMessageJump, () =>
     pendingThreadMessageJump(selectedThreadKey),
   );
   const canRunThreadCommand =
@@ -2015,7 +2015,7 @@ function ThreadDetailBody(
     freeze,
     anchorMessageId,
     openAtLastUserMessage,
-    jumpToMessageId: jumpMessageId,
+    jumpTo: jump,
     waitingForPanel,
     onJumpedToMessage: () => finishThreadMessageJump(selectedThreadKey),
     contentInsetEndAdjustment: combinedContentInsetEndAdjustment,

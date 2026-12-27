@@ -1,5 +1,9 @@
 import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
+import {
+  threadMessageJumpProgress,
+  type ThreadMessageJump,
+} from "@t3tools/client-runtime/thread-message-jump";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -412,8 +416,7 @@ import {
 } from "./pending-thread-feed";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { foldFillsViewport, resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
-import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
-import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
+import { ThreadHtmlRender } from "./HtmlRenderWebView";
 import { ThreadApertureEmbed } from "./ThreadApertureEmbed";
 import { ThreadMcpApp } from "./McpAppWebView";
 import { assetEnvironment, useAssetUrl, useRefreshAssetUrl } from "../../state/assets";
@@ -586,7 +589,7 @@ export interface ThreadFeedProps {
   readonly freeze: SharedValue<boolean>;
   readonly anchorMessageId: MessageId | null;
   /** A message to scroll to once it is in the feed; see `onJumpedToMessage`. */
-  readonly jumpToMessageId?: MessageId | null;
+  readonly jumpTo?: ThreadMessageJump | null;
   readonly waitingForPanel?: boolean;
   readonly onJumpedToMessage?: () => void;
   /** Open at the last user message instead of the end. */
@@ -4122,13 +4125,7 @@ const EASES_ROWS = Platform.OS === "android";
 const SECOND_TAP_MS = 500;
 const nativeDisclosures = EASES_ROWS
   ? requireOptionalNativeModule<{
-      disclose(
-        tag: number,
-        key: string,
-        opening: boolean,
-        top: number,
-        preceding: number,
-      ): Promise<void>;
+      disclose(tag: number, key: string, opening: boolean, top: number): Promise<void>;
     }>("T3ListEase")
   : null;
 
@@ -4251,13 +4248,15 @@ function DisclosureRow(props: {
         nativeID={
           props.openingTarget
             ? "thread-open-target"
-            : EASES_ROWS && (row.type === "thinking" || row.type === "pending-fold")
-              ? "thread-wait"
-              : EASES_ROWS && row.type === "run-fold"
-                ? "thread-status"
-                : EASES_ROWS && burst === -1 && adjacentAssistantReply(props.rows, props.index)
-                  ? "thread-reply-pair"
-                  : undefined
+            : EASES_ROWS && row.type === "html-render"
+              ? "thread-html"
+              : EASES_ROWS && (row.type === "thinking" || row.type === "pending-fold")
+                ? "thread-wait"
+                : EASES_ROWS && row.type === "run-fold"
+                  ? "thread-status"
+                  : EASES_ROWS && burst === -1 && adjacentAssistantReply(props.rows, props.index)
+                    ? "thread-reply-pair"
+                    : undefined
         }
         entering={props.foldMotion === "open" ? DETAIL_IN : undefined}
         exiting={
@@ -5421,15 +5420,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [openAnchorMessageId, setOpenAnchorMessageId] = useState<MessageId | null | undefined>();
   if (openAnchorMessageId === undefined && props.feed.length > 0) {
     const lastUserMessage =
-      props.openAtLastUserMessage && !props.jumpToMessageId
+      props.openAtLastUserMessage && !props.jumpTo
         ? props.feed.findLast((entry) => entry.type === "message" && entry.message.role === "user")
         : undefined;
     setOpenAnchorMessageId(lastUserMessage?.type === "message" ? lastUserMessage.message.id : null);
   }
   // An explicit jump owns the opening; the feed must not return to the anchor after it lands.
-  if (props.jumpToMessageId && openAnchorMessageId) setOpenAnchorMessageId(null);
-  const jumpToMessageId = props.jumpToMessageId ?? openAnchorMessageId ?? null;
-  const jumpsToOpenAnchor = !props.jumpToMessageId && jumpToMessageId !== null;
+  if (props.jumpTo && openAnchorMessageId) setOpenAnchorMessageId(null);
+  const jumpToMessageId = props.jumpTo?.messageId ?? openAnchorMessageId ?? null;
+  const jumpsToOpenAnchor = !props.jumpTo && jumpToMessageId !== null;
   const jumpReady =
     !!jumpToMessageId && (loadedListKey === feedThreadKey || (EASES_ROWS && settling));
   // Keep the first live snapshot and its measurements out of the streaming animation.
@@ -5443,8 +5442,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // Android places the list synchronously and animates only the displayed rows.
   const animateFollow = !EASES_ROWS && live && !reduceMotion && !props.sendingWithKeyboard;
   const holdsSentRow = Platform.OS === "ios" && props.sendingWithKeyboard === true;
-  if (jumpReady && revealedMessageId !== jumpToMessageId) {
-    setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
+  // What a jump looks for can be in the part of a long message that is folded away.
+  const jumpRowId = props.jumpTo ? `message:${props.jumpTo.messageId}` : null;
+  const unfoldsJump = jumpRowId !== null && !manualWorkRows[jumpRowId];
+  if (jumpReady && (revealedMessageId !== jumpToMessageId || unfoldsJump)) {
+    setInteractionState((current) => ({
+      ...current,
+      revealedMessageId: jumpToMessageId,
+      expandedWorkRows: unfoldsJump
+        ? { ...current.expandedWorkRows, [jumpRowId]: true }
+        : current.expandedWorkRows,
+    }));
   }
   const [appendPendingTurn] = useState(createPendingTurnAppender);
   const startedRunId =
@@ -5643,7 +5651,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     : { viewPosition: 0.2 };
   const viewportRef = useRef<ViewInstance>(null);
   const checkJump = useRef<(() => void) | null>(null);
-  const sourceId = props.jumpToMessageId;
+  const sourceId = props.jumpTo?.messageId;
   const sourceLoaded =
     !!sourceId && props.feed.some((entry) => threadFeedEntryMatchesSource(entry, sourceId));
   const history = props.historyControls;
@@ -5692,20 +5700,33 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     )
       return;
     let cancelled = false;
+    let aiming = false;
+    let progress =
+      entry.type === "message"
+        ? threadMessageJumpProgress(entry.message.text, props.jumpTo?.text)
+        : 0;
     const arrived = () => {
-      if (cancelled || listRef.current !== list) return;
+      if (cancelled || aiming || listRef.current !== list) return;
       const state = list.getState();
       if (state.indexByKey(entry.id) !== index) return;
       const target = state.elementAtIndex(index)?.firstElementChild?.getBoundingClientRect();
       const clip = viewportRef.current?.getBoundingClientRect();
-      if (
-        !target ||
-        !clip ||
-        target.height <= 0 ||
-        target.bottom <= clip.top + anchorTopInset ||
-        target.top >= clip.bottom - contentInsetEndAdjustment.get()
-      )
+      if (!target || !clip || target.height <= 0) return;
+      const top = clip.top + anchorTopInset;
+      const bottom = clip.bottom - contentInsetEndAdjustment.get();
+      // The place in a message taller than the page, as far as its text tells.
+      const place = target.top + target.height * progress;
+      if (progress > 0 && place > top + (bottom - top) * 0.6) {
+        progress = 0;
+        aiming = true;
+        const offset = state.scroll + place - (top + (bottom - top) * 0.3);
+        void list.scrollToOffset({ offset, animated: false }).then(() => {
+          aiming = false;
+          arrived();
+        });
         return;
+      }
+      if (target.bottom <= top || target.top >= bottom) return;
       cancelled = true;
       checkJump.current = null;
       setLandedListKey(feedThreadKey);
@@ -6067,7 +6088,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       key: string;
       opening: boolean;
       opener?: ViewInstance | null | undefined;
-      preceding?: string;
     },
   ) => {
     const list = listRef.current;
@@ -6082,15 +6102,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         // The same change can resize one cell or replace the following cells.
         // Let native follow the measured row through both commits. An explicit
         // list anchor would scroll back to its old offset after the reveal.
-        const previous = inline?.preceding && state.indexByKey(inline.preceding);
-        const paired =
-          typeof previous === "number" ? state.elementAtIndex(previous)?.firstElementChild : null;
         void nativeDisclosures.disclose(
           tag,
           inline?.key ?? anchorKey,
           inline?.opening ?? opening ?? false,
           anchorTopInset,
-          findNodeHandle(paired) ?? -1,
         );
         list.cancelScroll();
         return;
@@ -6369,16 +6385,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
 
   const onToggleUserMessage = useStableCallback((rowId: string, anchorKey: string) => {
     const list = listRef.current;
-    if (expandedWorkRows[rowId] && list) {
+    if (!EASES_ROWS && expandedWorkRows[rowId] && list) {
       const anchor = list.anchorVisibleContent({ key: anchorKey, hold: false });
       const nextKey = groupedFeed[groupedFeed.findIndex((item) => item.id === anchorKey) + 1]?.id;
       if (anchor && anchor.offset > 0 && nextKey) {
-        rememberFold(() => onToggleWorkRow(rowId, anchorKey));
-        preserveDisclosurePosition(nextKey, "hold", undefined, {
-          key: rowId,
-          opening: false,
-          preceding: anchorKey,
-        });
+        preserveDisclosurePosition(nextKey, "hold");
         toggleWorkRow(rowId);
         return;
       }
@@ -6440,9 +6451,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       return workRowSizing.fixedRowHeight === undefined
         ? undefined
         : resolveThreadFeedFixedItemSize("run-fold", minimal);
-    }
-    if (entry.type === "html-render") {
-      return htmlRenderRowHeight(htmlRenderFrameHeight(entry.render, contentWidth));
     }
     if (workRowSizing.fixedRowHeight === undefined) {
       return undefined;

@@ -485,11 +485,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   // tap or by shortcut.
   const handleSelectThread = (thread: EnvironmentThreadShell) => {
     const key = threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id });
-    const messageId = contentOnlyThreadKeys.has(key)
-      ? threadSearchMatchByKey.get(key)?.messageId
-      : undefined;
-    if (messageId) {
-      requestThreadMessageJump(scopedThreadKey(thread.environmentId, thread.id), messageId);
+    const match = contentOnlyThreadKeys.has(key) ? threadSearchMatchByKey.get(key) : undefined;
+    if (match?.messageId) {
+      requestThreadMessageJump(
+        scopedThreadKey(thread.environmentId, thread.id),
+        match.messageId,
+        match.snippet,
+      );
     }
     rememberSearch(searchQuery);
     onSelectThread(thread);

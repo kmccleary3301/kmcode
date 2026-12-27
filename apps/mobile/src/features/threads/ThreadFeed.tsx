@@ -31,6 +31,7 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { collectMobileAssistantTextSelectors } from "../../lib/assistantCitationSelection";
 import { Button } from "../../components/ui/Button";
+import { EdgeFade } from "../../components/ui/EdgeFade";
 import * as Dialog from "../../components/ui/Dialog";
 import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
@@ -2777,6 +2778,7 @@ function renderFeedEntry(
             );
     return (
       <View
+        nativeID={EASES_ROWS && entry.agentsOnly ? "thread-agents-footer" : undefined}
         className={
           minimal
             ? "flex-row items-center"
@@ -3981,7 +3983,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
 
 function ThreadFeedPlaceholder(props: {
   readonly bottomInset: number;
-  readonly detail: string;
+  readonly detail?: string;
   readonly horizontalPadding: number;
   readonly title: string;
   readonly topInset: number;
@@ -4000,9 +4002,11 @@ function ThreadFeedPlaceholder(props: {
     >
       <View className="max-w-[320px] items-center gap-2">
         <Text className="text-center font-t3-medium text-lg text-foreground">{props.title}</Text>
-        <Text className="text-center text-sm leading-normal text-foreground-secondary">
-          {props.detail}
-        </Text>
+        {props.detail ? (
+          <Text className="text-center text-sm leading-normal text-foreground-secondary">
+            {props.detail}
+          </Text>
+        ) : null}
       </View>
     </View>
   );
@@ -4130,11 +4134,16 @@ function DisclosureRow(props: {
   const itemKey = row.id;
   const gt = useGT();
   const [burst] = useState(() => props.sends.entrance(props.rows, props.index));
-  const [wait] = useState(() => (burst !== null ? null : arrivals.replacesWait(row, props.index)));
   const [insertion] = useState(() =>
     burst !== null || props.kind === "other" || props.kind === "thinking"
       ? null
       : arrivals.index(props.rows, props.index),
+  );
+  // A reply mounted as history must not fade its first line in from a wait either.
+  const [wait] = useState(() =>
+    burst !== null || (EASES_ROWS && props.kind === "reply" && insertion === null)
+      ? null
+      : arrivals.replacesWait(row, props.index),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Retire the insertion even if this cell immediately leaves the render window.
   useLayoutEffect(() => {
@@ -5461,7 +5470,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       failedRunIds,
     ],
   );
-  const [arrivals] = useState(() => new TranscriptArrivals());
+  const [arrivals] = useState(() => new TranscriptArrivals(EASES_ROWS));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Note only live changes to the data, independent of the virtualized render window.
   useLayoutEffect(() => {
     arrivals.commit(groupedFeed, EASES_ROWS && runShown && live && !props.syncing);
@@ -6611,7 +6620,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             feedEdge={props.feedEdge}
             launchSend={props.launchSend}
             topInset={anchorTopInset}
-            following={(settling || props.followingEnd) && !jumpToMessageId}
+            // A measured height change can make JS report "away" before native
+            // draws the new end. Only a jump or a native gesture leaves it.
+            following={!jumpToMessageId}
           >
             {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- ThreadFeedScrollView is passed through the iOS-only spread below; the prop rejects undefined. */}
             <KeyboardAwareLegendList
@@ -6632,7 +6643,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               // On iOS a send with the keyboard open scrolls to the end once the keyboard has closed;
               // following the new row while it closes jumps the feed against the keyboard.
               maintainScrollAtEnd={
-                jumpReady || holdsSentRow
+                // Native follows the measured end on Android. A queued JS scroll can
+                // otherwise reclaim the list after the user takes over a flight.
+                jumpReady || holdsSentRow || (EASES_ROWS && !settling)
                   ? false
                   : animateFollow
                     ? STREAM_END_FOLLOW
@@ -6657,6 +6670,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                   : `message:${entry.message.role}`;
               }}
               getFixedItemSize={getFixedItemSize}
+              decelerationRate="normal"
               drawDistance={500}
               // Keep the visible cells and the two new rows until handoff.
               {...(retainedMediaRowId || presentSends.flying
@@ -6675,7 +6689,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               // Android scrolls a tapped selectable message into view when it takes focus, which reads
               // as a user scroll and drops end following before the keyboard closes.
               scrollsChildToFocus={false}
-              fadingEdgeLength={SCROLL_EDGE_FADE}
+              fadingEdgeLength={EASES_ROWS ? 0 : SCROLL_EDGE_FADE}
               keyboardLiftBehavior={holdsSentRow ? "persistent" : "whenAtEnd"}
               // Seed the initial viewport before native onLayout.
               {...(viewportHeight > 0 && viewportWidth > 0
@@ -6807,6 +6821,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               }}
             />
           </ListEase>
+          {/* Keep the fade stationary so Android can reuse it on every scroll frame. */}
+          {EASES_ROWS ? (
+            <EdgeFade
+              edge="top"
+              color={screenColor}
+              className="absolute inset-x-0 top-0"
+              style={{ height: SCROLL_EDGE_FADE.start }}
+            />
+          ) : null}
         </Animated.View>
         {settling ||
         (props.contentPresentation.kind === "loading" &&
@@ -6834,15 +6857,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         {!settling &&
         presentedFeed.length === 0 &&
         !props.worktreeSetup &&
-        props.activeWorkStartedAt === null &&
+        !props.preparingWorktree &&
         props.contentPresentation.kind === "ready" ? (
           <View
             pointerEvents="none"
             style={[StyleSheet.absoluteFill, { left: contentLeftInset, right: contentRightInset }]}
           >
             <ThreadFeedPlaceholder
-              title={gt`No conversation yet`}
-              detail={gt`Ask the agent to inspect the repo, run a command, or continue the active thread.`}
+              {...(working
+                ? { title: props.awaitingAnswer ? gt`Waiting for your answer` : gt`Working…` }
+                : {
+                    title: gt`No conversation yet`,
+                    detail: gt`Ask the agent to inspect the repo, run a command, or continue the active thread.`,
+                  })}
               topInset={topContentInset}
               bottomInset={bottomContentInset}
               horizontalPadding={horizontalPadding}

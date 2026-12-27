@@ -217,6 +217,79 @@ class ListEaseTest {
   }
 
   @Test
+  fun aDisjointShorterTailReplacesTheOldViewportEvenUnderTheKeyboard() {
+    val list = ScrollView(context)
+    list.addView(content)
+    list.layout(0, 0, 300, 800)
+    list.setPadding(0, 0, 0, 350)
+    content.bottom = 24800
+    rows.note(content, 24350)
+    containers.removeAllViews()
+    containers.addView(View(context).apply { layout(0, 0, 300, 800) })
+    content.bottom = 800
+    rows.note(content, 350)
+    assertFalse(space.step(content, 2.625f))
+    assertEquals(0f, content.translationY)
+  }
+
+  @Test
+  fun aTransparentMeasuringSlotCannotCountAsViewportCoverage() {
+    content.bottom = 27076
+    prompt.layout(0, 25256, 300, 27076)
+    prompt.alpha = 0f
+    reply.layout(0, 24100, 300, 25100)
+    rows.note(content, 25256)
+    for (offset in listOf(-83736f, 0f, 26092f)) {
+      content.translationY = offset
+      rows.keepVisible(content, 1820)
+      val top = reply.top + content.translationY - rows.scroll
+      assertTrue(top < 1820 && top + reply.height > 0)
+    }
+  }
+
+  @Test
+  fun theAgentsLinkCannotHideAnOffscreenReplyUnderTheKeyboard() {
+    content.bottom = 26414
+    prompt.layout(0, 25618, 300, 25835)
+    reply.layout(0, 25835, 300, 26052)
+    reply.alpha = 0f
+    containers.addView(View(context).apply {
+      layout(0, 26136, 300, 26251)
+      translationY = 367f
+      setTag(com.facebook.react.R.id.view_tag_native_id, "thread-agents-footer")
+    })
+    rows.note(content, 25542)
+    content.translationY = -376f
+    rows.keepVisible(content, 872)
+    val drawn = prompt.top - rows.scroll + content.translationY
+    assertTrue(drawn >= 0f && drawn + prompt.height <= 872f)
+    assertEquals(25542, rows.scroll)
+  }
+
+  @Test
+  fun aShortSurvivingLabelMustClearTheTopFadeWhileTheTailMounts() {
+    prompt.layout(0, 100, 300, 184)
+    reply.alpha = 0f
+    rows.note(content, 5000)
+    rows.keepVisible(content, 800)
+    assertEquals(0f, prompt.top + content.translationY - rows.scroll)
+  }
+
+  @Test
+  fun theLastFlingOffsetCannotMoveAReplacementWindowOffscreen() {
+    content.bottom = 4000
+    rows.note(content, 3550)
+    content.translationY = rows.paintOffset(3550, 450, content.height)
+    assertEquals(3200f, content.translationY)
+    // Fabric catches up at the same scroll offset and replaces both rows.
+    containers.removeAllViews()
+    containers.addView(View(context).apply { layout(0, 3200, 300, 4000) })
+    rows.note(content, 3550)
+    assertFalse(space.step(content, 2.625f))
+    assertEquals(0f, content.translationY)
+  }
+
+  @Test
   fun aBurstThatOutrunsTheViewportDropsTheRemainingGlide() {
     val list = ScrollView(context)
     list.addView(content)

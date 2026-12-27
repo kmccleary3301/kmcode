@@ -2,7 +2,6 @@ package expo.modules.t3composereditor
 
 import android.animation.ValueAnimator
 import android.content.Context
-import android.graphics.Canvas
 import android.os.Build
 import android.view.MotionEvent
 import android.view.View
@@ -80,23 +79,12 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       field = value
     }
   private var observed: ViewTreeObserver? = null
-  private var drawWithKeyboard = false
-  private val beforeDraw = ViewTreeObserver.OnPreDrawListener {
+  // Inset progress and pending scroll requests can run after a pre-draw
+  // listener. Sample once after all of them, including on the first IME frame.
+  // The window draws even when the cold feed itself is still transparent.
+  private val beforeDraw = ViewTreeObserver.OnDrawListener {
     if (list?.isAttachedToWindow != true) follow(firstScrollView(this))
-    // Android can deliver the first IME progress after our pre-draw
-    // listener. Sample once, after the sticky composer has moved. A cold
-    // feed still needs pre-draw because its transparent parent skips draw.
-    drawWithKeyboard = keyboard.running && cue != null
-    if (drawWithKeyboard) invalidate() else step()
-    true
-  }
-
-  override fun dispatchDraw(canvas: Canvas) {
-    if (drawWithKeyboard) {
-      drawWithKeyboard = false
-      step()
-    }
-    super.dispatchDraw(canvas)
+    step()
   }
 
   private fun follow(next: ScrollView?) {
@@ -178,9 +166,12 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     val bubble = send?.destination()
     val ready = send == null || bubble != null
     if (!ready && target?.remote == true) return
-    if (ready && target != null) list.toEnd()
+    // While the bubble mounts, a keyboard scroll can already have changed
+    // scrollY. Keep the same end and move the old rows with the composer.
+    val atDestination = ready || (keyboard.running && target?.remote == false)
+    if (atDestination && target != null) list.toEnd()
     rows.note(content, list.scrollY)
-    val correction = target?.correction(ready && !list.heldAtTop()) ?: 0f
+    val correction = target?.correction(atDestination && !list.heldAtTop()) ?: 0f
     if (target != null) {
       owner.displacement = target.remaining(rows, bubble, correction)
     }
@@ -271,6 +262,9 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       stepFlights(list, content, now)
       return
     }
+    // A jump or a read-aloud scroll is also a request to leave the end.
+    // Preserve its position after JS clears the target.
+    if (!following || (list as? HasFlingAnimator)?.getFlingAnimator()?.isRunning == true) reading = true
     // The IME and virtual list can finish on different frames. Hand back
     // only when the physical scroll range reaches the same presented edge.
     // The sticky composer can move before the platform dispatches
@@ -295,6 +289,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
         spaceEase.reset()
         content.translationY = edgeShift
       }
+      rows.keepVisible(content, list.height - list.paddingBottom)
       return
     } else aligning = false
     // Sample the fling at this frame's animation time before measuring
@@ -338,6 +333,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
         rows.paintOffset(list.scrollY, list.height - list.paddingBottom, content.height)
       } else 0f
     }
+    if (!reading && !revealing && held == null) rows.keepVisible(content, list.height - list.paddingBottom)
     if (moving) postInvalidateOnAnimation()
   }
 
@@ -349,11 +345,11 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
-    observed = viewTreeObserver.also { it.addOnPreDrawListener(beforeDraw) }
+    observed = viewTreeObserver.also { it.addOnDrawListener(beforeDraw) }
   }
 
   override fun onDetachedFromWindow() {
-    observed?.takeIf { it.isAlive }?.removeOnPreDrawListener(beforeDraw)
+    observed?.takeIf { it.isAlive }?.removeOnDrawListener(beforeDraw)
     observed = null
     endFlights()
     held?.release()

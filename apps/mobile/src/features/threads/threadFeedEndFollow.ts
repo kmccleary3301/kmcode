@@ -69,6 +69,12 @@ export function landAtThreadFeedEnd(input: {
     // A cold Android list can report detached before its first scroll. Wait for
     // the measured tail itself. Native owns subsequent changes, even with the IME up.
     if (input.viewport) {
+      // A snapshot with no presented rows has no tail to measure. Reveal its
+      // empty or working state and let native follow the first visible row.
+      if (state.data.length === 0) {
+        input.onLanded();
+        return;
+      }
       const clip = input.viewport();
       const tail = state.elementAtIndex(state.data.length - 1)?.getBoundingClientRect();
       const still =
@@ -78,15 +84,14 @@ export function landAtThreadFeedEnd(input: {
         tail.width > 0 &&
         tail.bottom > clip.top &&
         tail.top < clip.bottom &&
+        // A streaming row can grow every frame while its painted end stays still.
         tail.bottom === previousTail &&
         clip.bottom === previousBottom &&
-        state.contentLength === contentLength &&
         input.clearsCard() &&
         state.distanceFromEnd <= THREAD_FEED_LANDING_TOLERANCE;
       stillFrames = still ? stillFrames + 1 : 0;
       previousTail = tail?.bottom;
       previousBottom = clip?.bottom;
-      contentLength = state.contentLength;
       if (input.isDragging() || stillFrames >= LANDING_STILL_FRAMES) input.onLanded();
       else frame = requestAnimationFrame(step);
       return;

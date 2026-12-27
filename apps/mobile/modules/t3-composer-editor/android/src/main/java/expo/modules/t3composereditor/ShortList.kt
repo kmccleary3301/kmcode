@@ -25,18 +25,14 @@ internal class SpaceEase(private val rows: Rows) {
   private var speed = 0f
   private var steppedAt = 0L
 
-  /** The content is drawn away from its place. */
-  private var placed = false
-
   fun reset(content: View? = null) {
     content?.translationY = 0f
     offset = 0f
-    placed = false
   }
 
   /** A drag starts at the pixels the reader sees, even halfway through a follow. */
   fun takeOver(list: ScrollView) {
-    if (!placed || offset == 0f) return
+    if (offset == 0f) return
     val content = list.getChildAt(0) ?: return
     val before = list.scrollY
     list.scrollBy(0, -offset.roundToInt())
@@ -81,8 +77,8 @@ internal class SpaceEase(private val rows: Rows) {
     }
     if (offset != 0f) glide(density)
     if (abs(jump) > 1) hold(jump.toFloat())
-    if (edgeShift != null || placed || offset != 0f) content.translationY = offset + (edgeShift ?: 0f)
-    placed = offset != 0f
+    // A fling or the IME can leave a translation even when this spring was idle.
+    content.translationY = offset + (edgeShift ?: 0f)
     return offset != 0f
   }
 

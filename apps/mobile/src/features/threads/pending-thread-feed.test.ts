@@ -99,6 +99,25 @@ describe("transcript insertions", () => {
     expect(feed.index(next, 3)).toBeNull();
   });
 
+  it("shows adjacent assistant packets from a catch-up window immediately", () => {
+    const runId = RunId.make("run");
+    const messages = appendPendingThreadMessages([], [], [pending("a"), pending("b")]);
+    const replies = group(
+      messages.map((row) => {
+        if (row.type !== "message") throw new Error("Missing message");
+        return { ...row, message: { ...row.message, role: "assistant" as const, runId } };
+      }),
+      {},
+    );
+    const feed = new TranscriptArrivals(true);
+    feed.commit(rows(1), true);
+    expect(feed.index([replies[0]!], 0)).toBe(0);
+    expect(feed.index(replies, 0)).toBeNull();
+    expect(feed.index(replies, 1)).toBeNull();
+    feed.commit(replies, true);
+    expect(feed.index(replies, 1)).toBeNull();
+  });
+
   it("hands off a visible wait once, even if the list mounts the step a commit later", () => {
     const feed = new TranscriptArrivals();
     const runId = RunId.make("run");

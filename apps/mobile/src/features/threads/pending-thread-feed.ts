@@ -115,6 +115,8 @@ type WaitRow = Extract<GroupedThreadFeedRow, { type: "thinking" }>;
 // A cell consumes its arrival once. Scrolling, a fold reopening or a thread switch
 // must never restart a reply that is already on screen.
 export class TranscriptArrivals {
+  constructor(private readonly immediateConsecutiveReplies = false) {}
+
   private readonly known = new Set<string>();
   private readonly pending = new Map<string, { index: number; at: number }>();
   private waiting: { index: number; row: WaitRow } | null = null;
@@ -193,6 +195,20 @@ export class TranscriptArrivals {
   index(rows: readonly GroupedThreadFeedRow[], index: number) {
     const row = rows[index];
     if (!row) return null;
+    // A catch-up window can replace every visible line with complete replies.
+    // Pacing each from an empty string leaves only the footer on screen. Give
+    // consecutive packets their text at mount, including before the data commit.
+    if (
+      this.immediateConsecutiveReplies &&
+      row.type === "message" &&
+      row.message.role === "assistant"
+    ) {
+      const sameReply = (other: GroupedThreadFeedRow | undefined) =>
+        other?.type === "message" &&
+        other.message.role === "assistant" &&
+        other.message.runId === row.message.runId;
+      if (sameReply(rows[index - 1]) || sameReply(rows[index + 1])) return null;
+    }
     if (this.live && this.fresh(row)) {
       let earlier = 0;
       while (index > 0 && earlier < MOBILE_MOTION.staggerLimit && this.fresh(rows[--index]!))

@@ -5,11 +5,12 @@ import android.view.View
 import android.view.ViewGroup
 import kotlin.math.abs
 
-private fun View.hasVisibleContent(): Boolean {
+private fun View.hasVisibleContent(skipFooter: Boolean = false): Boolean {
   if (alpha <= 0f || visibility != View.VISIBLE) return false
+  if (skipFooter && getTag(com.facebook.react.R.id.view_tag_native_id) == "thread-agents-footer") return false
   if (this !is ViewGroup) return true
   for (index in 0 until childCount) {
-    if (getChildAt(index).hasVisibleContent()) return true
+    if (getChildAt(index).hasVisibleContent(skipFooter)) return true
   }
   return false
 }
@@ -91,6 +92,35 @@ internal class Rows {
       each.remove()
     }
     views.sortBy { this[it].top }
+  }
+
+  private val bounds = Rect()
+
+  // A snapshot can replace every key before Fabric mounts the new end.
+  // Preserve the offset used for virtualization. Clamp only the drawn
+  // position. Keep a whole short row clear of the edge fade. A tall row
+  // needs to cover only half the viewport. The Agents link can
+  // move independently of the last reply and cannot stand in for it.
+  fun keepVisible(content: View, viewport: Int) {
+    if (viewport <= 0) return
+    val y = scroll - content.translationY
+    var nearest = Float.POSITIVE_INFINITY
+    for (index in views.lastIndex downTo 0) {
+      val view = views[index]
+      val height = if (view.getClipBounds(bounds)) minOf(bounds.bottom, view.height) else view.height
+      if (height <= 0) continue
+      val top = this[view].top + view.translationY - y
+      val overlap = minOf(height.toFloat(), viewport / 2f)
+      val shift = when {
+        top + height < overlap -> overlap - top - height
+        top > viewport - overlap -> viewport - top - overlap
+        else -> 0f
+      }
+      if (abs(shift) >= abs(nearest) || !view.hasVisibleContent(skipFooter = true)) continue
+      if (shift == 0f) return
+      nearest = shift
+    }
+    if (nearest.isFinite()) content.translationY += nearest
   }
 
   // A measuring slot can have a height but still be transparent. Find

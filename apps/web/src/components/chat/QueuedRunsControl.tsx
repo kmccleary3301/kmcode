@@ -161,6 +161,12 @@ export function QueuedRunsControl({
       (workflow?.canPromoteToSteer === true &&
         !stopBlocksPromotion &&
         (!startsOwnTurn || workflow.promoteSkipsCompaction === true)));
+  // A turn that has just taken one takes no other for a moment. The buttons wait in their place.
+  const takesSteers = activeRun !== null && workflow?.canPromoteToSteer === true;
+  const [steeredRunId, setSteeredRunId] = useState<RunId | null>(null);
+  if (takesSteers && steeredRunId !== activeRun.id) setSteeredRunId(activeRun.id);
+  const betweenSteers =
+    !takesSteers && !props.workspaceMissing && activeRun !== null && steeredRunId === activeRun.id;
   const queuedImageUrlById = new Map(
     queuedImageAttachmentUrls.flatMap((url, index) => {
       const resource = queuedImageAttachmentResources[index];
@@ -452,7 +458,9 @@ export function QueuedRunsControl({
                     )}
                   </span>
                 ) : null}
-                {canSendRun(item.startsOwnTurn, item.stopBlocksPromotion) && !isEditing ? (
+                {(canSendRun(item.startsOwnTurn, item.stopBlocksPromotion) ||
+                  (betweenSteers && !item.startsOwnTurn && !item.stopBlocksPromotion)) &&
+                !isEditing ? (
                   <>
                     <SharedTooltipTrigger
                       render={<span className="flex shrink-0" />}
@@ -477,7 +485,7 @@ export function QueuedRunsControl({
                       <Button
                         size="xs"
                         variant="ghost-muted"
-                        disabled={item.runId === null || busyRunId !== null}
+                        disabled={item.runId === null || busyRunId !== null || betweenSteers}
                         onPointerDown={(event) => event.preventDefault()}
                         onClick={(event) => {
                           if (item.runId !== null) {

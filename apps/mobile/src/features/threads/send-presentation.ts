@@ -54,7 +54,39 @@ export function confirmedInput(
 export class SendPresentation {
   private listeners = new Set<() => void>();
   private attempts = new Map<string, Attempt>();
-  private view = { present: this.present.bind(this), ids: new Set(this.attempts.keys()) };
+  private view = this.makeSnapshot();
+  private placements = new Set<() => void>();
+
+  viewport?: () => { top: number; bottom: number } | undefined;
+
+  constructor(readonly composerTop?: () => number | undefined) {}
+
+  registerViewport(viewport: () => { top: number; bottom: number } | undefined) {
+    this.viewport = viewport;
+    this.placed();
+    return () => {
+      if (this.viewport === viewport) delete this.viewport;
+    };
+  }
+
+  onPlacement(notify: () => void) {
+    this.placements.add(notify);
+    return () => {
+      this.placements.delete(notify);
+    };
+  }
+
+  placed() {
+    for (const notify of this.placements) notify();
+  }
+
+  private makeSnapshot() {
+    return {
+      present: this.present.bind(this),
+      ids: new Set(this.attempts.keys()),
+      flying: [...this.attempts.values()].some((attempt) => attempt.phase === "flying"),
+    };
+  }
   private prior: readonly ThreadFeedRow[] = [];
   private mounted = new Set<string>();
 
@@ -72,7 +104,7 @@ export class SendPresentation {
     return false;
   };
   private changed() {
-    this.view = { present: this.present.bind(this), ids: new Set(this.attempts.keys()) };
+    this.view = this.makeSnapshot();
     for (const notify of this.listeners) notify();
   }
 

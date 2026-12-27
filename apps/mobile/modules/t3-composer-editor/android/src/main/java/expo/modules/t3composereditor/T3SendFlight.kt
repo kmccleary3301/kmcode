@@ -34,10 +34,10 @@ internal fun travel(ms: Long, duration: Long = SEND_MS) =
 private fun ink(ms: Long, duration: Long = 150L) =
   enter.getInterpolation((ms.toFloat() / duration).coerceIn(0f, 1f))
 
-// Markdown installs its TextView asynchronously. A late cell gets the same chance to lay out
-// as a fast one. Without a captured draft only the first empty paint needs to be skipped.
-internal fun awaitCaption(hasDraft: Boolean, waiting: Long): Boolean =
-  if (hasDraft) waiting < 160L else waiting == 0L
+// Incompatible line layouts can occupy the same pixels. Exchange them in two
+// distinct passes. Matched words have their own continuous path.
+internal fun outgoingInk(ms: Long) = 1f - ink(ms - 90, 45)
+internal fun incomingInk(ms: Long) = ink(ms - 135, 45)
 
 private fun lerp(from: Float, to: Float, amount: Float) = from + (to - from) * amount
 
@@ -143,7 +143,6 @@ internal class T3SendFlight(
   private val promote: Boolean,
   private val animated: Boolean,
   private val promise: Promise,
-  private val created: Long,
   var displacement: Float,
   private val timeout: () -> Unit
 ) : Drawable() {
@@ -182,7 +181,6 @@ internal class T3SendFlight(
   }.associateWith { it.box(root).top }
   private val targets = mutableListOf<T3MessageBubbleView>()
   private var lift: Long? = null
-  private var labelWait: Long? = null
   private var elapsed = 0L
   private var finished = false
   private var caption: T3MessageBubbleView? = null
@@ -215,6 +213,12 @@ internal class T3SendFlight(
     }
   }
 
+  // Far sends pin the end while history is still on screen. Only cut to the
+  // new window once the real prompt has been laid out in that same list.
+  fun hasDestination() = T3MessageBubbleView.attached.any {
+    it.messageId == id && it.width > 0 && it.height > 0 && it.inside(content)
+  }
+
   // Called before the list draws. The real row and the drawable transfer ownership in this frame.
   fun step(now: Long, enabled: Boolean): Boolean {
     if (finished || !composer.isShown || !root.isShown || widthAtLift != root.width ||
@@ -238,19 +242,12 @@ internal class T3SendFlight(
     }
     if (caption !in targets) caption = null
     if (lift == null) {
-      val ready = targets.any {
-        it.kind != "media" && it.width > 0 && it.height > 0 && abs(it.positionIn(root)[1]) < root.height * 2
-      }
-      val needsLabel = sent != null || (caption?.kind == "text" && pictures.isEmpty())
-      if (ready && needsLabel && caption?.let { firstText(it) } == null) {
-        if (labelWait == null) labelWait = now
-        if (awaitCaption(sent != null, now - (labelWait ?: now))) return true
-      }
-      if (ready) {
+      val ready = targets.any { it.kind != "media" } && targets.all { it.width > 0 && it.height > 0 }
+      if (ready && (sent == null || caption?.let { firstText(it) } != null)) {
         if (!animated || (sent == null && pictures.none { it != null })) return false
         lift = now
         if (editor?.text.isNullOrEmpty()) editor?.fadeHintIn()
-      } else if (now - created >= 600) return false
+      }
     }
     elapsed = now - (lift ?: now)
     if (elapsed >= SEND_MS) return false
@@ -354,9 +351,13 @@ internal class T3SendFlight(
       }
     }
     val save = canvas.save()
-    outline.rewind()
-    outline.addRoundRect(rect, radius, radius, Path.Direction.CW)
-    canvas.clipPath(outline)
+    // The captured editor already has the original glyph clip. A shrinking
+    // shell would crop its last lines before they have left the editor.
+    if (sent?.scrolled != true || elapsed >= 135) {
+      outline.rewind()
+      outline.addRoundRect(rect, radius, radius, Path.Direction.CW)
+      canvas.clipPath(outline)
+    }
     text?.draw(canvas, rect, elapsed, horizontal, progress, promote || queue)
     canvas.restoreToCount(save)
   }
@@ -496,25 +497,23 @@ private class TextFlight(
     } else if (match != null && match.shared.isNotEmpty()) {
       drawWords(canvas, match, draftX, elapsed, x, y)
     } else {
-      val swap = ink(elapsed - 90, 90)
-      sent.node.alpha = 1f - swap
+      sent.node.alpha = outgoingInk(elapsed)
       drawAt(canvas, sent.node, draftX, inset)
-      content.alpha = swap
+      content.alpha = incomingInk(elapsed)
       drawAt(canvas, content, 0f, 0f)
     }
     canvas.restoreToCount(save)
   }
 
   private fun drawWords(canvas: Canvas, match: WordMatch, draftX: Float, elapsed: Long, horizontal: Float, vertical: Float) {
-    val swapped = ink(elapsed - 90, 90)
-    recordContent(arriving, swapped)
+    recordContent(arriving, incomingInk(elapsed))
     if (match.addsMore) {
       val checkpoint = canvas.save()
       for (words in match.shared) canvas.clipOutRect(words.to)
       canvas.drawRenderNode(arriving)
       canvas.restoreToCount(checkpoint)
     }
-    sent.node.alpha = 1f - swapped
+    sent.node.alpha = outgoingInk(elapsed)
     for (place in markup) drawPart(canvas, sent.node, place, draftX, inset)
     for (words in match.shared) {
       if (abs(draftX + words.from.left - words.to.left) > WRAP_DP * density) {

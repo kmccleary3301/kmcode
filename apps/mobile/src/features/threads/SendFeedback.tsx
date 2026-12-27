@@ -70,29 +70,38 @@ export function AgentReceipt({
   const gt = useGT();
   const label = gt`Received by agent`;
   const accepted = agentAccepted(message);
-  const phase = useSyncExternalStore(
-    sends.subscribe,
-    () => sends.get(message.id)?.phase === "flying",
-  );
+  const ready = useSyncExternalStore(sends.subscribe, () => {
+    const attempt = sends.get(message.id);
+    return !!attempt && attempt.phase !== "flying" && !attempt.consumed;
+  });
   const slot = useRef<ViewInstance>(null);
   const [shown, setShown] = useState<string>();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Only a visible local submission can consume its one session receipt.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Consume once, on a placement that actually intersects this feed.
   useLayoutEffect(() => {
-    if (!accepted || phase || !sends.consume(message.id)) return;
-    let active = true;
-    slot.current?.measureInWindow((x, y, width, height) => {
-      const screen = Dimensions.get("window");
-      if (!active || y + height <= 0 || y >= screen.height || x + width <= 0 || x >= screen.width)
+    if (!accepted || !ready) return;
+    const inspect = () => {
+      const rect = slot.current?.getBoundingClientRect();
+      const clip = sends.viewport?.();
+      if (
+        !rect ||
+        !clip ||
+        rect.width <= 0 ||
+        rect.height <= 0 ||
+        rect.right <= 0 ||
+        rect.left >= Dimensions.get("window").width ||
+        rect.bottom <= clip.top ||
+        rect.top >= Math.min(clip.bottom, sends.composerTop?.() ?? clip.bottom)
+      )
         return;
-      setShown(message.id);
-    });
-    return () => {
-      active = false;
+      if (sends.consume(message.id)) setShown(message.id);
     };
-  }, [accepted, message.id, phase, sends]);
+    inspect();
+    if (!sends.get(message.id)?.consumed) return sends.onPlacement(inspect);
+  }, [accepted, message.id, ready, sends]);
   return (
     <View
       ref={slot}
+      onLayout={ready ? () => sends.placed() : undefined}
       collapsable={false}
       accessible={accepted}
       accessibilityLabel={accepted ? label : undefined}

@@ -8,6 +8,7 @@ import {
   Pressable,
   useWindowDimensions,
   View,
+  type GestureResponderEvent,
   type LayoutChangeEvent,
   type ViewInstance,
 } from "react-native";
@@ -62,7 +63,7 @@ export function CollapsibleUserMessageBody(props: {
   readonly typographyKey: string;
   readonly collapsible: boolean;
   readonly expanded: boolean;
-  readonly onToggle: () => void;
+  readonly onToggle: (event: GestureResponderEvent) => void;
   readonly bubbleColor: string;
   readonly children: ReactNode;
 }) {
@@ -148,12 +149,8 @@ export function CollapsibleUserMessageBody(props: {
           onPress={props.onToggle}
           // The label sits as far from the bubble's edge as the text above it. The slop keeps the
           // touch target at 44.
-          hitSlop={foldAfter === undefined ? 8 : 0}
-          className={
-            foldAfter === undefined
-              ? "-mb-1 mt-1 min-h-7 items-end justify-center active:opacity-70"
-              : "min-h-[44px] items-end justify-center active:bg-subtle"
-          }
+          hitSlop={8}
+          className="-mb-1 mt-1 min-h-7 items-end justify-center active:opacity-70"
         >
           <Text className="font-t3-medium text-xs text-user-bubble-foreground-muted">
             {props.expanded ? <T>Show less</T> : <T>Show full message</T>}

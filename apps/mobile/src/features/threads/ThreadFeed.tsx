@@ -106,6 +106,7 @@ import {
   worktreeSetupHandedOff,
   type WorktreeSetupCardProps,
 } from "./worktree-setup-card";
+import { requireOptionalNativeModule } from "expo";
 import * as Haptics from "expo-haptics";
 import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { KeyboardController, KeyboardEvents } from "react-native-keyboard-controller";
@@ -196,9 +197,11 @@ import {
   type SetStateAction,
 } from "react";
 import {
+  findNodeHandle,
   Image,
   ScrollView,
   Platform,
+  type GestureResponderEvent,
   type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -2664,7 +2667,11 @@ function renderFeedEntry(
     readonly onToggleWorkGroup: (groupId: string, anchorKey: string) => void;
     readonly onToggleWorkRow: (rowId: string, anchorKey: string, defaultOpen?: boolean) => void;
     readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
-    readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
+    readonly onToggleUserMessage: (
+      rowId: string,
+      anchorKey: string,
+      event: GestureResponderEvent,
+    ) => void;
     readonly onToggleTurnFold: (runId: RunId) => void;
     readonly onPressPreview: (source: FilePreviewSource) => void;
     readonly onPlaybackStart: () => void;
@@ -3351,7 +3358,9 @@ function renderFeedEntry(
                 collapsedHeight={minimal ? styles.nativeTextStyle.lineHeight * 6 : undefined}
                 collapsible={foldRowId === null}
                 expanded={props.expandedWorkRows[`message:${message.id}`] ?? false}
-                onToggle={() => props.onToggleUserMessage(`message:${message.id}`, entry.id)}
+                onToggle={(event) =>
+                  props.onToggleUserMessage(`message:${message.id}`, entry.id, event)
+                }
                 bubbleColor={userBubbleColor}
               >
                 <UserMessageContent
@@ -4068,6 +4077,12 @@ function feedContentEnd(state: ReturnType<LegendListRef["getState"]>): number | 
 }
 
 const EASES_ROWS = Platform.OS === "android";
+const SECOND_TAP_MS = 500;
+const nativeDisclosures = EASES_ROWS
+  ? requireOptionalNativeModule<{
+      disclose(tag: number, key: string, opening: boolean, top: number): Promise<void>;
+    }>("T3ListEase")
+  : null;
 
 const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
 
@@ -5272,11 +5287,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const state = listRef.current?.getState();
     if (!state) return;
     // Opening at the last user message lands when that scroll does, not at the end it starts from.
-    if (settling && ready && !jumpsToOpenAnchor && (!state.isFollowingEnd || jumpToMessageId)) {
+    if (
+      settling &&
+      ready &&
+      !jumpsToOpenAnchor &&
+      (jumpToMessageId || (!EASES_ROWS && !state.isFollowingEnd))
+    ) {
       setLandedListKey(feedThreadKey);
     }
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
     // user leaving the end; only a scroll away stops end following.
+    props.sends.placed();
     onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
@@ -5334,10 +5355,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [resuming, setResuming] = useState(paused);
   if (paused && !resuming) setResuming(true);
   const live = !settling && !resuming;
-  // The prompt arrives before the live run flag, and the final layout after it clears.
-  // On Android the closing keyboard moves the list from wherever a smooth scroll had got to. A sent
-  // row goes to the end at once instead, and ListEase makes that a glide.
-  const animateFollow = live && !reduceMotion && !props.sendingWithKeyboard;
+  // Android places the list synchronously and animates only the displayed rows.
+  const animateFollow = !EASES_ROWS && live && !reduceMotion && !props.sendingWithKeyboard;
   const holdsSentRow = Platform.OS === "ios" && props.sendingWithKeyboard === true;
   if (jumpReady && revealedMessageId !== jumpToMessageId) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
@@ -5546,6 +5565,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   }, [jumpToMessageId, jumpIndex]);
 
   const viewportRef = useRef<ViewInstance>(null);
+  const receiptViewport = useStableCallback(() => {
+    const box = viewportRef.current?.getBoundingClientRect();
+    if (!box) return undefined;
+    return { top: box.top + anchorTopInset, bottom: box.bottom - contentInsetEndAdjustment.get() };
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A receipt needs the live clip, including the header and composer.
+  useLayoutEffect(
+    () => props.sends.registerViewport(receiptViewport),
+    [props.sends, receiptViewport],
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this feed so read aloud can scroll the word it reads into view
   useEffect(
     () =>
@@ -5864,8 +5893,30 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     anchorKey: string,
     mode: "hold" | "toggle" | "automatic" = "toggle",
     opening?: boolean,
+    inline?: { key: string; opening: boolean },
   ) => {
     const list = listRef.current;
+    if (nativeDisclosures && list && mode !== "automatic") {
+      const state = list.getState();
+      const index = state.indexByKey(anchorKey);
+      // Fabric can flatten LegendList's positioning view. Its first child
+      // is DisclosureRow's non-collapsible native view, keyed by item ID.
+      const row = index === undefined ? undefined : state.elementAtIndex(index)?.firstElementChild;
+      const tag = row && findNodeHandle(row);
+      if (tag != null) {
+        // The same change can resize one cell or replace the following cells.
+        // Let native follow the measured row through both commits. An explicit
+        // list anchor would scroll back to its old offset after the reveal.
+        void nativeDisclosures.disclose(
+          tag,
+          inline?.key ?? anchorKey,
+          inline?.opening ?? opening ?? false,
+          anchorTopInset,
+        );
+        list.cancelScroll();
+        return;
+      }
+    }
     if (
       list &&
       mode !== "automatic" &&
@@ -6040,6 +6091,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       anchorKey,
       "hold",
       minimal && groupId.startsWith("agents:") ? undefined : !expandedWorkGroups[groupId],
+      { key: groupId, opening: !expandedWorkGroups[groupId] },
     );
     setInteractionState((current) => ({
       ...current,
@@ -6065,28 +6117,73 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   };
 
   const onToggleWorkRow = (rowId: string, anchorKey: string, defaultOpen = false) => {
-    preserveDisclosurePosition(anchorKey, minimal ? "hold" : "toggle");
+    preserveDisclosurePosition(anchorKey, minimal ? "hold" : "toggle", undefined, {
+      key: rowId,
+      opening: !(expandedWorkRows[rowId] ?? defaultOpen),
+    });
     toggleWorkRow(rowId, undefined, defaultOpen);
   };
 
   const onToggleToolRow = (rowId: string, anchorKey: string, groupId?: string) => {
-    preserveDisclosurePosition(anchorKey, "hold");
+    preserveDisclosurePosition(anchorKey, "hold", undefined, {
+      key: rowId,
+      opening: !expandedWorkRows[rowId],
+    });
     toggleWorkRow(rowId, groupId);
   };
 
-  const onToggleUserMessage = useStableCallback((rowId: string, anchorKey: string) => {
-    const list = listRef.current;
-    if (expandedWorkRows[rowId] && list) {
-      const anchor = list.anchorVisibleContent({ key: anchorKey, hold: false });
-      const nextKey = groupedFeed[groupedFeed.findIndex((item) => item.id === anchorKey) + 1]?.id;
-      // Once the message top is scrolled away, collapse toward it like the web: what follows stays put.
-      if (anchor && anchor.offset > 0 && nextKey) {
-        onToggleWorkRow(rowId, nextKey);
-        return;
+  // Opening moves the button away from the finger. A second tap this soon was meant for it, so it
+  // closes the message from where the finger pressed. A drag or any other tap ends that.
+  const messagePress = useRef<{
+    rowId: string;
+    anchorKey: string;
+    x: number;
+    y: number;
+    at: number;
+  } | null>(null);
+  const onToggleUserMessage = useStableCallback(
+    (rowId: string, anchorKey: string, event: GestureResponderEvent) => {
+      if (EASES_ROWS && !expandedWorkRows[rowId]) {
+        const { pageX: x, pageY: y, timestamp: at } = event.nativeEvent;
+        messagePress.current = { rowId, anchorKey, x, y, at };
       }
+      const list = listRef.current;
+      if (expandedWorkRows[rowId] && list) {
+        const anchor = list.anchorVisibleContent({ key: anchorKey, hold: false });
+        const nextKey = groupedFeed[groupedFeed.findIndex((item) => item.id === anchorKey) + 1]?.id;
+        // Once the message top is scrolled away, collapse toward it like the web: what follows stays put.
+        if (anchor && anchor.offset > 0 && nextKey) {
+          onToggleWorkRow(rowId, nextKey);
+          return;
+        }
+      }
+      onToggleWorkRow(rowId, anchorKey);
+    },
+  );
+
+  const captureMessageReversal = (event: GestureResponderEvent) => {
+    const tap = messagePress.current;
+    if (!tap) return false;
+    const { pageX, pageY, timestamp } = event.nativeEvent;
+    if (
+      expandedWorkRows[tap.rowId] &&
+      timestamp - tap.at <= SECOND_TAP_MS &&
+      Math.abs(tap.x - pageX) <= 22 &&
+      Math.abs(tap.y - pageY) <= 22
+    ) {
+      return true;
     }
-    onToggleWorkRow(rowId, anchorKey);
-  });
+    messagePress.current = null;
+    return false;
+  };
+  const reverseMessage = () => {
+    const tap = messagePress.current;
+    if (tap) onToggleWorkRow(tap.rowId, tap.anchorKey);
+    messagePress.current = null;
+  };
+  const cancelMessagePress = () => {
+    messagePress.current = null;
+  };
 
   const toggleTurn = useStableCallback((runId: RunId) => {
     preserveDisclosurePosition(
@@ -6440,7 +6537,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
 
   return (
     <PresentationSource identifier={fileShareSourceIdentifier} style={{ flex: 1 }}>
-      <View ref={viewportRef} className="flex-1" onLayout={handleViewportLayout}>
+      <View
+        ref={viewportRef}
+        className="flex-1"
+        onLayout={handleViewportLayout}
+        {...(EASES_ROWS
+          ? {
+              onStartShouldSetResponderCapture: captureMessageReversal,
+              onResponderRelease: reverseMessage,
+              onResponderTerminate: cancelMessagePress,
+            }
+          : {})}
+      >
         {/* In a split, rows only re-wrap in the render that hands the list its new width. A native
             column resize would re-wrap them first, and the list would place the taller or shorter
             rows at their old offsets until their measurements came back. */}
@@ -6465,7 +6573,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             pinned={anchoredEndSpace !== undefined}
             launchSend={props.launchSend}
             topInset={anchorTopInset}
-            following={props.followingEnd && !jumpReady}
+            following={(settling || props.followingEnd) && !jumpToMessageId}
           >
             {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- ThreadFeedScrollView is passed through the iOS-only spread below; the prop rejects undefined. */}
             <KeyboardAwareLegendList
@@ -6512,7 +6620,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               }}
               getFixedItemSize={getFixedItemSize}
               drawDistance={500}
-              {...(retainedMediaRowId ? { alwaysRender: { keys: [retainedMediaRowId] } } : {})}
+              // During a send, mount the destination alongside the current window.
+              // Include the new prompt and its reserved row in addition to a screen of steps.
+              {...(retainedMediaRowId || presentSends.flying
+                ? {
+                    alwaysRender: {
+                      keys: retainedMediaRowId ? [retainedMediaRowId] : [],
+                      bottom: presentSends.flying ? Math.ceil(viewportHeight / 44) + 2 : 0,
+                    },
+                  }
+                : {})}
               keyboardShouldPersistTaps="always"
               keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "none"}
               // Android scrolls a tapped selectable message into view when it takes focus, which reads
@@ -6545,13 +6662,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                   list: () => listRef.current,
                   isDragging: () => isDraggingRef.current,
                   clearsCard,
+                  ...(EASES_ROWS ? { viewport: receiptViewport } : {}),
                   onLanded: land,
                 });
               }}
               onContentSizeChange={() => {
                 // Retarget after native layout, not during speculative row measurement.
                 const list = listRef.current;
-                if (!list || jumpToMessageId || holdsSentRow || settling) return;
+                if (EASES_ROWS || !list || jumpToMessageId || holdsSentRow || settling) return;
                 if (shouldCatchUpThreadFeed(list.getState(), isDraggingRef.current)) {
                   void list.scrollToEnd({ animated: false });
                 }
@@ -6565,6 +6683,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               onItemSizeChanged={handleItemSizeChanged}
               onScroll={handleScroll}
               onScrollBeginDrag={(event) => {
+                cancelMessagePress();
                 isDraggingRef.current = true;
                 keyboardDismissDragOriginRef.current =
                   Platform.OS === "ios" && KeyboardController.isVisible()

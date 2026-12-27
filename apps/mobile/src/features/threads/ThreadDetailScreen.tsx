@@ -782,7 +782,8 @@ function ThreadDetailBody(
   const listRef = useRef<LegendListRef>(null);
   const launchSend = useRef<LaunchSend>(null);
   const composerEdge = useRef<ViewInstance>(null);
-  const [sends] = useState(() => new SendPresentation());
+  const composerTop = useStableCallback(() => composerEdge.current?.getBoundingClientRect().top);
+  const [sends] = useState(() => new SendPresentation(composerTop));
   const promotingCard = useSyncExternalStore(sends.subscribe, sends.liftingQueueCard);
   const feedTouchStartRef = useRef<{ pageX: number; pageY: number; timestamp: number } | null>(
     null,
@@ -1215,13 +1216,13 @@ function ThreadDetailBody(
   const showScrollToEndButton =
     !props.draftMode && contentPresentationKind === "ready" && !isAtEnd && leftEnd;
   const showWorkingControl = floatingStatus !== null;
-  const showFloatingStatus =
-    (minimalStrip && showScrollToEndButton) ||
+  const hasStatusContent =
     showWorkingControl ||
     queuedCount > 0 ||
     agentsSegment !== null ||
     devicePreviewCount > 0 ||
     browserTabCount > 0;
+  const showFloatingStatus = hasStatusContent || (minimalStrip && showScrollToEndButton);
   const selectedThreadFeed = props.selectedThreadFeed;
   const rowsRef = selectedThreadFeed === undefined ? props.selectedThreadDetailRef : null;
   // A palette message result opens the thread at that message: earlier
@@ -1569,7 +1570,11 @@ function ThreadDetailBody(
   const userInputCardTop = useSharedValue(0);
   const composerPopoverHeight = useSharedValue(0);
   const { freeze, scrollMessageToEnd } = useKeyboardScrollToEnd({ listRef });
-  const floatingCoverageTarget = showFloatingStatus ? stripCoverage : 0;
+  // The Android jump button floats over history. Reserving space for the
+  // button itself would move the end as soon as a reader leaves it.
+  const reservesStatusSpace =
+    Platform.OS === "android" && !questionInFlow ? hasStatusContent : showFloatingStatus;
+  const floatingCoverageTarget = reservesStatusSpace ? stripCoverage : 0;
   const floatingControlCoverage = useDerivedValue(
     () =>
       withTiming(
@@ -1718,12 +1723,7 @@ function ThreadDetailBody(
   const launch = (id: string, kind: SendKind, keyboard = false) => {
     const edge = findNodeHandle(composerEdge.current);
     const animated = !reduceMotion && !keyboard;
-    const landing = launchSend.current?.(id, kind, edge ?? -1, animated);
-    if (!animated) {
-      void landing?.catch(() => undefined);
-      return undefined;
-    }
-    return landing;
+    return launchSend.current?.(id, kind, edge ?? -1, animated);
   };
   const handleSendMessage = async (
     followUp?: ActiveTurnComposerAction,
@@ -1790,9 +1790,16 @@ function ThreadDetailBody(
           if (joinsQueue) void flight?.catch(() => undefined);
           else sends.begin(id, flight);
         }
-        if (scope.aborted || !hasUserMessage || !isAtEnd || !KeyboardController.isVisible()) return;
+        if (
+          Platform.OS !== "ios" ||
+          scope.aborted ||
+          !hasUserMessage ||
+          !isAtEnd ||
+          !KeyboardController.isVisible()
+        )
+          return;
         setSendingWithKeyboard(true);
-        dismissingKeyboard = Platform.OS === "ios";
+        dismissingKeyboard = true;
       },
     );
     if (messageId === null || scope.aborted) {
@@ -2025,7 +2032,7 @@ function ThreadDetailBody(
     fitShortFeedToViewport: questionInFlow && !isKeyboardVisible,
     contentBottomInset: questionInFlow
       ? 0
-      : estimatedOverlayHeight + (showFloatingStatus ? stripCoverage : FEED_END_GAP),
+      : estimatedOverlayHeight + (reservesStatusSpace ? stripCoverage : FEED_END_GAP),
     contentMaxWidth,
     historyControls: props.historyControls,
     contentSideInsets: deriveContentSideInsets(nativeMetrics),

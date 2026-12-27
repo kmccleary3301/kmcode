@@ -607,7 +607,9 @@ describe("local send handoff", () => {
     expect(sends.consume("one")).toBe(true);
     expect(sends.consume("one")).toBe(false);
     expect(sends.consume("two")).toBe(false);
+    expect(sends.snapshot().flying).toBe(true);
     sends.leave();
+    expect(sends.snapshot().flying).toBe(false);
     b.resolve(true);
     await vi.advanceTimersByTimeAsync(290);
     expect(sends.consume("two")).toBe(false);

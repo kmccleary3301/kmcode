@@ -2,7 +2,6 @@ package expo.modules.t3composereditor
 
 import android.animation.ValueAnimator
 import android.content.Context
-import android.graphics.Canvas
 import android.os.Build
 import android.view.MotionEvent
 import android.view.View
@@ -12,18 +11,24 @@ import android.view.animation.AnimationUtils
 import android.widget.ScrollView
 import androidx.core.view.ViewCompat
 import com.facebook.react.views.scroll.ReactScrollViewHelper.HasFlingAnimator
-import com.facebook.react.views.scroll.ReactScrollViewHelper.HasScrollState
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.Promise
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.views.ExpoView
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class T3ListEaseModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3ListEase")
+
+    AsyncFunction("disclose") { tag: Int, key: String, opening: Boolean, top: Double ->
+      val row = appContext.findView<View>(tag) ?: return@AsyncFunction
+      val feed = generateSequence<View>(row) { it.parent as? View }
+        .filterIsInstance<T3ListEaseView>().firstOrNull() ?: return@AsyncFunction
+      feed.disclose(row, key, opening, (top * row.resources.displayMetrics.density).roundToInt())
+    }.runOnQueue(Queues.MAIN)
 
     View(T3ListEaseView::class) {
       Prop("cue") { view: T3ListEaseView, value: String? -> view.setCue(value) }
@@ -39,23 +44,8 @@ class T3ListEaseModule : Module() {
   }
 }
 
-/**
- * Wraps the transcript. When [cue] changes, a card or a step takes or gives back room, and rows are
- * about to jump. [RowEase] turns that into a glide.
- *
- * A question card shrinks the list instead, a little each frame. JavaScript hears of each height
- * some frames late, so a list at its end is kept there here until the card has settled.
- *
- * The composer grows a line at a time over the list, which takes that as padding. The library scrolls
- * by the same amount but can miss a step, so [ComposerRoom] keeps a list at its end there too, and
- * [LostEnd] goes the rest of the way after the keyboard or a send.
- *
- * [holdEnd] does the same for a block inside a row that changes height over a few frames.
- *
- * While the whole transcript still fits on screen, [SpaceEase] does it for every new line, and
- * [KeyboardFollow] keeps it on the composer as the keyboard moves. Once it is longer, [EndFollow]
- * hands the scroll that follows a reply to [SpaceEase] as well.
- */
+/** The native scroll offset always points at the measured end while following.
+ * Flights and streaming can ease the paint, but neither changes that origin. */
 class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   private var cue: String? = null
 
@@ -69,7 +59,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   private val rows = Rows()
   private val rowEase = RowEase(rows)
   private val spaceEase = SpaceEase(rows)
-  private val keyboard = KeyboardFollow { list?.takeIf { free() && flights.isEmpty() } }
+  private val keyboard = KeyboardFollow { list?.takeIf { following && !reading && !pinned && flights.isEmpty() } }
 
   init {
     ViewCompat.setWindowInsetsAnimationCallback(this, keyboard)
@@ -77,38 +67,20 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
 
   private var watchedUntil = 0L
   private var list: ScrollView? = null
-  private var keptUntil = 0L
-  private val room = ComposerRoom()
-  private val lostEnd = LostEnd()
-  private val endFollow = EndFollow()
   private var held: HeldBlock? = null
+  private var disclosure: Disclosure? = null
   private var observed: ViewTreeObserver? = null
   private val beforeDraw = ViewTreeObserver.OnPreDrawListener {
+    // A cold feed is transparent until the tail has landed, so dispatchDraw may be skipped.
+    if (list?.isAttachedToWindow != true) follow(firstScrollView(this))
     step()
     true
-  }
-  private val listResized = OnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
-    val shrunk = (oldBottom - oldTop) - (bottom - top)
-    val now = AnimationUtils.currentAnimationTimeMillis()
-    val offset = list?.fromEnd()
-    if (shrunk < 0 || list?.heldAtTop() == true) {
-      keptUntil = 0L
-    } else if (shrunk > 0 && offset != null && (offset <= shrunk + AT_END_PX || now < keptUntil)) {
-      keptUntil = now + KEEP_END_MS
-    }
-  }
-
-  override fun dispatchDraw(canvas: Canvas) {
-    // The list mounts after this view, and again for another thread.
-    if (list?.isAttachedToWindow != true) follow(firstScrollView(this))
-    super.dispatchDraw(canvas)
   }
 
   private fun follow(next: ScrollView?) {
     endFlights()
-    list?.removeOnLayoutChangeListener(listResized)
+    disclosure = null
     list = next
-    next?.addOnLayoutChangeListener(listResized)
     rows.rest()
     spaceEase.reset()
     reading = false
@@ -135,6 +107,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     val glide = animate && glides()
     if (!glide) endFlights()
     if (!queue) {
+      disclosure = null
       reading = false
       dragging = false
       val distance = maxOf(0, list.fromEnd() ?: 0)
@@ -144,12 +117,9 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     spaceEase.reset()
     held?.release()
     held = null
-    room.release()
-    lostEnd.release()
     watchedUntil = 0L
-    keptUntil = 0L
     flights.add(T3SendFlight(id, surface, composer, content, queue, kind == "promote", glide,
-      promise, AnimationUtils.currentAnimationTimeMillis(), from) { endFlights() })
+      promise, from) { endFlights() })
     postInvalidateOnAnimation()
   }
 
@@ -174,12 +144,14 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
 
   private fun stepFlights(list: ScrollView, content: ViewGroup, now: Long) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-    val follow = flights.any { !it.queue } || (!reading && following)
+    val send = flights.lastOrNull { !it.queue }
+    if (cut != 0 && send != null && !send.hasDestination()) return
+    val follow = send != null || (!reading && following)
     if (follow) list.toEnd()
     rows.note(content, list.scrollY)
-    val jump = spaceEase.visibleJump(content) + rows.scrolled - cut
+    val jump = (if (cut == 0) spaceEase.visibleJump(content) else 0) + rows.scrolled - cut
     cut = 0
-    if (follow) flights.last().displacement += jump
+    if (follow) (send ?: flights.last()).displacement += jump
     val iterator = flights.listIterator(flights.size)
     var offset = 0f
     while (iterator.hasPrevious()) {
@@ -192,15 +164,20 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
         offset += flight.displacement * (1f - flight.progress)
       }
     }
-    val viewport = list.height - list.paddingBottom - list.paddingTop
-    content.translationY = if (abs(offset) >= viewport) 0f else offset
-    endFollow.step(list, content, false, false)
-    if (flights.isNotEmpty()) postInvalidateOnAnimation()
+    // The history cut has already been subtracted. Even a local insertion can
+    // be taller than the old viewport while the thumbnail strip collapses.
+    // Dropping that displacement would reveal only the hidden destination.
+    content.translationY = offset
+    if (flights.isNotEmpty()) postInvalidateOnAnimation() else postInvalidate()
   }
 
   fun setCue(value: String?) {
     val changed = value != cue && value != null && cue != null
-    if (value == null) spaceEase.reset(list?.getChildAt(0))
+    if (value == null) {
+      watchedUntil = 0L
+      spaceEase.reset(list?.getChildAt(0))
+      rows.rest()
+    }
     cue = value
     if (changed && isAttachedToWindow && ValueAnimator.areAnimatorsEnabled()) watch()
   }
@@ -217,6 +194,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     }
     if (event.actionMasked == MotionEvent.ACTION_MOVE) {
       if (!dragging) {
+        disclosure = null
         held?.release()
         held = null
         list?.let { spaceEase.takeOver(it) }
@@ -224,14 +202,21 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       dragging = true
       reading = true
       watchedUntil = 0L
-      keptUntil = 0L
-      room.release()
-      lostEnd.leave()
     }
     if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
       dragging = false
     }
     return super.dispatchTouchEvent(event)
+  }
+
+  fun disclose(row: View, key: String, opening: Boolean, top: Int) {
+    val list = list ?: return
+    if (!row.inside(list)) return
+    spaceEase.takeOver(list)
+    watchedUntil = 0L
+    val prior = disclosure?.takeIf { it.key == key && it.row === row && it.opening != opening }
+    disclosure = Disclosure(key, opening, list, row, top, prior)
+    postInvalidateOnAnimation()
   }
 
   fun holdEnd(tag: Int, duration: Int) {
@@ -251,30 +236,20 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       stepFlights(list, content, now)
       return
     }
-    list.dropOldScroll()
+    val fold = disclosure?.takeIf { it.attached(list) }
+    if (fold == null) disclosure = null
+    // Android can keep the old scrollY while a cell shrinks. Clamp to
+    // today's range even when the reader stopped following before the fold.
+    if (!dragging && list.scrollY > 0 && (list.fromEnd() ?: 0) < 0) list.toEnd()
+    val revealing = fold?.step(list, now, glides()) == true
+    // The end can be below a fully visible disclosure. Opening it is a
+    // reading gesture, even if the list still reports the pre-toggle end.
+    if (fold?.opening == true && revealing && (list.fromEnd() ?: 0) > AT_END_PX) reading = true
     val watching = now < watchedUntil
-    var moving = watching || now < keptUntil
-    if (now < keptUntil) list.toEnd()
-    val busy = keyboard.running
-    val follows = !busy && !watching && held == null && glides()
     if (reading && !dragging && (list.fromEnd() ?: 0) <= AT_END_PX) reading = false
-    // Follow belongs to the viewport. Server completion, the last text remeasure
-    // and the buttons can arrive on different frames of the same movement.
-    val keepTail = following && !reading && !keyboard.running &&
-      !watching && held == null && glides()
-    if (!following || reading) spaceEase.releaseRoom(list)
-    val followed = endFollow.step(list, content, follows && !reading, keepTail && !list.heldAtTop())
-    if (!keepTail) {
-      if (followed < 0) spaceEase.giveBack(-followed) else spaceEase.hold(followed.toFloat())
-    }
-    if (room.step(list, content, now, busy || dragging)) moving = true
-    if (list.heldAtTop() || watching) lostEnd.release()
-    val short = lostEnd.step(list, content, now, busy)
-    if (short != 0) {
-      list.toEnd()
-      if (glides() && !keepTail) spaceEase.hold(short.toFloat())
-    }
-    if (lostEnd.pending) moving = true
+    val follow = !dragging && !list.heldAtTop() && !revealing && following && !reading
+    if (follow) list.toEnd()
+    var moving = revealing
     held?.let {
       list.toEnd()
       it.step()
@@ -285,31 +260,21 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       moving = true
     }
     rows.note(content, list.scrollY)
-    val anchor = if (keepTail) spaceEase.visibleJump(content) else null
-    if (rowEase.step(list.height, resources.displayMetrics.density, now, watching, anchor)) moving = true
-    if (keyboard.step(list, content)) {
-      if (!keyboard.follows) spaceEase.glideFrom(content.translationY)
-      moving = true
-    } else if (
-      spaceEase.step(
-        content, resources.displayMetrics.density, free() && !reading, keepTail,
-        anchor = anchor ?: 0
-      )
-    ) {
-      moving = true
+    val glide = glides() && follow && held == null && !keyboard.running && !watching
+    val anchor = if (glide) spaceEase.visibleJump(content) else null
+    val density = resources.displayMetrics.density
+    if (rowEase.step(list.height, density, now, watching, anchor)) moving = true
+    if (anchor != null) {
+      if (spaceEase.step(content, density, anchor)) moving = true
+    } else if (held == null) {
+      spaceEase.reset(content)
+      if (follow && keyboard.running) keyboard.step(list, content)
     }
     if (moving) postInvalidateOnAnimation()
   }
 
   /** The first message stays at the top until the reply has filled the screen below it. */
   private fun ScrollView.heldAtTop() = pinned && (getChildAt(0)?.height ?: 0) <= height
-
-  /** Whether the transcript as a whole may be moved. */
-  private fun free() =
-    !pinned &&
-      held == null &&
-      AnimationUtils.currentAnimationTimeMillis() >= watchedUntil &&
-      glides()
 
   /** Without a cue the transcript is settling, or the reader wants no motion. */
   private fun glides() = cue != null && ValueAnimator.areAnimatorsEnabled()
@@ -325,7 +290,6 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     endFlights()
     held?.release()
     held = null
-    keptUntil = 0L
     watchedUntil = 0L
     follow(null)
     super.onDetachedFromWindow()
@@ -334,132 +298,49 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   private companion object {
     /** The card is measured, and the list told about it, some frames after it mounts. */
     const val JUMP_WAIT_MS = 600L
-    const val KEEP_END_MS = 200L
     const val AT_END_PX = 2
   }
 }
 
-/** Keeps a list at its end while only its bottom padding changes. */
-private class ComposerRoom {
-  private var padding = -1
-  private var height = 0
-  private var atEnd = false
-  private var until = 0L
+/** A disclosure owns only the movement caused by its change of height. The
+ * saved position survives a reversal but never a drag, send or recycled cell. */
+internal class Disclosure(
+  val key: String,
+  val opening: Boolean,
+  list: ScrollView,
+  val row: View,
+  inset: Int,
+  previous: Disclosure?
+) {
+  private val height = list.getChildAt(0).height
+  private val rowHeight = row.height
+  private val top = row.positionIn(list)[1].roundToInt()
+  private val cap = maxOf(0, top - inset)
+  private val room = list.height - list.paddingBottom - top - rowHeight
+  // A reversal restores the opener's screen position even if measurements
+  // further up the virtual list changed its absolute scroll offset.
+  private val restore = previous?.top
+  private var began: Long? = null
+  private var finished = false
 
-  fun step(list: ScrollView, content: View, now: Long, busy: Boolean): Boolean {
-    if (busy || content.height != height) {
-      until = 0L
-    } else if (atEnd && list.paddingBottom != padding) {
-      until = now + CATCH_UP_MS
+  fun attached(list: ScrollView) = row.isAttachedToWindow && row.inside(list)
+
+  fun step(list: ScrollView, now: Long, animate: Boolean): Boolean {
+    if (finished) return false
+    val growth = maxOf(row.height - rowHeight, list.getChildAt(0).height - height)
+    if (began == null) {
+      if (row.height == rowHeight && list.getChildAt(0).height == height) return false
+      began = now
     }
-    val keeps = now < until
-    if (keeps) list.toEnd()
-    padding = list.paddingBottom
-    height = content.height
-    atEnd = keeps || abs(list.fromEnd() ?: 0) <= ROUNDING_PX
-    return keeps
-  }
-
-  fun release() {
-    until = 0L
-  }
-
-  private companion object {
-    /** The library scrolls a frame or two after the padding. */
-    const val CATCH_UP_MS = 50L
-    const val ROUNDING_PX = 2
-  }
-}
-
-/**
- * With a keyboard, a composer and a sent message all moving at once, the library can leave the list
- * a line short of its end, and the transcript would stop following the reply. This looks once
- * everything is still.
- */
-private class LostEnd {
-  /** The list belongs at its end, but may not be there yet. */
-  var pending = false
-    private set
-
-  /** The reader took the list somewhere else while it was busy. */
-  private var left = false
-  private var atEnd = false
-  private var movedAt = 0L
-  private var scroll = 0
-  private var padding = 0
-  private var height = 0
-
-  /** Returns how far the list came to rest from its end, once, or 0. */
-  fun step(list: ScrollView, content: View, now: Long, busy: Boolean): Int {
-    if (!busy) left = false
-    if (busy && !left && atEnd) pending = true
-    if (busy || list.scrollY != scroll || list.paddingBottom != padding || content.height != height) {
-      movedAt = now
-    }
-    scroll = list.scrollY
-    padding = list.paddingBottom
-    height = content.height
-    val short = list.fromEnd() ?: 0
-    atEnd = abs(short) <= ROUNDING_PX
-    if (!pending || now - movedAt < STILL_MS) return 0
-    pending = false
-    return if (atEnd || abs(short) > list.height / 4) 0 else short
-  }
-
-  fun release() {
-    pending = false
-  }
-
-  fun leave() {
-    pending = false
-    left = true
-  }
-
-  private companion object {
-    const val STILL_MS = 80L
-    const val ROUNDING_PX = 2
-  }
-}
-
-/**
- * JavaScript scrolls to the end after every new line of a reply. React Native gives each of those
- * scrolls a start and a stop of its own and the same short time, however far it goes.
- */
-private class EndFollow {
-  /** The list was at its end, and has not been scrolled since. */
-  private var atEnd = false
-  private var scroll = 0
-  private var height = 0
-
-  /**
-   * Puts a list that [follows] its end there at once. Returns how far that was, or 0. A new row can
-   * be too tall for a frame or two, until it is measured. The list then falls back by itself, and
-   * this returns by how much, below 0.
-   */
-  fun step(list: ScrollView, content: View, follows: Boolean, tracksEnd: Boolean): Int {
-    val left = list.fromEnd() ?: return 0
-    val target = list.smoothScrollTarget()
-    if (target == null && list.scrollY != scroll) atEnd = false
-    var taken = 0
-    val targetsEnd = target != null && abs(target - list.scrollY - left) <= ROUNDING_PX
-    // A single commit can add more than a screen. Read the actual end on each
-    // remeasure and cancel the library's independent, fixed-duration animator.
-    val take = if (tracksEnd) content.height != height || targetsEnd
-      else atEnd && left <= list.height / 2 && targetsEnd
-    if (follows && left > 0 && take) {
-      list.toEnd()
-      taken = left
-    } else if (follows && content.height < height && left == 0 && list.scrollY < scroll) {
-      taken = list.scrollY - scroll
-    }
-    height = content.height
-    scroll = list.scrollY
-    if (abs(list.fromEnd() ?: 0) <= ROUNDING_PX) atEnd = true
-    return taken
-  }
-
-  private companion object {
-    const val ROUNDING_PX = 2
+    val elapsed = now - (began ?: now)
+    finished = elapsed >= 270 || !animate
+    val target = restore ?: if (opening) top - (growth - room).coerceIn(0, cap) else top
+    val progress = if (!animate || (opening && restore != null)) 1f else travel(elapsed, 270)
+    val visible = row.positionIn(list)[1].roundToInt()
+    val destination = top + ((target - top) * progress).roundToInt()
+    val limit = maxOf(0, list.scrollY + (list.fromEnd() ?: 0))
+    list.scrollTo(0, (list.scrollY + visible - destination).coerceIn(0, limit))
+    return !finished
   }
 }
 
@@ -489,30 +370,15 @@ internal fun ScrollView.fromEnd(): Int? {
   return content.bottom + paddingBottom - height - scrollY
 }
 
-/**
- * A list put at its end in one step may still be scrolling smoothly to where its end was. React
- * Native lets that run on, and it would carry the list back.
- */
-private fun ScrollView.dropOldScroll() {
-  val animator = (this as? HasFlingAnimator)?.getFlingAnimator() ?: return
-  if (animator.isRunning && fromEnd() == 0 && animator.animatedValue != scrollY) animator.cancel()
-}
-
-/** Where JavaScript is scrolling the list to, if it is. */
-private fun ScrollView.smoothScrollTarget(): Int? {
-  if ((this as? HasFlingAnimator)?.getFlingAnimator()?.isRunning != true) return null
-  return (this as? HasScrollState)?.reactScrollViewScrollState?.finalAnimatedPositionScroll?.y
-}
-
 private fun ScrollView.toEnd() {
   // JavaScript may already be scrolling smoothly to an end that has since moved.
   (this as? HasFlingAnimator)?.getFlingAnimator()?.cancel()
   val left = fromEnd() ?: return
-  if (left == 0 || scrollY + left < 0) return
+  if (left == 0 || (left < 0 && scrollY == 0)) return
   // The reader did not scroll, so the scrollbar stays away.
   val scrollbar = isVerticalScrollBarEnabled
   isVerticalScrollBarEnabled = false
-  scrollBy(0, left)
+  scrollTo(0, maxOf(0, scrollY + left))
   isVerticalScrollBarEnabled = scrollbar
   // A scroll on its own is drawn a frame later, but an offset of the content at once.
   invalidate()

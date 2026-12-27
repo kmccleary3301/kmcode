@@ -50,6 +50,7 @@ export function landAtThreadFeedEnd(input: {
   readonly isDragging: () => boolean;
   /** Whether the list already keeps clear of the card over the composer. */
   readonly clearsCard: () => boolean;
+  readonly viewport?: () => { top: number; bottom: number } | undefined;
   readonly onLanded: () => void;
 }): () => void {
   const startedAt = performance.now();
@@ -58,11 +59,38 @@ export function landAtThreadFeedEnd(input: {
   let landed = false;
   let contentLength = 0;
   let scrolledAt = -SCROLL_REPORT_MS;
+  let previousTail: number | undefined;
+  let previousBottom: number | undefined;
   const step = () => {
     const list = input.list();
     const elapsed = performance.now() - startedAt;
     const state = list?.getState();
     if (!list || !state) return;
+    // A cold Android list can report detached before its first scroll. Wait for
+    // the measured tail itself. Native owns subsequent changes, even with the IME up.
+    if (input.viewport) {
+      const clip = input.viewport();
+      const tail = state.elementAtIndex(state.data.length - 1)?.getBoundingClientRect();
+      const still =
+        clip &&
+        tail &&
+        tail.height > 0 &&
+        tail.width > 0 &&
+        tail.bottom > clip.top &&
+        tail.top < clip.bottom &&
+        tail.bottom === previousTail &&
+        clip.bottom === previousBottom &&
+        state.contentLength === contentLength &&
+        input.clearsCard() &&
+        state.distanceFromEnd <= THREAD_FEED_LANDING_TOLERANCE;
+      stillFrames = still ? stillFrames + 1 : 0;
+      previousTail = tail?.bottom;
+      previousBottom = clip?.bottom;
+      contentLength = state.contentLength;
+      if (input.isDragging() || stillFrames >= LANDING_STILL_FRAMES) input.onLanded();
+      else frame = requestAnimationFrame(step);
+      return;
+    }
     const following = state.isFollowingEnd && !input.isDragging();
     if (!landed) {
       const still =

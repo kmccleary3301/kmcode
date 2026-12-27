@@ -1,5 +1,6 @@
 package expo.modules.t3composereditor
 
+import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.view.View
@@ -12,6 +13,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
@@ -41,10 +43,10 @@ class ListEaseTest {
     reply.layout(0, 100, 300, 800)
   }
 
-  private fun follow(scroll: Int, top: Int = 0, following: Boolean = true) {
+  private fun follow(scroll: Int, top: Int = 0) {
     area.offsetTopAndBottom(top - area.top)
     rows.note(content, scroll)
-    assertFalse(space.step(content, 1f, watching = following, following = following))
+    assertFalse(space.step(content, 1f))
   }
 
   @Test
@@ -71,12 +73,10 @@ class ListEaseTest {
   }
 
   @Test
-  fun aLateMarkdownCellGetsItsOwnFirstPaintEvenWhenTheListTookLongerThanTheFlight() {
-    val cellMountedAt = 340L
-    assertTrue(awaitCaption(false, 340L - cellMountedAt))
-    assertFalse(awaitCaption(false, 356L - cellMountedAt))
-    assertTrue(awaitCaption(true, 499L - cellMountedAt))
-    assertFalse(awaitCaption(true, 500L - cellMountedAt))
+  fun incompatibleLinesNeverShareInk() {
+    for (ms in 0L..240L) assertEquals(0f, outgoingInk(ms) * incomingInk(ms))
+    assertEquals(1f, outgoingInk(90))
+    assertEquals(1f, incomingInk(180))
   }
 
   @Test
@@ -109,7 +109,7 @@ class ListEaseTest {
       if (frame == 20) scroll -= 120
       ShadowSystemClock.advanceBy(Duration.ofMillis(16))
       rows.note(content, scroll)
-      moving = space.step(content, 2.625f, watching = true, following = true)
+      moving = space.step(content, 2.625f)
       val next = scroll - content.translationY
       steps += next - shown
       assertTrue(next in shown..scroll.toFloat())
@@ -135,7 +135,7 @@ class ListEaseTest {
     content.layout(0, 0, 300, 8800)
     list.scrollTo(0, 8000)
     rows.note(content, list.scrollY)
-    val moving = space.step(content, 2.625f, watching = true, following = true)
+    val moving = space.step(content, 2.625f)
     assertEquals(8000f, list.scrollY - content.translationY)
     assertFalse(moving)
   }
@@ -148,9 +148,9 @@ class ListEaseTest {
     content.layout(0, 0, 300, 1800)
     rows.note(content, 0)
     rows.note(content, 450)
-    assertTrue(space.step(content, 1f, watching = true, following = true))
+    assertTrue(space.step(content, 1f))
     rows.note(content, 900)
-    assertFalse(space.step(content, 1f, watching = true, following = true))
+    assertFalse(space.step(content, 1f))
     assertEquals(0f, content.translationY)
   }
 
@@ -163,13 +163,13 @@ class ListEaseTest {
     rows.note(content, 250)
     list.scrollTo(0, 400)
     rows.note(content, list.scrollY)
-    assertTrue(space.step(content, 1f, watching = true, following = true))
+    assertTrue(space.step(content, 1f))
     space.takeOver(list)
     assertEquals(250, list.scrollY)
     assertEquals(0f, content.translationY)
     list.scrollBy(0, -50)
     rows.note(content, list.scrollY)
-    assertFalse(space.step(content, 1f, watching = false, following = false))
+    space.reset(content)
     assertEquals(200f, list.scrollY - content.translationY)
   }
 
@@ -177,63 +177,72 @@ class ListEaseTest {
   fun oneLineStillFollowsTheOriginalSpring() {
     rows.note(content, 0)
     rows.note(content, 64)
-    assertTrue(space.step(content, 2.625f, watching = true, following = true))
+    assertTrue(space.step(content, 2.625f))
     repeat(10) {
       ShadowSystemClock.advanceBy(Duration.ofMillis(16))
       rows.note(content, 64)
-      space.step(content, 2.625f, watching = true, following = true)
+      space.step(content, 2.625f)
       assertEquals(64f * settle((it + 1) * 16L), 64f - content.translationY, 0.01f)
     }
   }
 
   @Test
-  fun aClampedScrollLeavesRoomUntilNewLinesUseIt() {
+  fun anInlineDisclosureClearsOnlyTheObstructionAndRestoresItsOpener() {
+    val activity = Robolectric.buildActivity(Activity::class.java).setup()
+    try {
+      val list = ScrollView(activity.get())
+      activity.get().setContentView(list)
+      list.addView(content)
+      list.layout(0, 0, 300, 500)
+      list.setPadding(0, 0, 0, 50)
+      content.layout(0, 0, 300, 1200)
+      prompt.layout(0, 700, 300, 800)
+      list.scrollTo(0, 400)
+      // 50 px fit below the row. The next 100 must be revealed.
+      val open = Disclosure("row", true, list, prompt, 60, null)
+      assertFalse(open.step(list, 0, true))
+      prompt.bottom = 950
+      assertTrue(open.step(list, 10, true))
+      assertTrue(open.step(list, 145, true))
+      assertEquals(450, list.scrollY)
+      assertFalse(open.step(list, 280, true))
+      assertEquals(500, list.scrollY)
+      val close = Disclosure("row", false, list, prompt, 60, open)
+      prompt.bottom = 800
+      assertFalse(close.step(list, 290, false))
+      assertEquals(400, list.scrollY)
+      val reopen = Disclosure("row", true, list, prompt, 60, close)
+      prompt.bottom = 950
+      reopen.step(list, 300, true)
+      assertEquals(500, list.scrollY)
+      // A fresh disclosure without a saved position stops at the padded top.
+      val tall = Disclosure("tall", true, list, prompt, 60, null)
+      prompt.bottom = 1600
+      assertFalse(tall.step(list, 500, false))
+      assertEquals(640, list.scrollY)
+    } finally {
+      activity.pause().stop().destroy()
+    }
+  }
+
+  @Test
+  fun everyClampedFoldReleasesAllLostHeight() {
     rows.note(content, 250)
-    follow(210)
-    assertEquals(-40f, content.translationY)
-    follow(221)
-    assertEquals(-29f, content.translationY)
-    follow(250)
-    assertEquals(0f, content.translationY)
+    repeat(10) {
+      rows.note(content, 600)
+      assertTrue(space.step(content, 1f))
+      ShadowSystemClock.advanceBy(Duration.ofMillis(120))
+      rows.note(content, 600)
+      space.step(content, 1f)
+      follow(250)
+      assertEquals(0f, content.translationY)
+    }
   }
 
   @Test
-  fun aStepThatOpensDoesNotHopWhenTheRoomBecomesScroll() {
-    val list = ScrollView(context)
-    list.addView(content)
-    list.layout(0, 0, 300, 400)
-    content.layout(0, 0, 300, 800)
-    val ease = RowEase(rows)
-    list.scrollTo(0, 100)
-    rows.note(content, 100)
-    list.scrollTo(0, 60)
-    follow(60)
-    ease.step(400, 1f, 100L, watching = false)
-    assertEquals(-40f, content.translationY)
-    space.releaseRoom(list)
-    follow(list.scrollY, following = false)
-    assertFalse(ease.step(400, 1f, 120L, watching = true))
-    assertEquals(100, list.scrollY)
-    assertEquals(0f, content.translationY)
-    assertEquals(0f, prompt.translationY)
-  }
-
-  @Test
-  fun aShortThreadUsesTheSameRoomAcrossTheScrollBoundary() {
+  fun aShortThreadClampedAcrossTheScrollBoundaryKeepsNoOffset() {
     rows.note(content, 10)
     follow(0, 35)
-    assertEquals(-45f, content.translationY)
-    follow(0, 0)
-    assertEquals(-10f, content.translationY)
-    follow(10, 0)
-    assertEquals(0f, content.translationY)
-  }
-
-  @Test
-  fun aReaderScrollDoesNotAccumulateRoom() {
-    rows.note(content, 250)
-    follow(150, following = false)
-    follow(120, following = false)
     assertEquals(0f, content.translationY)
   }
 
@@ -267,28 +276,14 @@ class ListEaseTest {
   }
 
   @Test
-  fun anAnimatedReturnStillCarriesAConcurrentCorrection() {
-    rows.note(content, 20)
-    // The platform scrolls 30 px toward the end while remeasurement drops the
-    // visible prompt by 45 px. The reply below it gets a different correction.
-    prompt.offsetTopAndBottom(45)
-    reply.offsetTopAndBottom(60)
-    rows.note(content, 50)
-    assertFalse(space.step(content, 1f, watching = true, following = true, scrolling = true))
-    assertEquals(-15f, content.translationY)
-    rows.note(content, 90)
-    assertFalse(space.step(content, 1f, watching = true, following = true, scrolling = true))
-    assertEquals(0f, content.translationY)
-  }
-
-  @Test
-  fun growthThatIsStillHeldDoesNotBecomePermanentRoom() {
+  fun aTemporaryRowCannotLeaveTheReceiptAboveTheKeyboard() {
     rows.note(content, 100)
     space.hold(30f)
     follow(50)
-    assertEquals(-20f, content.translationY)
-    follow(70)
     assertEquals(0f, content.translationY)
+    rows.note(content, 70)
+    assertTrue(space.step(content, 1f))
+    assertEquals(20f, content.translationY)
   }
 
   @Test
@@ -309,8 +304,8 @@ class ListEaseTest {
     spare.layout(0, 1030, 300, 1130)
     rows.note(content, 250)
     spare.offsetTopAndBottom(-1030)
-    follow(210)
-    assertEquals(-40f, content.translationY)
+    rows.note(content, 210)
+    assertEquals(0, space.visibleJump(content))
   }
 
   @Test

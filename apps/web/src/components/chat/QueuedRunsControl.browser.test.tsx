@@ -80,6 +80,7 @@ import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/th
 import { act, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
+import { useQueuedFlight } from "./useQueuedFlight";
 
 function setup() {
   state.workflow = null;
@@ -99,6 +100,7 @@ const baseProps = {
   timestampFormat: "locale",
   onOpenThread: () => undefined,
   onImageExpand: () => undefined,
+  flightRef: { current: undefined },
 } satisfies ComponentProps<typeof QueuedRunsControl>;
 
 async function renderQueue(props: Partial<ComponentProps<typeof QueuedRunsControl>> = {}) {
@@ -228,6 +230,54 @@ it("says which message it is sending when the server is slow", async () => {
   await expect.element(sending).not.toBeInTheDocument();
   await expect.element(page.getByRole("status")).toBeEmptyDOMElement();
 });
+
+function Thread({ threadId, sent }: { readonly threadId: string; readonly sent: boolean }) {
+  const flightRef = useQueuedFlight(threadId, !sent);
+  return (
+    <div data-t3-surface="canvas">
+      <div className="messages-timeline-scroll">
+        {sent && threadId === baseProps.threadId ? (
+          <div data-message-id="message:last" className="km-transcript">
+            <div data-user-message-bubble="">
+              <div className="user-message-markdown">The last one</div>
+            </div>
+          </div>
+        ) : null}
+        {sent ? null : <QueuedRunsControl {...baseProps} flightRef={flightRef} />}
+      </div>
+      <div data-chat-composer-surface="" />
+    </div>
+  );
+}
+
+it.each([
+  ["the thread", baseProps.threadId, true],
+  ["another thread", "thread:other", false],
+])(
+  "carries the last queued message over as the queue goes away in %s",
+  async (_, threadId, flies) => {
+    setup();
+    state.commandResult = { _tag: "Success" };
+    state.workflow = {
+      activeRun: { id: "run:active" },
+      canPromoteToSteer: true,
+      queuedRuns: [
+        {
+          run: { id: RunId.make("run:last"), userMessageId: "message:last" },
+          text: "The last one",
+          attachments: [],
+          stopBlocksPromotion: false,
+        },
+      ],
+    };
+    await using screen = await renderUi(<Thread threadId={baseProps.threadId} sent={false} />);
+    await page.getByRole("button", { name: "Send now" }).click();
+    expect(state.commandCalls).toBe(1);
+    await screen.rerender(<Thread threadId={threadId} sent />);
+    expect(document.querySelector(".prompt-flight") !== null).toBe(flies);
+    await vi.waitFor(() => expect(document.querySelector(".prompt-flight")).toBeNull());
+  },
+);
 
 it("keeps Send now in place while the turn takes in the message before it", async () => {
   setup();

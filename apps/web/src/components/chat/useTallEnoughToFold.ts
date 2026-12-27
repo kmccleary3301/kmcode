@@ -4,7 +4,7 @@ import { CLOSE_MS, DISCLOSURE_EASING, OPEN_MS, prefersReducedMotion } from "~/li
 import { observeResize } from "~/lib/observeResize";
 
 // The folds clip with `max-h-44`, which is 11rem.
-const FOLDED_HEIGHT_REM = 11;
+export const FOLDED_HEIGHT_REM = 11;
 
 /**
  * Put `ref` on the unclipped content inside a fold. `tallEnough` is true when that content is at
@@ -37,10 +37,12 @@ export function usePressedFold(contentRef: RefObject<HTMLElement | null>) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates from the painted height once the new one is laid out
   useLayoutEffect(() => {
     const { from, run: previous } = pressed.current;
+    if (from < 0) return;
     pressed.current = { from: -1, run: null };
-    const clip = contentRef.current?.parentElement;
-    if (!clip || from < 0) return;
     previous?.cancel();
+    const clip = contentRef.current?.parentElement;
+    if (!clip) return;
+    clip.removeAttribute("data-glide");
     const to = clip.getBoundingClientRect().height;
     if (Math.abs(to - from) < 1) return;
     const kept = { maxHeight: "none", overflow: "clip" };
@@ -55,12 +57,18 @@ export function usePressedFold(contentRef: RefObject<HTMLElement | null>) {
     // The rows below follow this box while it moves.
     clip.setAttribute("data-glide", to > from ? "grow" : "shrink");
     run.onfinish = run.oncancel = () => {
-      if (pressed.current.run === run) clip.removeAttribute("data-glide");
+      if (pressed.current.run !== run) return;
+      pressed.current.run = null;
+      clip.removeAttribute("data-glide");
     };
   });
   return (event: { readonly detail: number }) => {
     const clip = contentRef.current?.parentElement;
-    if (!clip || event.detail === 0 || prefersReducedMotion()) return;
+    if (!clip) return;
+    if (event.detail === 0 || prefersReducedMotion()) {
+      pressed.current.run?.cancel();
+      return;
+    }
     pressed.current.from = clip.getBoundingClientRect().height;
   };
 }

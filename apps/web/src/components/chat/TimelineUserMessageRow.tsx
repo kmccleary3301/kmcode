@@ -867,7 +867,7 @@ function UserTimelineRow({
           !standaloneMedia
             ? "mb-2 max-w-[210px] grid-cols-2 gap-2"
             : loneImage
-              ? "max-w-full"
+              ? "min-w-0 max-w-full grid-cols-1"
               : collage
                 ? cn(
                     MEDIA_EDGE_CLASS_NAME,
@@ -891,7 +891,11 @@ function UserTimelineRow({
             data-image-fit={loneImage ? "contain" : "cover"}
             style={
               loneImage && aspect
-                ? { width: `${Math.max(6, 12 * aspect)}rem`, maxWidth: "100%", height: "12rem" }
+                ? {
+                    width: `${12 * Math.max(0.5, aspect)}rem`,
+                    maxWidth: "100%",
+                    aspectRatio: Math.max(0.5, aspect),
+                  }
                 : undefined
             }
             className={cn(
@@ -1461,7 +1465,15 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
             }}
             className="-ml-1"
           >
-            {expanded ? <T>Show less</T> : <T>Show full message</T>}
+            {/* Both labels hold their room, so a second press lands on the same button. */}
+            <span className="grid justify-items-end *:[grid-area:1/1]">
+              <span className={cn(expanded && "invisible")} aria-hidden={expanded || undefined}>
+                <T>Show full message</T>
+              </span>
+              <span className={cn(!expanded && "invisible")} aria-hidden={!expanded || undefined}>
+                <T>Show less</T>
+              </span>
+            </span>
           </Button>
         </div>
       ) : null}

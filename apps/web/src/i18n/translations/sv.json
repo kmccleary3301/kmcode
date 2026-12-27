@@ -11117,7 +11117,6 @@
   "9b2c4fa142382ab3": "No receipt from the agent yet. Check the connection before resending.",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " token"],
   "be8f34b3eb795bd9": "Kunde inte läsa in arbetet. Klicka för att försöka igen.",
-  "af6bc7ae73374c91": "Läser in arbetshistorik",
   "557ad530b49a32cc": "1 earlier update",
   "346f64957de750e5": [["_gt_1"], " earlier updates"],
   "015a485547489ae6": "Inga meddelanden än",
@@ -11360,8 +11359,8 @@
   "edc383735f7efaa6": "Planåtgärder",
   "b873028b281c2720": "Kopierat!",
   "493f112918702671": "Kopiera till urklipp",
-  "83573caaca81c9e4": "Fäll ihop plan",
   "ab327fb1fdb92a79": "Fäll ut plan",
+  "83573caaca81c9e4": "Fäll ihop plan",
   "0a9329ecdd07ae0d": "Sparar...",
   "ac670afc4c280e6f": "Ladda ned som Markdown",
   "7b4d16e6e203579d": "Spara i arbetsytan",
@@ -12267,6 +12266,7 @@
       }
     ]
   ],
+  "af6bc7ae73374c91": "Läser in arbetshistorik",
   "f4863adc6ba72b82": "Konfigurationsskript",
   "573cc24c455d486e": [
     "Konfigurationen i bakgrunden körs fortfarande: ",

@@ -10331,7 +10331,6 @@
   "9b2c4fa142382ab3": "No receipt from the agent yet. Check the connection before resending.",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " token"],
   "be8f34b3eb795bd9": "无法加载工作记录，点击重试。",
-  "af6bc7ae73374c91": "正在加载工作记录",
   "557ad530b49a32cc": "1 earlier update",
   "346f64957de750e5": [["_gt_1"], " earlier updates"],
   "015a485547489ae6": "暂无消息",
@@ -10571,8 +10570,8 @@
   "edc383735f7efaa6": "计划操作",
   "b873028b281c2720": "已复制！",
   "493f112918702671": "复制到剪贴板",
-  "83573caaca81c9e4": "折叠计划",
   "ab327fb1fdb92a79": "展开计划",
+  "83573caaca81c9e4": "折叠计划",
   "0a9329ecdd07ae0d": "正在保存…",
   "ac670afc4c280e6f": "下载为 Markdown",
   "7b4d16e6e203579d": "保存到工作区",
@@ -11436,6 +11435,7 @@
       }
     ]
   ],
+  "af6bc7ae73374c91": "正在加载工作记录",
   "f4863adc6ba72b82": "设置脚本",
   "573cc24c455d486e": ["后台设置仍在运行：", ["scriptName"], "。显示设置进度。"],
   "80dd5f0db6d85c45": "Monitoring",

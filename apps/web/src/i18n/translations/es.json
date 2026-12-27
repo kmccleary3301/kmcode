@@ -11164,7 +11164,6 @@
   "9b2c4fa142382ab3": "No receipt from the agent yet. Check the connection before resending.",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "be8f34b3eb795bd9": "No se pudo cargar el trabajo. Haz clic para reintentarlo.",
-  "af6bc7ae73374c91": "Cargando el historial de trabajo",
   "557ad530b49a32cc": "1 earlier update",
   "346f64957de750e5": [["_gt_1"], " earlier updates"],
   "015a485547489ae6": "Aún no hay mensajes",
@@ -11407,8 +11406,8 @@
   "edc383735f7efaa6": "Acciones del plan",
   "b873028b281c2720": "¡Copiado!",
   "493f112918702671": "Copiar al portapapeles",
-  "83573caaca81c9e4": "Contraer el plan",
   "ab327fb1fdb92a79": "Expandir el plan",
+  "83573caaca81c9e4": "Contraer el plan",
   "0a9329ecdd07ae0d": "Guardando...",
   "ac670afc4c280e6f": "Descargar como markdown",
   "7b4d16e6e203579d": "Guardar en el espacio de trabajo",
@@ -12310,6 +12309,7 @@
       }
     ]
   ],
+  "af6bc7ae73374c91": "Cargando el historial de trabajo",
   "f4863adc6ba72b82": "Script de configuración",
   "573cc24c455d486e": [
     "La configuración en segundo plano aún se está ejecutando: ",

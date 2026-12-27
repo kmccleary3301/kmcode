@@ -45,6 +45,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { AsciiLoader } from "../ui/ascii-loader";
 import { MonitoringEye } from "../ui/monitoring-eye";
 import { TerminalSpinner, ThinkingPulse } from "../ui/terminal-spinner";
+import { Spinner } from "../ui/spinner";
 import { SpinningGlobe } from "../ui/spinning-globe";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { ShimmerLayers } from "../ui/shimmer";
@@ -432,6 +433,11 @@ export function WorkDisclosure({
       <ChevronRightIcon
         className={cn("motion-chevron size-3.5 shrink-0", expanded && "rotate-90")}
       />
+      {loading ? (
+        <span data-waits>
+          <Spinner size="xs" tone="muted" aria-label={gt`Loading work history`} />
+        </span>
+      ) : null}
     </button>
   );
 }

@@ -196,6 +196,61 @@ it("bends to a place that moved on the way, without a skip", async () => {
   expect(ink.getBoundingClientRect().top).toBeCloseTo(bubble.getBoundingClientRect().top, 0);
 });
 
+it("lands where the list scrolled its message to, which no mutation tells", async () => {
+  await using screen = await render(<Draft />);
+  const surface = screen.container.querySelector<HTMLElement>("[data-chat-composer-surface]")!;
+  startPromptFlight(surface, "outgoing");
+  surface.querySelector<HTMLElement>("[contenteditable]")!.textContent = "";
+  const bubble = appendBubble(screen.container);
+  const ink = await vi.waitFor(() => {
+    const node = document.querySelector<HTMLElement>(".prompt-flight-well .prompt-flight-ink");
+    expect(node?.getAnimations().length).toBeGreaterThan(0);
+    return node!;
+  });
+  screen.container.style.paddingTop = "40px";
+  const [bend] = await vi.waitFor(() => {
+    const bends = ink.parentElement!.getAnimations();
+    expect(bends).toHaveLength(1);
+    return bends;
+  });
+  const travels = [bend!, ...ink.getAnimations()];
+  for (const animation of travels) animation.pause();
+  for (const animation of travels) animation.currentTime = 239.99;
+  expect(ink.getBoundingClientRect().top).toBeCloseTo(bubble.getBoundingClientRect().top, 0);
+});
+
+it("moves a message in a pop-out on that window's clock, like its pictures", async () => {
+  await using screen = await render(<Draft />);
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "position:fixed;inset:0;width:600px;height:600px";
+  screen.container.append(frame);
+  const child = frame.contentDocument!;
+  // As the pop-out does, so that `instanceof` holds in this window.
+  child.createElement = document.createElement.bind(document);
+  for (const style of document.querySelectorAll('style, link[rel="stylesheet"]'))
+    child.head.append(style.cloneNode(true));
+  const page = screen.container.firstElementChild!.cloneNode(true) as HTMLElement;
+  child.body.append(page);
+  // A window tells its first size late, and a resize ends a flight.
+  await new Promise<void>((sized) => {
+    child.defaultView!.addEventListener("resize", () => sized(), { once: true });
+  });
+  startPromptFlight(page.querySelector<HTMLElement>("[data-chat-composer-surface]")!, "outgoing");
+  page.querySelector<HTMLElement>("[contenteditable]")!.textContent = "";
+  const bubble = document.createElement("div");
+  bubble.dataset.userMessageBubble = "";
+  bubble.innerHTML = '<div class="user-message-markdown">Keep bold and code</div>';
+  page.querySelector('[data-message-id="outgoing"]')!.append(bubble);
+  await vi.waitFor(() => expect(child.querySelector(".prompt-flight-shell")).not.toBeNull());
+  const clocks = [...child.querySelectorAll(".prompt-flight, .prompt-flight-well")]
+    .flatMap((layer) => layer.getAnimations({ subtree: true }))
+    .map((animation) => animation.timeline);
+  expect(clocks.length).toBeGreaterThan(4);
+  expect(clocks.every((clock) => clock === child.timeline)).toBe(true);
+  page.remove();
+  await vi.waitFor(() => expect(child.querySelector(".prompt-flight")).toBeNull());
+});
+
 it.each([true, false])(
   "promotes the card itself on one straight clock, keyboard %s",
   async (keyboard) => {

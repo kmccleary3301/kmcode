@@ -1105,7 +1105,7 @@ describe("MessagesTimeline work rows", () => {
     },
   );
 
-  it("keeps following a streaming turn after a heading is expanded at the bottom", async () => {
+  it("holds a heading opened at the bottom of a streaming turn", async () => {
     const props = { ...baseProps(), isWorking: true };
     const runId = RunId.make("live-run");
     const container = document.createElement("div");
@@ -1136,7 +1136,6 @@ describe("MessagesTimeline work rows", () => {
     expect(headingRect.top).toBeGreaterThanOrEqual(viewportRect.top);
     expect(headingRect.bottom).toBeLessThanOrEqual(viewportRect.bottom);
     await heading.click();
-    await vi.waitFor(() => expect(props.listRef.current?.getState().isFollowingEnd).toBe(true));
     await screen.rerender(
       <MessagesTimeline
         {...props}
@@ -1146,7 +1145,9 @@ describe("MessagesTimeline work rows", () => {
         ]}
       />,
     );
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+    await vi.waitFor(() => expect(distanceFromEnd()).toBeGreaterThan(400));
+    expect(heading.element().getBoundingClientRect().top).toBeCloseTo(headingRect.top, 0);
+    expect(props.listRef.current?.getState().isFollowingEnd).toBe(false);
   });
 
   it("pins the live end immediately when the timeline narrows or shrinks during a turn", async () => {

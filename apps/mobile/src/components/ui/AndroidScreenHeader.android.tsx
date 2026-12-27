@@ -183,9 +183,10 @@ export function AndroidScreenHeader(props: {
         style={{ paddingTop }}
         onLayout={(event) => setHeaderWidth(event.nativeEvent.layout.width)}
       >
-        <View className="min-h-[56px] flex-row items-center px-[8px]">
+        {/* Two lines of title and the line below them fit, so every thread has the same bar. */}
+        <View className="min-h-[60px] flex-row items-center px-[8px]">
           {navigationIcon}
-          <View className="min-w-0 flex-1 py-2">{props.titleContent}</View>
+          <View className="min-w-0 flex-1">{props.titleContent}</View>
           {actions}
         </View>
       </View>

@@ -37,7 +37,12 @@ import {
 } from "./threadDetail.ts";
 import { deriveThreadStructureRuntime } from "./threadExecution.ts";
 import { mergeOlderHistoryIntoProjection } from "./threadHistoryMerge.ts";
-import { EMPTY_ENVIRONMENT_THREAD_STATE, ThreadSyncError } from "./threadState.ts";
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  type EnvironmentThreadState,
+  READING_ENVIRONMENT_THREAD_STATE,
+  ThreadSyncError,
+} from "./threadState.ts";
 
 const later = DateTime.makeUnsafe("2026-06-20T00:00:01.000Z");
 
@@ -159,6 +164,25 @@ it("exposes a thread sync error as data and clears it on recovery", () => {
     unmount();
     registry.dispose();
   }
+});
+
+it("says whether the device still looks for its own copy, and stops when it cannot", () => {
+  const reading = AsyncResult.success(READING_ENVIRONMENT_THREAD_STATE);
+  const state = Atom.make<AsyncResult.AsyncResult<EnvironmentThreadState, string>>(reading);
+  const details = createEnvironmentThreadDetailAtoms(() => state);
+  const atom = details.readingAtom({
+    environmentId: EnvironmentId.make("env"),
+    threadId: v2ThreadId,
+  });
+  const registry = AtomRegistry.make();
+  using _ = { [Symbol.dispose]: () => registry.dispose() };
+  registry.mount(atom);
+  expect(registry.get(atom)).toBe(true);
+  registry.set(state, AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE));
+  expect(registry.get(atom)).toBe(false);
+  registry.set(state, reading);
+  registry.set(state, AsyncResult.failWithPrevious("gone", { previous: Option.some(reading) }));
+  expect(registry.get(atom)).toBe(false);
 });
 
 describe("lastVisitedAtAtom", () => {

@@ -41,7 +41,11 @@ import type {
   ThreadStructureTurnItem,
   ThreadStructureVisibleTurnItem,
 } from "./models.ts";
-import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState } from "./threadState.ts";
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  READING_ENVIRONMENT_THREAD_STATE,
+  type EnvironmentThreadState,
+} from "./threadState.ts";
 import {
   createQuestionHistoryProjector,
   derivePendingThreadRequests,
@@ -1084,6 +1088,16 @@ export function createEnvironmentThreadDetailAtoms<E>(
       Atom.withLabel(`environment-thread-status:${key}`),
     ),
   );
+  const readingAtomFamily = Atom.family((key: string) => {
+    const { environmentId, threadId } = parseThreadKey(key);
+    return Atom.make((get) => {
+      const state = get(threadStateAtom(environmentId, threadId));
+      return (
+        !AsyncResult.isFailure(state) &&
+        AsyncResult.getOrElse(state, () => READING_ENVIRONMENT_THREAD_STATE).reading === true
+      );
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-reading:${key}`));
+  });
   const sequenceAtomFamily = Atom.family((key: string) =>
     Atom.make((get) => get(threadStateValueAtomFamily(key)).sequence).pipe(
       Atom.setIdleTTL(0),
@@ -1159,6 +1173,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
     reasoningTextAtom: (ref: ScopedThreadRef, itemId: string) =>
       reasoningTextAtomFamily(`${threadKey(ref)}\u0000${itemId}`),
     statusAtom: (ref: ScopedThreadRef) => statusAtomFamily(threadKey(ref)),
+    /** Whether this device is still looking for its own copy of the thread. */
+    readingAtom: (ref: ScopedThreadRef) => readingAtomFamily(threadKey(ref)),
     sequenceAtom: (ref: ScopedThreadRef) => sequenceAtomFamily(threadKey(ref)),
     errorOptionAtom: (ref: ScopedThreadRef) => errorOptionAtomFamily(threadKey(ref)),
     errorAtom: (ref: ScopedThreadRef) => errorAtomFamily(threadKey(ref)),

@@ -174,10 +174,10 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const threadTitle = titleMenu ? (
     <>
       <View className="flex-row items-center gap-1.5">
-        {/* Threads are told apart by the end of their title, so a long one takes a second line.
-            Large system text leaves room for one, and so does the larger size. */}
+        {/* Threads are told apart by the end of their title, so a long one takes a second line
+            where the bar has room for it. Naming a thread must not move the page under the bar. */}
         <AppText
-          numberOfLines={minimal ? 2 : fontScale > 1.15 || titleFitsOneLine ? 1 : 2}
+          numberOfLines={fontScale > (minimal ? 1 : 1.15) || (!minimal && titleFitsOneLine) ? 1 : 2}
           style={minimal ? { letterSpacing: -0.08, includeFontPadding: false } : undefined}
           className={cn(
             "shrink font-t3-medium text-foreground",
@@ -186,13 +186,13 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
         >
           {props.title}
         </AppText>
-        {titleMenu.length > 0 ? (
+        <View style={{ opacity: titleMenu.length > 0 ? 1 : 0 }}>
           <SymbolView
             name="chevron.down"
             size={minimal ? 13 : 12}
             tintColorClassName="accent-icon-muted"
           />
-        ) : null}
+        </View>
       </View>
       {props.subtitle ? (
         <AppText

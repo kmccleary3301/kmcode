@@ -23,6 +23,8 @@ export function projectThreadContentPresentation(
     readonly detailError: string | null;
     readonly detailDeleted: boolean;
     readonly connectionState: EnvironmentConnectionPhase;
+    /** Whether this device is still looking for its own copy. */
+    readonly reading: boolean;
     readonly resolve?: MessageResolver;
   },
   m: M = mSource,
@@ -46,6 +48,7 @@ export function projectThreadContentPresentation(
     };
   }
   if (
+    input.reading ||
     input.connectionState === "connected" ||
     input.connectionState === "connecting" ||
     input.connectionState === "reconnecting"

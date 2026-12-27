@@ -47,6 +47,8 @@ export function resolveThreadSyncPhase(input: {
 export interface EnvironmentThreadState {
   readonly data: Option.Option<OrchestrationV2ThreadProjection>;
   readonly status: EnvironmentThreadStatus;
+  /** What this device keeps of the thread is still being read, so no data does not mean none. */
+  readonly reading?: true;
   readonly error: Option.Option<ThreadSyncError>;
   /**
    * Errors here are thread/history-local and must not be promoted into the environment
@@ -63,6 +65,11 @@ export const EMPTY_ENVIRONMENT_THREAD_STATE: EnvironmentThreadState = {
   error: Option.none(),
   history: EMPTY_THREAD_HISTORY_META,
   sequence: 0,
+};
+
+export const READING_ENVIRONMENT_THREAD_STATE: EnvironmentThreadState = {
+  ...EMPTY_ENVIRONMENT_THREAD_STATE,
+  reading: true,
 };
 
 /**

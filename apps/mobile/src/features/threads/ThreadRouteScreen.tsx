@@ -95,6 +95,7 @@ import {
   useSelectedThreadDetailError,
   useSelectedThreadDetailHistory,
   useSelectedThreadDetailStatus,
+  useSelectedThreadReading,
 } from "../../state/use-thread-detail";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { GitActionProgressOverlay } from "./GitActionProgressOverlay";
@@ -1485,6 +1486,7 @@ function ThreadRouteContent(
       serverOwned: false,
     };
   })();
+  const reading = useSelectedThreadReading();
   // Queued creation displays its prompt before server creation; temporary not-found is expected.
   const contentPresentation =
     creationState !== null
@@ -1495,6 +1497,7 @@ function ThreadRouteContent(
             detailError: props.detailError === null ? null : threadErrorText(props.detailError, m),
             detailDeleted: props.detailStatus === "deleted",
             connectionState: routeConnectionState,
+            reading,
             resolve: m,
           },
           m,

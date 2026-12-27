@@ -92,6 +92,7 @@ import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
 import { makeThreadRequestsResolvedAnnouncer } from "./threadRequests.ts";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
+  READING_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
   type EnvironmentThreadStatus,
   THREAD_SYNC_ERROR,
@@ -2071,7 +2072,7 @@ const make = Effect.gen(function* () {
       );
       const state = yield* SubscriptionRef.make(
         resume.snapshot === undefined
-          ? EMPTY_ENVIRONMENT_THREAD_STATE
+          ? READING_ENVIRONMENT_THREAD_STATE
           : cachedThreadState(resume.snapshot.state),
       );
       yield* followStreamInEnvironment(

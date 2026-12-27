@@ -10,6 +10,7 @@ describe("thread content presentation", () => {
         detailError: null,
         detailDeleted: false,
         connectionState: "reconnecting",
+        reading: false,
       }),
     ).toEqual({ kind: "ready" });
   });
@@ -21,11 +22,24 @@ describe("thread content presentation", () => {
         detailError: null,
         detailDeleted: false,
         connectionState: "error",
+        reading: false,
       }),
     ).toEqual({
       kind: "unavailable",
       title: "Messages not cached",
       detail: "Reconnect this environment to load the conversation.",
     });
+  });
+
+  it("claims nothing about the messages while the device still looks for them", () => {
+    expect(
+      projectThreadContentPresentation({
+        hasDetail: false,
+        detailError: null,
+        detailDeleted: false,
+        connectionState: "offline",
+        reading: true,
+      }),
+    ).toEqual({ kind: "loading" });
   });
 });

@@ -8,7 +8,7 @@ import * as Atom from "effect/reactivity/Atom";
 
 import { parseThreadKey, threadKey } from "./entities.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
-import { EMPTY_ENVIRONMENT_THREAD_STATE } from "./threadState.ts";
+import { READING_ENVIRONMENT_THREAD_STATE } from "./threadState.ts";
 
 export function createEnvironmentThreadStateAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentThreads.EnvironmentThreads | R, E>,
@@ -20,7 +20,7 @@ export function createEnvironmentThreadStateAtoms<R, E>(
         Stream.unwrap(
           Effect.map(EnvironmentThreads.EnvironmentThreads, (threads) => threads.changes(ref)),
         ),
-        { initialValue: EMPTY_ENVIRONMENT_THREAD_STATE },
+        { initialValue: READING_ENVIRONMENT_THREAD_STATE },
       )
       .pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-state:${key}`));
   });

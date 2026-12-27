@@ -84,6 +84,7 @@ const everydayItems = (count: number): OrchestrationV2TurnItem[] =>
           creationSource: "web",
           messageId,
           inputIntent: "turn_start",
+          agentAcceptedAt: v2Now,
           text: "Question",
           attachments: [],
         };

@@ -5818,8 +5818,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: thread.updatedAt,
           };
         }
-        case "thread.tool-overrides.set":
-          return { ...thread, toolOverrides: command.toolOverrides };
+        case "thread.tool-overrides.set": {
+          // The project has its own command, and older clients do not know the field: absent keeps it.
+          const aperture = thread.toolOverrides?.aperture;
+          return {
+            ...thread,
+            toolOverrides: { ...(aperture && { aperture }), ...command.toolOverrides },
+          };
+        }
         case "thread.aperture-project.set":
           return {
             ...thread,

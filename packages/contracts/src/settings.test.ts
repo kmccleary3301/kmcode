@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
-import { AuthSettingsWriteScope } from "./auth.ts";
+import { AuthAccessWriteScope } from "./auth.ts";
 
 import { DEFAULT_READ_ALOUD_SETTINGS } from "./readAloud.ts";
 import { type CommandId, ProjectId } from "./baseSchemas.ts";
@@ -179,7 +179,7 @@ describe("ServerSettings embed origins", () => {
     ];
     const patch = decodeServerSettingsPatch({ embedOrigins });
     expect(patch).toEqual({ embedOrigins });
-    expect(requiredScopesForServerSettingsPatch(patch)).toEqual([AuthSettingsWriteScope]);
+    expect(requiredScopesForServerSettingsPatch(patch)).toEqual([AuthAccessWriteScope]);
     expect(decodeServerSettings({ embedOrigins }).embedOrigins).toEqual(embedOrigins);
     expect(decodeServerSettings({}).embedOrigins).toEqual([]);
   });

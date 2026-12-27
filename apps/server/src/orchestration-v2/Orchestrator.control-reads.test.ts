@@ -520,8 +520,10 @@ it.effect("a change to a thread's tool overrides waits for its work and replaces
     const changed = CommandId.make("tool-overrides:changed");
     yield* setOverrides(changed);
     assert.deepEqual((yield* projections.getThreadProjection(threadId)).thread.toolOverrides, {
+      aperture,
       mcpServers: { github: true },
     });
+    yield* attach(CommandId.make("tool-overrides:detached-first"), null);
     assert.deepEqual(
       (yield* outbox.listByCommandId(changed)).map((effect) => effect.request),
       [{ type: "provider-session.detach", providerSessionId: sessionId, detail: "Tools changed." }],
@@ -543,8 +545,6 @@ it.effect("a change to a thread's tool overrides waits for its work and replaces
       ],
       { concurrency: "unbounded" },
     );
-    assert.deepEqual((yield* latest)?.skills, { review: false });
-    yield* attach(CommandId.make("tool-overrides:attach-again"), aperture);
     assert.deepEqual(yield* latest, { skills: { review: false }, aperture });
     assert.deepEqual(yield* outbox.listByCommandId(both), []);
     yield* attach(CommandId.make("tool-overrides:detached"), null);

@@ -1,4 +1,4 @@
-import { EMBED_ORIGINS_MAX_COUNT, isEmbedOrigin } from "@t3tools/contracts";
+import { AuthAccessWriteScope, EMBED_ORIGINS_MAX_COUNT, isEmbedOrigin } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useRef, useState } from "react";
 
@@ -17,7 +17,7 @@ export function EmbedOriginsSetting() {
   const saved = useScopedSettings((settings) => settings.embedOrigins).join("\n");
   const { targets } = useSettingsScope();
   const mixed = useScopedSettingsMixed(["embedOrigins"]);
-  const canWriteSettings = useScopedSettingsWriteAllowed();
+  const canWriteSettings = useScopedSettingsWriteAllowed(AuthAccessWriteScope);
   const updateSettings = useUpdateScopedSettings();
   const edited = useRef(false);
   const [rejected, setRejected] = useState<{ draftKey: string; message: string } | null>(null);
@@ -47,7 +47,7 @@ export function EmbedOriginsSetting() {
       serverScoped
       settingKeys={["embedOrigins"]}
       title={gt`Pages that may show KM Code`}
-      description={gt`Web addresses that may show KM Code inside them, one per line. People using those pages can act in KM Code, including approving agents. Reload the page after a change.`}
+      description={gt`Web addresses that may show KM Code inside them, one per line. People using those pages can act in KM Code, including approving what agents ask to do. Reload the page after a change.`}
       status={
         error === null ? undefined : (
           <span role="alert" className="text-destructive">

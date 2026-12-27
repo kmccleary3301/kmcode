@@ -81,7 +81,7 @@ const seen = async () => {
       observer.observe(document.body);
     });
 };
-const starts = (cell: HTMLElement, property: "translate" | "clipPath") =>
+const starts = (cell: HTMLElement, property: "translate" | "top" | "clipPath") =>
   cell
     .getAnimations()
     .filter((animation) => animation.id === "row-glide")
@@ -90,11 +90,11 @@ const starts = (cell: HTMLElement, property: "translate" | "clipPath") =>
       return typeof value === "string" ? [value] : [];
     })
     .at(-1);
-/** How far from its place each moving row set off. */
+/** How far from its place each moving row set off. A large fold moves rows with layout. */
 const carried = (cells: ReadonlyMap<string, HTMLElement>) =>
   [...cells].flatMap(([id, cell]) => {
-    const from = starts(cell, "translate");
-    return from === undefined ? [] : [[id, Number.parseFloat(from.split(" ")[1] ?? "0")] as const];
+    const from = starts(cell, "translate")?.split(" ")[1] ?? starts(cell, "top");
+    return from === undefined ? [] : [[id, Number.parseFloat(from)] as const];
   });
 /** How much of a row's foot the rows over it hide as they set off. */
 const covered = (cell: HTMLElement) =>
@@ -551,7 +551,11 @@ describe("row glide", () => {
       click(2);
       expect(again).toHaveBeenCalledOnce();
       expect(other).not.toHaveBeenCalled();
-      click(20);
+      // It left and came back, so it points at the other row now.
+      for (const clientX of [40, 2])
+        document.dispatchEvent(new PointerEvent("pointermove", { clientX }));
+      click(2);
+      expect(again).toHaveBeenCalledOnce();
       expect(other).toHaveBeenCalledOnce();
     });
   });
@@ -684,6 +688,11 @@ describe("row glide", () => {
     // "b" sets off from right under "a", over all of the new rows.
     expect(covered(glided.cells.get("a1")!)).toBe(ROW);
     expect(covered(glided.cells.get("a2")!)).toBe(2 * ROW);
+    // The first frame holds the start. From there one clock drives the edge and what it uncovers.
+    const moves = ["a1", "a2", "b"].flatMap((id) => glided.cells.get(id)!.getAnimations());
+    await vi.waitFor(() => expect(moves.map((move) => move.playState)).not.toContain("paused"));
+    expect(moves.length).toBeGreaterThan(2);
+    expect(new Set(moves.map((move) => move.startTime)).size).toBe(1);
   });
 
   it("shows no more of an opened step than the list has made room for", async () => {

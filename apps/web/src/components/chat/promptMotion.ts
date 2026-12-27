@@ -169,8 +169,8 @@ export function startPromptFlight(surface: HTMLElement | null, id: string) {
 }
 
 /** Names the message a press sent, and with `now` takes the reader to the end. */
-const followPrompt = (viewport: HTMLElement, id: string, now: boolean) =>
-  viewport.dispatchEvent(new CustomEvent(FOLLOW_PROMPT, { detail: { id, now } }));
+const followPrompt = (viewport: HTMLElement, id: string, now: boolean, instant = false) =>
+  viewport.dispatchEvent(new CustomEvent(FOLLOW_PROMPT, { detail: { id, now, instant } }));
 
 /** Queue cards leave with the commit that brings the message. This holds the rows before any
  * other observer of that commit can move them. */
@@ -251,6 +251,8 @@ function fly(
   let destination: HTMLElement | null = null;
   let layer: HTMLElement | undefined;
   let well: HTMLElement | undefined;
+  // The way out keeps its shape and goes where the edge of the glass goes. What it holds stays.
+  let panes: HTMLElement[] = [];
   // What the layer and the well hold travels in these, so one correction moves all of it.
   let carriers: HTMLElement[] = [];
   let bend = { from: { x: 0, y: 0 }, to: { x: 0, y: 0 } };
@@ -301,12 +303,15 @@ function fly(
     layer.inert = true;
     well = layer.cloneNode(false) as HTMLElement;
     well.className = "prompt-flight-well";
-    carriers = [layer, well].map((parent) => {
-      const carrier = makeBox(doc);
-      carrier.className = "prompt-flight-carrier";
-      parent.append(carrier);
-      return carrier;
-    });
+    const hold = (parent: HTMLElement) => {
+      const box = makeBox(doc);
+      box.className = "prompt-flight-box";
+      parent.append(box);
+      return box;
+    };
+    panes = [layer, well].map(hold);
+    const held = panes.map(hold);
+    carriers = held.map(hold);
     if (draft) {
       Object.assign(draft.node.style, { left: `${source.left}px`, top: `${source.top}px` });
       carriers[1]!.append(draft.node);
@@ -329,7 +334,7 @@ function fly(
         left: `${actionsAt.left}px`,
         width: `${actionsAt.width}px`,
       });
-      layer.append(controls);
+      held[0]!.append(controls);
       controls.animate([{ opacity: 1 }, { opacity: 0 }], {
         duration: SWAP_MS,
         easing: DISCLOSURE_EASING,
@@ -358,30 +363,40 @@ function fly(
     const top = Math.max(0, base?.top ?? 0);
     const left = base?.left ?? r.left;
     const right = base?.right ?? r.right;
-    const mask = (y: number) =>
-      `inset(${top}px ${view.innerWidth - right}px ${view.innerHeight - y + dock}px ${left}px)`;
-    const bottom = Math.max(r.top, source.bottom, ...photos.map((photo) => photo.source.bottom));
-    // The field and what is above its dock, joined by a line with no width.
-    const opening = (y: number) =>
-      `polygon(${left}px ${top}px,${right}px ${top}px,${right}px ${y - dock}px,${r.right}px ${y - dock}px,${r.right}px ${bottom}px,${r.left}px ${bottom}px,${r.left}px ${y}px,${r.right}px ${y}px,${r.right}px ${y - dock}px,${left}px ${y - dock}px)`;
     const glass = edges.get(host);
     const moves = glass?.clock.playState === "running" ? glass : undefined;
-    const cut = (node: HTMLElement, shape: (y: number) => string) => {
-      for (const previous of node.getAnimations()) previous.cancel();
-      node.style.clipPath = shape(r.top);
-      if (!moves) return;
-      const { duration, easing } = moves.clock.effect!.getTiming();
-      shareClock(
-        node.animate([{ clipPath: shape(r.top - moves.by) }, { clipPath: shape(r.top) }], {
-          duration: duration!,
-          easing: easing!,
-        }),
-        moves.clock,
-      );
-    };
-    cut(layer, mask);
+    // The compositor moves the tabs, and a cut drawn by the page could trail them by a frame. So
+    // the cut keeps its shape and is moved the same way, with room for the way it has to go.
+    const by = moves?.by ?? 0;
+    const room = Math.abs(by);
+    const y = r.top;
+    const edge = y - dock;
+    const bottom = room + Math.max(y, source.bottom, ...photos.map((photo) => photo.source.bottom));
+    const mask = `inset(${-room}px 0 ${view.innerHeight - edge}px)`;
+    // The field and what is above its dock, joined by a line with no width.
+    const opening = `polygon(${left}px ${-room}px,${right}px ${-room}px,${right}px ${edge}px,${r.right}px ${edge}px,${r.right}px ${bottom}px,${r.left}px ${bottom}px,${r.left}px ${y}px,${r.right}px ${y}px,${r.right}px ${edge}px,${left}px ${edge}px)`;
+    for (const node of [layer, well])
+      node.style.clipPath = `inset(${top}px ${view.innerWidth - right}px 0 ${left}px)`;
     // The field is only open while nothing new stands in it.
-    cut(well, promote || typing || editor?.textContent ? mask : opening);
+    const shapes = [mask, promote || typing || editor?.textContent ? mask : opening];
+    for (const [index, pane] of panes.entries()) {
+      pane.style.clipPath = shapes[index]!;
+      for (const [node, from] of [
+        [pane, -by],
+        [pane.firstElementChild!, by],
+      ] as const) {
+        for (const previous of node.getAnimations()) previous.cancel();
+        if (!moves) continue;
+        const { duration, easing } = moves.clock.effect!.getTiming();
+        shareClock(
+          node.animate([{ translate: `0 ${from}px` }, { translate: "0 0" }], {
+            duration: duration!,
+            easing: easing!,
+          }),
+          moves.clock,
+        );
+      }
+    }
   };
   const step = () => {
     if (abort.signal.aborted) return;
@@ -448,7 +463,7 @@ function fly(
   const land = () => {
     if (promote && viewport) {
       carryTranscript(viewport, view.performance.now() + SEND_TIMING.duration);
-      followPrompt(viewport, id, true);
+      followPrompt(viewport, id, true, true);
     }
     finish();
   };

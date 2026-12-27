@@ -220,6 +220,9 @@ interface Placed {
   readonly top: number;
 }
 
+const isSamePlace = ({ clientX, clientY }: MouseEvent, { x, y }: Point) =>
+  Math.hypot(clientX - x, clientY - y) <= SAME_PLACE_PX;
+
 /** `MOVE_EASING` for what has to move by scrolling. */
 const moveProgress = (part: number) =>
   part >= 1 ? 1 : part < 0.5 ? 4 * part ** 3 : 1 - (2 - 2 * part) ** 3 / 2;
@@ -869,14 +872,28 @@ export function createRowGlide(
     const vacated = [LIVE_ACTIVITY_ROW_ID, ...gone.map(({ row }) => row.dataset.timelineRowId!)]
       .map((id) => before.get(id))
       .filter((top) => top !== undefined);
+    // Over this much of a screen the compositor can be a paint off the clips.
+    // Move that edge with layout so it and the uncovered rows paint together.
+    const laid = toggled && lanes.some(({ by }) => Math.abs(by) > viewHeight / 4);
+    // The page needs a moment to lay out this much. Everything that moves waits for it, or the
+    // first frame would show the way half gone.
+    const waiting: Animation[] = [];
+    // The browser may hand a clip to the compositor, a paint ahead of that edge. A cell has no
+    // outline to see, but only the page can animate one, so the clip stays with the page too.
+    const together = laid ? ["0px", "1px"].map((outlineOffset) => ({ outlineOffset })) : [];
     const reveals: Animation[] = [];
     let lead: Animation | undefined;
-    const uncover = (cell: HTMLElement, from: string, to?: string) =>
-      cell.animate([{ clipPath: from }, to === undefined ? {} : { clipPath: to }], {
-        ...timing,
-        id: GLIDE_ID,
-        fill: "backwards",
-      });
+    const uncover = (cell: HTMLElement, from: string, to?: string) => {
+      const clip = cell.animate(
+        [
+          { ...together[0], clipPath: from },
+          { ...together[1], ...(to === undefined ? {} : { clipPath: to }) },
+        ],
+        { ...timing, id: GLIDE_ID, fill: "backwards" },
+      );
+      if (laid) waiting.push(clip);
+      return clip;
+    };
     lanes.forEach(({ row, own, by, start, end, covered, clear, edge }, index) => {
       // The replay can reach the next screen before the glide ends. Its rows must already
       // be travelling together or the incoming rows cover the ones still on screen.
@@ -941,9 +958,6 @@ export function createRowGlide(
       }
       if (Math.abs(by) < 1) return;
       const to = Math.abs(by) <= viewHeight ? 0 : Math.min(0, by + reach);
-      // Over an entire screen the compositor can be a paint behind the clips.
-      // Move that edge with layout so it and the uncovered rows paint together.
-      const laid = toggled && (largeFold || Math.abs(by) >= viewHeight);
       const frames = laid
         ? [{ top: `${by}px` }, { top: `${to}px` }]
         : [{ translate: `0px ${by}px` }, { translate: "0px 0px" }];
@@ -952,8 +966,7 @@ export function createRowGlide(
         id: GLIDE_ID,
         composite: "add",
       });
-      // A busy page hears that this one started a frame late, and the clips would trail its edge.
-      if (laid) glide.startTime = glide.timeline?.currentTime ?? null;
+      if (laid) waiting.push(glide);
       track(row.cell, glide, { from: by, to });
       lead ??= glide;
     });
@@ -1021,7 +1034,7 @@ export function createRowGlide(
           coveredBy(end - below.start),
         );
         if (toggled) {
-          if (lead) shareClock(exit, lead);
+          if (lead && !laid) shareClock(exit, lead);
           exit.onfinish = exit.oncancel = () => cell.remove();
           continue;
         }
@@ -1038,6 +1051,14 @@ export function createRowGlide(
     // show through the one that is still leaving it. A frame late it only shows a little later.
     // What closes is best a frame early instead.
     const glide = lead;
+    if (laid) {
+      for (const move of waiting) move.pause();
+      view.requestAnimationFrame(() => {
+        for (const move of waiting)
+          if (move.playState === "paused") move.startTime = move.timeline?.currentTime ?? null;
+      });
+      return;
+    }
     if (!glide || !reveals.length) return;
     if (toggled) {
       for (const clip of reveals) shareClock(clip, glide);
@@ -1244,7 +1265,7 @@ export function createRowGlide(
     if (
       !detail ||
       !lastPress?.at ||
-      Math.hypot(clientX - lastPress.at.x, clientY - lastPress.at.y) > SAME_PLACE_PX ||
+      !isSamePlace(event, lastPress.at) ||
       Math.abs(lastPress.revealed) < 1 ||
       !lastPress.trigger.isConnected ||
       (event.target instanceof Node && lastPress.trigger.contains(event.target))
@@ -1259,6 +1280,13 @@ export function createRowGlide(
   };
   for (const type of ["mousedown", "click"] as const)
     viewport.addEventListener(type, pressAgain, { capture: true, signal: listeners.signal });
+  // A pointer that went away and came back means what it now points at.
+  const leave = (event: MouseEvent) => {
+    if (lastPress?.at && (event.type === "mouseleave" || !isSamePlace(event, lastPress.at)))
+      lastPress.at = undefined;
+  };
+  doc.addEventListener("pointermove", leave, { passive: true, signal: listeners.signal });
+  doc.documentElement.addEventListener("mouseleave", leave, { signal: listeners.signal });
   on("click", (event) => {
     const trigger = event.target instanceof Element && event.target.closest("[aria-expanded]");
     const keyed = event.detail === 0;

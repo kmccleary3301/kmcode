@@ -494,7 +494,7 @@
   pointer-events: none;
   user-select: none;
 }
-.prompt-flight-carrier {
+.prompt-flight-box {
   position: absolute;
   inset: 0;
 }

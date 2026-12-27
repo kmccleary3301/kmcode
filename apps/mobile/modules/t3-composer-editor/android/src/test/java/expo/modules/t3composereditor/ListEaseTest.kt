@@ -654,6 +654,11 @@ class ListEaseTest {
       assertFalse(closed.reversedBy(reopened.copy(atEnd = false)))
       assertFalse(closed.reversedBy(reopened.copy(key = "other")))
       assertFalse(closed.reversedBy(closed))
+      val tallClose = closed.copy(tall = true, at = 1000)
+      assertTrue(tallClose.returnedBy(reopened.copy(atEnd = false, at = 1300)))
+      assertFalse(tallClose.returnedBy(reopened.copy(at = 2500)))
+      assertFalse(tallClose.returnedBy(reopened.copy(key = "other", at = 1300)))
+      assertFalse(closed.returnedBy(reopened))
       val tall = Disclosure(true, list, prompt, 60, null)
       prompt.bottom = 1600
       tall.step(list, 500, false)

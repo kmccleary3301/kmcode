@@ -152,17 +152,42 @@ function postAppearance(view: WebView<object> | null, enhanced: boolean) {
   );
 }
 
-// Fixed and absolutely positioned pages need no in-flow content, so ask what
-// is drawn. Layout gets a frame before the request for Chromium's fence.
+const FAILURE_SCRIPT = `(() => {
+  const fail = (event) => { if (event.type !== "error" || event instanceof ErrorEvent) window.t3Failed = true; };
+  addEventListener("error", fail);
+  addEventListener("unhandledrejection", fail);
+})(); true;`;
+
+// Fixed and absolutely positioned pages need no in-flow content, so ask what is drawn.
+// After a script failed, a canvas can still be blank and an svg can have nothing in it.
+// Layout gets a frame before the request for Chromium's fence.
 const pageLayoutScript = (id: number) => `(() => {
-  const media = /^(canvas|svg|img|video|iframe|object|embed|input|button)$|-/i;
+  const media = /^(img|video|iframe|object|embed|input|button)$|-/i;
+  const clear = /^(transparent|rgba\\(.*, 0\\))$/;
+  const ground = [document.body, document.documentElement]
+    .map((element) => element && getComputedStyle(element).backgroundColor)
+    .find((color) => color && !clear.test(color));
+  const painted = (canvas) => {
+    try {
+      const copy = document.createElement("canvas");
+      copy.width = Math.min(512, canvas.width);
+      copy.height = Math.min(512, canvas.height);
+      const pen = copy.getContext("2d");
+      pen.drawImage(canvas, 0, 0, copy.width, copy.height);
+      return pen.getImageData(0, 0, copy.width, copy.height).data.some(Boolean);
+    } catch { return true; }
+  };
   const drawn = (element) => {
     const box = element.getBoundingClientRect();
     if (!box.width || !box.height) return false;
-    if (media.test(element.tagName) || element.shadowRoot) return true;
-    const style = getComputedStyle(element);
-    return style.backgroundImage !== "none" || parseFloat(style.borderTopWidth) > 0 ||
-      !/^(transparent|rgba\\(.*, 0\\))$/.test(style.backgroundColor);
+    const tag = element.tagName.toLowerCase();
+    if (tag === "canvas") return !window.t3Failed || painted(element);
+    if (tag === "svg") return !window.t3Failed || element.childElementCount > 0;
+    if (media.test(tag) || element.shadowRoot) return true;
+    if (element.childElementCount > 0) return false;
+    const { backgroundImage, borderTopWidth, backgroundColor } = getComputedStyle(element);
+    return backgroundImage !== "none" || parseFloat(borderTopWidth) > 0 ||
+      (!clear.test(backgroundColor) && backgroundColor !== ground);
   };
   const empty = () => !document.body || (!document.body.innerText.trim() &&
     !Array.from(document.body.querySelectorAll("*")).some(drawn));
@@ -364,6 +389,7 @@ export function HtmlRenderWebView(props: {
         }}
         onContentProcessDidTerminate={restart}
         onRenderProcessGone={restart}
+        {...(pagePaint ? { injectedJavaScriptBeforeContentLoaded: FAILURE_SCRIPT } : {})}
         injectedJavaScript={
           (props.nested ? OVERFLOW_SCRIPT : "") +
           HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT +

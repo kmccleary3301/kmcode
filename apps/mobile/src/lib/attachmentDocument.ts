@@ -209,8 +209,15 @@ export function useAttachmentDocument(input: {
       ? (errorDisplayMessage(Option.getOrNull(AsyncResult.error(remote)), resolve) ??
         resolve(msg("The attachment is unavailable.")))
       : null;
-  const [loadFailed, setLoadFailed] = useState(false);
-  const loadError = loadFailed && !needsText ? resolve(msg("Could not read this file.")) : null;
+  const [loadFailed, setLoadFailed] = useState<false | "empty" | "unreadable">(false);
+  const loadError =
+    loadFailed && !needsText
+      ? resolve(
+          loadFailed === "empty"
+            ? msg("This page did not show anything.")
+            : msg("Could not read this file."),
+        )
+      : null;
   const retriedLoad = useRef(false);
   const [loadedRevision, setLoadedRevision] = useState(-1);
   if (needsText && loadedRevision !== -1) setLoadedRevision(-1);
@@ -220,8 +227,9 @@ export function useAttachmentDocument(input: {
     if (attachment) refreshLocalPreview();
   };
   const handleLoad = () => setLoadedRevision(revision);
-  const handleLoadError = () => {
-    if (retriedLoad.current) return setLoadFailed(true);
+  const handleLoadError = (reason?: string) => {
+    if (reason === "empty") return setLoadFailed(reason);
+    if (retriedLoad.current) return setLoadFailed("unreadable");
     retriedLoad.current = true;
     reload();
   };

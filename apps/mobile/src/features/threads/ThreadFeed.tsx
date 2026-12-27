@@ -4127,7 +4127,16 @@ const SECOND_TAP_MS = 500;
 const nativeDisclosures = EASES_ROWS
   ? requireOptionalNativeModule<{
       disclose(tag: number, key: string, opening: boolean, top: number): Promise<void>;
-      textTop(tag: number, text: string): Promise<number | null>;
+      place(
+        tag: number,
+        text: string | null,
+      ): Promise<{
+        readonly scroll: number;
+        readonly end: number;
+        readonly top: number;
+        readonly height: number;
+        readonly hit: number | null;
+      } | null>;
     }>("T3ListEase")
   : null;
 
@@ -5728,25 +5737,39 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         row,
         target,
         scroll: state.scroll,
+        clipTop: clip.top,
         top: clip.top + anchorTopInset,
         bottom: clip.bottom - contentInsetEndAdjustment.get(),
       };
     };
-    // In a message taller than the page, put the hit a third of the way down.
-    const aim = (textTop: number | null): void => {
-      aiming = false;
-      const at = measure();
-      if (!at) return;
-      const { target, top, bottom } = at;
-      const hit = target.top + (textTop ?? target.height * progress);
-      const place = hit - (top + (bottom - top) * 0.3);
-      const by = Math.min(Math.max(place, target.top - top - 8), target.bottom - bottom + 8);
-      if (Math.abs(by) <= 4) return arrived();
-      aiming = true;
-      void list.scrollToOffset({ offset: at.scroll + by, animated: false }).then(() => {
-        aiming = false;
-        arrived();
-      });
+    // In a message taller than the page, put the hit a third of the way down. The list
+    // still measures the rows above it, so look again until it stands where it should.
+    const aim = async () => {
+      let still = 0;
+      for (let tries = 0; tries < 12 && still < 2 && !isDraggingRef.current; tries++) {
+        const at = measure();
+        if (!at) break;
+        const tag = nativeDisclosures ? findNodeHandle(at.row) : null;
+        const native =
+          tag == null ? null : await nativeDisclosures?.place(tag, props.jumpTo?.text ?? null);
+        const { scroll, end, top, height, hit } = native ?? {
+          scroll: at.scroll,
+          end: Infinity,
+          top: at.scroll + at.target.top - at.clipTop,
+          height: at.target.height,
+          hit: null,
+        };
+        const room = at.bottom - at.top;
+        const place = (hit ?? top + height * progress) - room * 0.3;
+        const inside = Math.min(Math.max(place, top - 8), top + height + 8 - room);
+        const offset = Math.max(0, Math.min(end, inside - anchorTopInset));
+        if (Math.abs(offset - scroll) <= 2) still++;
+        else {
+          still = 0;
+          await list.scrollToOffset({ offset, animated: false });
+        }
+        await new Promise((next) => requestAnimationFrame(() => requestAnimationFrame(next)));
+      }
     };
     const arrived = (): void => {
       const at = aiming ? null : measure();
@@ -5755,10 +5778,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       if (!aimed && target.height > bottom - top) {
         aimed = true;
         aiming = true;
-        const text = props.jumpTo?.text;
-        const tag = text ? findNodeHandle(at.row) : null;
-        if (!text || tag == null || !nativeDisclosures) return aim(null);
-        void nativeDisclosures.textTop(tag, text).then(aim, () => aim(null));
+        const done = () => {
+          aiming = false;
+          arrived();
+        };
+        void aim().then(done, done);
         return;
       }
       if (target.bottom <= top || target.top >= bottom) return;

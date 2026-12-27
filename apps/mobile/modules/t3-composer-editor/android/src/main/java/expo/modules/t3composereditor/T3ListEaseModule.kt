@@ -40,10 +40,22 @@ class T3ListEaseModule : Module() {
       feed.disclose(row, key, opening, (top * row.resources.displayMetrics.density).roundToInt())
     }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("textTop") { tag: Int, text: String ->
-      appContext.findView<View>(tag)?.let { row ->
-        row.textTop(text)?.div(row.resources.displayMetrics.density)
-      }
+    // JavaScript learns of a scroll some frames late. Measure the message against the
+    // offset the list is drawn at, or the correction misses by what lies between.
+    AsyncFunction("place") { tag: Int, text: String? ->
+      val row = appContext.findView<View>(tag)
+      val list = generateSequence(row?.parent as? View) { it.parent as? View }
+        .filterIsInstance<ScrollView>().firstOrNull()
+      if (row == null || list == null) return@AsyncFunction null
+      val density = row.resources.displayMetrics.density
+      val top = row.layoutTop(list) + list.scrollY
+      mapOf(
+        "scroll" to list.scrollY / density,
+        "end" to (list.scrollY + maxOf(0, list.fromEnd() ?: 0)) / density,
+        "top" to top / density,
+        "height" to row.height / density,
+        "hit" to text?.let(row::textTop)?.let { (top + it) / density }
+      )
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("pageReady") { tag: Int, navigation: Int, promise: Promise ->
@@ -449,11 +461,13 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     spaceEase.takeOver(list)
     watchedUntil = 0L
     (list as? ReactScrollView)?.abortAnimation()
-    val origin = FoldOrigin(key, opening, row.layoutTop(list), list.atEnd())
+    val cell = rows.views.firstOrNull { row.inside(it) } ?: row
+    val origin = FoldOrigin(key, opening, row.layoutTop(list), list.atEnd(),
+      tall = !opening && cell.height > list.height - list.paddingBottom - top,
+      at = AnimationUtils.currentAnimationTimeMillis())
     val undo = previousFold?.takeIf { it.reversedBy(origin) }
+    val tall = previousFold?.returnedBy(origin) == true
     previousFold = origin
-    // Turning a tall close back still has its text to bring in from off the screen.
-    val tall = opening && disclosure?.tall == true
     disclosure = Disclosure(opening, list, row, top, undo, top = origin.top, pinned = origin.atEnd, tall = tall)
     postInvalidateOnAnimation()
   }
@@ -686,10 +700,21 @@ internal fun View.textTop(wanted: String): Int? {
 
 private fun ScrollView.atEnd() = (fromEnd() ?: 0) <= AT_END_PX
 
-internal data class FoldOrigin(val key: String, val opening: Boolean, val top: Int, val atEnd: Boolean) {
+internal data class FoldOrigin(
+  val key: String,
+  val opening: Boolean,
+  val top: Int,
+  val atEnd: Boolean,
+  /** The message closes on more text than the screen holds. */
+  val tall: Boolean = false,
+  val at: Long = 0L
+) {
   // A close only has a scroll to undo if the shrinking end pushed its opener down.
   fun reversedBy(next: FoldOrigin) = key == next.key && opening != next.opening &&
     (opening || (next.atEnd && next.top > top))
+
+  /** The second of two quick presses, before or after the close has run. */
+  fun returnedBy(next: FoldOrigin) = tall && next.opening && key == next.key && next.at - at <= RETURN_MS
 }
 
 internal class Disclosure(
@@ -752,6 +777,9 @@ internal class Disclosure(
 
 internal const val FOLD_MS = 270L
 private const val LEAD = 24
+
+/** A second press counts for 500 ms. The rest is the way from the touch to here. */
+private const val RETURN_MS = 700L
 
 /** Keeps the bottom of [block] where it is until the list's [content] has caught up. */
 private class HeldBlock(

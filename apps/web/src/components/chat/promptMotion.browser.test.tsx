@@ -551,6 +551,14 @@ it("keeps all four decoded pictures in order through upload ID changes and slow 
   releasePromptImages("pictures", photos);
   expect(promptImageAspect("pictures", 0)).toBeUndefined();
 
+  // Sent on before any upload is there: what stands in the slots travels again.
+  const again = capturePromptImages(destination, "again");
+  expect(again.map(({ index, bitmap }) => [index, bitmap.width, bitmap.height])).toEqual(
+    [0, 1, 2, 3].map((index) => [index, 200, 100]),
+  );
+  expect(again[0]!.bitmap.getContext("2d")!.getImageData(9, 9, 1, 1).data[0]).toBe(255);
+  releasePromptImages("again", again);
+
   // The draft's own copy is on loan. Only the uploaded picture takes over.
   const [slot, other] = [...destination.children] as [Element, Element];
   const loan = URL.createObjectURL(await (await fetch(PIXEL)).blob());

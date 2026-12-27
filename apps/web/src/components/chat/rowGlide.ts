@@ -208,12 +208,15 @@ export function createRowGlide(
     isLive,
     keepEnd = isLive,
     onPress,
+    onRelease,
     replay = false,
     transcript = () => null,
   }: {
     readonly isLive: () => boolean;
     readonly keepEnd?: () => boolean;
-    readonly onPress?: (row: string) => void;
+    readonly onPress?: (row: string, opening: boolean) => void;
+    /** What was pressed has settled, or the reader moved on. */
+    readonly onRelease?: () => void;
     readonly replay?: boolean;
     /** Which transcript the list shows. One list shows every thread in turn. */
     readonly transcript?: () => string | null;
@@ -374,9 +377,11 @@ export function createRowGlide(
   const releasePress = () => {
     for (const cut of cuts) cut.cancel();
     cuts = [];
+    carryPanel(null);
+    if (!toggle) return;
     toggle = undefined;
     delete viewport.dataset.foldAnchored;
-    carryPanel(null);
+    onRelease?.();
   };
 
   // The list can publish the new scroll range and the next cell's position in different
@@ -457,13 +462,14 @@ export function createRowGlide(
     const previousSlack = slack;
     const delta = nextHeight - height;
     if (viewport.dataset.promptScroll !== undefined) reserve(0);
-    else if (slack || delta < 0) {
+    else if (slack || delta < 0 || toggle) {
       if (!endSpace?.isConnected) {
         endSpace = viewport.querySelector("[data-timeline-end-space]");
         slack = 0;
       }
       if (toggle && endSpace) {
-        // A header that was open at the end can lose its scroll range on close.
+        // A header that was open at the end can lose its scroll range on close, or to a composer
+        // that rests once the press takes its focus.
         // Keep just the missing room until the next press or reader scroll uses it.
         const top = toggle.trigger.getBoundingClientRect().top;
         const target = viewport.scrollTop + top - toggle.top;
@@ -1058,17 +1064,18 @@ export function createRowGlide(
     const composer =
       card &&
       viewport.closest('[data-t3-surface="canvas"]')?.querySelector("[data-chat-composer-surface]");
+    const opening = trigger.getAttribute("aria-expanded") === "false";
     toggle = {
       instant: still,
       row: row.dataset.timelineRowId!,
       trigger,
-      card: trigger.getAttribute("aria-expanded") === "false" ? card : null,
+      card: opening ? card : null,
       bottom: composer?.getBoundingClientRect().top ?? viewport.getBoundingClientRect().bottom,
       top,
       offset: measured - cell.getBoundingClientRect().top,
     };
     viewport.dataset.foldAnchored = "";
-    onPress?.(toggle.row);
+    onPress?.(toggle.row, opening);
     watched = WATCHED_FRAMES;
     watch();
     const panel = doc.getElementById(trigger.getAttribute("aria-controls") ?? "") ?? trigger;

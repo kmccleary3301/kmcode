@@ -67,13 +67,17 @@ interface Lift {
   readonly card?: { border: string; radius: string };
 }
 
+/** A pop-out makes its nodes with the opener's document. An animation runs on the clock of the
+ * document its node is in, so a node joins the one it is drawn in before it moves. */
+const makeBox = (doc: Document) => doc.adoptNode(doc.createElement("div"));
+
 function liftDraft(editor: HTMLElement, source: DOMRect): Lift {
   const style = getComputedStyle(editor);
   const copy = copyPrompt(editor);
   copy.style.width = `${editor.clientWidth}px`;
   copy.style.padding = style.padding;
   copy.style.marginTop = `${-editor.scrollTop}px`;
-  const node = editor.ownerDocument.createElement("div");
+  const node = makeBox(editor.ownerDocument);
   node.className = "prompt-flight-piece";
   node.style.width = `${source.width}px`;
   node.style.height = `${source.height}px`;
@@ -102,7 +106,7 @@ function liftDraft(editor: HTMLElement, source: DOMRect): Lift {
 
 /** An empty copy of an element's place in the page, so that the page's CSS dresses what is in it. */
 function dressing(target: HTMLElement) {
-  const outer = target.ownerDocument.createElement("div");
+  const outer = makeBox(target.ownerDocument);
   let inner = outer;
   const chain: HTMLElement[] = [];
   for (let node = target.parentElement; node; node = node.parentElement) {
@@ -110,7 +114,7 @@ function dressing(target: HTMLElement) {
     if (node.matches(".km-transcript, [data-queued-message-id]")) break;
   }
   for (const node of chain) {
-    const step = target.ownerDocument.createElement("div");
+    const step = makeBox(target.ownerDocument);
     step.className = node.className;
     for (const name of ["data-transcript-style", "data-message-role", "data-queued-message-id"]) {
       const value = node.getAttribute(name);
@@ -242,14 +246,14 @@ function fly(
   const interrupt = () => finish(true);
   const lift = () => {
     if (well || !moving) return;
-    layer = doc.createElement("div");
+    layer = makeBox(doc);
     layer.className = "prompt-flight";
     layer.ariaHidden = "true";
     layer.inert = true;
     well = layer.cloneNode(false) as HTMLElement;
     well.className = "prompt-flight-well";
     carriers = [layer, well].map((parent) => {
-      const carrier = doc.createElement("div");
+      const carrier = makeBox(doc);
       carrier.className = "prompt-flight-carrier";
       parent.append(carrier);
       return carrier;
@@ -342,6 +346,12 @@ function fly(
     travel ??= imageTravel;
     if (!travel) return finish();
     rows?.play();
+    // The list can move its end by scrolling alone, which no mutation tells.
+    const follow = () => {
+      frame = view.requestAnimationFrame(follow);
+      sync();
+    };
+    follow();
     view.clearTimeout(expiry);
     // Several lines cross the whole field on their way out.
     if (!draft || draft.text.bottom - draft.text.top <= ONE_LINE_PX)
@@ -514,7 +524,7 @@ function formBubble(
         width: draft.text.right - draft.text.left + 24,
         height: Math.min(source.height, draft.text.bottom) - Math.max(0, draft.text.top) + 18,
       };
-  const shell = doc.createElement("div");
+  const shell = makeBox(doc);
   shell.className = "prompt-flight-shell";
   Object.assign(shell.style, {
     width: `${box.width}px`,
@@ -525,7 +535,7 @@ function formBubble(
   });
   const ink = shell.cloneNode(false) as HTMLElement;
   ink.className = "prompt-flight-ink";
-  const paint = doc.createElement("div");
+  const paint = makeBox(doc);
   Object.assign(paint.style, {
     position: "absolute",
     inset: "0",
@@ -535,7 +545,7 @@ function formBubble(
   });
   // Two animations on the same transform force an additive composition on the
   // main thread. Give the shell and words identical translation layers instead.
-  const width = doc.createElement("div");
+  const width = makeBox(doc);
   Object.assign(width.style, { position: "absolute", inset: "0", transformOrigin: "top left" });
   const height = width.cloneNode(false) as HTMLElement;
   shell.append(width);
@@ -563,7 +573,7 @@ function formBubble(
   const tint = { duration: ADJUST_MS, easing: DISCLOSURE_EASING };
   paint.animate([{ opacity: 0 }, { opacity: 1 }], tint);
   if (draft.card) {
-    const dash = doc.createElement("div");
+    const dash = makeBox(doc);
     Object.assign(dash.style, {
       position: "absolute",
       inset: "0",

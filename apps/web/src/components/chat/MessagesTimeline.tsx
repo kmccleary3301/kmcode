@@ -1091,9 +1091,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // release follow where nothing listens.
   const [attachedViewport, setAttachedViewport] = useState<TimelineViewport | null>(null);
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
-  const preserveDisclosurePosition = useStableCallback((anchorKey: string) => {
+  // The row that opening pushes down can leave the list's range at once. It stays until it has
+  // travelled out of view.
+  const [pushedRowId, setPushedRowId] = useState<string | null>(null);
+  const releasePushedRow = useStableCallback(() => setPushedRowId(null));
+  const preserveDisclosurePosition = useStableCallback((anchorKey: string, opening: boolean) => {
+    setPushedRowId(
+      (opening && rows[rows.findIndex((row) => row.id === anchorKey) + 1]?.id) || null,
+    );
     const list = listRef.current;
-    if (!list || (isWorking && list.getState().isFollowingEnd)) return;
+    // Opening something is reading it. Closing it while the agent works keeps following.
+    if (!list || (!opening && isWorking && list.getState().isFollowingEnd)) return;
     navigateTimeline();
     list.cancelScroll();
     list.anchorVisibleContent({ key: anchorKey });
@@ -1195,6 +1203,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ...(firstMessageRow ? [firstMessageRow.id] : []),
     ...(lastMessageRow && lastMessageRow !== firstMessageRow ? [lastMessageRow.id] : []),
     ...(citationAlwaysRender?.keys ?? []),
+    ...(pushedRowId === null ? [] : [pushedRowId]),
     ...(fullscreenAppRowId === null ? [] : [fullscreenAppRowId]),
     ...new Set(
       [...playingAudioRows].filter(([audio]) => audio.isConnected).map(([, rowId]) => rowId),
@@ -1618,7 +1627,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
     pendingEndPinRef.current = true;
     queueMicrotask(() => {
       pendingEndPinRef.current = false;
-      if (listRef.current !== list || selectionDragActiveRef.current) return;
+      if (
+        listRef.current !== list ||
+        selectionDragActiveRef.current ||
+        anchorOwnsPositionRef.current
+      )
+        return;
       flushSync(() => void list.scrollToEnd({ animated: false }));
       const viewport = insetSettling ? list.getScrollableNode() : null;
       if (viewport) viewport.scrollTop = viewport.scrollHeight - viewport.clientHeight;
@@ -1875,6 +1889,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? createRowGlide(scrollNode, {
           isLive: rowsGlide,
           onPress: preserveDisclosurePosition,
+          onRelease: releasePushedRow,
           keepEnd,
           replay: replaySpeed !== undefined,
           transcript: shownTranscript,

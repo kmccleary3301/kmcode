@@ -422,6 +422,25 @@ describe("row glide", () => {
     expect(footer.getBoundingClientRect().top).toBeCloseTo(top, 0);
   });
 
+  it("holds what was pressed when the space under the list shrinks as well", async () => {
+    using glided = list(["old", ...five], false);
+    const end = glided.viewport.appendChild(document.createElement("div"));
+    end.dataset.timelineEndSpace = "";
+    // The composer's own room, which goes as the press takes its focus.
+    glided.viewport.style.paddingBottom = "32px";
+    glided.viewport.scrollTop = glided.viewport.scrollHeight;
+    await seen();
+    const cell = glided.cells.get("d")!;
+    const top = cell.getBoundingClientRect().top;
+    glided.press("d");
+    glided.viewport.style.paddingBottom = "0px";
+    glided.rows.append(document.createElement("i"));
+    await seen();
+    expect(cell.getBoundingClientRect().top).toBeCloseTo(top, 0);
+    await vi.waitFor(() => expect(glided.viewport.dataset.foldAnchored).toBeUndefined());
+    expect(cell.getBoundingClientRect().top).toBeCloseTo(top, 0);
+  });
+
   it("keeps a to-do header in place when the list follows its growing foot", async () => {
     using glided = list(["old", ...five], false);
     const cell = glided.cells.get("c")!;

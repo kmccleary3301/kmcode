@@ -112,6 +112,15 @@ export function installPageTransitions(doc: Document, router: AnyRouter, smooth:
       const general = openingSettings && pathname === "/settings/general";
       openingSettings = !!activation && !fromModal && pathname === "/settings";
       root.toggleAttribute("data-page-motion", general || (!!activation && !fromModal));
+      if (!activation) {
+        // Keys choose a thread away from its row. The page can take a moment, the row cannot.
+        clearPress();
+        const key = pathname.split("/").slice(1).map(decodeURIComponent).join(":");
+        pressed = doc.querySelector(
+          `[data-thread-item="${CSS.escape(key)}"] [data-sidebar-row], [data-thread-key="${CSS.escape(key)}"] [data-testid^="thread-row-"]`,
+        );
+        pressed?.setAttribute("data-page-pressed", "");
+      }
       if (!activation || !fromLocation || (fromModal && !toModal) || (toModal && !fromModal)) {
         cancelPageEffect(doc);
         return;

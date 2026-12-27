@@ -114,6 +114,20 @@ it("cancels a pending reveal on a keyboard jump", async () => {
   expect(screen.effects()).toHaveLength(0);
 });
 
+it("marks the row a key chose while its thread is still loading", async () => {
+  await using screen = await setup();
+  const item = screen.plane.ownerDocument.querySelector<HTMLElement>("[data-thread-item]")!;
+  item.dataset.threadItem = "env:last";
+  const marked: EventTarget[] = [];
+  const observer = new MutationObserver((records) => marked.push(...records.map((r) => r.target)));
+  observer.observe(item, { subtree: true, attributeFilter: ["data-page-pressed"] });
+  await screen.navigate("last", 0);
+  await Promise.resolve();
+  observer.disconnect();
+  expect(marked).toContain(item.querySelector("[data-sidebar-row]"));
+  await vi.waitFor(() => expect(item.querySelector("[data-page-pressed]")).toBeNull());
+});
+
 it("cuts on Instant", async () => {
   await using screen = await setup(false);
   await screen.navigate("first");

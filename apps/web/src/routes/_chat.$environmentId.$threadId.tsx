@@ -8,14 +8,25 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadStateAtom } from "../state/threads";
 import { resolveThreadRouteRef } from "../threadRoutes";
 
+const WARM_MS = 150;
+let warming = 0;
+
 // Keep the committed workspace intact while the same detail subscription used by
 // ChatView warms up. A repeat, an interruption or the deadline releases it immediately.
 export const Route = createFileRoute("/_chat/$environmentId/$threadId")({
   beforeLoad: ({ params, location, abortController, preload }) => {
     if (preload || typeof document === "undefined") return;
     const request = pageRequest(document, location.pathname, location.state.__TSR_key);
-    if (!request || request.interrupted) return;
-    const remaining = 150 - (performance.now() - request.started);
+    const now = performance.now();
+    // Without a click there has to be a thread on screen to hold. Keys that step through the list
+    // show each thread they pass, loaded or not.
+    if (
+      request
+        ? request.interrupted
+        : now - warming < WARM_MS || !document.querySelector('[data-thread-page="server"]')
+    )
+      return;
+    const remaining = WARM_MS - (now - (request?.started ?? now));
     const ref = resolveThreadRouteRef(params);
     if (remaining <= 0 || !ref || peekRememberedThreadTimeline(scopedThreadKey(ref))) return;
     const atom = environmentThreadStateAtom(ref.environmentId, ref.threadId);
@@ -29,7 +40,10 @@ export const Route = createFileRoute("/_chat/$environmentId/$threadId")({
       );
     };
     if (ready()) return;
-    const signal = AbortSignal.any([abortController.signal, request.abort.signal]);
+    warming = now;
+    const signal = request
+      ? AbortSignal.any([abortController.signal, request.abort.signal])
+      : abortController.signal;
     return new Promise<void>((resolve) => {
       const finish = () => {
         clearTimeout(timer);

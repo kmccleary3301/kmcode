@@ -96,25 +96,40 @@ export function releasePromptImages(id: string, images: PromptImage[]) {
   if (inTransit.get(id) === images) inTransit.delete(id);
 }
 
+const HELD = "[data-prompt-image] canvas[data-held-picture]";
+
+function decodedSize(image: HTMLImageElement | HTMLCanvasElement) {
+  if (image.tagName === "CANVAS") return image;
+  const { complete, naturalWidth, naturalHeight } = image as HTMLImageElement;
+  return complete ? { width: naturalWidth, height: naturalHeight } : { width: 0, height: 0 };
+}
+
 /** Copy the decoded pixels once, before the editor revokes its object URL. In particular
  * cloning an img with a blob src can lose a race with the very commit clearing the draft. */
 export function capturePromptImages(root: HTMLElement, id: string) {
-  const nodes = root.querySelectorAll<HTMLImageElement>(
-    "[data-chat-composer-expanded-image] img, [data-chat-composer-resting-images] img, [data-prompt-image] img",
+  const nodes = root.querySelectorAll<HTMLImageElement | HTMLCanvasElement>(
+    `[data-chat-composer-expanded-image] img, [data-chat-composer-resting-images] img, [data-prompt-image] img, ${HELD}`,
   );
   const photos: PromptImage[] = [];
-  let index = 0;
+  // A queued picture can still wait for its upload under the pixels the draft left there.
+  const slots = new Set<Element>();
+  const taken = new Set<Element>();
   for (const image of nodes) {
     if (image.closest("[inert]")) continue;
     const source = image.getBoundingClientRect();
     if (!source.width || !source.height || getComputedStyle(image).visibility === "hidden")
       continue;
-    const occurrence = index++;
-    if (!image.complete || !image.naturalWidth) continue;
+    const slot = image.closest("[data-prompt-image]") ?? image;
+    slots.add(slot);
+    if (taken.has(slot)) continue;
+    const { width, height } = decodedSize(image);
+    if (!width) continue;
+    taken.add(slot);
+    const occurrence = [...slots].indexOf(slot);
     const bitmap = root.ownerDocument.createElement("canvas");
-    const scale = Math.min(1, 1024 / Math.max(image.naturalWidth, image.naturalHeight));
-    bitmap.width = Math.max(1, Math.round(image.naturalWidth * scale));
-    bitmap.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const scale = Math.min(1, 1024 / Math.max(width, height));
+    bitmap.width = Math.max(1, Math.round(width * scale));
+    bitmap.height = Math.max(1, Math.round(height * scale));
     const context = bitmap.getContext("2d");
     if (!context) continue;
     context.drawImage(image, 0, 0, bitmap.width, bitmap.height);
@@ -336,6 +351,7 @@ export function handOffImages(photos: PromptImage[], destination: HTMLElement) {
     bitmap.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none";
     bitmap.style.objectFit = slot.dataset.imageFit ?? "cover";
     bitmap.ariaHidden = "true";
+    bitmap.dataset.heldPicture = "";
     const release = () => {
       const next = slot.querySelector("img");
       // The composer's own copy goes away once the uploaded one has a URL.

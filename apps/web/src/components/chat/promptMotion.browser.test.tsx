@@ -485,21 +485,23 @@ it("cuts what leaves at the task tab, also when the field closes in two steps", 
   const started = tabs.getAnimations()[0]!;
   host.style.height = "100px";
   await vi.waitFor(() => expect(tabs.getAnimations()[0]).not.toBe(started));
-  const clocks = [
-    tabs,
-    ...document.querySelectorAll<HTMLElement>(".prompt-flight, .prompt-flight-well"),
-  ].flatMap((node) => node.getAnimations());
-  expect(clocks).toHaveLength(3);
+  const [shell, open] = [".prompt-flight", ".prompt-flight-well"].map((name) =>
+    document.querySelector<HTMLElement>(`${name} > div`)!,
+  );
+  const held = [shell!, open!].map((pane) => pane.firstElementChild!);
+  const clocks = [tabs, shell!, open!, ...held].flatMap((node) => node.getAnimations());
+  expect(clocks).toHaveLength(5);
   for (const clock of clocks) clock.pause();
   for (let time = 0; time < 240; time += 20) {
     for (const clock of clocks) clock.currentTime = time;
     const top = tabs.getBoundingClientRect().top;
-    const shell = getComputedStyle(document.querySelector(".prompt-flight")!).clipPath;
-    const below = parseFloat(shell.replace("inset(", "").split(" ")[2]!);
-    expect(window.innerHeight - below, `${time} ms`).toBeCloseTo(top, 0);
+    const below = parseFloat(shell!.style.clipPath.replace("inset(", "").split(" ")[2]!);
+    expect(shell!.getBoundingClientRect().bottom - below, `${time} ms`).toBeCloseTo(top, 0);
     // The line over the tabs in the way out of the field.
-    const open = getComputedStyle(document.querySelector(".prompt-flight-well")!).clipPath;
-    expect(parseFloat(open.split(",")[2]!.trim().split(" ")[1]!), `${time} ms`).toBeCloseTo(top, 0);
+    const line = parseFloat(open!.style.clipPath.split(",")[2]!.trim().split(" ")[1]!);
+    expect(open!.getBoundingClientRect().top + line, `${time} ms`).toBeCloseTo(top, 0);
+    // Only the cut moves. What it lets through is on its own way.
+    for (const node of held) expect(node.getBoundingClientRect().top).toBeCloseTo(0, 0);
   }
 });
 

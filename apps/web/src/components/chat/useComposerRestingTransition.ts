@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef } from "react";
 import { DISCLOSURE_EASING, MOTION_MS, motionPreference } from "~/lib/motion";
 import { observeResize } from "~/lib/observeResize";
 import { glideTimeline, type TimelineGlide } from "./dockMotion";
-import { scrollEnd } from "./rowGlide";
+import { FOLLOW_PROMPT, scrollEnd } from "./rowGlide";
 
 export function composerCollapsedAtDistance(distance: number, collapsed: boolean) {
   return distance > (collapsed ? 16 : 32);
@@ -110,6 +110,17 @@ export function useComposerRestingTransition(
       "beforeinput",
       (event) => {
         if (event.inputType === "insertText" || event.isComposing) land();
+      },
+      options,
+    );
+    // A message sent without a flight puts the reader at the end, where the field stands open. It
+    // opens before the list goes there, or the rows would come up a second time.
+    doc.addEventListener(
+      FOLLOW_PROMPT,
+      (event) => {
+        if (!(event as CustomEvent<{ instant: boolean }>).detail.instant) return;
+        surface.removeAttribute("data-scroll-collapsed");
+        land();
       },
       options,
     );

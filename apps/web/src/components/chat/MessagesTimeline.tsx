@@ -2536,7 +2536,7 @@ const TimelineRowContent = memo(function TimelineRowContent({
     row.expanded === true;
 
   if (row.kind === "thinking" && row.reserved)
-    return <div aria-hidden className="h-9" data-response-reserved="" />;
+    return <div aria-hidden style={{ height: row.reserved }} data-response-reserved="" />;
   if (row.kind === "thinking" && row.deliveryStartedAt !== undefined)
     return (
       <DeliveryLine

@@ -71,8 +71,8 @@ const subscribe = (listener: () => void) => {
   };
 };
 
-export function holdPromptResponse(id: string) {
-  const slot: Wait = { kind: "thinking", id: "landing:" + id, createdAt: null, reserved: true };
+export function holdPromptResponse(id: string, height = 36) {
+  const slot: Wait = { kind: "thinking", id: "landing:" + id, createdAt: null, reserved: height };
   flights = new Map(flights).set(id, slot);
   return () => {
     if (flights.get(id) !== slot) return;

@@ -13,7 +13,7 @@ import {
 } from "~/lib/motion";
 import { LIVE_ACTIVITY_ROW_ID } from "./MessagesTimeline.logic";
 
-const GLIDE_ID = "row-glide";
+export const GLIDE_ID = "row-glide";
 
 export const SEND_TIMING = { duration: ARRIVE_MS, easing: MOVE_EASING };
 export const FOLLOW_PROMPT = "follow-prompt";
@@ -38,21 +38,40 @@ export function historyCut(distance: number, visible: number) {
   return distance > Math.min(240, Math.floor(visible / 2)) ? distance : 0;
 }
 
+/** How far the viewport scrolls, without the padding the list adds for a frame to correct itself. */
+export function scrollEnd(viewport: HTMLElement) {
+  const last = viewport.firstElementChild?.lastElementChild as HTMLElement | null | undefined;
+  const pad = last?.ariaHidden && last.style.overflowAnchor === "none" ? last.offsetHeight : 0;
+  return viewport.scrollHeight - pad - viewport.clientHeight;
+}
+
 /**
  * A prompt has to capture the old layout even after a long idle period, when the live
  * observer is asleep. Translate the Legend cells (their contents are paint-contained).
  * Reused cells are always matched by message ID, never by position in the virtual list.
  */
-export function holdPromptRows(viewport: HTMLElement, edge: number, id: string, follow: boolean) {
-  const end = viewport.scrollHeight - viewport.clientHeight;
+export function holdPromptRows(
+  viewport: HTMLElement,
+  edge: number,
+  id: string,
+  follow: boolean,
+  cuts = follow,
+) {
+  const end = scrollEnd(viewport);
   const gap = Math.max(0, end - viewport.scrollTop);
   const visible = Math.max(0, edge - viewport.getBoundingClientRect().top);
-  const cut = follow ? historyCut(gap, visible) : 0;
-  const cells = () =>
-    Array.from(viewport.querySelectorAll<HTMLElement>("[data-timeline-row-id]"), (row) => ({
+  const cut = cuts ? historyCut(gap, visible) : 0;
+  const cells = () => [
+    ...Array.from(viewport.querySelectorAll<HTMLElement>("[data-timeline-row-id]"), (row) => ({
       key: row.dataset.timelineRowId!,
       cell: row.closest(".messages-timeline-row-frame")?.parentElement,
-    }));
+    })),
+    // The queue stands under the list and scrolls with it.
+    ...Array.from(viewport.querySelectorAll<HTMLElement>("li[data-queued-message-id]"), (cell) => ({
+      key: `queue:${cell.dataset.queuedMessageId}`,
+      cell,
+    })),
+  ];
   const from = new Map<string, number>();
   const effects = new Map<HTMLElement, { animation: Animation; distance: number; whole: number }>();
   for (const { key, cell } of cells()) {
@@ -68,7 +87,7 @@ export function holdPromptRows(viewport: HTMLElement, edge: number, id: string, 
   const track = (clock?: Animation) => {
     if (!owns()) return;
     const left = Math.max(0.01, unfinished(clock));
-    const nextEnd = viewport.scrollHeight - viewport.clientHeight;
+    const nextEnd = scrollEnd(viewport);
     if (follow && Math.abs(viewport.scrollTop - nextEnd) > 0.5) viewport.scrollTop = nextEnd;
     const measured = cells().flatMap(({ cell, key }) => {
       if (!cell || key === id) return [];
@@ -542,6 +561,14 @@ export function createRowGlide(
         }
       }
     }
+    const waited = queued;
+    queued = readQueue(rows[0]?.cell.parentElement);
+    if ([...waited.keys()].some((id) => !queued.has(id))) sentUntil = now + PIN_WAIT_MS;
+    // The list makes up for the new message and not for the space its card leaves below.
+    if (now < sentUntil && now >= readerUntil && isLive()) {
+      const end = scrollEnd(viewport);
+      if (viewport.scrollTop > end) viewport.scrollTop = end;
+    }
     const nextScroll = viewport.scrollTop;
     if (toggle && nextHeight !== height) watched = WATCHED_FRAMES;
     const scrolled = nextScroll - scroll;
@@ -550,8 +577,6 @@ export function createRowGlide(
     left = [];
     frame = nextFrame;
     tops = new Map(rows.map(({ id, top }) => [id, top]));
-    const waited = queued;
-    queued = readQueue(rows[0]?.cell.parentElement);
     height = nextHeight;
     scroll = nextScroll;
 
@@ -580,7 +605,6 @@ export function createRowGlide(
     // Replay already chases its own scroll target. Carry only reflows within the list.
     owed = (now < owedUntil ? owed : 0) + grown;
     if (grown) owedUntil = now + PIN_WAIT_MS;
-    if ([...waited.keys()].some((id) => !queued.has(id))) sentUntil = now + PIN_WAIT_MS;
     // The composer's space scrolls the list too, and moves on its own. The space a queued message
     // leaves takes the list a second scroll to close.
     const sent = now < sentUntil;
@@ -611,16 +635,14 @@ export function createRowGlide(
     // A row that lands screens away, or comes from there, moves as far as it can be seen: from its
     // place to the composer. Any further and it is gone before the eye can follow it.
     let reach = viewHeight;
-    const seenFrom = (y: number) => {
+    const seenFrom = (top: number) => {
       const composer = viewport
         .closest('[data-t3-surface="canvas"]')
         ?.querySelector('[data-slot="composer-host"]')
         ?.getBoundingClientRect().top;
-      if (reach === viewHeight && composer !== undefined)
-        reach = Math.min(
-          viewHeight,
-          Math.max(ROW_EDGE, composer - viewport.getBoundingClientRect().top - y + ROW_EDGE),
-        );
+      const from = rows[0]?.cell.parentElement?.getBoundingClientRect().top;
+      if (reach === viewHeight && composer !== undefined && from !== undefined)
+        reach = Math.min(viewHeight, Math.max(ROW_EDGE, composer - from - top + ROW_EDGE));
       return reach;
     };
     const ways = rows.map((row) => {
@@ -633,17 +655,12 @@ export function createRowGlide(
       // The answer can land many screens away. Only carry the visible stretch,
       // starting from the old position on open and the viewport edge on close.
       if (!pressed) return undefined;
-      const far = seenFrom(row.top - nextScroll + Math.min(0, by));
-      // Consume a reversal when this slot actually changes. A press can
-      // cause a measurement before the new rows have committed.
-      const active = glides.get(row.cell);
-      if (active && [...active.values()].some(({ to }) => to !== 0)) {
-        const painted = by + underway(row.cell);
-        for (const glide of active.keys()) glide.cancel();
-        glides.delete(row.cell);
-        return Math.min(far, painted);
-      }
-      return Math.min(far, by);
+      // A press can turn a fold around on the way. This is the one move from where the row is
+      // drawn now, and what was left of the other way ends here.
+      const painted = by + underway(row.cell);
+      for (const glide of glides.get(row.cell)?.keys() ?? []) glide.cancel();
+      glides.delete(row.cell);
+      return Math.min(seenFrom(row.top + Math.min(0, painted)), painted);
     });
     if (tail?.id === LIVE_ACTIVITY_ROW_ID && ways.at(-2) === undefined)
       ways[rows.length - 1] = undefined;
@@ -801,9 +818,10 @@ export function createRowGlide(
           if (grown > 0) reveals.push(clip);
         }
       } else if (index !== delivered && covered >= 1 && (moves || own === undefined || takesOver)) {
-        // For a long answer only the visible stretch travels. Its actual edge
-        // tells each step when to show, even if measurement changes that gap.
-        if (edge && (!toggled || covered - clear > viewHeight)) {
+        // For a long answer only the visible stretch travels, and a fold that turned around
+        // still has the other way in its edge. The actual edge tells each step when to show,
+        // even if measurement changes that gap.
+        if (edge && (!toggled || covered - clear > viewHeight || underway(edge) !== 0)) {
           openings.set(row.cell, { edge, gap: -clear });
           row.cell.style.clipPath = coveredBy(covered);
         } else reveals.push(uncover(row.cell, coveredBy(covered), coveredBy(clear)));
@@ -827,15 +845,17 @@ export function createRowGlide(
       const to = Math.abs(by) <= viewHeight ? 0 : Math.min(0, by + reach);
       // Over an entire screen the compositor can be a paint behind the clips.
       // Move that edge with layout so it and the uncovered rows paint together.
-      const frames =
-        toggled && (largeFold || Math.abs(by) >= viewHeight)
-          ? [{ top: `${by}px` }, { top: `${to}px` }]
-          : [{ translate: `0px ${by}px` }, { translate: "0px 0px" }];
+      const laid = toggled && (largeFold || Math.abs(by) >= viewHeight);
+      const frames = laid
+        ? [{ top: `${by}px` }, { top: `${to}px` }]
+        : [{ translate: `0px ${by}px` }, { translate: "0px 0px" }];
       const glide = row.cell.animate(frames, {
         ...timing,
         id: GLIDE_ID,
         composite: "add",
       });
+      // A busy page hears that this one started a frame late, and the clips would trail its edge.
+      if (laid) glide.startTime = glide.timeline?.currentTime ?? null;
       track(row.cell, glide, { from: by, to });
       lead ??= glide;
     });

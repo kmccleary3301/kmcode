@@ -65,7 +65,7 @@ import {
 } from "./assets/AttachmentUpload.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
-import { readEmbedOrigins } from "./auth/embedOrigins.ts";
+import { isNeverFramedPath, readEmbedOrigins } from "./auth/embedOrigins.ts";
 import { isDirectRouteRequest } from "./auth/utils.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
 import {
@@ -1020,7 +1020,10 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
     const fileInfo = opened.info;
     const mimeType = Option.getOrElse(Mime.getType(filePath), () => "application/octet-stream");
     const isHtml = mimeType === "text/html";
-    const embedOrigins = isHtml ? yield* readEmbedOrigins(yield* ServerSettingsService) : [];
+    const embedOrigins =
+      isHtml && !isNeverFramedPath(url.value.pathname)
+        ? yield* readEmbedOrigins(yield* ServerSettingsService)
+        : [];
     // X-Frame-Options cannot name a site, so a list of allowed sites drops it.
     const frameHeaders = !isHtml
       ? {}

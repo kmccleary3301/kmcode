@@ -973,9 +973,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           pairing.credential,
           requestMetadata,
         );
-        const send = (headers: Record<string, string>) => {
+        const send = (headers: Record<string, string>, method: "GET" | "HEAD" | "POST" = "GET") => {
           const request = {
             ...makeCookieRequest(sessions.cookieName, exchanged.sessionToken),
+            method,
             url: "/ws",
             headers: Headers.fromInput({ host: "127.0.0.1:3773", ...headers }),
           };
@@ -992,25 +993,38 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           expect(yield* send({ origin })).toEqual(refused);
         }
         // Loads that carry no Origin: another site's image, frame and link, then the app's own read.
-        for (const site of ["cross-site", "same-site"]) {
+        for (const site of [
+          "cross-site",
+          "same-site",
+          " Cross-Site",
+          "cross-site, cross-site",
+          "cross-site, same-origin",
+          "unknown",
+          "",
+        ]) {
           for (const dest of ["image", "script", "empty", "iframe"]) {
             expect(yield* send({ "sec-fetch-site": site, "sec-fetch-dest": dest })).toEqual(
               refused,
             );
           }
           expect(yield* send({ "sec-fetch-site": site })).toEqual(refused);
-          expect(
-            yield* send({
-              "sec-fetch-site": site,
-              "sec-fetch-mode": "navigate",
-              "sec-fetch-dest": "document",
-            }),
-          ).toEqual(accepted);
+          const link = {
+            "sec-fetch-site": site,
+            "sec-fetch-mode": "navigate",
+            "sec-fetch-dest": "document",
+          };
+          expect(yield* send(link)).toEqual(accepted);
+          expect(yield* send(link, "HEAD")).toEqual(accepted);
+          expect(yield* send(link, "POST")).toEqual(refused);
+          expect(yield* send({ ...link, "sec-fetch-dest": "iframe" })).toEqual(refused);
+          expect(yield* send({ ...link, "sec-fetch-mode": "no-cors" })).toEqual(refused);
         }
-        for (const dest of ["empty", "image"]) {
-          expect(yield* send({ "sec-fetch-site": "same-origin", "sec-fetch-dest": dest })).toEqual(
-            accepted,
-          );
+        for (const site of ["same-origin", "Same-Origin ", "none"]) {
+          for (const dest of ["empty", "image", "iframe"]) {
+            expect(yield* send({ "sec-fetch-site": site, "sec-fetch-dest": dest })).toEqual(
+              accepted,
+            );
+          }
         }
         // Older browsers, the CLI and the desktop app send no Sec-Fetch headers.
         expect(yield* send({})).toEqual(accepted);

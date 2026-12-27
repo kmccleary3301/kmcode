@@ -652,6 +652,25 @@ it.layer(
         }
         const script = yield* request("/app.js");
         expect(script.headers["content-security-policy"]).toBeUndefined();
+        for (const resource of [
+          "/connect-agent",
+          "/approve-agent",
+          "/guest",
+          "/connect-agent/",
+          "//connect-agent",
+          "/threads/../connect-agent",
+          "/Connect-Agent?client_id=a",
+          "/%63onnect%2Dagent",
+          "/connect-agent%0D",
+          "/%5Cconnect-agent",
+          "/guest?share=a",
+          "/guest/a/b/c",
+        ]) {
+          const page = yield* request(resource);
+          expect(page.status, resource).toBe(200);
+          expect(page.headers["content-security-policy"], resource).toBe("frame-ancestors 'none'");
+          expect(page.headers["x-frame-options"], resource).toBe("DENY");
+        }
       }
     }),
   );

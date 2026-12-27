@@ -16,7 +16,7 @@ import { LIVE_ACTIVITY_ROW_ID } from "./MessagesTimeline.logic";
 export const GLIDE_ID = "row-glide";
 
 /** How long a press takes to scroll what it opened into view, and back. */
-const REVEAL_MS = 270;
+const REVEAL_TIMING = { duration: 270, easing: MOVE_EASING };
 
 export const SEND_TIMING = { duration: ARRIVE_MS, easing: MOVE_EASING };
 export const FOLLOW_PROMPT = "follow-prompt";
@@ -223,9 +223,11 @@ interface Placed {
 const isSamePlace = ({ clientX, clientY }: MouseEvent, { x, y }: Point) =>
   Math.hypot(clientX - x, clientY - y) <= SAME_PLACE_PX;
 
-/** `MOVE_EASING` for what has to move by scrolling. */
-const moveProgress = (part: number) =>
-  part >= 1 ? 1 : part < 0.5 ? 4 * part ** 3 : 1 - (2 - 2 * part) ** 3 / 2;
+/** Lets everything that waits go in the same frame. */
+const startPaused = (moves: readonly Animation[]) => {
+  for (const move of moves)
+    if (move.playState === "paused") move.startTime = move.timeline?.currentTime ?? null;
+};
 
 /** Cuts off the foot of a cell. The other sides leave room for focus rings and menus. */
 const coveredBy = (height: number) => `inset(-200px -200px ${height}px)`;
@@ -327,11 +329,14 @@ export function createRowGlide(
     top: number;
     offset: number;
     instant: boolean;
+    /** The press turned around what the one before it still had on the way. */
+    turned: boolean;
     /** What earlier presses of it scrolled into view, which closing can take back. */
     given: number;
     /** Room to leave over the opener. */
     head: number;
-    reveal: { from: number; to: number; start: number; now: number };
+    /** The way the page scrolls. Each part of it has a clock that starts with the rows it is for. */
+    reveal: { to: number; now: number; parts: { by: number; clock: Animation }[] };
   };
   let toggle: Toggle | undefined;
   // Scroll offsets round to device pixels. Reusing the requested position stops a
@@ -444,11 +449,14 @@ export function createRowGlide(
     cell.dataset.carries = "";
   };
 
+  // The frame in which what was laid out a frame earlier starts to move.
+  let starting: number | undefined;
   const releasePress = () => {
     for (const cut of cuts) cut.cancel();
     cuts = [];
     carryPanel(null);
     if (!toggle) return;
+    for (const { clock } of toggle.reveal.parts) clock.cancel();
     toggle = undefined;
     delete viewport.dataset.foldAnchored;
     onRelease?.();
@@ -481,20 +489,22 @@ export function createRowGlide(
    * How far the press has scrolled by now. What opens under the composer comes up, no further than
    * takes the opener to the top. A close gives that back where the rows would end short of the view.
    */
-  const revealed = (pressed: Toggle, to: number, now: number) => {
+  const revealed = (pressed: Toggle, to: number) => {
     const { reveal } = pressed;
     // What grows by itself is followed as it grows.
     if (pressed.instant || pressed.card || !pressed.last || motionPreference(viewport) !== "full")
-      Object.assign(reveal, { from: to, to, now: to });
+      Object.assign(reveal, { to, now: to });
     else {
-      const left = 1 - moveProgress((now - reveal.start) / REVEAL_MS);
+      // A later measurement adds its own part, as it does to the rows.
       if (Math.abs(to - reveal.to) > 0.5) {
-        // A later measurement bends what is left of the way, from where it is now.
-        const at = reveal.to + (reveal.from - reveal.to) * left;
-        reveal.from = to + (at - to) / Math.max(0.01, left);
+        const clock = viewport.animate([], { ...REVEAL_TIMING, fill: "both" });
+        clock.pause();
+        reveal.parts.push({ by: to - reveal.to, clock });
         reveal.to = to;
       }
-      reveal.now = reveal.to + (reveal.from - reveal.to) * left;
+      reveal.now = reveal.to;
+      for (const { by, clock } of reveal.parts)
+        reveal.now -= by * (1 - (clock.effect?.getComputedTiming().progress ?? 0));
     }
     return reveal.now;
   };
@@ -587,7 +597,7 @@ export function createRowGlide(
         const short = target > 0 ? Math.max(0, Math.round(target - edge)) : 0;
         if (!toggle.opening) {
           const before = toggle.reveal.now;
-          brought = revealed(toggle, -Math.min(short, toggle.given), now) - before;
+          brought = revealed(toggle, -Math.min(short, toggle.given)) - before;
         }
         reserve(Math.max(0, short + Math.min(0, Math.round(toggle.reveal.now))));
       } else if (resized || now < readerUntil || !isLive()) trim();
@@ -631,7 +641,7 @@ export function createRowGlide(
         const overflow = openedEnd(toggle, rows) - top + toggle.top - toggle.bottom;
         const room = toggle.top - viewport.getBoundingClientRect().top - toggle.head;
         const before = toggle.reveal.now;
-        brought = revealed(toggle, Math.max(0, Math.min(overflow, room)), now) - before;
+        brought = revealed(toggle, Math.max(0, Math.min(overflow, room))) - before;
       }
       const target = viewport.scrollTop + top - toggle.top + toggle.reveal.now;
       if (Math.abs(target - viewport.scrollTop) > 0.25) viewport.scrollTop = target;
@@ -728,29 +738,38 @@ export function createRowGlide(
     const held = pressed ? (before.get(pressed.id) ?? pressed.top) - pressed.top + follow : 0;
     // A row that lands screens away, or comes from there, moves as far as it can be seen: from its
     // place to the composer. Any further and it is gone before the eye can follow it.
-    let reach = viewHeight;
+    // What the page still scrolls up is part of that way.
+    const coming = toggle ? Math.max(0, toggle.reveal.to - toggle.reveal.now) : 0;
+    const furthest = viewHeight + coming;
+    let reach = furthest;
     const seenFrom = (top: number) => {
       const composer = viewport
         .closest('[data-t3-surface="canvas"]')
         ?.querySelector('[data-slot="composer-host"]')
         ?.getBoundingClientRect().top;
       const from = rows[0]?.cell.parentElement?.getBoundingClientRect().top;
-      if (reach === viewHeight && composer !== undefined && from !== undefined)
-        reach = Math.min(viewHeight, Math.max(ROW_EDGE, composer - from - top + ROW_EDGE));
+      if (reach === furthest && composer !== undefined && from !== undefined)
+        reach = Math.min(furthest, Math.max(ROW_EDGE, composer - from - top + coming + ROW_EDGE));
       return reach;
     };
+    // How far the list moved a row that a press turned around, which is not how far it still has to go.
+    const turned = new Map<Placed, number>();
     const ways = rows.map((row) => {
       // A newly measured predecessor must not inherit a glide through the heading.
       if (pressed && row.top <= pressed.top) return 0;
       const from = before.get(row.id) ?? sentFrom(row, waited);
       if (from === undefined) return undefined;
       const by = from - row.top + follow - held;
-      if (Math.abs(by) <= viewHeight) return by;
+      if (Math.abs(by) <= viewHeight) {
+        if (!toggle?.turned || Math.abs(by) < 1) return by;
+        turned.set(row, by);
+      }
       // The answer can land many screens away. Only carry the visible stretch,
       // starting from the old position on open and the viewport edge on close.
       if (!pressed) return undefined;
       // A press can turn a fold around on the way. This is the one move from where the row is
-      // drawn now, and what was left of the other way ends here.
+      // drawn now, and what was left of the other way ends here. Going on with it could still
+      // open a fold that has just been closed.
       const painted = by + underway(row.cell);
       for (const glide of glides.get(row.cell)?.keys() ?? []) glide.cancel();
       glides.delete(row.cell);
@@ -860,21 +879,26 @@ export function createRowGlide(
       : grown;
     // A large fold can span most of the viewport. Give it the same soft tail as a send.
     const largeFold = grown < 0 && lanes.some(({ by }) => by > viewHeight / 4);
+    // The rows below keep to the page while it scrolls to what opened, or they would come up with
+    // it first and be pushed out again.
+    const revealing = toggle !== undefined && toggle.reveal.to !== 0;
     const timing =
       delivered >= 0
         ? SEND_TIMING
-        : toggled
-          ? { duration: opened > 0 ? OPEN_MS : CLOSE_MS, easing: DISCLOSURE_EASING }
-          : chasing || largeFold
-            ? { duration: GLIDE_MS, easing: GLIDE_EASING }
-            : { duration: grown < 0 ? ARRIVE_MS : MOVE_MS, easing: MOVE_EASING };
+        : revealing
+          ? REVEAL_TIMING
+          : toggled
+            ? { duration: opened > 0 ? OPEN_MS : CLOSE_MS, easing: DISCLOSURE_EASING }
+            : chasing || largeFold
+              ? { duration: GLIDE_MS, easing: GLIDE_EASING }
+              : { duration: grown < 0 ? ARRIVE_MS : MOVE_MS, easing: MOVE_EASING };
     // What a row can stand in for: those that left, and the status line, which moves on below.
     const vacated = [LIVE_ACTIVITY_ROW_ID, ...gone.map(({ row }) => row.dataset.timelineRowId!)]
       .map((id) => before.get(id))
       .filter((top) => top !== undefined);
     // Over this much of a screen the compositor can be a paint off the clips.
     // Move that edge with layout so it and the uncovered rows paint together.
-    const laid = toggled && lanes.some(({ by }) => Math.abs(by) > viewHeight / 4);
+    const laid = revealing || (toggled && lanes.some(({ by }) => Math.abs(by) > viewHeight / 4));
     // The page needs a moment to lay out this much. Everything that moves waits for it, or the
     // first frame would show the way half gone.
     const waiting: Animation[] = [];
@@ -1010,8 +1034,11 @@ export function createRowGlide(
           // Nothing of it shows before it has waited.
           !lane.row.cell.querySelector("[data-timeline-row-id][data-waits]"),
       );
-      const below = lanes.find((lane) => lane.own !== undefined && lane.start + lane.by >= end - 1);
-      const closes = below !== undefined && below.by >= 1;
+      const moved = (lane: (typeof lanes)[number]) => turned.get(lane.row) ?? lane.by;
+      const below = lanes.find(
+        (lane) => lane.own !== undefined && lane.start + moved(lane) >= end - 1,
+      );
+      const closes = below !== undefined && moved(below) >= 1;
       // A finish can bring the prompt and summary back over the last visible steps.
       if ((inWay && !closingTurn) || (toggled && !closes)) continue;
       delete row.dataset.timelineRowId;
@@ -1052,10 +1079,12 @@ export function createRowGlide(
     // What closes is best a frame early instead.
     const glide = lead;
     if (laid) {
+      for (const { clock } of toggle?.reveal.parts ?? [])
+        if (clock.playState === "paused") waiting.push(clock);
       for (const move of waiting) move.pause();
-      view.requestAnimationFrame(() => {
-        for (const move of waiting)
-          if (move.playState === "paused") move.startTime = move.timeline?.currentTime ?? null;
+      starting = view.requestAnimationFrame(() => {
+        starting = undefined;
+        startPaused(waiting);
       });
       return;
     }
@@ -1100,7 +1129,10 @@ export function createRowGlide(
     const revealing =
       toggle &&
       toggle.reveal.now !== toggle.reveal.to &&
-      view.performance.now() < toggle.reveal.start + REVEAL_MS + PIN_WAIT_MS;
+      toggle.reveal.parts.some(({ clock }) => clock.playState !== "finished");
+    // Nothing moved along with this part, so it goes by itself.
+    if (revealing && starting === undefined)
+      startPaused(toggle!.reveal.parts.map(({ clock }) => clock));
     if (watched-- > 0 || revealing) view.requestAnimationFrame(watch);
     else if (toggle && toggle.trigger.getAttribute("aria-busy") !== "true") {
       const moving = viewport
@@ -1236,11 +1268,13 @@ export function createRowGlide(
       cell.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom < ROW_PADDING;
     const ids = [...tops.keys()];
     const id = row.dataset.timelineRowId!;
+    for (const { clock } of toggle?.reveal.parts ?? []) clock.cancel();
     toggle = {
       instant: still,
       row: id,
       trigger,
       opening,
+      turned: toggle?.trigger === trigger,
       card: opening ? card : null,
       last,
       below: ids[ids.indexOf(id) + 1],
@@ -1249,7 +1283,7 @@ export function createRowGlide(
       offset: measured - cell.getBoundingClientRect().top,
       given,
       head: card ? 0 : ROW_PADDING,
-      reveal: { from: 0, to: 0, start: view.performance.now(), now: 0 },
+      reveal: { to: 0, now: 0, parts: [] },
     };
     viewport.dataset.foldAnchored = "";
     onPress?.(toggle.row, opening);

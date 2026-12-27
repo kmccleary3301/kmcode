@@ -88,6 +88,8 @@ export function useHtmlRenderAppearance(attachmentId: string, initialEnhanced = 
 
 // A completed document can have a stalled font, script or compositor callback.
 const PAINT_LIMIT_MS = 1_000;
+// A script that failed before it drew anything leaves a page nobody can read.
+const EMPTY_LIMIT_MS = 3_000;
 const pagePaint =
   Platform.OS === "android"
     ? requireOptionalNativeModule<{ pageReady(tag: number, navigation: number): Promise<boolean> }>(
@@ -150,6 +152,29 @@ function postAppearance(view: WebView<object> | null, enhanced: boolean) {
   );
 }
 
+// Fixed and absolutely positioned pages need no in-flow content, so ask what
+// is drawn. Layout gets a frame before the request for Chromium's fence.
+const pageLayoutScript = (id: number) => `(() => {
+  const media = /^(canvas|svg|img|video|iframe|object|embed|input|button)$|-/i;
+  const drawn = (element) => {
+    const box = element.getBoundingClientRect();
+    if (!box.width || !box.height) return false;
+    if (media.test(element.tagName) || element.shadowRoot) return true;
+    const style = getComputedStyle(element);
+    return style.backgroundImage !== "none" || parseFloat(style.borderTopWidth) > 0 ||
+      !/^(transparent|rgba\\(.*, 0\\))$/.test(style.backgroundColor);
+  };
+  const empty = () => !document.body || (!document.body.innerText.trim() &&
+    !Array.from(document.body.querySelectorAll("*")).some(drawn));
+  const tell = (empty) => window.ReactNativeWebView.postMessage(
+    JSON.stringify({type: "t3-page-layout", id: ${id}, empty}));
+  const look = () => empty() ? setTimeout(look, 100) : tell(false);
+  document.fonts.ready.then(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (empty()) tell(true);
+    look();
+  })));
+})(); true;`;
+
 const OVERFLOW_MESSAGE_TYPE = "t3-html-render-overflow";
 
 const OVERFLOW_SCRIPT = `(function(){var last;function report(){var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}report();if(window.ResizeObserver){var r=new ResizeObserver(report);r.observe(document.documentElement);if(document.body)r.observe(document.body);}window.addEventListener("resize",report);})();true;`;
@@ -193,7 +218,7 @@ function imagePreviewSource(message: unknown): FilePreviewSource | null {
 
 const withoutFragment = (url: string) => url.split("#", 1)[0];
 
-type PageFailure = "connection" | "missing" | "access" | "unavailable";
+type PageFailure = "connection" | "missing" | "access" | "unavailable" | "empty";
 
 export function HtmlRenderWebView(props: {
   readonly uri: string;
@@ -320,18 +345,10 @@ export function HtmlRenderWebView(props: {
             setLoaded(true);
             return;
           }
-          // Fixed and absolutely positioned pages need no in-flow content.
-          // Give layout a frame to paint before requesting Chromium's fence.
           const id = navigation.current;
           clearTimeout(paintLimit.current);
           paintLimit.current = setTimeout(() => reveal(id), PAINT_LIMIT_MS);
-          webView.current?.injectJavaScript(`
-            document.fonts.ready.then(() => requestAnimationFrame(() =>
-              requestAnimationFrame(() => window.ReactNativeWebView.postMessage(
-                JSON.stringify({type:"t3-page-layout",id:${id}})
-              ))
-            ));
-            true;`);
+          webView.current?.injectJavaScript(pageLayoutScript(id));
         }}
         onError={() => props.onLoadError?.("connection")}
         onHttpError={(event) => {
@@ -364,6 +381,14 @@ export function HtmlRenderWebView(props: {
             message.id === navigation.current
           ) {
             const id = navigation.current;
+            if ("empty" in message && message.empty === true) {
+              clearTimeout(paintLimit.current);
+              paintLimit.current = setTimeout(() => {
+                if (props.onLoadError) props.onLoadError("empty");
+                else reveal(id);
+              }, EMPTY_LIMIT_MS);
+              return;
+            }
             const tag = findNodeHandle(container.current);
             if (tag != null)
               void pagePaint.pageReady(tag, id).then(
@@ -498,13 +523,15 @@ export function ThreadHtmlRender(props: {
         ? gt`Connection lost while loading the page.`
         : failure === "missing"
           ? gt`This page is no longer available.`
-          : failure !== null
-            ? gt`Page unavailable`
-            : asset._tag === "Failure" && asset.reason === "disconnected"
-              ? gt`Disconnected`
-              : asset._tag === "Failure" && asset.reason === "missing-file-access"
-                ? gt`This connection cannot read host files. Pair again with a new link to view it.`
-                : gt`Could not load the page file.`;
+          : failure === "empty"
+            ? gt`This page did not show anything.`
+            : failure !== null
+              ? gt`Page unavailable`
+              : asset._tag === "Failure" && asset.reason === "disconnected"
+                ? gt`Disconnected`
+                : asset._tag === "Failure" && asset.reason === "missing-file-access"
+                  ? gt`This connection cannot read host files. Pair again with a new link to view it.`
+                  : gt`Could not load the page file.`;
     return (
       <View
         style={{ minHeight: 96, marginBottom: ROW_BOTTOM_MARGIN }}

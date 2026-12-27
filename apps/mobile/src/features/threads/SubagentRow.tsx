@@ -444,13 +444,19 @@ function CompactElapsed({ agent }: { agent: AgentData }) {
   );
 }
 
+/** At most this many letters fit the two lines above the detail at any width. */
+const SHOWN_WHOLE = 56;
+
 function AgentDetail({
   agent: preview,
   state,
   environmentId,
   offline,
   source,
+  shown,
 }: {
+  /** The line above the detail. It can cut a long one short. */
+  shown: string | undefined;
   agent: AgentData;
   state: MinimalAgentState;
   environmentId: EnvironmentId;
@@ -480,7 +486,9 @@ function AgentDetail({
     modelSelection: agent.modelSelection,
     provider,
   });
-  const lines = agentDetailLines(agent);
+  const lines = agentDetailLines(agent).filter(
+    (line) => line.trim() !== shown || line.length > SHOWN_WHOLE,
+  );
   return (
     <>
       {load && !full ? (
@@ -682,6 +690,7 @@ export function MinimalAgentRow(props: {
             state={state}
             offline={props.offline}
             source={props.source}
+            shown={sheet ? undefined : activity}
           />
         </View>
       </TranscriptBody>

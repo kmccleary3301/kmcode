@@ -371,10 +371,12 @@ internal class RowEase(private val rows: Rows) {
 
   /** A fold owns the whole movement. During a live follow, SpaceEase already
    * carries the anchor, so only the layout change relative to it belongs here.
+   * With [resting] every row takes its place at once.
    */
   fun step(height: Int, density: Float, now: Long, watching: Boolean, anchor: Int? = null,
-           folding: Boolean = false, inset: Int = 0): Boolean {
+           folding: Boolean = false, inset: Int = 0, resting: Boolean = false): Boolean {
     val jumped = when {
+      resting -> rest()
       folding -> fold(now, inset, height)
       anchor != null -> reflow(height, density, now, anchor)
       else -> watching && lift(height, density, now)
@@ -408,6 +410,14 @@ internal class RowEase(private val rows: Rows) {
   private fun left(row: Row, now: Long) =
     if (row.held == 0f || now <= row.since) row.held else
       row.held * (1f - if (row.folding) travel(now - row.since, FOLD_MS) else settle(now - row.since))
+
+  private fun rest(): Boolean {
+    for (view in rows.views) {
+      rows[view].held = 0f
+      rows[view].folding = false
+    }
+    return false
+  }
 
   // Use each survivor's last drawn top. A close can change the height
   // before Android clamps scrollY, or retarget a still moving group.

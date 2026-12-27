@@ -4127,6 +4127,7 @@ const SECOND_TAP_MS = 500;
 const nativeDisclosures = EASES_ROWS
   ? requireOptionalNativeModule<{
       disclose(tag: number, key: string, opening: boolean, top: number): Promise<void>;
+      textTop(tag: number, text: string): Promise<number | null>;
     }>("T3ListEase")
   : null;
 
@@ -5715,28 +5716,50 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             Math.max(12, Math.round((viewportWidth - 60) / (8 * fontScale))),
           )
         : 0;
-    const arrived = () => {
-      if (cancelled || aiming || listRef.current !== list) return;
+    const measure = () => {
+      if (cancelled || listRef.current !== list) return null;
       const state = list.getState();
-      if (state.indexByKey(entry.id) !== index) return;
-      const target = state.elementAtIndex(index)?.firstElementChild?.getBoundingClientRect();
+      if (state.indexByKey(entry.id) !== index) return null;
+      const row = state.elementAtIndex(index)?.firstElementChild;
+      const target = row?.getBoundingClientRect();
       const clip = viewportRef.current?.getBoundingClientRect();
-      if (!target || !clip || target.height <= 0) return;
-      const top = clip.top + anchorTopInset;
-      const bottom = clip.bottom - contentInsetEndAdjustment.get();
-      // In a message taller than the page, put the hit a third of the way down.
+      if (!row || !target || !clip || target.height <= 0) return null;
+      return {
+        row,
+        target,
+        scroll: state.scroll,
+        top: clip.top + anchorTopInset,
+        bottom: clip.bottom - contentInsetEndAdjustment.get(),
+      };
+    };
+    // In a message taller than the page, put the hit a third of the way down.
+    const aim = (textTop: number | null): void => {
+      aiming = false;
+      const at = measure();
+      if (!at) return;
+      const { target, top, bottom } = at;
+      const hit = target.top + (textTop ?? target.height * progress);
+      const place = hit - (top + (bottom - top) * 0.3);
+      const by = Math.min(Math.max(place, target.top - top - 8), target.bottom - bottom + 8);
+      if (Math.abs(by) <= 4) return arrived();
+      aiming = true;
+      void list.scrollToOffset({ offset: at.scroll + by, animated: false }).then(() => {
+        aiming = false;
+        arrived();
+      });
+    };
+    const arrived = (): void => {
+      const at = aiming ? null : measure();
+      if (!at) return;
+      const { target, top, bottom } = at;
       if (!aimed && target.height > bottom - top) {
         aimed = true;
-        const place = target.top + target.height * progress - (top + (bottom - top) * 0.3);
-        const by = Math.min(Math.max(place, target.top - top - 8), target.bottom - bottom + 8);
-        if (Math.abs(by) > 4) {
-          aiming = true;
-          void list.scrollToOffset({ offset: state.scroll + by, animated: false }).then(() => {
-            aiming = false;
-            arrived();
-          });
-          return;
-        }
+        aiming = true;
+        const text = props.jumpTo?.text;
+        const tag = text ? findNodeHandle(at.row) : null;
+        if (!text || tag == null || !nativeDisclosures) return aim(null);
+        void nativeDisclosures.textTop(tag, text).then(aim, () => aim(null));
+        return;
       }
       if (target.bottom <= top || target.top >= bottom) return;
       cancelled = true;
@@ -6982,8 +7005,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 if (EASES_ROWS && !jumpToMessageId) land();
                 if (opensOnSentMessage || (EASES_ROWS && !finding)) return;
                 if (jumpToMessageId) {
-                  // Never leave the feed hidden if the jump cannot reach its row.
-                  landingFallback.current = setTimeout(land, 1000);
+                  // Never leave the feed hidden if the jump cannot reach its row. Android
+                  // shows bars meanwhile, which beat a page that is about to change.
+                  landingFallback.current = setTimeout(land, EASES_ROWS ? 3_000 : 1_000);
                   return;
                 }
                 stopLanding.current = landAtThreadFeedEnd({

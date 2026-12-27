@@ -664,6 +664,28 @@ class ListEaseTest {
   }
 
   @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun aSearchHitIsFoundOnItsOwnLineWhateverTheMarkup() {
+    val row = FrameLayout(context)
+    val lines = listOf("Job one done.\nJob two done.", "First 1\nThe juniper needle, found\nLast 3")
+      .mapIndexed { index, words ->
+        TextView(context).apply {
+          text = words
+          setPadding(0, 7, 0, 0)
+          row.addView(this)
+          measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY), 0)
+          layout(0, index * 500, 900, index * 500 + measuredHeight)
+        }
+      }
+    val found = 507 + lines[1].layout.getLineTop(1)
+    assertEquals(found, row.textTop("The **juniper** `needle`, found"))
+    assertEquals(found, row.textTop("The juniper needle, found\n\nLast [3](https://example.com)…"))
+    assertEquals(7, row.textTop("Job one"))
+    assertNull(row.textTop("spruce"))
+    assertNull(row.textTop("…"))
+  }
+
+  @Test
   fun insertedStepsStayBelowTheMovingHeading() {
     val ease = RowEase(rows)
     rows.note(content, 0)
@@ -682,6 +704,20 @@ class ListEaseTest {
       assertEquals(240f * (1f - travel(now - 10, 270)), prompt.y, 0.1f)
       assertNull(prompt.clipBounds)
     }
+  }
+
+  @Test
+  fun aTallCloseThatTurnsBackPutsEveryRowInPlace() {
+    val ease = RowEase(rows)
+    rows.note(content, 0)
+    ease.step(600, 1f, 0, false)
+    containers.removeView(reply)
+    prompt.bottom = 900
+    val again = line(900, 960)
+    rows.note(content, 500)
+    assertFalse(ease.step(600, 1f, 10, false, folding = true, resting = true))
+    assertEquals(0f, prompt.y, 0f)
+    assertEquals(900f, again.y, 0f)
   }
 
   @Test

@@ -475,13 +475,13 @@ describe("row glide", () => {
       const glided = list(closed, false);
       const end = glided.viewport.appendChild(document.createElement("div"));
       end.dataset.timelineEndSpace = "";
-      const toggle = (detail?: number) => {
+      const toggle = (detail?: number, opened = open) => {
         const button = glided.cells.get("d")!.querySelector("button")!;
         const opens = button.ariaExpanded === "false";
         glided.press("d", detail);
         button.ariaExpanded = String(opens);
         const { scrollTop } = glided.viewport;
-        glided.show(opens ? open : closed);
+        glided.show(opens ? opened : closed);
         glided.viewport.scrollTop = scrollTop;
       };
       return Object.assign(glided, { toggle });
@@ -512,6 +512,88 @@ describe("row glide", () => {
         glided.viewport.querySelector<HTMLElement>("[data-timeline-end-space]")!.offsetHeight,
       ).toBe(0);
     });
+
+    it("keeps the row below what opens on one way down while the page comes up", async () => {
+      using glided = edge();
+      await seen();
+      const next = glided.cells.get("e")!;
+      const top = () =>
+        next.getBoundingClientRect().top - glided.viewport.getBoundingClientRect().top;
+      const start = top();
+      glided.toggle();
+      await seen();
+      let last = start;
+      await vi.waitFor(
+        () => {
+          expect(top()).toBeGreaterThanOrEqual(last - 1);
+          last = top();
+          expect(last).toBeCloseTo(start + ROW, 0);
+        },
+        { interval: 4 },
+      );
+    });
+
+    it("takes the row below a long run down to the composer, however far the page comes up", async () => {
+      using glided = edge();
+      using page = new DisposableStack();
+      const canvas = document.createElement("div");
+      canvas.dataset.t3Surface = "canvas";
+      document.body.append(canvas);
+      page.defer(() => canvas.remove());
+      const { scrollTop } = glided.viewport;
+      canvas.append(glided.viewport);
+      glided.viewport.scrollTop = scrollTop;
+      const { top: view } = glided.viewport.getBoundingClientRect();
+      const composer = document.createElement("div");
+      composer.dataset.slot = "composer-host";
+      composer.style.cssText = `position:fixed;top:${view + VIEW - 10}px;height:10px;width:10px`;
+      composer.innerHTML = '<div data-slot="composer-shell" style="height:10px"></div>';
+      canvas.append(composer);
+      await seen();
+      const next = glided.cells.get("e")!;
+      const start = next.getBoundingClientRect().top;
+      const steps = Array.from({ length: 20 }, (_, index) => `step ${index}`);
+      glided.toggle(1, ["old", "a", "b", "c", "d", ...steps, "e"]);
+      await seen();
+      let last = start;
+      await vi.waitFor(
+        () => {
+          const { top } = next.getBoundingClientRect();
+          expect(top).toBeGreaterThanOrEqual(last - 1);
+          last = top;
+          expect(next.getAnimations()).toEqual([]);
+        },
+        { interval: 4 },
+      );
+      expect(glided.viewport.scrollTop).toBeGreaterThan(scrollTop + ROW);
+    });
+
+    it.each([0, 0.5])(
+      "does not go on opening what a second press closes, %s of the way",
+      async (progress) => {
+        using glided = edge();
+        await seen();
+        const next = glided.cells.get("e")!;
+        const above = glided.cells.get("d")!;
+        const gap = () => next.getBoundingClientRect().top - above.getBoundingClientRect().top;
+        glided.toggle();
+        await vi.waitFor(() => expect(gap()).toBeGreaterThanOrEqual(ROW + 2 * ROW * progress), {
+          interval: 4,
+        });
+        glided.toggle();
+        await seen();
+        let last = 3 * ROW;
+        await vi.waitFor(
+          () => {
+            expect(gap()).toBeLessThanOrEqual(last + 1);
+            last = gap();
+            expect(next.getAnimations()).toEqual([]);
+          },
+          { interval: 4 },
+        );
+        expect(gap()).toBeCloseTo(ROW, 0);
+      },
+    );
 
     it("lands at once from the keyboard", async () => {
       using glided = edge();

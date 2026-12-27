@@ -1,3 +1,6 @@
+import type { ApertureProjectRef } from "@t3tools/contracts";
+
+import { parseApertureProjectRef } from "./agentTools.ts";
 import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
 import { trimMessageText } from "./model.ts";
 import { parseUrl } from "./url.ts";
@@ -40,6 +43,8 @@ export type NewThreadLink =
       readonly repository: PromptLinkRepository | null;
       readonly provider: string | null;
       readonly model: string | null;
+      /** The Aperture project the new thread is attached to. */
+      readonly aperture?: ApertureProjectRef;
     }
   | {
       readonly kind: "pull-request";
@@ -186,6 +191,7 @@ export function parseNewThreadLink(
   if (repo !== null && repository === null) {
     return { ok: false, error: describe("unreadable-repository") };
   }
+  const aperture = parseApertureProjectRef(params.get("aperture") ?? "");
   return {
     ok: true,
     value: {
@@ -194,6 +200,7 @@ export function parseNewThreadLink(
       repository,
       provider: optionalParam(params, "provider")?.toLowerCase() ?? null,
       model: optionalParam(params, "model"),
+      ...(aperture === null ? {} : { aperture }),
     },
   };
 }
@@ -207,7 +214,7 @@ export function parseThreadLinkPrompt(
 
 export function withoutPromptLinkParams(search: string): string {
   const params = new URLSearchParams(search);
-  for (const key of ["prompt", "repo", "pr", "provider", "model"]) params.delete(key);
+  for (const key of ["prompt", "repo", "pr", "provider", "model", "aperture"]) params.delete(key);
   const rest = params.toString();
   return rest ? `?${rest}` : "";
 }

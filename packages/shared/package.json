@@ -680,6 +680,10 @@
       "types": "./src/apertureEmbed.ts",
       "import": "./src/apertureEmbed.ts"
     },
+    "./apertureLinks": {
+      "types": "./src/apertureLinks.ts",
+      "import": "./src/apertureLinks.ts"
+    },
     "./atomicWrite": {
       "types": "./src/atomicWrite.ts",
       "import": "./src/atomicWrite.ts"

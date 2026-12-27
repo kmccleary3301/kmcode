@@ -24,6 +24,18 @@ Every row has a title, a pinned or live label, and a link that opens the same vi
 
 **Pinned** rows show the data as it was at the time shown in the label. Re-opening the thread later gives the same picture. **Live** rows stream new points. A thread keeps at most two live rows running at a time, and only while they are on screen. Others show "Live · paused" until you scroll to them or turn another off. Use the toggle on a row to switch it.
 
+## Links to runs and other objects
+
+A link to an Aperture project, run or sweep draws as a small chip in the thread, whether an agent or you wrote it. The dot shows its state. Point at the chip for details, or click it to open Aperture. A chip for something still running updates while you can see it.
+
+The address must be under your **Web URL**. If Aperture is off or cannot be reached, or the API key cannot read the object, you see an ordinary link.
+
+## Attach a thread to a project
+
+When Aperture is on, a button beside the thread's title picks the project that thread is about. Its agents then use that project instead of **Default project** whenever you name none, and so do threads it starts. You can change it while an agent works, or tell the agent to do it. **Default** returns to the project in settings.
+
+A new-thread link can carry it: add `&aperture=entity/project` to a `/new?prompt=…` address.
+
 ## Themes
 
 Charts follow the active KM Code theme and its light or dark mode, and repaint when you switch. For themes Aperture does not have, KM Code sends its own colours. An agent can pick a specific Aperture theme for a row, and that choice wins over yours.
@@ -43,7 +55,16 @@ Rows saved by an older build that used a different widget runtime show "Widget m
 ## Other surfaces
 
 - **Terminal-style transcripts** (Minimal and Minimal+ styles) show a single line, `Aperture figure · <title> · pinned <time> · open in Aperture`, with the link.
+- **Mobile** shows links to Aperture objects as ordinary links.
+
+## Show KM Code inside another page
+
+KM Code refuses to load inside other web pages, because one click in it can approve an agent. To allow a page, such as your Aperture, add its address under **Settings → Integrations → Aperture → Pages that may show KM Code**.
+
+Enter one address per line, up to eight, such as `https://aperture.example.com`. Each must be exact, with no path or wildcard. `http://` works only for `localhost` and `127.0.0.1`. Anyone using a listed page can act in KM Code, so list only pages you trust.
+
+KM Code can ask you to pair again inside the page, because browsers keep that sign-in apart from your normal one. Empty the list to refuse framing again.
 
 ## For agents
 
-Agents learn the tools from `aperture_guide`, which covers figures, widgets, and three worked examples. `aperture_status` reports the connection, projects, and the widget id prefix for the thread. Widget ids must start with that prefix, so one thread cannot overwrite another's widgets.
+Agents find projects, runs and sweeps with `aperture_find`, which returns the link to write in a reply. They learn the other tools from `aperture_guide`, which covers figures, widgets, and three worked examples. `aperture_status` reports the connection, projects, and the widget id prefix for the thread. Widget ids must start with that prefix, so one thread cannot overwrite another's widgets.

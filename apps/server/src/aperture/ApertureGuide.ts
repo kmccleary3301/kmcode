@@ -10,10 +10,11 @@ Aperture stores experiment runs and their metric history. These tools put its ch
 - Numbers you will state in prose: aperture_query. Only these numbers, or a rendered widget with the same asOf, may appear in your reply.
 - A standard paper-style run-curves chart: aperture_figure_preview, then aperture_figure_render. Topic "figures" has the spec.
 - Anything else (tables, quantile bands, custom layouts, several metrics): write a widget with aperture_widget_push, check it with aperture_widget_preview, show it with aperture_widget_render. Topic "widgets" has the API and "examples" has three working widgets.
+- Pointing the reader at a project, run or sweep: write it as \`[title](link)\` so it draws inline as a live chip. aperture_find returns the link, and so do aperture_query runs.
 - Static content that does not read Aperture data: html_render.
 
 ## Workflow
-1. aperture_status: connection, default entity and project, widgetIdPrefix.
+1. aperture_status: connection, the project your calls use (scope), widgetIdPrefix. When the user names another project for this thread, aperture_attach makes it the one.
 2. aperture_query: runs, keys, then history. Keep its asOf and pass it to the render tool. When a result says truncated: true, the list is incomplete: raise limit (at most 100), narrow with prefix or runIds, and query again. Do not stop to ask the user for a list you can page yourself.
 3. Build the figure or widget and preview it. Read the screenshot, dataStatus, embedErrors, consoleMessages and failedRequests before rendering.
 4. Render once. The reader gets a pinned view at asOf and can switch it to Live. Pass mode "live" only when the user asked for a live chart.

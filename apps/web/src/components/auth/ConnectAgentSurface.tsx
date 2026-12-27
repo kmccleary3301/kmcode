@@ -126,7 +126,20 @@ export function readAuthorizationRequest(): AuthMcpAuthorizationRequest {
 }
 
 export function ConnectAgentSurface() {
+  const gt = useGT();
   const [authorization] = useState(readAuthorizationRequest);
+  // The app can open this page itself inside a frame, where the server's frame ban does not reach.
+  const [framed] = useState(() => window.top !== window.self);
+  if (framed) {
+    return (
+      <AuthSurfaceShell>
+        <ConnectAgentHeading
+          title={gt`Open this page in its own window`}
+          description={gt`For your safety, agent sign-ins cannot be approved inside another site.`}
+        />
+      </AuthSurfaceShell>
+    );
+  }
   return <McpConsent authorization={authorization} transport={primaryTransport} acceptsCode />;
 }
 

@@ -5,6 +5,14 @@ const MAX_PATH_LENGTH = 1024;
 const RAW_PATH = /^https?:\/\/[^/?#]*([^?#]*)/i;
 const UNSAFE = /[\\\p{Cc}]/u;
 
+/** First segments of Aperture's own routes, which no entity is named after. */
+const APERTURE_ROUTES: ReadonlySet<string> = new Set(
+  (
+    "api artifactsv2 assets auth brand dev device files fonts graphql healthz internal login " +
+    "metrics oidc readyz scim sdk simple static vendor wandb-artifacts workers _next"
+  ).split(" "),
+);
+
 const apertureBase = (webUrl: string): URL | null => {
   const base = parseUrl(webUrl.trim());
   return base !== null && /^https?:$/.test(base.protocol) ? base : null;
@@ -49,7 +57,9 @@ function objectSegments(
   segments: ReadonlyArray<string>,
   source: string | null,
 ): ReadonlyArray<string> | null {
-  if (segments[0] !== "shell") return segments;
+  if (segments[0] !== "shell") {
+    return APERTURE_ROUTES.has(segments[0]?.toLowerCase() ?? "") ? null : segments;
+  }
   const entity = decodeSegments(encodeURIComponent(source ?? ""));
   return segments[1] === "projects" && entity?.length === 1
     ? [...entity, ...segments.slice(2)]

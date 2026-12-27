@@ -38,10 +38,14 @@ const OBJECT_CACHE_MS = 5 * 60_000;
 interface ApertureObjectState {
   /** Null until Aperture answers, and while it cannot. */
   readonly card: ApertureObjectCard | null;
-  /** As the last card said, so an object whose card drops out for a moment comes back. */
-  readonly live: boolean;
+  /**
+   * Misses in a row still allowed before it is no longer asked for: none unless its last card was
+   * live. A live object whose card drops out for a moment comes back; a deleted one goes quiet.
+   */
+  readonly retries: number;
 }
-const UNKNOWN_OBJECT: ApertureObjectState = { card: null, live: false };
+const UNKNOWN_OBJECT: ApertureObjectState = { card: null, retries: 0 };
+const LIVE_OBJECT_RETRIES = 3;
 
 interface ApertureObjectTarget {
   readonly environmentId: EnvironmentId;
@@ -113,8 +117,10 @@ function createApertureObjectAtoms<R, E>(
       registry,
     ) =>
       Effect.sync(() =>
-        registry.update(card({ environmentId, path: input.path }), ({ live }) =>
-          entry.status === "ok" ? { card: entry, live: entry.live } : { card: null, live },
+        registry.update(card({ environmentId, path: input.path }), ({ retries }) =>
+          entry.status === "ok"
+            ? { card: entry, retries: entry.live ? LIVE_OBJECT_RETRIES : 0 }
+            : { card: null, retries: Math.max(0, retries - 1) },
         ),
       ),
   });
@@ -134,7 +140,7 @@ function createApertureObjectAtoms<R, E>(
 
   const watch = Atom.family(({ environmentId, path }: ApertureObjectTarget) => {
     const object = query({ environmentId, input: { path } });
-    const isLive = Atom.map(card({ environmentId, path }), ({ live }) => live);
+    const isLive = Atom.map(card({ environmentId, path }), ({ retries }) => retries > 0);
     const refreshWhileLive = Atom.make((get) => {
       if (!get(isLive)) return;
       get.subscribe(clock(environmentId), () => {

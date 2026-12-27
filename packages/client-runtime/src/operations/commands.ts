@@ -30,6 +30,7 @@ import {
   type ThreadGroup,
   type ThreadId,
   type ThreadToolOverrides,
+  type ApertureProjectRef,
   type ThreadEnvMode,
   type UploadChatAttachment,
   type GuestMessageId,
@@ -171,6 +172,10 @@ export interface SetThreadRuntimeModeInput extends ThreadCommandInput {
 
 export interface SetThreadInteractionModeInput extends ThreadCommandInput {
   readonly interactionMode: ProviderInteractionMode;
+}
+
+export interface SetThreadApertureProjectInput extends ThreadCommandInput {
+  readonly aperture: ApertureProjectRef | null;
 }
 
 export interface SetThreadToolOverridesInput extends ThreadCommandInput {
@@ -849,6 +854,17 @@ export const setThreadToolOverrides = Effect.fn("EnvironmentCommands.setThreadTo
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,
       toolOverrides: input.toolOverrides,
+    });
+  },
+);
+
+export const setThreadApertureProject = Effect.fn("EnvironmentCommands.setThreadApertureProject")(
+  function* (input: SetThreadApertureProjectInput) {
+    return yield* dispatch({
+      type: "thread.aperture-project.set",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      aperture: input.aperture,
     });
   },
 );

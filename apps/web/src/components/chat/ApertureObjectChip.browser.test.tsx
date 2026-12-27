@@ -191,6 +191,19 @@ it("asks once for every chip on screen, and draws each answer", async () => {
   expect(unknown.element().querySelector("[data-tone=neutral]")).not.toBeNull();
 
   // The chip opens the way the link does.
+  // Streamed text renders the message again and again; the chips stay observed as they are.
+  using observe = vi.spyOn(IntersectionObserver.prototype, "observe");
+  await screen.rerender(
+    <RegistryContext value={env.registry}>
+      {[...paths.map((path) => chip(path, path)), chip("/research/llm/runs/r0", "again")]}
+      <div style={{ height: 5000 }} />
+      {chip("/research/llm/runs/below", "below")}
+      <p>more</p>
+    </RegistryContext>,
+  );
+  await expect.element(screen.getByText("more")).toBeInTheDocument();
+  expect(observe).not.toHaveBeenCalled();
+
   await expect.element(unknown).toHaveAttribute("href", `${WEB}/research/llm/runs/r2`);
   await unknown.click();
   expect(onClick).toHaveBeenCalledOnce();
@@ -252,6 +265,36 @@ it("refreshes live cards together, only while they are on screen", async () => {
   expect(server.requests).toHaveLength(settled);
 });
 
+it("stops asking for a live object that stays unavailable", async () => {
+  using env = setup();
+  const path = "/research/llm/runs/deleted";
+  using _timers = fakeTimers();
+  let gone = false;
+  using server = answerObjects((asked) =>
+    gone ? { path: asked, status: "unavailable" } : card(asked, { state: "running", live: true }),
+  );
+  await using screen = await render(
+    <RegistryContext value={env.registry}>
+      <ApertureObjectChip
+        environmentId={ENVIRONMENT_ID}
+        path={path}
+        href={WEB + path}
+        label="Run"
+        objects={env.objects}
+        link={<a href={WEB + path}>Run</a>}
+      />
+    </RegistryContext>,
+  );
+  await vi.waitFor(async () => {
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(screen.getByRole("link", { name: "Run, running" }).query()).not.toBeNull();
+  });
+  gone = true;
+  for (let tick = 0; tick < 8; tick++) await act(() => vi.advanceTimersByTimeAsync(15_100));
+  await expect.element(screen.getByRole("link", { name: "Run", exact: true })).toBeVisible();
+  expect(server.requests).toHaveLength(4);
+});
+
 it("draws an address in a message without moving the text around it", async () => {
   using env = setup();
   const path = "/research/llm/runs/7hjxw8ew";
@@ -302,7 +345,7 @@ it("draws an address in a message without moving the text around it", async () =
   await act(() =>
     known.set(apertureEnvironment.objectCard({ environmentId: ENVIRONMENT_ID, path }), {
       card: object,
-      live: false,
+      retries: 0,
     }),
   );
   await expect.element(written).toHaveAccessibleName(/another line, finished$/);

@@ -4,7 +4,7 @@ import {
   type ApertureProjectRef,
   type ThreadId,
 } from "@t3tools/contracts";
-import { parseApertureProjectRef, withApertureProject } from "@t3tools/shared/agentTools";
+import { parseApertureProjectRef } from "@t3tools/shared/agentTools";
 import {
   ApertureEmbedReferenceSchema,
   type ApertureEmbedTokenPayload,
@@ -656,15 +656,9 @@ const handlers = {
       if (wanted !== null) {
         const connection = yield* ApertureConnection.ApertureConnection;
         const readable = yield* connection
-          .projects(wanted.entity)
-          .pipe(
-            Effect.catch((error) =>
-              error.code === "bad_response" || error.code === "forbidden"
-                ? Effect.succeed([])
-                : failure(error.message),
-            ),
-          );
-        if (!readable.some(({ name }) => name === wanted.project)) {
+          .readableProjectsIn(wanted.entity)
+          .pipe(Effect.mapError((error) => failure(error.message)));
+        if (!readable.some(({ project: name }) => name === wanted.project)) {
           return yield* failure(
             `Aperture's API key cannot read ${project}, or it does not exist. Use aperture_find to list projects.`,
             "invalid_request",
@@ -673,11 +667,10 @@ const handlers = {
       }
       const threads = yield* ThreadManagementService.ThreadManagementService;
       const commandId = CommandId.make(`mcp:${yield* randomUuidV4}`);
-      const toolOverrides = withApertureProject(yield* readThreadOverrides(threadId), wanted);
       yield* threads
-        .dispatch({ type: "thread.tool-overrides.set", commandId, threadId, toolOverrides })
+        .dispatch({ type: "thread.aperture-project.set", commandId, threadId, aperture: wanted })
         .pipe(Effect.mapError(() => failure("The thread's Aperture project could not be saved.")));
-      return { scope: threadScope(apertureSettings, toolOverrides.aperture) };
+      return { scope: threadScope(apertureSettings, wanted ?? undefined) };
     }),
   ),
   aperture_figure_preview: McpToolAccess.readsAsCaller(({ spec, ...options }) =>

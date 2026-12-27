@@ -1,15 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   type ApertureProjectRef,
   type EnvironmentId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { parseApertureProjectRef, withApertureProject } from "@t3tools/shared/agentTools";
+import { parseApertureProjectRef } from "@t3tools/shared/agentTools";
 import { useGT } from "gt-react";
 import { ApertureIcon } from "lucide-react";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { m } from "~/i18n/messages";
 import { apertureEnvironment } from "~/state/aperture";
 import { useQuietThreadShell } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
@@ -19,6 +25,7 @@ import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
+import { toastManager } from "../ui/toast";
 
 const DEFAULT_VALUE = "";
 const valueOf = ({ entity, project }: ApertureProjectRef) => `${entity}/${project}`;
@@ -62,10 +69,10 @@ function ProjectChoices(props: {
 /** Shows and changes the Aperture project a thread, or a draft before it is sent, is attached to. */
 export function ApertureProjectControl({
   threadRef,
-  setOverridesCommand = threadEnvironment.setToolOverrides,
+  setProjectCommand = threadEnvironment.setApertureProject,
 }: {
   readonly threadRef: ScopedThreadRef;
-  readonly setOverridesCommand?: typeof threadEnvironment.setToolOverrides;
+  readonly setProjectCommand?: typeof threadEnvironment.setApertureProject;
 }) {
   const gt = useGT();
   const { environmentId, threadId } = threadRef;
@@ -76,7 +83,7 @@ export function ApertureProjectControl({
   const draftProject = useComposerDraftStore(
     (store) => store.getDraftSessionByRef(threadRef)?.aperture,
   );
-  const setToolOverrides = useAtomCommand(setOverridesCommand, "set Aperture project");
+  const setApertureProject = useAtomCommand(setProjectCommand, { reportFailure: false });
   if (!enabled) return null;
   const attached = thread === null ? draftProject : thread.toolOverrides?.aperture;
   if (!canOperate && attached === undefined) return null;
@@ -86,9 +93,14 @@ export function ApertureProjectControl({
       useComposerDraftStore.getState().setDraftThreadContext(threadRef, { aperture });
       return;
     }
-    void setToolOverrides({
-      environmentId,
-      input: { threadId, toolOverrides: withApertureProject(thread.toolOverrides, aperture) },
+    void setApertureProject({ environmentId, input: { threadId, aperture } }).then((result) => {
+      if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+      toastManager.add({
+        type: "error",
+        title: gt`Failed to change the Aperture project`,
+        description:
+          thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`An error occurred.`,
+      });
     });
   };
   const name = attached === undefined ? gt`Default project` : valueOf(attached);

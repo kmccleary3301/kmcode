@@ -7,6 +7,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
+  type ApertureProjectRef,
   type AuthSessionState,
   type OrchestrationV2ThreadShell,
   type ThreadToolOverrides,
@@ -23,6 +24,7 @@ import { apertureEnvironment } from "../../state/aperture";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession } from "../../state/session";
 import { environmentThreadShells, type threadEnvironment } from "../../state/threads";
+import { ToastProvider } from "../ui/toast";
 import { ApertureProjectControl } from "./ApertureProjectControl";
 
 const environmentId = EnvironmentId.make("aperture-control");
@@ -76,7 +78,10 @@ const session: AuthSessionState = {
 };
 
 /** `toolOverrides` null is a draft: no thread on the server yet. */
-function setup(toolOverrides: ThreadToolOverrides | null, enabled = true) {
+function setup(
+  toolOverrides: ThreadToolOverrides | null,
+  { enabled = true, refused = false } = {},
+) {
   const registry = AtomRegistry.make({
     initialValues: [
       Atom.initialValue(serverEnvironment.settingsValueAtom(environmentId), {
@@ -102,29 +107,29 @@ function setup(toolOverrides: ThreadToolOverrides | null, enabled = true) {
       ),
     ],
   });
-  const saved: Array<ThreadToolOverrides> = [];
-  const setOverridesCommand: typeof threadEnvironment.setToolOverrides = {
-    label: "test:set-tool-overrides",
+  const saved: Array<ApertureProjectRef | null> = [];
+  const setProjectCommand: typeof threadEnvironment.setApertureProject = {
+    label: "test:set-aperture-project",
     run: (_registry, { input }) =>
-      Effect.sync(() => {
-        saved.push(input.toolOverrides);
-        return { sequence: 1 };
+      Effect.suspend(() => {
+        saved.push(input.aperture);
+        // As a server that does not know the command answers.
+        return refused ? Effect.die("Unknown command") : Effect.succeed({ sequence: 1 });
       }),
   };
   return {
     saved,
     ui: (
       <RegistryContext value={registry}>
-        <ApertureProjectControl threadRef={threadRef} setOverridesCommand={setOverridesCommand} />
+        <ApertureProjectControl threadRef={threadRef} setProjectCommand={setProjectCommand} />
       </RegistryContext>
     ),
     [Symbol.dispose]: () => registry.dispose(),
   };
 }
 
-it("shows the attached project, and keeps the thread's other switches when it changes", async () => {
-  const switches = { mcpServers: { github: true }, skills: { "grill-me": false } };
-  using env = setup({ ...switches, aperture: { entity: "research", project: "llm" } });
+it("shows the attached project and changes it", async () => {
+  using env = setup({ aperture: { entity: "research", project: "llm" } });
   await using screen = await render(env.ui);
   const button = screen.getByRole("button", { name: "Aperture: research/llm" });
   await expect.element(button).toHaveTextContent("llm");
@@ -135,10 +140,15 @@ it("shows the attached project, and keeps the thread's other switches when it ch
   await page.getByRole("menuitemradio", { name: "research/vision" }).click();
   await button.click();
   await page.getByRole("menuitemradio", { name: "Default project" }).click();
-  expect(env.saved).toEqual([
-    { ...switches, aperture: { entity: "research", project: "vision" } },
-    switches,
-  ]);
+  expect(env.saved).toEqual([{ entity: "research", project: "vision" }, null]);
+});
+
+it("says when the server refuses the change", async () => {
+  using env = setup({}, { refused: true });
+  await using screen = await render(<ToastProvider>{env.ui}</ToastProvider>);
+  await screen.getByRole("button", { name: "Aperture: Default project" }).click();
+  await page.getByRole("menuitemradio", { name: "research/llm" }).click();
+  await expect.element(page.getByText("Failed to change the Aperture project")).toBeVisible();
 });
 
 it("attaches a draft before it is sent", async () => {
@@ -163,7 +173,7 @@ it("attaches a draft before it is sent", async () => {
 });
 
 it("is absent while Aperture is off", async () => {
-  using env = setup({ aperture: { entity: "research", project: "llm" } }, false);
+  using env = setup({ aperture: { entity: "research", project: "llm" } }, { enabled: false });
   await using screen = await render(env.ui);
   expect(screen.container.querySelector("button")).toBeNull();
 });

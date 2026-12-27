@@ -19,6 +19,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  type ApertureProjectRef,
   type ThreadToolOverrides,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -493,9 +494,16 @@ it.effect("a change to a thread's tool overrides waits for its work and replaces
     const busy = CommandId.make("tool-overrides:busy");
     assert.isTrue(Result.isFailure(yield* setOverrides(busy).pipe(Effect.result)));
     assert.deepEqual(yield* outbox.listByCommandId(busy), []);
+    const attach = (commandId: CommandId, project: ApertureProjectRef | null) =>
+      orchestrator.dispatch({
+        type: "thread.aperture-project.set",
+        commandId,
+        threadId,
+        aperture: project,
+      });
     // The Aperture tools read their project on each call, so it changes mid-run and ends nothing.
     const attached = CommandId.make("tool-overrides:attached");
-    yield* setOverrides(attached, { aperture });
+    yield* attach(attached, aperture);
     assert.deepEqual((yield* projections.getThreadProjection(threadId)).thread.toolOverrides, {
       aperture,
     });
@@ -522,6 +530,25 @@ it.effect("a change to a thread's tool overrides waits for its work and replaces
     const unchanged = CommandId.make("tool-overrides:unchanged");
     yield* setOverrides(unchanged);
     assert.deepEqual(yield* outbox.listByCommandId(unchanged), []);
+
+    // An attach and a user's change of switches at the same time both land, in either order.
+    const latest = projections
+      .getThreadProjection(threadId)
+      .pipe(Effect.map(({ thread }) => thread.toolOverrides));
+    const both = CommandId.make("tool-overrides:both:attach");
+    yield* Effect.all(
+      [
+        setOverrides(CommandId.make("tool-overrides:both:switch"), { skills: { review: false } }),
+        attach(both, aperture),
+      ],
+      { concurrency: "unbounded" },
+    );
+    assert.deepEqual((yield* latest)?.skills, { review: false });
+    yield* attach(CommandId.make("tool-overrides:attach-again"), aperture);
+    assert.deepEqual(yield* latest, { skills: { review: false }, aperture });
+    assert.deepEqual(yield* outbox.listByCommandId(both), []);
+    yield* attach(CommandId.make("tool-overrides:detached"), null);
+    assert.deepEqual(yield* latest, { skills: { review: false } });
   }).pipe(Effect.provide(layerTest)),
 );
 

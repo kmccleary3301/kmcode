@@ -41,6 +41,10 @@ describe("parseApertureObjectHref", () => {
     "/research/llm/x/../runs/y",
     "/research/llm/runs\\..\\x",
     "/research/./runs/x",
+    "/assets/index.js",
+    "/API/v1",
+    "/%61pi/v1/runs/x",
+    "/_next/static",
     `/research/llm/runs/${"x".repeat(1024)}`,
   ])("refuses %s", (address) => {
     expect(parseApertureObjectHref(WEB + address, WEB)).toBeNull();

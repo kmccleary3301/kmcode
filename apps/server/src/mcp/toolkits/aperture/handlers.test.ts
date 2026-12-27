@@ -6,6 +6,7 @@ import {
   type OrchestrationV2ServerCommand,
   type ThreadToolOverrides,
 } from "@t3tools/contracts";
+import { withApertureProject } from "@t3tools/shared/agentTools";
 import type { ApertureEmbedTokenIssueInput } from "@t3tools/shared/apertureEmbed";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -143,8 +144,10 @@ const makeHarness = (fixture: {
           dispatch: (command) =>
             Ref.update(commands, (all) => [...all, command]).pipe(
               Effect.andThen(
-                command.type === "thread.tool-overrides.set"
-                  ? Ref.set(overrides, command.toolOverrides)
+                command.type === "thread.aperture-project.set"
+                  ? Ref.update(overrides, (current) =>
+                      withApertureProject(current, command.aperture),
+                    )
                   : Effect.void,
               ),
               Effect.as({ sequence: 1, storedEvents: [] }),
@@ -172,8 +175,15 @@ const makeHarness = (fixture: {
           user: { id: "viewer-1", username: "viewer" },
           memberships: [],
         }),
-        projects: (entity) =>
-          Effect.succeed(entity === "research" ? [{ name: "llm" }] : [{ name: "demo" }]),
+        projects: () => Effect.succeed([]),
+        readableProjectsIn: (entity) =>
+          entity === "broken"
+            ? Effect.fail({
+                _tag: "ApertureConnectionError" as const,
+                code: "bad_response" as const,
+                message: "Aperture returned HTTP 502.",
+              })
+            : Effect.succeed(entity === "research" ? [{ entity, project: "llm" }] : []),
         readableProjects: Effect.succeed([]),
         health: Effect.succeed(true),
         ready: Effect.succeed(true),
@@ -398,6 +408,11 @@ describe("Aperture MCP tools", () => {
               result: { code: "invalid_request" },
             });
           }
+          // Aperture failing says nothing about the project.
+          expect(yield* attach("broken/llm")).toMatchObject({
+            isFailure: true,
+            result: { code: "orchestration_error", message: "Aperture returned HTTP 502." },
+          });
           expect(yield* Ref.get(harness.commands)).toEqual([]);
 
           const attached = yield* attach("research/llm");
@@ -414,17 +429,14 @@ describe("Aperture MCP tools", () => {
           });
           expect(yield* Ref.get(harness.commands)).toMatchObject([
             {
-              type: "thread.tool-overrides.set",
+              type: "thread.aperture-project.set",
               threadId,
-              toolOverrides: {
-                skills: { "grill-me": false },
-                aperture: { entity: "research", project: "llm" },
-              },
+              aperture: { entity: "research", project: "llm" },
             },
             {
-              type: "thread.tool-overrides.set",
+              type: "thread.aperture-project.set",
               threadId,
-              toolOverrides: { skills: { "grill-me": false } },
+              aperture: null,
             },
           ]);
         }).pipe(Effect.provide(harness.layer)),

@@ -114,11 +114,13 @@ describe("Aperture objects", () => {
         url.pathname.endsWith("/viewer")
           ? Response.json({
               user: { id: "u", username: "kyle" },
-              memberships: [{ entity: { name: "research" } }, { entity: { name: "gone" } }],
+              memberships: ["closed", "research", "gone"].map((name) => ({ entity: { name } })),
             })
           : url.pathname.includes("/gone/")
             ? new Response("", { status: 404 })
-            : Response.json([{ name: "llm" }, { name: "vision" }]);
+            : url.pathname.includes("/closed/")
+              ? new Response("", { status: 403 })
+              : Response.json([{ name: "llm" }, { name: "vision" }]);
       const readable = ApertureConnection.ApertureConnection.pipe(
         Effect.flatMap((connection) => connection.readableProjects),
       );

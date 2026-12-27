@@ -54,7 +54,7 @@ import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
-import { ThreadToolOverrides } from "./agentTools.ts";
+import { ApertureProjectRef, ThreadToolOverrides } from "./agentTools.ts";
 import {
   OrchestrationSearchThreadsInput,
   OrchestrationSearchThreadsResult,
@@ -3742,6 +3742,13 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     toolOverrides: ThreadToolOverrides,
+  }),
+  Schema.Struct({
+    /** Attaches the thread to an Aperture project, or to none, and keeps its other switches. */
+    type: Schema.Literal("thread.aperture-project.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    aperture: Schema.NullOr(ApertureProjectRef),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pin.reorder"),

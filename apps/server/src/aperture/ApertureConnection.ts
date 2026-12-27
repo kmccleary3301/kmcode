@@ -74,6 +74,10 @@ export class ApertureConnection extends Context.Service<
     readonly projects: (
       entity: string,
     ) => Effect.Effect<ReadonlyArray<ApertureProject>, ApertureConnectionErrorType>;
+    /** The entity's projects the key can read: none when the entity is missing or closed to it. */
+    readonly readableProjectsIn: (
+      entity: string,
+    ) => Effect.Effect<ReadonlyArray<ApertureProjectRef>, ApertureConnectionErrorType>;
     /** Every project the key can read, across the entities it belongs to. */
     readonly readableProjects: Effect.Effect<
       ReadonlyArray<ApertureProjectRef>,
@@ -223,14 +227,13 @@ const make = Effect.gen(function* () {
   const readJson = <A, I>(
     input: ApertureRequestInput,
     schema: Schema.Codec<A, I>,
-    missingMessage?: string,
+    /** What a 404 means for this path; an error unless given. */
+    missing?: Effect.Effect<A, ApertureConnectionErrorType>,
   ) =>
     Effect.scoped(
       Effect.gen(function* () {
         const response = yield* request(input);
-        if (response.status === 404 && missingMessage !== undefined) {
-          return yield* Effect.fail(connectionError("bad_response", missingMessage));
-        }
+        if (response.status === 404 && missing !== undefined) return yield* missing;
         if (response.status < 200 || response.status >= 300) {
           return yield* Effect.fail(
             connectionError("bad_response", `Aperture returned HTTP ${response.status}.`),
@@ -321,7 +324,12 @@ const make = Effect.gen(function* () {
         accept: "application/json",
       },
       SearchObjectsResponse,
-      "Nothing found: the entity or project does not exist, or this Aperture server is too old to search for objects.",
+      Effect.fail(
+        connectionError(
+          "bad_response",
+          "Nothing found: the entity or project does not exist, or this Aperture server is too old to search for objects.",
+        ),
+      ),
     ).pipe(Effect.map(({ objects }) => objects));
   });
 
@@ -330,15 +338,24 @@ const make = Effect.gen(function* () {
     ApertureViewerDto,
   );
 
+  const projectsRequest = (entity: string): ApertureRequestInput => ({
+    method: "GET",
+    path: `/api/v1/entities/${encodeURIComponent(entity)}/projects`,
+    body: null,
+    accept: "application/json",
+  });
+
   const projects = Effect.fn("ApertureConnection.projects")((entity: string) =>
-    readJson(
-      {
-        method: "GET",
-        path: `/api/v1/entities/${encodeURIComponent(entity)}/projects`,
-        body: null,
-        accept: "application/json",
-      },
-      Schema.Array(ApertureProjectDto),
+    readJson(projectsRequest(entity), Schema.Array(ApertureProjectDto)),
+  );
+
+  const readableProjectsIn = Effect.fn("ApertureConnection.readableProjectsIn")((entity: string) =>
+    readJson(projectsRequest(entity), Schema.Array(ApertureProjectDto), Effect.succeed([])).pipe(
+      Effect.catchIf(
+        (error) => error.code === "forbidden",
+        () => Effect.succeed([]),
+      ),
+      Effect.map((list) => list.map(({ name }) => ({ entity, project: name }))),
     ),
   );
 
@@ -355,25 +372,14 @@ const make = Effect.gen(function* () {
         (entity) => entity !== "",
       ),
     );
-    const found = yield* Effect.forEach(
-      entities,
-      (entity) =>
-        projects(entity).pipe(
-          Effect.map((list) => list.map(({ name }) => ({ entity, project: name }))),
-          // A default entity that no longer exists hides nothing else.
-          Effect.catchIf(
-            (error) => error.code === "bad_response",
-            () => Effect.succeed([]),
-          ),
-        ),
-      { concurrency: 4 },
-    );
+    const found = yield* Effect.forEach(entities, readableProjectsIn, { concurrency: 4 });
     return found.flat();
   });
 
   return ApertureConnection.of({
     request,
     readableProjects,
+    readableProjectsIn,
     resolveObjects,
     searchObjects,
     viewer,

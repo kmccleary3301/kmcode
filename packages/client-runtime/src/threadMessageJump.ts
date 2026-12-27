@@ -46,8 +46,8 @@ export function pendingThreadMessageJump(threadKey: string): ThreadMessageJump |
 export function threadMessageJumpProgress(message: string, text: string | undefined): number {
   const flat = (value: string) => value.replace(/\s+/g, " ").trim();
   const whole = flat(message);
-  const part = flat(text?.replace(/^…|…$/g, "") ?? "");
-  return part ? Math.max(0, whole.indexOf(part)) / whole.length : 0;
+  const at = whole.indexOf(flat(text?.replace(/^…|…$/g, "") ?? ""));
+  return at > 0 ? at / whole.length : 0;
 }
 
 export function finishThreadMessageJump(threadKey: string): void {

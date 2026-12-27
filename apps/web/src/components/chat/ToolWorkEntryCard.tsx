@@ -937,6 +937,8 @@ export function ToolWorkEntryCard(props: {
       projectedSource !== null &&
       commandOutput === null &&
       commandOutputError === null);
+  const awaitsOutput =
+    cardBodyOpen && paneModel.output === null && (isWorkActive || outputOnItsWay);
   // Output on its way gets a moment to arrive, so the panel opens once, at its full height.
   const bodyOpen = cardBodyOpen && (bodyShown || !outputOnItsWay);
   if (bodyShown !== bodyOpen) setBodyShown(bodyOpen);
@@ -1478,6 +1480,7 @@ export function ToolWorkEntryCard(props: {
             aria-expanded={cardDisclosure.open}
             aria-controls={cardBodyId}
             data-instant={cardDisclosure.instant || undefined}
+            data-awaits-output={awaitsOutput || undefined}
             aria-label={[
               [summaryData.verb, objectText].filter(Boolean).join(" "),
               summaryData.folder,

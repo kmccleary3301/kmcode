@@ -78,6 +78,7 @@ class T3ListEaseModule : Module() {
       Prop("placedScale") { view: T3ListEaseView, value: Double -> view.placedScale = value.toFloat() }
       Prop("openingInset") { view: T3ListEaseView, value: Double -> view.openingInset = value }
       Prop("openingOffset") { view: T3ListEaseView, value: Double -> view.openingOffset = value }
+      Prop("jumping") { view: T3ListEaseView, value: Boolean -> view.jumping = value }
       Prop("feedEdge") { view: T3ListEaseView, tag: Int -> view.edgeTag = tag }
       Prop("cue") { view: T3ListEaseView, value: String? -> view.setCue(value) }
       Prop("reservingReply") { view: T3ListEaseView, value: Boolean -> view.reservingReply = value }
@@ -110,6 +111,11 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   private var changingScale = false
   var openingInset = -1.0
   var openingOffset = -1.0
+  var jumping = false
+    set(value) {
+      field = value
+      invalidate()
+    }
   private var placing = false
   private var openingAtMessage = false
   var edgeTag = -1
@@ -245,7 +251,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     if (dragging || placedScale == scale || (expired && placedScale != 0f)) changingScale = false
     val inset = (topInset * scale).roundToInt()
     val returning = disclosure?.returning == true
-    val ready = content != null && rows.pageReady(content, end, inset) && !changingScale &&
+    val ready = content != null && rows.pageReady(content, end, inset) && !changingScale && !jumping &&
       !(returning && !rows.endIsMeasured())
     if (ready) {
       if (heldSince != 0L) removeCallbacks(letGo)
@@ -558,13 +564,13 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     // A failed page is a measured collapse too. Its first Yoga layout
     // precedes the virtualizer's correction of the rest of the list.
     if (!dragging && disclosure == null) {
-      rows.shrinkingPage()?.let { page ->
+      val inset = (topInset * resources.displayMetrics.density).roundToInt()
+      rows.shrinkingPage(inset)?.let { page ->
         // A collapse takes over scroll positioning just like an explicit fold.
         // Otherwise ScrollView can fling past the checked rows during draw.
         (list as? ReactScrollView)?.abortAnimation()
         val previous = rows[page]
-        disclosure = Disclosure(false, list, page, (topInset * resources.displayMetrics.density).roundToInt(),
-          null, previous.height, previous.top - rows.scroll, !reading)
+        disclosure = Disclosure(false, list, page, inset, null, previous.height, previous.top - rows.scroll, !reading)
       }
     }
     val fold = disclosure?.takeIf { it.attached(list) }
@@ -589,7 +595,17 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       }
       moving = true
     }
+    val seen = rows.scroll
+    val resting = rows.scrolled == 0
     rows.note(content, list.scrollY)
+    // Android clamps once for all the rows that shrink in one frame. The list allows for
+    // a clamp per row, so near the end two failed pages would leave the reader off by one.
+    if (reading && resting && !dragging && !revealing && !jumping && rows.growth < 0 &&
+        seen > list.scrollY + (list.fromEnd() ?: 0)) {
+      val before = list.scrollY
+      list.scrollBy(0, rows.slip(list.height))
+      rows.exchanged(list.scrollY - before)
+    }
     val glide = glides() && follow && held == null && !keyboard.running && !watching
     if (!glide) promotion = null
     // Anchor to the promoted card. A folded tool above it can disappear

@@ -154,6 +154,10 @@ class ListEaseTest {
       assertEquals(0f, page.translationY)
       page.bottom = 260
       assertEquals(page, rows.shrinkingPage())
+      page.bottom = 4925
+      rows.note(content, 4925)
+      page.bottom = 260
+      assertNull(rows.shrinkingPage())
     } finally {
       activity.pause().stop().destroy()
     }
@@ -802,8 +806,12 @@ class ListEaseTest {
     content.bottom -= 162
     rows.note(content, 138)
     assertTrue(space.step(content, 2.625f))
-    assertEquals(300f, rows.scroll - content.translationY)
-    ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+    repeat(8) {
+      assertEquals(300f, rows.scroll - content.translationY)
+      ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+      rows.note(content, 138)
+      space.step(content, 2.625f)
+    }
     content.bottom += 233
     rows.note(content, 371)
     assertTrue(space.step(content, 2.625f))
@@ -814,6 +822,51 @@ class ListEaseTest {
       space.step(content, 2.625f)
     }
     assertEquals(0f, content.translationY)
+  }
+
+  @Test
+  fun aReplyEstimatedAtMoreThanAPageKeepsThePromptStill() {
+    val list = ScrollView(context)
+    list.addView(content)
+    list.layout(0, 0, 300, 800)
+    content.layout(0, 0, 300, 1800)
+    area.layout(0, 0, 300, 1800)
+    containers.layout(0, 0, 300, 1800)
+    reply.layout(0, 100, 300, 1800)
+    rows.note(content, 1000)
+    content.bottom -= 160
+    rows.note(content, 840)
+    assertTrue(space.step(content, 2.625f))
+    content.bottom += 2000
+    containers.bottom += 2000
+    rows.note(content, 2840)
+    assertTrue(space.step(content, 2.625f))
+    assertEquals(1000f, rows.scroll - content.translationY)
+    ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+    content.bottom -= 1800
+    containers.bottom -= 1800
+    reply.bottom += 200
+    rows.note(content, 1040)
+    space.step(content, 2.625f)
+    assertEquals(1000f, rows.scroll - content.translationY, 20f)
+  }
+
+  @Test
+  fun aRowThatRisesFurtherThanTheScrollIsPutBack() {
+    prompt.layout(0, 0, 300, 5000)
+    reply.layout(0, 5000, 300, 6000)
+    val spare = View(context)
+    containers.addView(spare)
+    spare.layout(0, 9000, 300, 9100)
+    rows.note(content, 5100)
+    assertEquals(0, rows.slip(800))
+    prompt.bottom -= 3500
+    reply.offsetTopAndBottom(-3500)
+    spare.offsetTopAndBottom(-8000)
+    rows.note(content, 5100 - 3630)
+    assertEquals(130, rows.slip(800))
+    rows.note(content, 1470)
+    assertEquals(0, rows.slip(800))
   }
 
   @Test

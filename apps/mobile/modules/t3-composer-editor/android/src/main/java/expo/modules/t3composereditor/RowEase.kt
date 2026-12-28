@@ -166,9 +166,10 @@ internal class Rows {
     views.sortBy { this[it].top }
   }
 
-  fun shrinkingPage() = views.firstOrNull {
+  /** A page that ends above [inset] is out of sight, and the list keeps the reader's place itself. */
+  fun shrinkingPage(inset: Int = 0) = views.firstOrNull {
     val row = this[it]
-    row.pageCollapsed(row.height, it.height) && it.isAttachedToWindow
+    row.top + row.height > scroll + inset && row.pageCollapsed(row.height, it.height) && it.isAttachedToWindow
   }
 
   private val bounds = Rect()
@@ -239,6 +240,23 @@ internal class Rows {
       through = last
     }
     extend(end)
+  }
+
+  /** The list keeps room at its end for a row it has not measured yet. */
+  fun reservesEnd(): Boolean {
+    val last = views.lastOrNull() ?: return false
+    val layer = last.parent as? ViewGroup ?: return false
+    return layer.height - last.bottom > AT_END_PX
+  }
+
+  /** How far down the first row the reader saw a frame ago has moved on screen since. */
+  fun slip(viewport: Int): Int {
+    val from = scroll - scrolled
+    val row = views.map { this[it] }.filter { row ->
+      val top = row.top + (row.move ?: return@filter false)
+      top + row.previousHeight > from && top < from + viewport
+    }.minByOrNull { it.top + checkNotNull(it.move) } ?: return 0
+    return -checkNotNull(row.move) - scrolled
   }
 
   // LegendList can extend the layer one commit before it moves the cells.

@@ -25,6 +25,8 @@ internal class SpaceEase(private val rows: Rows) {
   private var offset = 0f
   private var speed = 0f
   private var steppedAt = 0L
+  /** Resting rows take back lost space from here on. */
+  private var settlesAt = 0L
 
   fun reset(content: View? = null) {
     content?.translationY = 0f
@@ -48,6 +50,9 @@ internal class SpaceEase(private val rows: Rows) {
     if (offset == 0f) {
       speed = 0f
       steppedAt = AnimationUtils.currentAnimationTimeMillis()
+      // The row that needs this space is often one commit behind the one that
+      // left it. Going down for it and up again would nudge the whole page.
+      settlesAt = if (distance < 0f) steppedAt + SHRINK_WAIT_MS else 0L
     }
     offset += distance
   }
@@ -72,9 +77,10 @@ internal class SpaceEase(private val rows: Rows) {
     val jump = maxOf(movement, minOf(0, rows.growth - correction))
     if (movement < jump) offset = maxOf(0f, offset + movement - jump)
     // Only glide overlapping pages. Rows.pageReady owns the exchange
-    // when a change leaves no common screen space.
+    // when a change leaves no common screen space. The list can reserve more
+    // than a page for a new reply until it is measured, one commit later.
     val list = content.parent as? ScrollView
-    if (list != null &&
+    if (list != null && !rows.reservesEnd() &&
         abs(offset + jump) >= list.height - list.paddingBottom - list.paddingTop) {
       reset()
       content.translationY = edgeShift ?: 0f
@@ -91,6 +97,8 @@ internal class SpaceEase(private val rows: Rows) {
     val now = AnimationUtils.currentAnimationTimeMillis()
     val seconds = minOf(now - steppedAt, LONGEST_FRAME_MS) / 1000f
     steppedAt = now
+    if (offset < 0f && now < settlesAt) return
+    settlesAt = 0L
     val before = offset
     val decay = exp(-SPRING * seconds)
     val pull = speed + SPRING * offset
@@ -131,6 +139,7 @@ internal class SpaceEase(private val rows: Rows) {
     const val TOP_SPEED_DP = 1000f
     const val SPEED_UP_DP = 6000f
     const val LONGEST_FRAME_MS = 34L
+    const val SHRINK_WAIT_MS = 200L
     const val REST_PX = 0.5f
   }
 }

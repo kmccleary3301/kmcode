@@ -400,12 +400,15 @@ export function WorkDisclosure({
   expanded,
   loading,
   onToggle,
+  onPrepare,
   agents,
   label,
 }: {
   expanded: boolean;
   loading?: boolean;
   onToggle: () => void;
+  /** Fetches what it holds, so a press opens it at once. */
+  onPrepare?: (() => void) | undefined;
   agents: Extract<TimelineRow, { kind: "turn-fold" }>["agents"];
   label: ReactNode;
 }) {
@@ -417,6 +420,7 @@ export function WorkDisclosure({
       aria-expanded={expanded}
       data-scroll-anchor-ignore
       onClick={onToggle}
+      onPointerMove={onPrepare}
       aria-busy={loading}
       className="flex min-w-0 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
     >

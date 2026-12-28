@@ -1483,7 +1483,7 @@ describe("MessagesTimeline work rows", () => {
     await click(output);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     await click(toggle);
-    expect(screen.container.contains(output)).toBe(false);
+    await vi.waitFor(() => expect(screen.container.contains(output)).toBe(false));
   });
 
   it("shows the absolute path once in an expanded missing-file error", async () => {
@@ -2352,7 +2352,7 @@ describe("MessagesTimeline agent messages", () => {
     expect(onOpenThread).toHaveBeenCalledWith(SENDER_THREAD_ID, ENVIRONMENT_ID);
 
     await click(screen.button(/^Agent/));
-    expect(screen.text()).not.toContain("drops the index");
+    await vi.waitFor(() => expect(screen.text()).not.toContain("drops the index"));
 
     // The linked sender shows the title it sent, and its thread cannot be opened from here.
     await click(screen.button(/^Release lead/));

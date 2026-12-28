@@ -27,19 +27,6 @@ export function toCollapsedKey(disclosureKey: string): string {
   return `${disclosureKey}-collapsed`;
 }
 
-/**
- * Checks whether an interaction event was initiated by keyboard activation
- * (e.g. Enter or Space on a button, where event.detail === 0 or pointerType is empty).
- */
-function isKeyboardActivation(event?: React.SyntheticEvent | Event | null): boolean {
-  if (!event) return false;
-  const native = "nativeEvent" in event ? event.nativeEvent : event;
-  if ("key" in event || "key" in native) return true;
-  if ("detail" in event && event.detail === 0) return true;
-  if ("detail" in native && native.detail === 0) return true;
-  return "pointerType" in native && native.pointerType === "";
-}
-
 export interface UseActivityDisclosureOptions {
   /** Optional cache set storing disclosure states (e.g. thread/timeline cache). */
   readonly cache?: Set<string> | undefined;
@@ -53,14 +40,14 @@ export interface UseActivityDisclosureOptions {
 
 export interface UseActivityDisclosureResult {
   readonly open: boolean;
-  readonly toggle: (event?: React.MouseEvent<HTMLElement> | React.SyntheticEvent) => void;
+  readonly toggle: () => void;
   readonly onOpenChange: (open: boolean) => void;
   readonly instant: boolean;
 }
 
 /**
- * Hook coordinating controlled progressive disclosure state with cache overrides,
- * instant keyboard toggling, and reduced-motion guards.
+ * Hook coordinating controlled progressive disclosure state with cache overrides
+ * and reduced-motion guards.
  */
 export function useActivityDisclosure(
   options: UseActivityDisclosureOptions,
@@ -76,20 +63,11 @@ export function useActivityDisclosure(
     readonly values: ReadonlyMap<string, boolean>;
   } | null>(null);
 
-  // Track key and defaultOpen changes to clear manual keyboard instant mode
   const [prevKey, setPrevKey] = useState(disclosureKey);
-  const [prevDefaultOpen, setPrevDefaultOpen] = useState(defaultOpen);
-  const [manualInstant, setManualInstant] = useState(false);
 
   const isKeyChanged = disclosureKey !== prevKey;
   if (isKeyChanged) {
     setPrevKey(disclosureKey);
-    setManualInstant(false);
-  }
-
-  if (defaultOpen !== prevDefaultOpen) {
-    setPrevDefaultOpen(defaultOpen);
-    setManualInstant(false);
   }
 
   const localOverride =
@@ -100,8 +78,7 @@ export function useActivityDisclosure(
 
   const open = override ?? defaultOpen;
 
-  const updateOverride = (nextOpen: boolean, isKeyboard: boolean) => {
-    setManualInstant(isKeyboard);
+  const onOpenChange = (nextOpen: boolean) => {
     if (cache !== undefined) {
       if (nextOpen) {
         cache.delete(explicitCollapsedKey);
@@ -118,16 +95,8 @@ export function useActivityDisclosure(
     });
   };
 
-  const onOpenChange = (nextOpen: boolean) => {
-    updateOverride(nextOpen, prefersReducedMotion);
-  };
-
-  const toggle = (event?: React.MouseEvent<HTMLElement> | React.SyntheticEvent) => {
-    const isKeyboard = isKeyboardActivation(event);
-    updateOverride(!open, isKeyboard || prefersReducedMotion);
-  };
-
-  const instant = prefersReducedMotion || isKeyChanged || manualInstant;
+  const toggle = () => onOpenChange(!open);
+  const instant = prefersReducedMotion || isKeyChanged;
 
   return {
     open,
@@ -144,11 +113,23 @@ export interface ActivityDisclosurePanelProps extends React.HTMLAttributes<HTMLD
   readonly children?: React.ReactNode | undefined;
 }
 
+/** A panel that closes keeps what it held, though its owner drops it with the press. */
+const HeldContent = React.memo(
+  function HeldContent({
+    children,
+  }: {
+    readonly open: boolean;
+    readonly children: React.ReactNode;
+  }) {
+    return children;
+  },
+  (_, next) => !next.open,
+);
+
 /**
  * Animated collapsible panel using cross-browser grid-template-rows: 0fr ↔ 1fr
- * over --motion-open and --motion-close, instant keyboard toggles, reduced-motion
- * bypass, immediate closed/closing inertness, and a glide for content that changes
- * while open.
+ * over --motion-open and --motion-close, reduced-motion bypass, immediate
+ * closed/closing inertness, and a glide for content that changes while open.
  */
 export const ActivityDisclosurePanel = React.forwardRef<
   HTMLDivElement,
@@ -219,7 +200,7 @@ export const ActivityDisclosurePanel = React.forwardRef<
       >
         <div ref={outerRef} className="activity-disclosure-inner">
           <div ref={contentRef} className="activity-disclosure-content">
-            {children}
+            <HeldContent open={open}>{children}</HeldContent>
           </div>
         </div>
       </CollapsiblePrimitive.Panel>

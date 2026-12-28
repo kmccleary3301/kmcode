@@ -81,9 +81,9 @@ function TranscriptReplay({ style }: { readonly style: TranscriptStyle }) {
     viewport.jumpToEnd();
   };
   /** The finished recording leaves before its first moment comes in, so neither cuts to the other. */
-  const restart = async (instant: boolean) => {
+  const restart = async () => {
     const view = stage.current;
-    const node = view && !instant && motionPreference(view) !== "off" ? view : null;
+    const node = view && motionPreference(view) !== "off" ? view : null;
     const leaving = node?.animate([{}, { opacity: 0 }], {
       duration: FEEDBACK_MS,
       easing: ARRIVE_EASING,
@@ -108,8 +108,8 @@ function TranscriptReplay({ style }: { readonly style: TranscriptStyle }) {
           variant="ghost"
           aria-label={action}
           title={action}
-          onClick={(event) => {
-            if (atEnd) void restart(event.detail === 0);
+          onClick={() => {
+            if (atEnd) void restart();
             else setPlayback({ position, playing: !playing });
           }}
         >

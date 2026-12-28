@@ -1711,12 +1711,12 @@
   display: flow-root;
   transition: opacity 140ms var(--ease-disclosure) 40ms;
 }
-/* Text shows once there is room for it, and goes before the rows close over it. */
+/* Text shows once there is room for it, and fades while the rows close over it. */
 .activity-disclosure-panel:is(:not([data-open]), [data-starting-style])
   > .activity-disclosure-inner
   > .activity-disclosure-content {
   opacity: 0;
-  transition: opacity var(--motion-exit) var(--ease-disclosure);
+  transition: opacity 180ms linear;
 }
 
 /* The transcript's rows travel over a panel at the foot of a row (rowGlide), so it takes its new
@@ -1738,7 +1738,7 @@
   overflow: visible;
 }
 
-/* Keyboard toggles and instant overrides skip disclosure transition without affecting child animations */
+/* With reduced motion the panel opens at once; what moves inside it keeps its own rules. */
 .activity-disclosure-panel[data-instant],
 .activity-disclosure-panel[data-instant]
   > .activity-disclosure-inner

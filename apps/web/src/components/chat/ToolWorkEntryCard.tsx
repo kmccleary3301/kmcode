@@ -1489,9 +1489,9 @@ export function ToolWorkEntryCard(props: {
             ]
               .filter(Boolean)
               .join(", ")}
-            onClick={(event) => {
+            onClick={() => {
               props.onToggleEntry?.(cardDisclosure.open);
-              cardDisclosure.toggle(event);
+              cardDisclosure.toggle();
               syncLayout();
             }}
           >

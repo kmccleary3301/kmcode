@@ -272,10 +272,10 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
               variant="outline"
               data-scroll-anchor-ignore
               aria-expanded={expanded}
-              onClick={(event) => {
+              onClick={() => {
                 if (showPreview)
                   setPreviewHeight(content.current?.parentElement?.getBoundingClientRect().height);
-                pressFold(event);
+                pressFold();
                 setExpanded((value) => !value);
               }}
             >

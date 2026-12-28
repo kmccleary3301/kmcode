@@ -82,10 +82,10 @@ export function usePressedFold(contentRef: RefObject<HTMLElement | null>) {
       clip.removeAttribute("data-glide");
     };
   });
-  return (event: { readonly detail: number }) => {
+  return () => {
     const clip = contentRef.current?.parentElement;
     if (!clip) return;
-    if (event.detail === 0 || prefersReducedMotion()) {
+    if (prefersReducedMotion()) {
       pressed.current.run?.cancel();
       return;
     }

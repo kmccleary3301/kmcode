@@ -262,14 +262,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.folded-message-header .user-message-folded-summary[data-repeated] {
-  transition: opacity 140ms var(--ease-disclosure) 40ms;
-}
 .folded-message-header[aria-expanded="true"] .user-message-folded-summary[data-repeated] {
   opacity: 0;
-  transition: opacity var(--motion-exit) var(--ease-disclosure);
 }
-.folded-message-header[data-instant] .user-message-folded-summary {
+/* The card clips at its foot, so the message can start its way in the header (useLineTravel). */
+.folded-message .activity-disclosure-inner {
+  overflow: visible;
+}
+.folded-message .activity-disclosure-content {
+  opacity: 1 !important;
   transition: none;
 }
 .folded-message-header .user-message-folded-time {
@@ -642,6 +643,11 @@
   color: var(--muted-foreground);
   font-size: 0.875rem;
   line-height: 1.5rem;
+}
+/* The line of a thought leaves its row for the body, so nothing around it may clip (useLineTravel). */
+[data-work-log-line] :has(> [data-thought-line]),
+[data-work-log-line] :has([data-thought-line]) {
+  overflow: visible;
 }
 .cursor-thinking-scroller [data-bottom-stick-viewport] {
   max-height: min(10rem, 40dvh);

@@ -52,6 +52,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { workGroupImageGallery } from "./markdownImageGallery";
+import { useHeldOpen, useLineTravel } from "./lineTravel";
 import { McpSignInAction } from "./McpSignInAction";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
@@ -693,14 +694,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     syncLayout();
   };
   const isReasoning = workEntry.itemType === "reasoning";
+  const thoughtHeld = useHeldOpen(isReasoning && expanded);
+  const thought = useLineTravel(expanded);
   const questionHeading = workEntry.questionAnswer
     ? getQuestionTextPreview(workEntry.questionAnswer)
     : "";
+  const thoughtName = workEntry.toolLifecycleStatus === "inProgress" ? gt`Thinking` : gt`Thought`;
   const previewText =
     isReasoning && expanded
-      ? workEntry.toolLifecycleStatus === "inProgress"
-        ? gt`Thinking`
-        : gt`Thought`
+      ? thoughtName
       : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
   const item = workEntry.projectedItem?.item;
   const labelOnly = item !== undefined && inspectorRepeatsLabel(item, previewText);
@@ -856,12 +858,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         }
       >
         {!warning ? (
-          <p className="ms-7.5 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground/80">
+          <p className="ms-6 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground/80">
             {item.failure.message}
           </p>
         ) : null}
         {verificationUrl !== undefined ? (
-          <div className="ms-7.5 pb-1">
+          <div className="ms-6 pb-1">
             <Button
               size="xs"
               variant="outline"
@@ -873,7 +875,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           </div>
         ) : null}
         {retryRunId !== null && onRetryWorkspacePreparation ? (
-          <div className="ms-7.5 pb-1">
+          <div className="ms-6 pb-1">
             <Button
               type="button"
               size="xs"
@@ -1083,27 +1085,45 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               ref={labelRef}
               className={cn(
                 answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
-                wrapLabel ? "whitespace-pre-wrap wrap-anywhere" : "truncate",
+                wrapLabel
+                  ? "whitespace-pre-wrap wrap-anywhere"
+                  : isReasoning
+                    ? "cursor-thinking-header relative"
+                    : "truncate",
                 selectableLabel && "select-text!",
-                isReasoning ? "cursor-thinking-header relative" : headingClass,
+                !isReasoning && headingClass,
               )}
             >
               {isReasoning && props.from ? (
                 <span aria-hidden className="roll-out" data-from={props.from} />
               ) : null}
-              {isReasoning && !expanded ? (
-                <ChatMarkdown
-                  inline
-                  className={cn("thinking-trace truncate", props.from && "motion-swap-text")}
-                  text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
-                  cwd={ctx.markdownCwd}
-                  parseRawHtml={false}
-                  extensions={
-                    workEntry.toolLifecycleStatus === "inProgress"
-                      ? thoughtPreviewMarkdown(gt`Thinking`)
-                      : thoughtPreviewMarkdown(gt`Thought`)
-                  }
-                />
+              {isReasoning ? (
+                <>
+                  <span
+                    aria-hidden={!expanded}
+                    className={cn(
+                      "absolute inset-y-0 start-0 transition-opacity duration-(--motion-exit) ease-linear motion-reduce:transition-none",
+                      !expanded && "opacity-0",
+                    )}
+                  >
+                    {thoughtName}
+                  </span>
+                  <span
+                    ref={thought.line}
+                    data-thought-line
+                    aria-hidden={expanded}
+                    className={cn("min-w-0 truncate", expanded && "opacity-0")}
+                  >
+                    <ChatMarkdown
+                      inline
+                      className={cn("thinking-trace truncate", props.from && "motion-swap-text")}
+                      text={sliceThoughtPreviewSource(workEntry.detail ?? thoughtName)}
+                      cwd={ctx.markdownCwd}
+                      parseRawHtml={false}
+                      extensions={thoughtPreviewMarkdown(thoughtName)}
+                    />
+                  </span>
+                </>
               ) : threadLabel ? (
                 <ThreadReadLabel label={threadLabel} linked={ctx.threadRef !== null} />
               ) : (
@@ -1204,7 +1224,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           questions={userInputRequestQuestions(workEntry.structuredPayload)}
         />
       ) : null}
-      {expanded && isReasoning ? <ReasoningTraceContent entries={[workEntry]} /> : null}
+      {thoughtHeld ? (
+        <div ref={thought.body} inert={!expanded} className={cn(!expanded && "h-0 opacity-0")}>
+          <ReasoningTraceContent entries={[workEntry]} />
+        </div>
+      ) : null}
       {expanded &&
       !isReasoning &&
       !labelOnly &&
@@ -1262,7 +1286,7 @@ function QuestionAnswerHistory({
   }));
   const urls = useAssetUrls(activeThreadEnvironmentId, resources);
   return (
-    <div className="ms-7.5 mt-2 space-y-2" onClick={stopRowToggle}>
+    <div className="ms-6 mt-2 space-y-2" onClick={stopRowToggle}>
       {entries.map((entry) => {
         return (
           <div key={entry.id} className="space-y-1">

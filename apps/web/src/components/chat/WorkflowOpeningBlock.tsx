@@ -244,8 +244,8 @@ function WorkflowScript(props: { readonly script: string }) {
             size="xs"
             variant="ghost-muted"
             aria-expanded={expanded}
-            onClick={(event) => {
-              pressFold(event);
+            onClick={() => {
+              pressFold();
               setExpanded((value) => !value);
             }}
           >

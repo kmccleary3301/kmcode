@@ -41,7 +41,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { motionPreference } from "~/lib/motion";
+import { FADE_EASING, FADE_IN_MS, FADE_OUT_MS, motionPreference } from "~/lib/motion";
 import { dropPrompt, promotePrompt, settlePrompt } from "./promptMotion";
 import type { useQueuedFlight } from "./useQueuedFlight";
 import { GLIDE_ID, SEND_ADJUST_MS, SEND_TIMING } from "./rowGlide";
@@ -85,7 +85,7 @@ export interface EditQueuedRunRequest {
   readonly attachments: ReadonlyArray<ContractChatAttachment>;
 }
 
-// A longer queue shows its first messages and a button that shows the rest.
+// A longer queue shows the message that goes next, the newest one, and a button that shows the rest.
 const QUEUE_VISIBLE_ROWS = 3;
 /** A send this slow says which message it is about. */
 const SLOW_SEND_MS = 600;
@@ -318,16 +318,21 @@ export function QueuedRunsControl({
   );
   const previousOrder = useRef("");
   const collapsible = items.length > QUEUE_VISIBLE_ROWS;
-  const visibleItems = collapsible && !showAll ? items.slice(0, QUEUE_VISIBLE_ROWS - 1) : items;
-  const hidden = items
-    .slice(visibleItems.length)
-    .map((item) => item.messageId ?? item.key)
-    .join("|");
+  const collapsed = collapsible && !showAll;
+  // The newest one stays, so a message just sent has a card to land on.
+  const visibleItems = collapsed ? [items[0]!, items.at(-1)!] : items;
+  const hidden = collapsed
+    ? items
+        .slice(1, -1)
+        .map((item) => item.messageId ?? item.key)
+        .join("|")
+    : "";
+  const previousHidden = useRef("");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A draft on its way to a card behind "Show all" ends before the paint.
   useLayoutEffect(() => {
     for (const id of hidden.split("|")) dropPrompt(id);
   }, [hidden]);
-  // Measure from the fixed bottom of the list. React owns removals, so no fading deletion
+  // Measure from the fixed bottom of the queue. React owns removals, so no fading deletion
   // copy competes with the promoted message, even when the list itself goes away.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure surviving queue cards before paint.
   useLayoutEffect(() => {
@@ -337,10 +342,23 @@ export function QueuedRunsControl({
     const before = prior.current;
     const next = new Map<HTMLElement, number>();
     prior.current = next;
+    const wasHidden = previousHidden.current.split("|");
+    previousHidden.current = hidden;
     if (!ol) return;
-    const bottom = ol.offsetHeight;
-    for (const card of ol.querySelectorAll<HTMLElement>(":scope > li"))
+    const bottom = ol.parentElement!.offsetHeight - ol.offsetTop;
+    for (const card of ol.querySelectorAll<HTMLElement>(":scope > [data-queued-message-id]"))
       next.set(card, card.offsetTop - bottom);
+    // A card that folds away fades where it stood, and one that comes back fades in.
+    if (motionPreference(ol) === "full") {
+      const folded = hidden.split("|");
+      for (const [card, top] of before) {
+        if (card.isConnected || !folded.includes(card.dataset.queuedMessageId ?? "")) continue;
+        fadeFolded(ol, card, top + bottom);
+      }
+      for (const card of next.keys())
+        if (!before.has(card) && wasHidden.includes(card.dataset.queuedMessageId ?? ""))
+          card.animate({ opacity: [0, 1] }, { duration: FADE_IN_MS, easing: FADE_EASING });
+    }
     // A message in flight holds and moves the cards along with the rows.
     if (flightRef.current) settlePrompt(flightRef.current.id);
     if (ol.closest<HTMLElement>(".messages-timeline-scroll")?.dataset.promptScroll !== undefined)
@@ -362,7 +380,7 @@ export function QueuedRunsControl({
         duration: before.size === next.size ? SEND_ADJUST_MS : SEND_TIMING.duration,
       });
     }
-  }, [order, list, flightRef]);
+  }, [order, hidden, list, flightRef]);
   if (empty) return null;
   const slowIndex = slowRunId === null ? -1 : items.findIndex((item) => item.runId === slowRunId);
 
@@ -421,7 +439,8 @@ export function QueuedRunsControl({
           : gt`Sending queued message ${{ position: slowIndex + 1 }} of ${{ count: items.length }}`}
       </span>
       <ol ref={list} className="relative flex flex-col items-end gap-3" id={queueListId}>
-        {visibleItems.map((item, position) => {
+        {visibleItems.map((item, index) => {
+          const position = collapsed && index > 0 ? items.length - 1 : index;
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
             ? ""
             : trimMessageText(
@@ -429,7 +448,6 @@ export function QueuedRunsControl({
                   replaceComposerContextReferences(item.text, (reference) => reference.label),
                 ),
               );
-          const lastCollapsedRow = collapsible && !showAll && position === visibleItems.length - 1;
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
           const sending = item.runId !== null && item.runId === slowRunId;
           // The server decides on the agent's text, and a goal command can stop the turn.
@@ -479,11 +497,8 @@ export function QueuedRunsControl({
                               disabled={busyRunId !== null || beforeRunId === undefined}
                               onClick={() => {
                                 if (item.runId === null || beforeRunId === undefined) return;
-                                void move(
-                                  item.runId,
-                                  beforeRunId,
-                                  id === "moveDown" && lastCollapsedRow,
-                                );
+                                // The card can go where it would be folded away.
+                                void move(item.runId, beforeRunId, collapsed);
                               }}
                             />
                           }
@@ -641,7 +656,7 @@ export function QueuedRunsControl({
         })}
       </ol>
       {collapsible ? (
-        <div className="self-end pe-1 text-xs pointer-coarse:[&_[data-slot=inline-button]]:relative pointer-coarse:[&_[data-slot=inline-button]]:after:absolute pointer-coarse:[&_[data-slot=inline-button]]:after:-inset-x-1.5 pointer-coarse:[&_[data-slot=inline-button]]:after:-inset-y-3.5">
+        <div className="self-end pe-1 text-xs transition-opacity duration-150 ease-out starting:opacity-0 pointer-coarse:[&_[data-slot=inline-button]]:relative pointer-coarse:[&_[data-slot=inline-button]]:after:absolute pointer-coarse:[&_[data-slot=inline-button]]:after:-inset-x-1.5 pointer-coarse:[&_[data-slot=inline-button]]:after:-inset-y-3.5">
           <InlineButton
             tone="muted"
             aria-expanded={showAll}
@@ -668,6 +683,20 @@ export function QueuedRunsControl({
       ) : null}
     </section>
   );
+}
+
+/** React is done with a removed card, so the card itself can fade out, as nothing to the app. */
+function fadeFolded(list: HTMLElement, card: HTMLElement, top: number) {
+  card.removeAttribute("data-queued-message-id");
+  card.ariaHidden = "true";
+  card.inert = true;
+  Object.assign(card.style, { position: "absolute", top: `${top}px`, right: "0" });
+  list.append(card);
+  const fade = card.animate(
+    { opacity: [1, 0] },
+    { duration: FADE_OUT_MS, easing: FADE_EASING, fill: "forwards" },
+  );
+  fade.onfinish = fade.oncancel = () => card.remove();
 }
 
 type QueuedRunMessage = NonNullable<ThreadQueueProjection["messages"][number]>;

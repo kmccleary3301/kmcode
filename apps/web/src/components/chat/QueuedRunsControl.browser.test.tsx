@@ -351,6 +351,37 @@ it("keeps Send now in place while the turn takes in the message before it", asyn
   await expect.element(button).not.toBeInTheDocument();
 });
 
+it("keeps the newest message in sight when a longer queue folds", async () => {
+  setup();
+  const show = (names: readonly string[]) => {
+    state.workflow = {
+      activeRun: { id: "run:active" },
+      canPromoteToSteer: false,
+      queuedRuns: names.map((name) => ({
+        run: { id: RunId.make(`run:${name}`), userMessageId: `message:${name}` },
+        text: name,
+        attachments: [],
+        stopBlocksPromotion: false,
+      })),
+    };
+  };
+  const shown = () =>
+    [...document.querySelectorAll("[data-thread-queue] ol > li")].map(
+      (card) => card.querySelector("[data-queued-message-text]")?.textContent,
+    );
+  show(["one", "two", "three"]);
+  await using screen = await renderQueue();
+  expect(shown()).toEqual(["one", "two", "three"]);
+  show(["one", "two", "three", "four"]);
+  await screen.rerender(<QueuedRunsControl {...baseProps} editBlockedReason="Sending" />);
+  await vi.waitFor(() => expect(shown()).toEqual(["one", "four"]));
+  await expect.element(page.getByLabelText("Queued message 4 of 4, not sent")).toBeVisible();
+  await page.getByRole("button", { name: "Show all 4 queued" }).click();
+  expect(shown()).toEqual(["one", "two", "three", "four"]);
+  await page.getByRole("button", { name: "Show fewer" }).click();
+  await vi.waitFor(() => expect(shown()).toEqual(["one", "four"]));
+});
+
 it("shows a queued code fragment with its first line's indentation", async () => {
   setup();
   const fragment = "  retries: 3\n  timeout: 30";

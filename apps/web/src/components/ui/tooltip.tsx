@@ -197,7 +197,6 @@ function TooltipPopup({
               "max-w-[min(30rem,var(--available-width))] data-open:pointer-events-auto",
             className,
           )}
-          data-instant={instantPosition || undefined}
           data-slot="tooltip-popup"
           data-t3-part="tooltip"
           {...props}

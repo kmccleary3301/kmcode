@@ -75,6 +75,7 @@
 
 .chat-markdown .chat-markdown-table-container table {
   width: max-content;
+  margin: 0;
   min-width: 100%;
   border-collapse: collapse;
   overflow-wrap: normal;

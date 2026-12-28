@@ -2595,10 +2595,14 @@ body[data-keyboard-action]
 .chat-markdown ol,
 .chat-markdown blockquote,
 .chat-markdown pre,
-.chat-markdown .chat-markdown-table-container,
 .composer-tiptap ul,
 .composer-tiptap ol {
   margin: 0.65rem 0;
+}
+
+/* A grid needs a little more air than a code block to sit apart from the prose. */
+.chat-markdown .chat-markdown-table-container {
+  margin: 1rem 0;
 }
 
 :is(.chat-markdown, .composer-tiptap) h1,

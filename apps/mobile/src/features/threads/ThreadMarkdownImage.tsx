@@ -127,6 +127,8 @@ export function ThreadMarkdownImageView(props: {
   readonly unavailable: boolean;
   readonly unavailableDetail?: string | undefined;
   readonly alt: string | null;
+  /** False where the name already stands beside the picture. */
+  readonly caption?: boolean | undefined;
   readonly knownSize?: { readonly width: number; readonly height: number } | undefined;
   readonly format?: "svg";
   readonly actionsSource?: MediaActionsSource;
@@ -261,7 +263,7 @@ export function ThreadMarkdownImageView(props: {
           </PresentationSource>
         </GalleryPresentationSource>
       )}
-      {props.alt ? (
+      {props.alt && props.caption !== false ? (
         <Text selectable className="text-xs text-foreground-muted">
           {props.alt}
         </Text>
@@ -342,6 +344,7 @@ export function ThreadMarkdownImage(props: {
     { readonly _tag: "attachment" | "media-file" | "draft-workspace-file" | "tool-output-image" }
   >;
   readonly alt: string | null;
+  readonly caption?: boolean | undefined;
   /** The size its message recorded, used until the asset URL brings the file's own. */
   readonly storedSize?: { readonly width: number; readonly height: number } | undefined;
   readonly srcFragment?: string;
@@ -399,6 +402,7 @@ export function ThreadMarkdownImage(props: {
           : undefined
       }
       alt={props.alt}
+      caption={props.caption}
       actionsSource={props.actionsSource}
       onPressPreview={(source) => {
         const { uri: _uri, ...rest } = source as FilePreviewSource & { uri?: string };

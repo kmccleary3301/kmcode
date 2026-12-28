@@ -93,6 +93,21 @@ function toolVerb(toolName: string, running: boolean, resolve: M = mSource): str
   return running ? resolve(msg`Running ${{ name: title }}`) : resolve(msg`Ran ${{ name: title }}`);
 }
 
+// Some agents call the app's own tools from the shell, plain or in a loop that waits for a result.
+const APP_TOOL_COMMAND =
+  /^(?:(?:while|until|for)\b[^;]*;\s*do\s+|sleep\s+[\d.]+\w?\s*(?:;|&&)\s*)*(?:\w+=\$\()?(mcp__[\w-]+?__\w+)\b(?:\s+(?:-j|--json)\s+'([^']*)')?/u;
+
+function appToolCommand(command: string): { name: string; input: unknown } | null {
+  const [, name, json] = APP_TOOL_COMMAND.exec(commandHeadline(command).text) ?? [];
+  if (name === undefined || resolveT3McpToolDefinition(name) === null) return null;
+  try {
+    return { name, input: json === undefined ? {} : JSON.parse(json) };
+  } catch {
+    // The shell filled part of it in, so only the tool is known.
+    return { name, input: {} };
+  }
+}
+
 interface ToolVerbObject {
   readonly verb: string;
   readonly object: string;
@@ -402,10 +417,23 @@ export function workEntryStep(
   const running = entry.toolLifecycleStatus === "inProgress";
   const failed = workEntryDisplayIndicatesToolFailure(entry);
   const stopped = entry.toolLifecycleStatus === "stopped";
+  const appTool = item.type === "command_execution" ? appToolCommand(item.input) : null;
+  const toolStatus = failed ? "failed" : entry.toolLifecycleStatus;
   const tool =
     item.type === "dynamic_tool"
       ? resolveWorkEntryToolPresentation(entry, undefined, resolve)
-      : null;
+      : appTool
+        ? resolveWorkEntryToolPresentation(
+            {
+              label: entry.label,
+              toolTitle: appTool.name,
+              toolData: { input: appTool.input },
+              ...(toolStatus && { toolLifecycleStatus: toolStatus }),
+            },
+            undefined,
+            resolve,
+          )
+        : null;
   let verb: string;
   let object = "";
   let folder: string | undefined;
@@ -450,7 +478,7 @@ export function workEntryStep(
       return null;
     const name =
       item.type === "command_execution"
-        ? "bash"
+        ? (appTool?.name ?? "bash")
         : item.type === "file_change"
           ? item.title === "write"
             ? "write"
@@ -462,7 +490,7 @@ export function workEntryStep(
     if (!name) return null;
     const args =
       item.type === "command_execution"
-        ? { command: item.input }
+        ? (appTool?.input ?? { command: item.input })
         : item.type === "file_change"
           ? { path: firstOfMany(entry.changedFiles ?? [item.fileName]) }
           : item.type === "file_search"

@@ -16,6 +16,7 @@ import {
   workEntryDisplayIndicatesToolFailure,
   workEntriesViewedImages,
 } from "./presentation.js";
+import { workEntryStep } from "./toolStep.js";
 
 describe("contextCompactionTokenCounts", () => {
   it("formats both counts in the given locale", () => {
@@ -115,6 +116,33 @@ function commandItem(
     ...fields,
   };
 }
+
+describe("workEntryStep", () => {
+  it.each([
+    [`mcp__t3-code__t3_thread_list | jq .`, "Listed threads"],
+    [
+      `while true; do r=$(mcp__t3-code__t3_thread_wait -j '{"threadId":"a"}'); echo $r; done`,
+      "Waited for a thread",
+    ],
+    [`sleep 240; mcp__t3-code__task_status -j '{"taskId":"a"}'`, "Got delegated task status"],
+    [
+      `cd /tmp && mcp__t3-code__create_issue -j '{"title":"Slow rows"}'`,
+      "Filed an issue Slow rows",
+    ],
+    [`mcp__t3-code__t3_thread_read -j "$body"`, "Read a thread"],
+    [`mcp__other__lookup --id 4`, "Ran lookup --id 4"],
+  ])("names the app's own tool when a command calls it: %s", (input, expected) => {
+    const step = workEntryStep({
+      id: "w1",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      label: input,
+      tone: "tool",
+      toolLifecycleStatus: "completed",
+      structuredPayload: commandItem({ input }),
+    });
+    expect(step?.label).toBe(expected);
+  });
+});
 
 describe("workEntryIndicatesToolFailure", () => {
   const base = {

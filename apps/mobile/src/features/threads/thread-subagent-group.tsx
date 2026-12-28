@@ -366,12 +366,12 @@ function Launch({
         </View>
         <View className="min-w-0 shrink flex-row items-center gap-1.5">
           <View className="min-w-0 shrink flex-row flex-wrap items-center gap-x-1.5">
-            <Text className="text-[14px] leading-[20px] text-foreground-muted">{verb}</Text>
+            <Text className="text-[14px] leading-[20px] text-step">{verb}</Text>
             <View className="flex-row items-center gap-1.5">
               {!mixed ? (
                 <SubagentProviderMarkWithLookup agent={first} environmentId={environmentId} />
               ) : null}
-              <Text className="text-[14px] leading-[20px] text-foreground-secondary">{label}</Text>
+              <Text className="text-[14px] leading-[20px] text-step-detail">{label}</Text>
             </View>
             {alert ? (
               <Text

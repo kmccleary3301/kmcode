@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/work-log/background-work";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
@@ -1004,6 +1005,9 @@ function thoughtFitsRow(text: string, windowWidth: number, fontSize: number) {
   return /^[\x20-\u024f]+$/u.test(thought) && thought.length * fontSize * 0.48 <= room;
 }
 
+const LABEL_FILLS = { flex: 1, minWidth: 0 } as const;
+const LABEL_HUGS = { flexShrink: 1, minWidth: 0 } as const;
+
 const ThreadWorkLogRow = function ThreadWorkLogRow(
   props: Omit<
     ThreadWorkLogProps,
@@ -1030,6 +1034,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const { appearance, transcriptStyle, density, messageFontFamily } = useAppearancePreferences();
   const { width, fontScale } = useWindowDimensions();
   const { minimal, large, stack } = props.rowSizing;
+  // Minimal rows are lines of text, so what became of a step reads on right after it.
+  const hugs = minimal && !stack;
+  const labelSlot = hugs ? LABEL_HUGS : LABEL_FILLS;
   const { reduced } = useMobileMotion();
   const terminal = transcriptStyle === "terminal";
   const gt = useGT();
@@ -1151,7 +1158,6 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const failureItem = row.projectedItem.item;
   if (failureItem.type === "error" && failureItem.status === "failed") {
     const warning = failureItem.failure.class === "usage_limit";
-    const timestamp = new Date(row.createdAt);
     const resetAt = failureItem.failure.resetAt;
     // The reset time is the viewer's local time; naming the zone keeps it unambiguous.
     const resetTime = resetAt
@@ -1167,6 +1173,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         ? gt`Usage limit reached. Retry after ${{ resetTime }}.`
         : gt`Usage limit reached.`
       : row.summary;
+    const failedAt = <FailureTime at={row.createdAt} minimal={minimal} />;
     const errorRow = (
       <WorkLogPressable
         rowSizing={props.rowSizing}
@@ -1179,8 +1186,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         onLongPress={() => props.onCopyRow({ row, fetchedItem: null, isRead: false })}
       >
         <View className="flex-1 py-1">
-          <View className="flex-row items-center gap-1.5">
-            <WorkLogIconSlot>
+          <View className={minimal ? "flex-row gap-[8px]" : "flex-row items-center gap-1.5"}>
+            <WorkLogIconSlot minimal={minimal}>
               <WorkLogIcon
                 icon="exclamationmark.circle"
                 color={props.iconSubtleColor}
@@ -1201,23 +1208,17 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 <T>Copied</T>
               </Text>
             ) : null}
-            <Text
-              accessibilityLabel={timestamp.toLocaleString()}
-              className="shrink-0 text-xs text-foreground-muted"
-            >
-              {timestamp.toLocaleString(undefined, {
-                month: "short",
-                day: "numeric",
-                hour: "numeric",
-                minute: "2-digit",
-              })}
-            </Text>
+            {minimal ? null : failedAt}
           </View>
           {!warning ? (
-            <Text selectable className="ml-7 text-sm text-foreground">
+            <Text
+              selectable
+              className={minimal ? "ml-[24px] text-sm text-step" : "ml-7 text-sm text-foreground"}
+            >
               {failureItem.failure.message}
             </Text>
           ) : null}
+          {minimal ? <View className="ml-[24px] mt-0.5 flex-row">{failedAt}</View> : null}
           {failureItem.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE &&
           failureItem.runId !== null ? (
             <WorkspacePreparationRetryButton
@@ -1557,7 +1558,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               </Text>
             </View>
           ) : step && !terminal ? (
-            <MotionSwap value={step.verb} style={{ flex: 1, minWidth: 0 }}>
+            <MotionSwap value={step.verb} style={labelSlot}>
               {(verb) => (
                 <View
                   className={stack ? "min-w-0 gap-1" : "min-w-0 flex-row items-baseline gap-1.5"}
@@ -1568,9 +1569,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                       minimal
                         ? row.live
                           ? "text-sm text-foreground"
-                          : "text-sm text-foreground-secondary"
+                          : "text-sm text-step"
                         : "font-t3-medium text-sm text-foreground-secondary",
-                      step.object ? "max-w-[65%]" : "shrink",
+                      step.object ? (hugs ? "max-w-60" : "max-w-[65%]") : "shrink",
                     )}
                   >
                     {verb}
@@ -1579,7 +1580,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                     <Text
                       numberOfLines={large ? 2 : 1}
                       ellipsizeMode={step.path ? "middle" : "tail"}
-                      className="min-w-0 shrink text-sm text-foreground-muted"
+                      className={cn(
+                        "min-w-0 shrink text-sm",
+                        minimal ? "text-step-detail" : "text-foreground-muted",
+                      )}
                     >
                       {step.path ? fileBaseName(step.path) : step.object}
                     </Text>
@@ -1593,12 +1597,12 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               )}
             </MotionSwap>
           ) : minimal && reasoning ? (
-            <MotionSwap value={expanded ? "open" : "closed"} style={{ flex: 1, minWidth: 0 }}>
+            <MotionSwap value={expanded ? "open" : "closed"} style={labelSlot}>
               {(state) => (
                 <Text
                   numberOfLines={large ? 2 : 1}
                   style={{ fontFamily: messageFontFamily, includeFontPadding: false }}
-                  className="text-sm leading-[21px] text-foreground-muted"
+                  className="text-sm leading-[21px] text-step"
                 >
                   {state === "open" ? openText : previewText}
                 </Text>
@@ -1637,7 +1641,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             <MotionSwap
               from={reasoning ? previousLabel : undefined}
               value={displayText}
-              style={{ flex: 1, minWidth: 0 }}
+              style={labelSlot}
             >
               {(label) => (
                 <View className="min-w-0 flex-row items-baseline gap-1.5">
@@ -1665,22 +1669,22 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           (canExpand && expanded) ? (
             <View
               className={
-                stack ? "max-w-[46%] items-end gap-1" : "shrink-0 flex-row items-center gap-1"
+                stack
+                  ? "max-w-[46%] items-end gap-1"
+                  : cn("shrink-0 flex-row items-center gap-1", hugs && "grow")
               }
             >
               {step?.outcome ? (
                 <Text
                   numberOfLines={large ? 2 : 1}
                   className={
-                    minimal && failed
-                      ? "text-[13px] text-danger-foreground"
-                      : "text-xs text-foreground-muted"
+                    minimal ? "text-[13px] text-step-detail" : "text-xs text-foreground-muted"
                   }
                 >
                   · {step.outcome}
                 </Text>
               ) : minimal && failed && !step ? (
-                <Text className="text-[13px] text-danger-foreground">
+                <Text className="text-[13px] text-step-detail">
                   · <T>Failed</T>
                 </Text>
               ) : null}
@@ -1726,7 +1730,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               ) : null}
               {minimal ? (
                 canExpand && expanded ? (
-                  <TranscriptCaret expanded />
+                  <View className="ms-auto">
+                    <TranscriptCaret expanded />
+                  </View>
                 ) : null
               ) : (
                 <View className="h-4 w-4 items-center justify-center">
@@ -1768,7 +1774,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               exiting={minimal ? undefined : FADE_OUT}
               className={
                 minimal
-                  ? reasoning || todo
+                  ? reasoning || todo || viewedImagePath
                     ? "ps-[24px] pt-[4px] pb-[8px]"
                     : "pt-[4px] pb-[8px]"
                   : reasoning
@@ -1786,7 +1792,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 />
               ) : null}
               {viewedImagePath ? (
-                <View className="pb-1.5">
+                <View className={minimal ? undefined : "pb-1.5"}>
                   {props.renderImage(
                     viewedImagePath,
                     workEntryViewedImageDimensions(row.workEntry),
@@ -2000,6 +2006,20 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   );
 };
 
+function FailureTime(props: { readonly at: string; readonly minimal: boolean }) {
+  const formatMessageTime = useMessageTimeFormatter();
+  return (
+    <Text
+      className={cn(
+        "shrink-0 text-xs tabular-nums",
+        props.minimal ? "text-step-detail" : "text-foreground-muted",
+      )}
+    >
+      {formatMessageTime(props.at)}
+    </Text>
+  );
+}
+
 export function ThreadWorkGroupToggle(props: {
   readonly detailRef?: ScopedThreadRef | null | undefined;
   readonly environmentId: EnvironmentId;
@@ -2091,14 +2111,7 @@ export function ThreadWorkGroupToggle(props: {
               void Haptics.selectionAsync();
               props.onToggle();
             }}
-            rowSizing={
-              props.rowSizing.minimal
-                ? {
-                    ...props.rowSizing,
-                    estimatedRowHeight: Math.max(44, props.rowSizing.estimatedRowHeight),
-                  }
-                : props.rowSizing
-            }
+            rowSizing={props.rowSizing}
           >
             {props.shimmer ? (
               <ShimmeringWorkContent
@@ -2190,7 +2203,7 @@ export function ThreadThinkingRow(props: {
         </WorkLogIconSlot>
         <Text
           numberOfLines={props.rowSizing.large ? 2 : 1}
-          className="min-w-0 flex-1 text-sm leading-[21px] text-foreground-muted"
+          className="min-w-0 flex-1 text-sm leading-[21px] text-step"
           style={{ fontFamily: messageFontFamily, includeFontPadding: false }}
         >
           {label}
@@ -2384,7 +2397,7 @@ function WorkElapsed({
   const now = toServerClock(environmentId, useVisibleSecondClock(live));
   const elapsed = workElapsedMs(work, now, job);
   return elapsed >= 1000 ? (
-    <Text className="shrink-0 text-xs tabular-nums text-foreground-muted">
+    <Text className={cn("shrink-0 tabular-nums text-step-detail", job ? "text-xs" : "text-[13px]")}>
       · {formatDuration(elapsed, m)}
     </Text>
   ) : null;

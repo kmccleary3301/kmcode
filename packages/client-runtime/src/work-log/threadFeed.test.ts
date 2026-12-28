@@ -2606,10 +2606,11 @@ describe("retained v2 feed presentation", () => {
       agent("a", 1),
       agent("b", 2),
       agent("c", 3),
-      projected(command("2026-06-20T00:00:04.000Z"), 4),
-      agent("d", 5),
+      agent("d", 4),
+      projected(command("2026-06-20T00:00:05.000Z"), 5),
       agent("e", 6),
       agent("f", 7),
+      agent("g", 8),
     ]);
     const cards = (expanded = new Set<string>()) =>
       deriveThreadFeedPresentation(
@@ -2628,13 +2629,14 @@ describe("retained v2 feed presentation", () => {
         },
       ).flatMap((row) => (row.type === "activity-group" && row.agentLaunch ? [row] : []));
     const folded = cards();
-    expect(folded.map((card) => card.agentToggle?.count)).toEqual([1, 1]);
-    expect(folded.map((card) => card.agentLaunch?.length)).toEqual([3, 3]);
+    // Three all show: a toggle never hides a single row.
+    expect(folded.map((card) => card.agentToggle?.count)).toEqual([2, undefined]);
+    expect(folded.map((card) => card.agentLaunch?.length)).toEqual([4, 3]);
     const opened = cards(new Set([folded[0]!.agentToggle!.groupId]));
     expect(opened.map((card) => card.activities.map((step) => step.projectedItem.item.id))).toEqual(
       [
-        ["a", "b", "c"],
-        ["d", "e"],
+        ["a", "b", "c", "d"],
+        ["e", "f", "g"],
       ],
     );
     expect(opened[0]?.agentPreviewIds).toEqual(folded[0]?.agentPreviewIds);
@@ -4574,6 +4576,7 @@ describe("compact transcript steps", () => {
 
   it.each([
     ["**Checking retry schedule**", "Checking retry schedule"],
+    ["**Checking retry schedule**\n\nThe retry runs once, at 04:15.", "Checking retry schedule"],
     ["- [x] **Review** and *test*", "Review and test"],
     ["Review \\(x*y*z\\) in *.ts and *.js", "Review x*y*z in *.ts and *.js"],
     ["## *Review* [docs](https://docs.test/a)", "Review docs"],

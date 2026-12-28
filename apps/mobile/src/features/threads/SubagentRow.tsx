@@ -2,7 +2,7 @@ import * as DateTime from "effect/DateTime";
 import { useTurnItemDetail } from "../../state/queries";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { keyboardPageChange } from "../layout/workspace/page-input";
-import { useMobileMotion } from "../../components/ui/Motion";
+import { MotionSwap, useMobileMotion } from "../../components/ui/Motion";
 import { MOBILE_TRANSITION } from "../../lib/easing";
 import Animated from "react-native-reanimated";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
@@ -586,9 +586,8 @@ export function MinimalAgentRow(props: {
       <AgentCaret open={open} />
     </View>
   );
-  const [wrapped, setWrapped] = useState<string | null>(null);
-  const measureKey = `${width}:${inset}:${fontScale}:${showTime}:${title}:${subtitle}`;
-  const stacked = sheet || fontScale >= 1.3 || (failed && !!activity) || wrapped === measureKey;
+  // In the transcript every row is one line, so a new step or a failure never moves the rows below.
+  const stacked = sheet || fontScale >= 1.3;
   const secondary = cn(
     "text-foreground-muted",
     failed && "text-danger-foreground",
@@ -625,7 +624,7 @@ export function MinimalAgentRow(props: {
             ) : null}
             <View className="min-w-0 flex-1 py-[10px]">
               <View className="flex-row items-center">
-                <View className="flex-1 flex-row items-baseline">
+                <View className="flex-1 flex-row items-center">
                   <Text
                     numberOfLines={fontScale >= 1.3 ? 2 : 1}
                     className="shrink-0 font-t3-medium text-[14px] leading-[20px]"
@@ -637,16 +636,17 @@ export function MinimalAgentRow(props: {
                     {title}
                   </Text>
                   {!stacked && subtitle && subtitle !== title ? (
-                    <Text
-                      numberOfLines={2}
-                      onTextLayout={(event) => {
-                        if (width && event.nativeEvent.lines.length > 1) setWrapped(measureKey);
-                      }}
-                      style={{ includeFontPadding: false }}
-                      className={cn("ms-[6px] flex-1 text-[14px] leading-[20px]", secondary)}
-                    >
-                      {subtitle}
-                    </Text>
+                    <MotionSwap value={subtitle} style={{ marginStart: 6, minWidth: 0, flex: 1 }}>
+                      {(text) => (
+                        <Text
+                          numberOfLines={1}
+                          style={{ includeFontPadding: false }}
+                          className={cn("text-[14px] leading-[20px]", secondary)}
+                        >
+                          {text}
+                        </Text>
+                      )}
+                    </MotionSwap>
                   ) : null}
                 </View>
                 {showTime ? <CompactElapsed agent={agent} /> : null}

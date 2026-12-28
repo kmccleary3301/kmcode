@@ -336,6 +336,19 @@ export function themeAccentWithContrast(
   return lighten ? "#ffffff" : "#000000";
 }
 
+/** [text] faded into [surface] until it stands out by [contrast] and no more. */
+function fadedThemeText(text: string, surface: string, contrast: number): string {
+  let lower = 0;
+  let upper = 1;
+  for (let index = 0; index < 10; index += 1) {
+    const alpha = (lower + upper) / 2;
+    const faded = flattenThemeColor(themeColorWithAlpha(text, alpha), surface);
+    if (themeColorContrastRatio(faded, surface) >= contrast) upper = alpha;
+    else lower = alpha;
+  }
+  return flattenThemeColor(themeColorWithAlpha(text, upper), surface);
+}
+
 // CSS named colours, as six hex digits each.
 const NAMED_COLORS: Readonly<Record<string, string>> = {
   aliceblue: "f0f8ff",
@@ -640,6 +653,10 @@ export function createMobileThemeVariables(
       secondary,
     ]),
     "--color-foreground-tertiary": c.secondaryLabel,
+    // A step in the transcript names what was done, then on what. Many themes have a single muted
+    // color, so both are measured from the text: quieter than the reply, and the second quieter still.
+    "--color-step": fadedThemeText(c.text, c.canvas, 7.6),
+    "--color-step-detail": fadedThemeText(c.text, c.canvas, 4.6),
     "--color-border": c.border,
     "--color-focus": c.focus,
     // Dark themes set their border against the page, and it disappears on a raised card.

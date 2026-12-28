@@ -2155,9 +2155,7 @@ function ThreadAutomationMessageRow(props: {
           </Text>
         </Pressable>
       ) : null}
-      <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
-        {props.timestampLabel}
-      </Text>
+      <Text className="text-xs tabular-nums text-step-detail">{props.timestampLabel}</Text>
       <UserMessageCopyButton
         large={!!props.cardWidth}
         text={props.text}
@@ -2643,7 +2641,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             iconSize={props.replyActionSize.icon}
             windowsDrivePaths={props.markdownLinkHandlers.windowsDrivePaths}
           />
-          <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
+          <Text className="text-xs tabular-nums text-step-detail">
             {props.formatMessageTime(message.updatedAt)}
           </Text>
         </Animated.View>
@@ -3448,12 +3446,12 @@ function renderFeedEntry(
               accessible={false}
               accessibilityElementsHidden
               importantForAccessibility="no"
-              className="font-t3-medium text-xs text-foreground-secondary"
+              className="text-xs text-step-detail"
             >
               ·
             </Text>
           ) : null}
-          <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
+          <Text className="text-xs tabular-nums text-step-detail">
             {entry.pendingMessage && !entry.acknowledged && entry.id !== props.pendingFoldMessageId
               ? m(msg({ context: "message not yet sent" })`Pending`)
               : props.formatMessageTime(message.createdAt)}
@@ -5247,6 +5245,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           environmentId={props.environmentId}
           resource={viewedImage.resource}
           alt={viewedImage.alt}
+          caption={!minimal}
           storedSize={storedSize}
           srcFragment={viewedImage.srcFragment}
           actionsSource={

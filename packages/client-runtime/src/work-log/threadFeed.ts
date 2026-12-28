@@ -52,6 +52,7 @@ import {
   isCommandCompletion,
   providerErrorPresentation,
   liveThoughtLine,
+  latestThoughtHeading,
   thoughtPreviewText,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
@@ -425,7 +426,11 @@ export function workEntryRowLabel(
   }
   if (entry.itemType === "reasoning") {
     const active = entry.toolLifecycleStatus === "inProgress";
-    const preview = expanded ? "" : thoughtPreviewText(entry.detail ?? "", active);
+    const detail = entry.detail ?? "";
+    // A thought that opens with a heading is named by it, as it was while it streamed.
+    const preview = expanded
+      ? ""
+      : thoughtPreviewText(latestThoughtHeading(detail) ?? detail, active);
     return compactWorkEntryText(preview) || resolve(active ? msg("Thinking") : msg("Thought"));
   }
   const step = workEntryStep(entry, resolve);
@@ -2569,14 +2574,16 @@ function mobileAgentRows(
     ? agents.filter((activity) => expanded && !visible.has(activity))
     : [...running, ...settled];
   const showAll = expandedGroups.has(groupId);
-  for (const activity of routine.slice(0, 2)) visible.add(activity);
+  // "Show 1 more" would take the room of the row it hides.
+  const shown = routine.length > 3 ? 2 : routine.length;
+  for (const activity of routine.slice(0, shown)) visible.add(activity);
   const preview = new Set(visible);
   if (showAll) for (const activity of routine) visible.add(activity);
   const toggle =
-    routine.length > 2
+    routine.length > shown
       ? {
           groupId,
-          count: routine.length - 2,
+          count: routine.length - shown,
           expanded: showAll,
           summary: subagentGroupSummary(
             agents.map(({ projectedItem }) => projectedItem.item),
@@ -3093,11 +3100,11 @@ export function deriveThreadFeedPresentation(
     }
   }
   // Zen and pruned histories can have an agent family without a visible work fold.
+  // Minimal keeps them in the thread's menu, not in a line under the last reply.
   if (
     display.hasSubagents &&
-    !result.some(
-      (row) => (row.type === "run-fold" && row.agents) || (display.minimal && isAgentGroup(row)),
-    )
+    !display.minimal &&
+    !result.some((row) => row.type === "run-fold" && row.agents)
   ) {
     const last = result.at(-1);
     const runId = RunId.make("runless:agents");

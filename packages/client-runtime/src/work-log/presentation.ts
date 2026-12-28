@@ -1368,7 +1368,7 @@ const fenceLinePattern = /^( {0,3}(?:(?:[-+*]|\d{1,9}[.)])[ \t]{1,4})+)? {0,3}(`
 
 // Some providers concatenate every `**Heading**` section of a thought into one reasoning item;
 // track the newest completed heading outside fenced code blocks.
-function latestThoughtHeading(markdown: string): string | undefined {
+export function latestThoughtHeading(markdown: string): string | undefined {
   let heading = leadingHeadingPattern.exec(markdown)?.[1];
   if (heading === undefined) return undefined;
   let fence: { marker: string; indent: number } | undefined;

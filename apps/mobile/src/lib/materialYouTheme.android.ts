@@ -59,6 +59,8 @@ export function materialYouPaletteToMobileThemeVariables(
     "--color-foreground-secondary": palette.onSurfaceVariant,
     "--color-foreground-muted": materialTone(palette.onSurfaceVariant, dark ? 66 : 45),
     "--color-foreground-tertiary": withAlpha(palette.onSurfaceVariant, 0.58),
+    "--color-step": palette.onSurfaceVariant,
+    "--color-step-detail": materialTone(palette.onSurfaceVariant, dark ? 58 : 48),
     "--color-border": withAlpha(palette.outlineVariant, dark ? 0.5 : 0.65),
     "--color-focus": palette.primary,
     "--color-border-subtle": withAlpha(palette.outlineVariant, dark ? 0.34 : 0.46),

@@ -30,6 +30,8 @@
       --color-foreground-secondary: #6f6f79;
       --color-foreground-muted: #6d6d77;
       --color-foreground-tertiary: #71717b;
+      --color-step: #515154;
+      --color-step-detail: #737375;
       --color-border: #e4e4e7;
       --color-focus: #1b4ed8;
       --color-border-subtle: rgba(228, 228, 231, 0.7);
@@ -201,6 +203,8 @@
       --color-foreground-secondary: #838383;
       --color-foreground-muted: #919191;
       --color-foreground-tertiary: #818181;
+      --color-step: #a1a1a1;
+      --color-step-detail: #7a7a7a;
       --color-border: #191919;
       --color-focus: #346bf1;
       --color-border-subtle: rgba(255, 255, 255, 0.1);
@@ -372,6 +376,8 @@
       --color-foreground-secondary: #ab1668;
       --color-foreground-muted: #8d1255;
       --color-foreground-tertiary: #ac1668;
+      --color-step: #6e3f72;
+      --color-step-detail: #8b648e;
       --color-border: #eee1ed;
       --color-focus: #db2777;
       --color-border-subtle: rgba(238, 225, 237, 0.7);
@@ -543,6 +549,8 @@
       --color-foreground-secondary: #e7d0dd;
       --color-foreground-muted: #e7d0dd;
       --color-foreground-tertiary: #e7d0dd;
+      --color-step: #afacb2;
+      --color-step-detail: #87848a;
       --color-border: #27242c;
       --color-focus: #db2777;
       --color-border-subtle: rgba(255, 255, 255, 0.1);
@@ -714,6 +722,8 @@
       --color-foreground-secondary: #6f686f;
       --color-foreground-muted: #6d686e;
       --color-foreground-tertiary: #746c73;
+      --color-step: #564b55;
+      --color-step-detail: #756d75;
       --color-border: #cbd5d1;
       --color-focus: #1b7d50;
       --color-border-subtle: rgba(203, 213, 209, 0.7);
@@ -885,6 +895,8 @@
       --color-foreground-secondary: #afb1b1;
       --color-foreground-muted: #c9cdcb;
       --color-foreground-tertiary: #919595;
+      --color-step: #b6b7b8;
+      --color-step-detail: #898e8d;
       --color-border: #415f4f;
       --color-focus: #69d69a;
       --color-border-subtle: rgba(255, 255, 255, 0.1);
@@ -1056,6 +1068,8 @@
       --color-foreground-secondary: #706870;
       --color-foreground-muted: #6f6873;
       --color-foreground-tertiary: #746c75;
+      --color-step: #564c56;
+      --color-step-detail: #766d76;
       --color-border: #cdd4dc;
       --color-focus: #2672af;
       --color-border-subtle: rgba(205, 212, 220, 0.7);
@@ -1227,6 +1241,8 @@
       --color-foreground-secondary: #a5a7ad;
       --color-foreground-muted: #c3c7cc;
       --color-foreground-tertiary: #8d8f97;
+      --color-step: #b1b1b7;
+      --color-step-detail: #868890;
       --color-border: #405567;
       --color-focus: #70b9ee;
       --color-border-subtle: rgba(255, 255, 255, 0.1);
@@ -1398,6 +1414,8 @@
       --color-foreground-secondary: #726870;
       --color-foreground-muted: #73686e;
       --color-foreground-tertiary: #766c74;
+      --color-step: #584c56;
+      --color-step-detail: #776e75;
       --color-border: #ddd2ce;
       --color-focus: #ae552a;
       --color-border-subtle: rgba(221, 210, 206, 0.7);
@@ -1569,6 +1587,8 @@
       --color-foreground-secondary: #aca5a6;
       --color-foreground-muted: #cbc5c3;
       --color-foreground-tertiary: #968e8f;
+      --color-step: #b7b0b2;
+      --color-step-detail: #8f8787;
       --color-border: #664c3f;
       --color-focus: #f09a64;
       --color-border-subtle: rgba(255, 255, 255, 0.1);
@@ -1740,6 +1760,8 @@
       --color-foreground-secondary: #716871;
       --color-foreground-muted: #716773;
       --color-foreground-tertiary: #766c76;
+      --color-step: #584c57;
+      --color-step-detail: #776d77;
       --color-border: #d6d1de;
       --color-focus: #7253b9;
       --color-border-subtle: rgba(214, 209, 222, 0.7);
@@ -1911,6 +1933,8 @@
       --color-foreground-secondary: #a09da6;
       --color-foreground-muted: #b3aebb;
       --color-foreground-tertiary: #8e8a95;
+      --color-step: #afabb4;
+      --color-step-detail: #87838e;
       --color-border: #4d4366;
       --color-focus: #9d7df2;
       --color-border-subtle: rgba(255, 255, 255, 0.1);
@@ -2082,6 +2106,8 @@
       --color-foreground-secondary: #625d4f;
       --color-foreground-muted: #625d4f;
       --color-foreground-tertiary: #625d4f;
+      --color-step: #49463d;
+      --color-step-detail: #6a675e;
       --color-border: #d6d2c4;
       --color-focus: #c96442;
       --color-border-subtle: rgba(214, 210, 196, 0.7);
@@ -2253,6 +2279,8 @@
       --color-foreground-secondary: #9e9a8f;
       --color-foreground-muted: #a7a49a;
       --color-foreground-tertiary: #9e9a8f;
+      --color-step: #b1aea8;
+      --color-step-detail: #888681;
       --color-border: #34332f;
       --color-focus: #d97757;
       --color-border-subtle: rgba(255, 255, 255, 0.1);

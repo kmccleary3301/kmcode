@@ -70,8 +70,31 @@ index 5514b6b..52ee9b5 100644
                  start()
              }
      }
+diff --git a/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenContainer.kt b/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenContainer.kt
+index ca6c40d..6dd0641 100644
+--- a/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenContainer.kt
++++ b/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenContainer.kt
+@@ -62,7 +62,7 @@ open class ScreenContainer(
+         object : UIManagerListener {
+             override fun willDispatchViewUpdates(uiManager: UIManager) = Unit
+ 
+-            override fun willMountItems(uiManager: UIManager) = Unit
++            override fun willMountItems(uiManager: UIManager) = willMount()
+ 
+             override fun didMountItems(uiManager: UIManager) = performUpdates()
+ 
+@@ -71,6 +71,9 @@ open class ScreenContainer(
+             override fun didScheduleMountItems(uiManager: UIManager) = Unit
+         }
+ 
++    /** Runs on the UI thread before a Fabric mount changes any view. */
++    protected open fun willMount() = Unit
++
+     override fun shouldDelayChildPressedState(): Boolean = false
+ 
+     override fun onLayout(
 diff --git a/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenStack.kt b/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenStack.kt
-index 52056ad..3297848 100644
+index 52056ad..ff9cc71 100644
 --- a/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenStack.kt
 +++ b/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenStack.kt
 @@ -16,6 +16,7 @@ import com.swmansion.rnscreens.legacy.stack.views.ReverseFromIndex
@@ -82,7 +105,22 @@ index 52056ad..3297848 100644
  import kotlin.collections.ArrayList
  import kotlin.math.max
  
-@@ -154,6 +155,20 @@ class ScreenStack(
+@@ -125,6 +126,14 @@ class ScreenStack(
+             ?.dispatchEvent(StackFinishTransitioningEvent(surfaceId, id))
+     }
+ 
++    // A mount takes a leaving screen's content out before the screen itself. The removal posted from
++    // the commit can still be waiting by then, and a screen without its content slides away empty.
++    override fun willMount() {
++        for (wrapper in screenWrappers) {
++            if (wrapper.screen.isBeingRemoved) wrapper.screen.startRemovalTransition()
++        }
++    }
++
+     override fun removeScreenAt(index: Int) {
+         dismissedWrappers.remove(getScreenFragmentWrapperAt(index))
+         super.removeScreenAt(index)
+@@ -154,6 +163,20 @@ class ScreenStack(
      override fun hasScreen(screenFragmentWrapper: ScreenFragmentWrapper?): Boolean =
          super.hasScreen(screenFragmentWrapper) && !dismissedWrappers.contains(screenFragmentWrapper)
  
@@ -103,7 +141,7 @@ index 52056ad..3297848 100644
      override fun onUpdate() {
          // When going back from a nested stack with a single screen on it, we may hit an edge case
          // when all screens are dismissed and no screen is to be displayed on top. We need to gracefully
-@@ -219,6 +234,9 @@ class ScreenStack(
+@@ -219,6 +242,9 @@ class ScreenStack(
              stackAnimation = topScreenWrapper?.screen?.stackAnimation
          }
  
@@ -175,7 +213,7 @@ index d9fa2e9..80dcf80 100644
          val fakeAnimation = ScreensAnimation(fragment).apply { duration = animation.duration }
  
          if (fragment.isRemoving) {
-diff --git a/android/src/main/java/com/swmansion/rnscreens/react/module/PageMotion.kt b/android/src/main/java/com/swmansion/rnscreens/react/module/PageMotion.kt
+diff --git b/android/src/main/java/com/swmansion/rnscreens/react/module/PageMotion.kt b/android/src/main/java/com/swmansion/rnscreens/react/module/PageMotion.kt
 new file mode 100644
 index 0000000..932cd97
 --- /dev/null
@@ -428,7 +466,7 @@ index e687584..2911a65 100644
 +        android:interpolator="@interpolator/rns_page"
 +        android:fromXDelta="100%" android:toXDelta="0%" />
 +</set>
-diff --git a/android/src/main/res/base/interpolator/rns_page.xml b/android/src/main/res/base/interpolator/rns_page.xml
+diff --git b/android/src/main/res/base/interpolator/rns_page.xml b/android/src/main/res/base/interpolator/rns_page.xml
 new file mode 100644
 index 0000000..9238319
 --- /dev/null

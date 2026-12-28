@@ -14,7 +14,7 @@ yarn --cwd /tmp/t3-screens-fork pack:t3 /absolute/path/to/t3code/apps/mobile/dep
 
 Push the commit and tag before submitting the app change, replace the old archive, update `apps/mobile/package.json`, and run `vp i`. The same iOS binary supports iPhone, iPad, and Duo; Duo support requires a binary built with the iOS 27.1 SDK (an OTA cannot add native APIs).
 
-The `-km1` archive is `5.0.0-t3.63` with [the Android page transitions patch](./react-native-screens-km1.patch) applied to its package root. It supplies the mirrored foreground and background animations and lets the Android stack and both sheet drivers read the same motion preference. Carry this patch into the fork or reapply it before replacing the archive. Rebuild the Android app to pick up its resources and the optional native module method.
+The `-km2` archive is `5.0.0-t3.63` with [the Android page transitions patch](./react-native-screens-km2.patch) applied to its package root. It supplies the mirrored foreground and background animations and lets the Android stack and both sheet drivers read the same motion preference. It also starts the removal of a leaving screen before a Fabric mount can take its content out, so the page keeps its content while it slides away. Carry this patch into the fork or reapply it before replacing the archive. Rebuild the Android app to pick up its resources and the optional native module method.
 
 ## `react-native-enriched-markdown`
 

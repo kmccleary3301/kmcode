@@ -3,7 +3,7 @@ import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threa
 import { RunId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
-import { createRef, Profiler, type ComponentProps } from "react";
+import { createRef, Profiler, useRef, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -81,6 +81,7 @@ import { act, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
 import { useQueuedFlight } from "./useQueuedFlight";
+import { QueuedDeparture } from "./QueuedDeparture";
 
 function setup() {
   state.workflow = null;
@@ -231,11 +232,28 @@ it("says which message it is sending when the server is slow", async () => {
   await expect.element(page.getByRole("status")).toBeEmptyDOMElement();
 });
 
-function Thread({ threadId, sent }: { readonly threadId: string; readonly sent: boolean }) {
+function Thread({
+  threadId,
+  sent,
+  following = true,
+}: {
+  readonly threadId: string;
+  readonly sent: boolean;
+  readonly following?: boolean;
+}) {
   const flightRef = useQueuedFlight(threadId, !sent);
+  const viewport = useRef<HTMLDivElement>(null);
   return (
     <div data-t3-surface="canvas">
-      <div className="messages-timeline-scroll">
+      <QueuedDeparture
+        threadId={threadId}
+        queued={sent ? [] : ["message:last"]}
+        started={sent ? "message:last" : undefined}
+        following={following}
+        viewport={() => viewport.current}
+        flightRef={flightRef}
+      />
+      <div ref={viewport} className="messages-timeline-scroll">
         {sent && threadId === baseProps.threadId ? (
           <div data-message-id="message:last" className="km-transcript">
             <div data-user-message-bubble="">
@@ -278,6 +296,32 @@ it.each([
     await vi.waitFor(() => expect(document.querySelector(".prompt-flight")).toBeNull());
   },
 );
+
+it.each([
+  ["flies in for a reader at the end", true],
+  ["leaves a reader further up alone", false],
+])("a queued message that the server starts %s", async (_, following) => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:last"), userMessageId: "message:last" },
+        text: "The last one",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  const { threadId } = baseProps;
+  await using screen = await renderUi(
+    <Thread threadId={threadId} sent={false} following={following} />,
+  );
+  await screen.rerender(<Thread threadId={threadId} sent following={following} />);
+  expect(document.querySelector(".prompt-flight") !== null).toBe(following);
+  await vi.waitFor(() => expect(document.querySelector(".prompt-flight")).toBeNull());
+});
 
 it("keeps Send now in place while the turn takes in the message before it", async () => {
   setup();

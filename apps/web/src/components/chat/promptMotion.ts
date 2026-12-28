@@ -64,6 +64,9 @@ function copyPrompt(editor: HTMLElement) {
   return copy;
 }
 
+/** What a card shows only under the pointer. Its copy has none, and keeps what was seen. */
+const ON_HOVER = "span.opacity-0";
+
 interface Lift {
   /** The editor's box, clipped like the editor, holding an inert copy of the draft. */
   readonly node: HTMLElement;
@@ -231,7 +234,9 @@ function fly(
   // refusal has nothing to put back. Its last frame says where everything was seen.
   let places: Map<string, number> | undefined;
   const actions = item?.querySelector<HTMLElement>("[data-queue-actions]");
-  let actionsAt: { readonly box: DOMRect; readonly opacity: string } | undefined;
+  let actionsAt:
+    | { readonly box: DOMRect; readonly opacity: string; readonly hovered: readonly string[] }
+    | undefined;
   let workingAt = working?.getBoundingClientRect();
   const look = () => {
     if (!viewport || !origin.isConnected) return;
@@ -241,6 +246,9 @@ function fly(
       actionsAt = {
         box: actions.getBoundingClientRect(),
         opacity: getComputedStyle(actions).opacity,
+        hovered: [...actions.querySelectorAll(ON_HOVER)].map(
+          (part) => getComputedStyle(part).opacity,
+        ),
       };
     if (working?.isConnected) workingAt = working.getBoundingClientRect();
     places = carriedPlaces(viewport);
@@ -341,8 +349,8 @@ function fly(
     };
     if (actions && actionsAt) {
       const controls = bareCopy(actions);
-      for (const span of controls.querySelectorAll<HTMLElement>("span.opacity-0"))
-        span.style.opacity = "1";
+      for (const [index, part] of controls.querySelectorAll<HTMLElement>(ON_HOVER).entries())
+        part.style.opacity = actionsAt.hovered[index] ?? "0";
       held[0]!.append(controls);
       letGo(controls, actionsAt.box, actionsAt.opacity);
     }

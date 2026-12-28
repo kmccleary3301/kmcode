@@ -144,6 +144,7 @@ import {
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   getUserQueuedThreadRuns,
+  resolveActiveThreadRun,
   threadCanSteer,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
@@ -415,6 +416,7 @@ import {
 } from "./chat/ThreadErrorBanner";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
 import { useQueuedFlight } from "./chat/useQueuedFlight";
+import { QueuedDeparture } from "./chat/QueuedDeparture";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
@@ -3858,16 +3860,19 @@ export default function ChatView(props: ChatViewProps) {
       : undefined) ??
     steerShortcuts[0] ??
     null;
-  const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
+  const queuedMessageIds = (serverProjection ? getUserQueuedThreadRuns(serverProjection) : []).map(
+    (run) => run.userMessageId,
+  );
   // The queue joins the footer only while it shows something, by its own rule: an optimistic
   // message stops counting once the server has it.
   const hasQueuedTurns =
-    queuedRunCount > 0 ||
+    queuedMessageIds.length > 0 ||
     optimisticUserMessages.some(
       (message) =>
         message.inputIntent === "queued_turn" &&
         !serverProjection?.messages.some((committed) => committed.id === message.id),
     );
+  const queuedRunCount = queuedMessageIds.length;
   const queuedFlightRef = useQueuedFlight(activeThread?.id, hasQueuedTurns);
   const queuedRunsControl =
     isServerThread && activeThread ? (
@@ -4313,6 +4318,18 @@ export default function ChatView(props: ChatViewProps) {
               {...conversationArea}
               className="relative flex min-h-0 flex-1 flex-col bg-background"
             >
+              <QueuedDeparture
+                threadId={activeThread?.id}
+                queued={queuedMessageIds}
+                started={
+                  serverProjection
+                    ? resolveActiveThreadRun(serverProjection)?.userMessageId
+                    : undefined
+                }
+                following={timelineLiveFollowEnabled}
+                viewport={getTimelineScrollableNode}
+                flightRef={queuedFlightRef}
+              />
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
                   // The composer asks, so the transcript does not ask again.

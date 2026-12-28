@@ -18,8 +18,13 @@ const messageRow = (rows: Rows, id: MessageId) =>
 /** Replay can cross into the next prompt in one paint. A real send always takes priority. */
 function turnEnded(before: Rows, after: Rows, replay: boolean) {
   const works = (row: MessagesTimelineRow) => row.kind === "working";
+  // The room kept under a prompt on its way in is where its work comes back.
+  const goesOn = (row: MessagesTimelineRow) =>
+    works(row) || (row.kind === "thinking" && !!row.reserved);
   const lastSent = (rows: Rows) => rows.findLast((row) => isMessage(row, "user"))?.id;
-  return before.some(works) && (lastSent(before) === lastSent(after) ? !after.some(works) : replay);
+  return (
+    before.some(works) && (lastSent(before) === lastSent(after) ? !after.some(goesOn) : replay)
+  );
 }
 
 interface HeldRows {

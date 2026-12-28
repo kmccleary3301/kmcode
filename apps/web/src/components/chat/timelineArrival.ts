@@ -76,6 +76,11 @@ const subscribe = (listener: () => void) => {
   };
 };
 
+/** For a hold that began after the rows on their way to the page were made. */
+export const presentHeldRows = () => {
+  for (const listener of listeners) listener();
+};
+
 export function holdPromptResponse(id: string, height = 36) {
   const slot: Wait = { kind: "thinking", id: "landing:" + id, createdAt: null, reserved: height };
   flights = new Map(flights).set(id, slot);
@@ -83,7 +88,7 @@ export function holdPromptResponse(id: string, height = 36) {
     if (flights.get(id) !== slot) return;
     flights = new Map(flights);
     flights.delete(id);
-    for (const listener of listeners) listener();
+    presentHeldRows();
   };
 }
 

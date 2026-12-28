@@ -59,6 +59,12 @@ describe("turn-end hold", () => {
     ["another message is sent", [...settled, message("next", "user")], "thread", null],
     ["another thread opens", settled, "other", null],
     ["the turn goes on", [...settled, row("working")], "thread", null],
+    [
+      "the turn goes on below a prompt on its way in",
+      [...settled, { kind: "thinking", id: "landing:next", reserved: 32 } as MessagesTimelineRow],
+      "thread",
+      null,
+    ],
     ["the reply is gone", settled.slice(0, 2), "thread", null],
   ] as const)("holds nothing when %s", (_, rows, identity, drawn) => {
     const project = createTurnEndHold();

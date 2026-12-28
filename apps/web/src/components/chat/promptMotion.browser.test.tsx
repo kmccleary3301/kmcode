@@ -1,8 +1,13 @@
 import { useRef } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import "~/index.css";
-import { promotePrompt, startPromptFlight, useComposerMotion } from "./promptMotion";
+import {
+  animateSubmission,
+  promotePrompt,
+  startPromptFlight,
+  useComposerMotion,
+} from "./promptMotion";
 
 import {
   capturePromptImages,
@@ -264,32 +269,51 @@ it("moves a message in a pop-out on that window's clock, like its pictures", asy
   await vi.waitFor(() => expect(child.querySelector(".prompt-flight")).toBeNull());
 });
 
+it("promotes the card itself on one straight clock", async () => {
+  await using screen = await render(<Draft />);
+  const card = document.createElement("li");
+  card.innerHTML =
+    '<div data-queued-message-bubble style="border:1px dashed;margin-left:48px"><p data-queued-message-text>Keep bold and code</p></div><div data-queue-actions>Send now</div>';
+  screen.container.firstElementChild!.prepend(card);
+  promotePrompt(card, "outgoing");
+  card.remove();
+  appendBubble(screen.container);
+  await vi.waitFor(() => expect(document.querySelector(".prompt-flight-shell")).not.toBeNull());
+  const shell = document.querySelector<HTMLElement>(".prompt-flight-shell")!;
+  expect(shell.getAnimations().map((a) => a.effect!.getTiming().duration)).toEqual([240, 240]);
+  expect(
+    shell.getAnimations({ subtree: true }).map((a) => a.effect!.getTiming().duration),
+  ).toContain(90);
+  expect(document.querySelector(".prompt-flight-well .prompt-flight-ink")?.textContent).toContain(
+    "Keep bold and code",
+  );
+  await vi.waitFor(() => expect(shell.isConnected).toBe(false));
+});
+
 it.each([true, false])(
-  "promotes the card itself on one straight clock, keyboard %s",
-  async (keyboard) => {
-    await using screen = await render(<Draft />);
-    const card = document.createElement("li");
-    card.innerHTML =
-      '<div data-queued-message-bubble style="border:1px dashed;margin-left:48px"><p data-queued-message-text>Keep bold and code</p></div><div data-queue-actions>Send now</div>';
-    screen.container.firstElementChild!.prepend(card);
-    promotePrompt(card, "outgoing", keyboard);
-    card.remove();
-    appendBubble(screen.container);
-    await Promise.resolve();
-    if (keyboard) {
-      expect(document.querySelector(".prompt-flight")).toBeNull();
-      return;
-    }
-    await vi.waitFor(() => expect(document.querySelector(".prompt-flight-shell")).not.toBeNull());
-    const shell = document.querySelector<HTMLElement>(".prompt-flight-shell")!;
-    expect(shell.getAnimations().map((a) => a.effect!.getTiming().duration)).toEqual([240, 240]);
-    expect(
-      shell.getAnimations({ subtree: true }).map((a) => a.effect!.getTiming().duration),
-    ).toContain(90);
-    expect(document.querySelector(".prompt-flight-well .prompt-flight-ink")?.textContent).toContain(
-      "Keep bold and code",
+  "carries a draft sent with Enter to its place, queued %s",
+  async (queued) => {
+    await using screen = await render(<Dock />);
+    const surface = screen.container.querySelector<HTMLElement>("[data-chat-composer-surface]")!;
+    const editor = surface.querySelector<HTMLElement>(".ProseMirror")!;
+    const send = () =>
+      animateSubmission("outgoing", queued, () => startPromptFlight(surface, "outgoing"));
+    editor.addEventListener("keydown", send, { once: true });
+    editor.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
     );
-    await vi.waitFor(() => expect(shell.isConnected).toBe(false));
+    editor.textContent = "";
+    const row = screen.container.querySelector<HTMLElement>('[data-message-id="outgoing"]')!;
+    if (queued) {
+      delete row.dataset.messageId;
+      row.dataset.queuedMessageId = "outgoing";
+      row.innerHTML =
+        "<div data-queued-message-bubble><p data-queued-message-text>Keep bold and code</p></div>";
+    } else appendBubble(screen.container);
+    await vi.waitFor(() => expect(document.querySelector(".prompt-flight-shell")).not.toBeNull());
+    expect(row.dataset.promptLanding).toBe("");
+    await vi.waitFor(() => expect(document.querySelector(".prompt-flight")).toBeNull());
+    expect(row.dataset.promptLanding).toBeUndefined();
   },
 );
 
@@ -320,7 +344,7 @@ it("holds nothing while a queued card waits, and takes off from where the reader
       observer.observe(card);
     });
 
-  const refuse = promotePrompt(card, "outgoing", false)!;
+  const refuse = promotePrompt(card, "outgoing")!;
   viewport.scrollTop -= 40;
   const left = viewport.scrollTop;
   await laidOut();
@@ -330,7 +354,7 @@ it("holds nothing while a queued card waits, and takes off from where the reader
   expect(viewport.dataset.promptScroll).toBeUndefined();
   expect(follows).toEqual([false]);
 
-  promotePrompt(card, "outgoing", false);
+  promotePrompt(card, "outgoing");
   viewport.scrollTop -= 20;
   await laidOut();
   await laidOut();
@@ -410,7 +434,11 @@ it.each([
   releasePromptImages("rows", photos);
 });
 
-it("leaves the list alone from the keyboard until the server took the card", async () => {
+it("leaves the list alone without motion until the server took the card", async () => {
+  document.documentElement.style.setProperty("--t3-reduced-motion", "always-reduce");
+  onTestFinished(() => {
+    document.documentElement.style.removeProperty("--t3-reduced-motion");
+  });
   await using screen = await render(<Draft />);
   const canvas = screen.container.firstElementChild!;
   const viewport = document.createElement("div");
@@ -425,16 +453,16 @@ it("leaves the list alone from the keyboard until the server took the card", asy
   const card = viewport.querySelector<HTMLElement>("li")!;
   const row = canvas.querySelector<HTMLElement>('[data-message-id="outgoing"]')!;
   row.remove();
-  promotePrompt(card, "outgoing", true)!();
+  promotePrompt(card, "outgoing")!();
   expect(viewport.dataset.carriedUntil).toBeUndefined();
-  promotePrompt(card, "outgoing", true);
+  promotePrompt(card, "outgoing");
   viewport.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
   card.remove();
   await Promise.resolve();
   // Refused, or the reader has scrolled since.
   expect(follows).toEqual([false, false]);
   viewport.querySelector("ol")!.append(card);
-  promotePrompt(card, "outgoing", true);
+  promotePrompt(card, "outgoing");
   await Promise.resolve();
   expect(follows).toEqual([false, false, false]);
   card.remove();

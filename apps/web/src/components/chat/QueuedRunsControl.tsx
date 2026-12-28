@@ -42,7 +42,7 @@ import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { ADJUST_MS, motionPreference } from "~/lib/motion";
-import { dropPrompt, keyboardSend, promotePrompt, settlePrompt } from "./promptMotion";
+import { dropPrompt, promotePrompt, settlePrompt } from "./promptMotion";
 import type { useQueuedFlight } from "./useQueuedFlight";
 import { GLIDE_ID, SEND_TIMING } from "./rowGlide";
 import {
@@ -222,7 +222,7 @@ export function QueuedRunsControl({
   ];
 
   const list = useRef<HTMLOListElement>(null);
-  const sendQueuedMessage = async (queuedRunId: RunId, keyboard = false) => {
+  const sendQueuedMessage = async (queuedRunId: RunId) => {
     const startsOwnTurn = queued.some(
       (entry) => entry.run.id === queuedRunId && entry.startsOwnTurn,
     );
@@ -233,7 +233,7 @@ export function QueuedRunsControl({
       list.current?.querySelector<HTMLElement>(
         `[data-queued-message-id="${CSS.escape(messageId)}"]`,
       );
-    const cancelFlight = item && messageId ? promotePrompt(item, messageId, keyboard) : undefined;
+    const cancelFlight = item && messageId ? promotePrompt(item, messageId) : undefined;
     flightRef.current =
       messageId && cancelFlight ? { id: messageId, cancel: cancelFlight } : undefined;
     steerInFlightRef.current = true;
@@ -280,7 +280,7 @@ export function QueuedRunsControl({
       ) {
         return true;
       }
-      if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id, true);
+      if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id);
       return true;
     },
     // Leave the key to caret navigation while editing.
@@ -342,7 +342,7 @@ export function QueuedRunsControl({
     if (flightRef.current) settlePrompt(flightRef.current.id);
     if (ol.closest<HTMLElement>(".messages-timeline-scroll")?.dataset.promptScroll !== undefined)
       return;
-    const instant = keyboardSend(ol.ownerDocument) || motionPreference(ol) !== "full";
+    const instant = motionPreference(ol) !== "full";
     for (const [card, top] of next) {
       const old = before.get(card);
       if (old === undefined) continue;
@@ -515,10 +515,8 @@ export function QueuedRunsControl({
                         disabled={item.runId === null || busyRunId !== null || betweenSteers}
                         aria-busy={sending}
                         onPointerDown={(event) => event.preventDefault()}
-                        onClick={(event) => {
-                          if (item.runId !== null) {
-                            void sendQueuedMessage(item.runId, event.detail === 0);
-                          }
+                        onClick={() => {
+                          if (item.runId !== null) void sendQueuedMessage(item.runId);
                         }}
                       >
                         {sending ? <Clock3Icon aria-hidden /> : <ArrowUpIcon />}

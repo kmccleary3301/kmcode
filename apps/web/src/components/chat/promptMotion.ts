@@ -147,12 +147,7 @@ const active = new Map<
 >();
 /** The composer's drawn edge on its way: how far above its place it set out, and on what clock. */
 const edges = new WeakMap<HTMLElement, { readonly clock: Animation; readonly by: number }>();
-const keyboardUntil = new WeakMap<Document, number>();
 const queuing = new Set<string>();
-
-export function keyboardSend(doc: Document) {
-  return (doc.defaultView?.performance.now() ?? Infinity) < (keyboardUntil.get(doc) ?? 0);
-}
 
 /** The composer ref supplies the live editor. Its caller knows which destination owns the draft. */
 export function animateSubmission(id: string, queued: boolean, animate: () => void) {
@@ -179,10 +174,10 @@ export const settlePrompt = (id: string) => active.get(id)?.sync();
 /** The message has no place to land in, such as a card behind "Show all". */
 export const dropPrompt = (id: string) => active.get(id)?.cancel();
 
-export function promotePrompt(item: HTMLElement, id: string, keyboard: boolean) {
+export function promotePrompt(item: HTMLElement, id: string) {
   const canvas = item.closest<HTMLElement>('[data-t3-surface="canvas"]');
   const surface = canvas?.querySelector<HTMLElement>("[data-chat-composer-surface]");
-  if (surface) return fly(surface, id, "promote", item, keyboard);
+  if (surface) return fly(surface, id, "promote", item);
 }
 
 function fly(
@@ -190,7 +185,6 @@ function fly(
   id: string,
   path: "queue" | "send" | "promote",
   item?: HTMLElement,
-  keyboard = false,
 ) {
   active.get(id)?.cancel();
   const canvas = surface.closest<HTMLElement>('[data-t3-surface="canvas"]');
@@ -201,9 +195,8 @@ function fly(
   if (!canvas || !view || !origin) return;
   const viewport = canvas.querySelector<HTMLElement>(".messages-timeline-scroll");
   const host = surface.closest<HTMLElement>('[data-slot="composer-host"]') ?? surface;
+  // Enter sends like a click does, so the message travels either way.
   const instant =
-    keyboard ||
-    keyboardSend(doc) ||
     motionPreference(surface) !== "full" ||
     !!doc.documentElement.dataset.mobileComposerRouteTransition;
   let source = origin.getBoundingClientRect();
@@ -792,18 +785,6 @@ export function useComposerMotion(ref: RefObject<HTMLElement | null>, draftKey: 
     const host = surface?.closest<HTMLElement>('[data-slot="composer-host"]');
     const shell = surface?.closest<HTMLElement>('[data-slot="composer-shell"]');
     if (!surface || !host || !shell || typeof ResizeObserver === "undefined") return;
-    const doc = surface.ownerDocument;
-    const events = new AbortController();
-    const options = { capture: true, signal: events.signal };
-    doc.addEventListener(
-      "keydown",
-      (event) => {
-        if (!["Alt", "Control", "Meta", "Shift"].includes(event.key))
-          keyboardUntil.set(doc, performance.now() + 500);
-      },
-      options,
-    );
-    doc.addEventListener("pointerdown", () => keyboardUntil.delete(doc), options);
     const arm = requestAnimationFrame(() => {
       surface.dataset.composerReady = "";
     });
@@ -862,7 +843,6 @@ export function useComposerMotion(ref: RefObject<HTMLElement | null>, draftKey: 
       for (const flight of active.values()) if (flight.surface === surface) flight.clip();
     });
     return () => {
-      events.abort();
       for (const flight of active.values()) if (flight.surface === surface) flight.cancel();
       cancelAnimationFrame(arm);
       delete surface.dataset.composerReady;

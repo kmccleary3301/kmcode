@@ -178,7 +178,7 @@ export interface ThreadComposerProps {
   readonly commandMenuStyle?: ComponentProps<typeof Animated.View>["style"];
   readonly bottomInset?: number;
   /** The editor row, and its height on the UI thread, which leads the row's layout while it animates. */
-  readonly rowRef?: AnimatedRef<Animated.View>;
+  readonly rowRef: AnimatedRef<Animated.View>;
   readonly rowHeight?: SharedValue<number>;
   readonly connectionState: RemoteClientConnectionState;
   readonly environmentLabel: string | null;
@@ -683,6 +683,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     bodyText,
     draftMessage.length > 0 || offeredPromptSuggestion !== null,
     isFocused,
+    rowRef,
   );
   useAnimatedReaction(
     () => compactEditor.rowHeight.get(),
@@ -1141,13 +1142,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             </View>
           ) : null}
           <View
+            ref={compactEditor.rowRef}
             onLayout={(event) => {
               compactEditor.onRowLayout(event);
               setCompactRowWidth(event.nativeEvent.layout.width);
             }}
           >
             <View className="flex-row items-end">
-              <View onLayout={compactEditor.onLeadingLayout} className="shrink-0">
+              <View
+                ref={compactEditor.leadingRef}
+                onLayout={compactEditor.onLeadingLayout}
+                className="shrink-0"
+              >
                 <ComposerAttachmentButton
                   size={usesLargeControls ? "large" : "regular"}
                   disabled={isEditorLocked}

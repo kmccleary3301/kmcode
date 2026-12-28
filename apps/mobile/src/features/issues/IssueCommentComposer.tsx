@@ -9,7 +9,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { IssueCommentAudience } from "@t3tools/contracts/issue";
 import { useMessages, useGT } from "gt-react-native";
 import { useContext, useRef, useState } from "react";
-import { Platform, View } from "react-native";
+import { Platform, View, type ViewInstance } from "react-native";
 import Animated from "react-native-reanimated";
 
 import {
@@ -78,7 +78,8 @@ export function IssueCommentComposer(props: {
   const screenColor = useAppearancePreferences().themeVariables["--color-screen"];
   const [focused, setFocused] = useState(false);
   // Animate only while typing, as the thread composer does; a restored draft lands in place.
-  const compactEditor = useCompactComposerEditor(bodyText, draft.length > 0, focused);
+  const slotRef = useRef<ViewInstance>(null);
+  const compactEditor = useCompactComposerEditor(bodyText, draft.length > 0, focused, slotRef);
   const [contentHeight, setContentHeight] = useState(0);
   const twoLineEditorHeight = Math.max(
     bodyText.lineHeight * 2,
@@ -326,10 +327,11 @@ export function IssueCommentComposer(props: {
                   </View>
                 </View>
               ) : (
-                <View onLayout={compactEditor.onRowLayout}>
+                <View ref={compactEditor.rowRef} onLayout={compactEditor.onRowLayout}>
                   <View className="flex-row items-end">
                     <View style={{ width: EDITOR_LEADING_INSET - 8 }} />
                     <Animated.View
+                      ref={slotRef}
                       className="min-w-0 flex-1"
                       onLayout={compactEditor.onEditorLayout}
                       style={[

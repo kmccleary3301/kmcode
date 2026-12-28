@@ -41,7 +41,9 @@ import {
   MARKDOWN_IMAGE_MAX_WIDTH,
   type MarkdownImageDisplaySize,
   resolveMarkdownImageDisplaySize,
+  rememberImageSize,
   resolveSvgImageSize,
+  seenImageSize,
 } from "./markdownImageSize";
 
 /** Use known feed width immediately; later image measurement would move already-positioned rows. */
@@ -121,6 +123,8 @@ const noSvgDocumentAtom = Atom.make(AsyncResult.initial<SvgDocument, SvgLoadErro
 export function ThreadMarkdownImageView(props: {
   readonly uri: string | null;
   readonly sourceKey: string;
+  /** The picture whatever its revision; its last shape holds the place until this one loads. */
+  readonly shapeKey?: string;
   /** Where the viewer closes after a swipe to this image's gallery page, which has no tapped copy. */
   readonly galleryIdentifier?: string;
   readonly cacheKey?: string | undefined;
@@ -157,7 +161,8 @@ export function ThreadMarkdownImageView(props: {
   const [failure, setFailure] = useState({ uri: props.uri, failed: false });
   if (failure.uri !== props.uri) setFailure({ uri: props.uri, failed: false });
 
-  const sourceSize = decodedSize ?? props.knownSize ?? null;
+  const shapeKey = props.shapeKey ?? props.sourceKey;
+  const sourceSize = decodedSize ?? props.knownSize ?? seenImageSize(shapeKey);
   const displaySize: MarkdownImageDisplaySize | null =
     sourceSize === null || availableWidth <= 0
       ? null
@@ -245,7 +250,8 @@ export function ThreadMarkdownImageView(props: {
                   <ThreadMarkdownImageRequest
                     uri={props.uri}
                     cacheKey={props.cacheKey}
-                    onLoad={(size) =>
+                    onLoad={(size) => {
+                      rememberImageSize(shapeKey, size);
                       // Only the first decode counts: later loads report the bitmap
                       // downsampled for the current frame (969 vs 970 wide), so keeping
                       // them resizes the frame, which reloads the image, and so on.
@@ -253,8 +259,8 @@ export function ThreadMarkdownImageView(props: {
                         current?.sourceKey === props.sourceKey
                           ? current
                           : { sourceKey: props.sourceKey, size },
-                      )
-                    }
+                      );
+                    }}
                     onError={() => setFailure({ uri: props.uri, failed: true })}
                   />
                 )}
@@ -381,6 +387,7 @@ export function ThreadMarkdownImage(props: {
           : undefined
       }
       sourceKey={sourceKey}
+      shapeKey={resourceKey}
       galleryIdentifier={filePreviewSourceIdentifier({
         kind: "image",
         environmentId: props.environmentId,

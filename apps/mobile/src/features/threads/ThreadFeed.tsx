@@ -252,7 +252,12 @@ import {
   type SentImageHandoff,
 } from "../../lib/sentImageHandoff";
 import { messageImageGallery } from "./messageImageGallery";
-import { MARKDOWN_IMAGE_MAX_WIDTH, resolveMarkdownImageDisplaySize } from "./markdownImageSize";
+import {
+  MARKDOWN_IMAGE_MAX_WIDTH,
+  rememberImageSize,
+  resolveMarkdownImageDisplaySize,
+  seenImageSize,
+} from "./markdownImageSize";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { inlineFilePreviewKind, isPdfFile } from "../../lib/filePreview";
 import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
@@ -422,7 +427,7 @@ import { foldFillsViewport, resolveThreadFeedFixedItemSize } from "./thread-feed
 import { ThreadHtmlRender } from "./HtmlRenderWebView";
 import { ThreadApertureEmbed } from "./ThreadApertureEmbed";
 import { ThreadMcpApp } from "./McpAppWebView";
-import { assetEnvironment, useAssetUrl, useRefreshAssetUrl } from "../../state/assets";
+import { assetEnvironment, useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import {
   environmentSession,
@@ -774,6 +779,8 @@ function MessageImage(props: {
   readonly accessibilityLabel: string;
   readonly picture?: { messageId: string; index: number };
   readonly handoff?: SentImageHandoff;
+  /** The shape it is known to have before it loads. */
+  readonly knownSize?: { readonly width: number; readonly height: number } | null;
   readonly onPress: () => void;
   readonly onLoad?: (size: { readonly width: number; readonly height: number }) => void;
   readonly onError?: () => void;
@@ -784,6 +791,7 @@ function MessageImage(props: {
   const size =
     props.handoff?.size ??
     loadedSize ??
+    props.knownSize ??
     (props.handoff ? { width: props.handoff.aspectRatio * 4096, height: 4096 } : null);
   const contentFit = props.maxWidth === undefined ? "cover" : "contain";
   const displaySize =
@@ -864,9 +872,13 @@ function MessageAttachmentImage(props: {
   const previewSource = remoteAttachmentImageSource(props.environmentId, props.attachmentId, props);
   const { resource } = previewSource;
   const sourceIdentifier = filePreviewSourceIdentifier(previewSource);
-  const uri = useAssetUrl(props.environmentId, resource);
+  const asset = useAssetUrlState(props.environmentId, resource);
+  const uri = asset._tag === "Success" ? asset.url : null;
   const refreshAssetUrl = useRefreshAssetUrl(props.environmentId, resource);
   const retriedImage = useRef(false);
+  const shapeKey = `attachment:${props.attachmentId}`;
+  const knownSize =
+    (asset._tag === "Success" ? asset.imageDimensions : undefined) ?? seenImageSize(shapeKey);
   const { handoff } = props;
   const source =
     uri !== null
@@ -881,7 +893,13 @@ function MessageAttachmentImage(props: {
         className={`${props.className} items-center justify-center`}
         style={
           props.maxWidth !== undefined
-            ? { width: Math.min(props.maxWidth, MARKDOWN_IMAGE_MAX_WIDTH), aspectRatio: 1.3 }
+            ? knownSize
+              ? resolveMarkdownImageDisplaySize({
+                  sourceWidth: knownSize.width,
+                  sourceHeight: knownSize.height,
+                  availableWidth: props.maxWidth,
+                })
+              : { width: Math.min(props.maxWidth, MARKDOWN_IMAGE_MAX_WIDTH), aspectRatio: 1.3 }
             : props.height !== undefined
               ? { height: props.height }
               : undefined
@@ -902,9 +920,11 @@ function MessageAttachmentImage(props: {
         height={props.height}
         accessibilityLabel={gt`Open ${{ name: props.name }}`}
         {...handoffProps(handoff)}
+        knownSize={knownSize}
         onPress={() => props.onPressPreview(withGallery({ ...previewSource, sourceIdentifier }))}
         onLoad={(size) => {
           retriedImage.current = false;
+          rememberImageSize(shapeKey, size);
           if (handoff)
             props.onImageLoad?.({ uri: handoff.uri, size, aspectRatio: size.width / size.height });
         }}

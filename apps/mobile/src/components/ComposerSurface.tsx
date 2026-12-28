@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from "react";
-import { I18nManager, Platform, type ViewStyle } from "react-native";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { I18nManager, Platform, type ViewInstance, type ViewStyle } from "react-native";
 import Animated, {
   FadeIn,
   type LayoutAnimationFunction,
@@ -49,11 +49,15 @@ const EDITOR_LINES = 4;
 // Room under the expanded editor for the toolbar row.
 const EXPANDED_EDITOR_BOTTOM = 52;
 
-/** `hasContent`: a draft, or a placeholder that wraps (`placeholderHint`), so it may need the row. */
+/**
+ * `hasContent`: a draft, or a placeholder that wraps (`placeholderHint`), so it may need the row.
+ * `slotRef`: the view that reserves the editor's place in the row.
+ */
 export function useCompactComposerEditor(
   text: ScaledTextRole,
   hasContent: boolean,
   animateLayout: boolean,
+  slotRef: { readonly current: Pick<ViewInstance, "measure"> | null },
 ) {
   const { reduced } = useMobileMotion();
   // On Android a sent draft flies out as its bubble, and the row it left closes at once behind it.
@@ -65,6 +69,8 @@ export function useCompactComposerEditor(
   const editorX = useSharedValue(0);
   const leadingWidth = useSharedValue<number | null>(null);
   const editorWidth = useSharedValue(0);
+  const rowRef = useRef<ViewInstance>(null);
+  const leadingRef = useRef<ViewInstance>(null);
   const inset =
     Platform.OS === "android" ? COLLAPSED_EDITOR_DEFAULT_INSET : collapsedEditorInset(text);
   const minimum = Math.max(INLINE_EDITOR_HEIGHT, Math.ceil(text.lineHeight) + 2 * inset);
@@ -78,6 +84,16 @@ export function useCompactComposerEditor(
     hasContent &&
     (contentHeight > text.lineHeight * 1.5 ||
       (compactWidth > 0 && contentSize.width > compactWidth));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- layout events wait until JavaScript has mounted the feed, and the placeholder would come in long after the rest of the page
+  useLayoutEffect(() => {
+    if (isExpanded) return;
+    rowRef.current?.measure((_x, _y, width) => rowWidth.set(width));
+    leadingRef.current?.measure((_x, _y, width) => leadingWidth.set(width));
+    slotRef.current?.measure((x, _y, width) => {
+      editorX.set(x);
+      editorWidth.set(width);
+    });
+  }, [isExpanded, slotRef, rowWidth, leadingWidth, editorX, editorWidth]);
   const compactRowHeight = Math.max(44, minimum);
   const compactBottom = (compactRowHeight - minimum) / 2;
   const isRTL = I18nManager.isRTL;
@@ -166,6 +182,8 @@ export function useCompactComposerEditor(
             .reduceMotion(ReduceMotion.System)
         : undefined,
     editorStyle,
+    rowRef,
+    leadingRef,
     onLeadingLayout: (event: { nativeEvent: { layout: { width: number } } }) => {
       leadingWidth.set(event.nativeEvent.layout.width);
     },

@@ -1,5 +1,13 @@
-import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
-import { FADE_IN, FADE_OUT } from "./ui/Motion";
+import { useRef, useState, type ComponentProps, type ReactNode } from "react";
+import Animated, {
+  LayoutAnimationConfig,
+  ReduceMotion,
+  useAnimatedReaction,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
+import { FADE_IN, FADE_OUT, useMobileMotion } from "./ui/Motion";
 import { useListMotion } from "./ui/ListMotion";
 import { useGT, useMessages } from "gt-react-native";
 import { resolveMarkedText } from "@t3tools/client-runtime/errors";
@@ -24,6 +32,8 @@ import { AppActivityIndicator } from "./ui/AppActivityIndicator";
 import { PressScale } from "./ui/PressScale";
 import { MaterializedPreviewKey, materializedPreviewAtom } from "../lib/composerImagePreview";
 import { PierreEntryIcon } from "./PierreEntryIcon";
+import { MOBILE_MOTION } from "../lib/designTokens";
+import { MOBILE_EASING } from "../lib/easing";
 import {
   isFileBackedComposerAttachment,
   type DraftComposerAttachment,
@@ -58,6 +68,63 @@ export interface ComposerAttachmentStripProps {
   readonly removeButtonPlacement?: "overlay" | "gutter";
   /** Pasted images still being prepared, shown as placeholders after the attachments. */
   readonly pendingImageCount?: number;
+  readonly exiting?: ComponentProps<typeof Animated.View>["exiting"];
+}
+
+// Clips like "hidden", which would also squeeze what is inside into the room it opens from.
+const ROOM_CLIP = { overflow: "scroll" } as const;
+const ROOM_TIMING = {
+  duration: MOBILE_MOTION.enter,
+  easing: MOBILE_EASING.enter,
+  reduceMotion: ReduceMotion.System,
+} as const;
+
+/**
+ * A send flies the attachments out as bubbles, so in the commit that clears the draft a new, closed
+ * room has to take the place of the old one. Anything else that empties it lets it close slowly.
+ */
+export function useComposerAttachmentRoomKey(draftKey: string, filled: boolean, sending: boolean) {
+  const [room, setRoom] = useState({ filled, sent: 0 });
+  if (room.filled !== filled) setRoom({ filled, sent: room.sent + (sending && !filled ? 1 : 0) });
+  return `${draftKey}:${room.sent}`;
+}
+
+/** The room attachments take above the words, opening and closing with the composer around it. */
+export function ComposerAttachmentRoom({
+  open,
+  children,
+}: {
+  readonly open: boolean;
+  readonly children: ReactNode;
+}) {
+  const { reduced } = useMobileMotion();
+  // Attachments that were here first take their height as it is laid out.
+  const placed = useRef(!open);
+  const [initial] = useState(open ? undefined : 0);
+  const room = useSharedValue<number | undefined>(initial);
+  useAnimatedReaction(
+    () => open,
+    (next, previous) => {
+      if (next || !previous) return;
+      room.set(reduced ? 0 : withTiming(0, ROOM_TIMING));
+    },
+    [open, reduced],
+  );
+  const style = useAnimatedStyle(() => ({ height: room.get() }));
+  return (
+    <Animated.View style={[ROOM_CLIP, style]}>
+      <View
+        onLayout={(event) => {
+          const { height } = event.nativeEvent.layout;
+          if (height === 0) return;
+          room.set(placed.current && !reduced ? withTiming(height, ROOM_TIMING) : height);
+          placed.current = true;
+        }}
+      >
+        <LayoutAnimationConfig skipEntering>{open ? children : null}</LayoutAnimationConfig>
+      </View>
+    </Animated.View>
+  );
 }
 
 type ComposerAttachmentThumbnailProps = {
@@ -344,6 +411,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
   const radius = props.imageBorderRadius ?? 16;
   const removeButtonPlacement = props.removeButtonPlacement ?? "overlay";
   const removeButtonGutter = removeButtonPlacement === "gutter" ? 10 : 0;
+  const exiting = props.exiting ?? (Platform.OS === "android" ? undefined : FADE_OUT);
 
   const pendingImageCount = props.pendingImageCount ?? 0;
   if (props.attachments.length === 0 && pendingImageCount === 0) {
@@ -363,7 +431,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
             {props.attachments.map((attachment) => (
               <Animated.View
                 entering={FADE_IN}
-                exiting={Platform.OS === "android" ? undefined : FADE_OUT}
+                exiting={exiting}
                 layout={move}
                 key={attachment.id}
                 className="relative"
@@ -405,7 +473,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
             {Array.from({ length: pendingImageCount }, (_, index) => (
               <Animated.View
                 entering={FADE_IN}
-                exiting={Platform.OS === "android" ? undefined : FADE_OUT}
+                exiting={exiting}
                 layout={move}
                 key={`pending-${index}`}
                 accessibilityLabel={gt`Preparing pasted image`}

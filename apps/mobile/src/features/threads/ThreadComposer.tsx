@@ -51,7 +51,6 @@ import {
 } from "../../state/composer-attachment-uploads";
 import Animated, {
   type AnimatedRef,
-  LayoutAnimationConfig,
   type SharedValue,
   useAnimatedReaction,
 } from "react-native-reanimated";
@@ -93,8 +92,10 @@ import { ComposerAddSecretSheet } from "./ComposerAddSecretSheet";
 import { useSecurePastedKeys } from "./useSecurePastedKeys";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import {
+  ComposerAttachmentRoom,
   ComposerAttachmentStrip,
   ComposerAttachmentThumbnail,
+  useComposerAttachmentRoomKey,
 } from "../../components/ComposerAttachmentStrip";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
@@ -338,6 +339,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const disposeSettingsSheetPresentation = useEffectEvent(settingsSheetPresentation.dispose);
   const wasExpandedBeforePreviewRef = useRef(false);
   const inFlightThreadIdsRef = useRef(new Set<string>());
+  const [sendingAttachments, setSendingAttachments] = useState(false);
 
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
@@ -700,6 +702,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     nativePasteSubmit;
   const hasEditingAttachments =
     queuedEditAttachments.length > 0 || stripAttachments.length > 0 || pendingNativeImageCount > 0;
+  const attachmentRoomKey = useComposerAttachmentRoomKey(
+    composerDraftKey,
+    hasEditingAttachments,
+    sendingAttachments,
+  );
   const attachmentBlockReason = composerAttachmentUploadBlockReason(
     {
       environmentId: props.environmentId,
@@ -773,7 +780,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     settingsSheetPresentation.onEditorFocusChange(false);
     onEditorFocusChange?.(false);
   };
-  const handleSend = async (followUp?: ActiveTurnComposerAction, keyboard = false) => {
+  const sendDraft = async (followUp?: ActiveTurnComposerAction, keyboard = false) => {
     if (isSubmissionLocked || sendBlockedReason !== null) return;
     // Native can accept a paste before the render that disables Send.
     if (nativePasteSubmit.deferSend(followUp)) return;
@@ -862,6 +869,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     });
   };
 
+  const handleSend = (followUp?: ActiveTurnComposerAction, keyboard = false) => {
+    if (hasEditingAttachments) setSendingAttachments(true);
+    return sendDraft(followUp, keyboard).finally(() => setSendingAttachments(false));
+  };
+
   const handleDictationSend = (followUp?: ActiveTurnComposerAction) => {
     // Native paste events can precede the render that disables Send.
     if (!canTapSend || nativePasteSubmit.isPending()) return;
@@ -899,6 +911,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     [navigation, settingsSheetPresentation.onStackTransitionsFinished],
   );
 
+  // What fades would show under the copies a send flies out.
+  const attachmentExit = Platform.OS === "android" && sendingAttachments ? undefined : FADE_OUT;
   // Removable attachments: inside the card, or above the focused one-row composer.
   const editingAttachments = hasEditingAttachments ? (
     <>
@@ -906,7 +920,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         <Animated.View
           className="px-[14px] pb-2.5 pt-2"
           entering={FADE_IN}
-          exiting={Platform.OS === "android" ? undefined : FADE_OUT}
+          exiting={attachmentExit}
         >
           <ComposerQueuedEditAttachments
             environmentId={props.environmentId}
@@ -920,9 +934,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         <Animated.View
           className="px-[14px] pb-2.5 pt-2"
           entering={FADE_IN}
-          exiting={Platform.OS === "android" ? undefined : FADE_OUT}
+          exiting={attachmentExit}
         >
           <ComposerAttachmentStrip
+            exiting={attachmentExit}
             environmentId={props.environmentId}
             attachments={stripAttachments}
             pendingImageCount={pendingNativeImageCount}
@@ -1103,9 +1118,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           }}
         >
           {showsCommandMenu ? dictationError : null}
-          <LayoutAnimationConfig skipEntering>
-            {showAttachmentStrip ? editingAttachments : null}
-          </LayoutAnimationConfig>
+          <ComposerAttachmentRoom
+            key={attachmentRoomKey}
+            open={showAttachmentStrip && hasEditingAttachments}
+          >
+            {editingAttachments}
+          </ComposerAttachmentRoom>
           {attachmentBlockReason !== null ? (
             <View className="flex-row items-center gap-1.5 px-4 py-1.5">
               <SymbolView

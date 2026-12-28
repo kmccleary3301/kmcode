@@ -91,7 +91,7 @@ type PageScrollEnv = {
   prefersReducedMotion: () => boolean;
 };
 
-export function getPageScrollEnv(view: Window = window): PageScrollEnv {
+function getPageScrollEnv(view: Window = window): PageScrollEnv {
   return {
     now: () => view.performance.now(),
     requestAnimationFrame: (callback) => view.requestAnimationFrame(callback),
@@ -154,7 +154,7 @@ function easeInOut(progress: number): number {
   return y(value);
 }
 
-export function animatePageScroll(
+function animatePageScroll(
   apply: (progress: number) => void,
   signal: AbortSignal,
   env: PageScrollEnv,

@@ -182,9 +182,12 @@ function TranscriptReplay({ style }: { readonly style: TranscriptStyle }) {
           announceTurnStatus={false}
           emptyPlaceholderInset={0}
         />
-        {viewport.detached ? (
-          <ScrollToEndButton summary={null} bottom={4} onScrollToEnd={viewport.jumpToEnd} />
-        ) : null}
+        <ScrollToEndButton
+          shown={viewport.detached}
+          summary={null}
+          bottom={4}
+          onScrollToEnd={viewport.jumpToEnd}
+        />
       </div>
     </div>
   );

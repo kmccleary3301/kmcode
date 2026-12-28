@@ -99,6 +99,32 @@
   transition: none;
 }
 
+/* Comes up from the composer it sits on, and goes back down. */
+.chat-scroll-to-bottom {
+  transform-origin: bottom;
+  transition:
+    opacity var(--motion-duration) var(--ease-disclosure),
+    translate var(--motion-duration) var(--ease-disclosure),
+    scale var(--motion-duration) var(--ease-disclosure);
+  &[data-shown="false"] {
+    opacity: 0;
+    translate: 0 8px;
+    scale: 0.96;
+    transition-duration: var(--motion-exit);
+  }
+  @starting-style {
+    opacity: 0;
+    translate: 0 8px;
+    scale: 0.96;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-scroll-to-bottom {
+    translate: none !important;
+    scale: none !important;
+  }
+}
+
 /* A finished item is struck through by a line drawn left to right. Initial
  * renders have no previous style, so history arrives already struck. A
  * background line, unlike a transformed rule, follows wrapped lines. */

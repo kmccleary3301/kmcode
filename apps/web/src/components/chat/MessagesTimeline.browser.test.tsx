@@ -2152,13 +2152,12 @@ describe("MessagesTimeline citations", () => {
           onIsAtEndChange={follow.onIsAtEndChangeStable}
           onViewportAttach={follow.attachTimelineViewport}
         />
-        {follow.showScrollToBottom ? (
-          <ScrollToEndButton
-            summary={null}
-            bottom={4}
-            onScrollToEnd={() => follow.scrollToEnd(true)}
-          />
-        ) : null}
+        <ScrollToEndButton
+          shown={follow.showScrollToBottom}
+          summary={null}
+          bottom={4}
+          onScrollToEnd={() => follow.scrollToBoundary("End")}
+        />
       </div>
     );
   }

@@ -49,6 +49,7 @@ import {
   type SubagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { useLinkedThreadReach } from "../../state/linkedThread";
+import { InkPressable, RowPressable } from "../../components/ui/RowPressable";
 import { TranscriptBody, WorkLogBlock, WorkLogIconSlot, WorkLogPressable } from "./work-log-layout";
 
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
@@ -347,12 +348,12 @@ function Launch({
   const alert = counts.alerts;
   return (
     <View className="pb-1.5">
-      <Pressable
+      <InkPressable
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
         accessibilityLabel={[verb, label, counts.accessibilityLabel].filter(Boolean).join(", ")}
         onPress={() => toggleRow(groupKey)}
-        className="min-h-[44px] flex-row items-center gap-2 active:bg-foreground/5"
+        contentClassName="min-h-[44px] flex-row items-center gap-2"
       >
         <View className="size-[16px] items-center justify-center" aria-hidden>
           {open ? (
@@ -386,7 +387,7 @@ function Launch({
           </View>
           <AgentCaret open={open} side />
         </View>
-      </Pressable>
+      </InkPressable>
       <TranscriptBody open={open}>
         <View
           className="overflow-hidden rounded-[12px] border border-raised-border"
@@ -422,12 +423,13 @@ function Launch({
             );
           })}
           {toggle && remaining > 0 ? (
-            <Pressable
+            <RowPressable
               accessibilityRole="button"
               accessibilityState={{ expanded: toggle.expanded }}
               accessibilityValue={{ text: counts.accessibilityLabel }}
               onPress={() => onToggle(toggle.groupId, entry.id)}
-              className="min-h-[44px] flex-row items-center gap-1.5 border-border-subtle active:bg-foreground/5"
+              interactionClassName="bg-foreground/5"
+              className="min-h-[44px] flex-row items-center gap-1.5 border-border-subtle"
               style={{ paddingStart: mixed ? 55 : 35, borderTopWidth: StyleSheet.hairlineWidth }}
             >
               <Text className="shrink text-[13px] leading-[18px] text-foreground-secondary">
@@ -436,7 +438,7 @@ function Launch({
                   : gt`${plural({ count: remaining }, { one: part`Show ${{ count: remaining }} more`, other: part`Show ${{ count: remaining }} more` })}`}
               </Text>
               <AgentCaret open={toggle.expanded} />
-            </Pressable>
+            </RowPressable>
           ) : null}
         </View>
       </TranscriptBody>

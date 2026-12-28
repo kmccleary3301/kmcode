@@ -114,7 +114,7 @@ export function CollapsibleUserMessageBody(props: {
                 maxHeight: clipped ? foldAfter : bodyHeight || undefined,
                 overflow: "scroll",
                 transitionProperty: "maxHeight",
-                transitionTimingFunction: MOBILE_TRANSITION.enter,
+                transitionTimingFunction: MOBILE_TRANSITION.settle,
                 transitionDuration:
                   Platform.OS === "android" || reduced || !canCollapse
                     ? 0

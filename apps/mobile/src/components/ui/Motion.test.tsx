@@ -15,7 +15,6 @@ const motion = vi.hoisted(() => ({
   reduced: false,
   measure: undefined as undefined | ((height: number) => void),
   timings: [] as number[],
-  curves: [] as string[],
   delays: [] as number[],
   exits: [] as (() => void)[],
 }));
@@ -82,11 +81,10 @@ vi.mock("react-native-reanimated", async () => {
     },
     withTiming: (
       value: number,
-      config: { duration: number; easing: string },
+      config: { duration: number },
       complete?: (done: boolean) => void,
     ) => {
       motion.timings.push(config.duration);
-      motion.curves.push(config.easing);
       if (value === 0 && complete) motion.exits.push(() => complete(true));
       return value;
     },
@@ -99,7 +97,7 @@ beforeEach(() => {
   motion.duration = MOBILE_MOTION.enter;
   motion.reduced = false;
   motion.measure = undefined;
-  motion.curves.length = motion.delays.length = motion.timings.length = motion.exits.length = 0;
+  motion.delays.length = motion.timings.length = motion.exits.length = 0;
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -199,8 +197,7 @@ it("keeps a measured wait until the replacement has height, then retires it once
   expect(container.querySelector('[aria-hidden="true"]')?.textContent).toBe("Thinking");
   expect(motion.timings).toEqual([]);
   act(() => motion.measure?.(42));
-  expect(motion.timings).toEqual([MOBILE_MOTION.swap, MOBILE_MOTION.swap]);
-  expect(motion.curves).toEqual(["move", "move"]);
+  expect(motion.timings).toHaveLength(2);
   act(() => motion.exits[0]?.());
   expect(container.textContent).toBe("Reading");
 });

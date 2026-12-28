@@ -185,7 +185,6 @@ it("pushes compact pages from the trailing edge and never moves the pane boundar
     "ThreadFiles",
     "ThreadReview",
     "ThreadTerminal",
-    "Settings",
     "SettingsAppearance",
   ]) {
     expect(androidWorkspaceDestinationAnimation({ name }, false, true, false)).toBe(
@@ -195,4 +194,7 @@ it("pushes compact pages from the trailing edge and never moves the pane boundar
     expect(androidWorkspaceDestinationAnimation({ name }, true, true, false)).toBe("none");
     expect(androidWorkspaceDestinationAnimation({ name }, false, false, false)).toBe("none");
   }
+  expect(androidWorkspaceDestinationAnimation({ name: "Settings" }, false, true, false)).toBe(
+    "fade",
+  );
 });

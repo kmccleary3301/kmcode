@@ -39,7 +39,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { READABLE_WIDTH_STYLE, ROW_MIN_HEIGHT } from "../../components/ui/listMetrics";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
@@ -1111,7 +1111,9 @@ function ThreadSettingsMainContent(props: {
   const [listLoaded, setListLoaded] = useState(false);
   const animationsReady = listLoaded;
   const catalogItems = buildThreadSettingsCatalogItems(session, m, locale);
-  const [height, setHeight] = useState(0);
+  // Measuring moves the options from the list to the foot of the page, which showed as it slid in.
+  const window = useWindowDimensions();
+  const [height, setHeight] = useState(window.height - props.topInset - props.bottomInset);
   const searching = session.searchQuery.trim().length > 0;
   const listMotion = useListMotion({ hasRows: listLoaded, searching });
   const pinsOptions =
@@ -1288,6 +1290,14 @@ function ThreadSettingsModelsScreen() {
 
 export function ThreadSettingsPickerScreen(props: ThreadSettingsSessionProps) {
   const screenOptions = useSheetStackOptions();
+  // The page has its own bar on Android. A stack in it empties before the page has slid away.
+  if (Platform.OS === "android") {
+    return (
+      <ThreadSettingsSessionProvider {...props}>
+        <ThreadSettingsModelsScreen />
+      </ThreadSettingsSessionProvider>
+    );
+  }
   return (
     <ThreadSettingsSessionProvider {...props}>
       <ThreadSettingsPickerStack.Navigator

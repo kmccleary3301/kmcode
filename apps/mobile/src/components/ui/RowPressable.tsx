@@ -1,5 +1,12 @@
 import type { ComponentProps, ReactNode } from "react";
-import { Platform, Pressable, View, type GestureResponderEvent } from "react-native";
+import {
+  Platform,
+  Pressable,
+  View,
+  type GestureResponderEvent,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   ReduceMotion,
@@ -71,6 +78,47 @@ function PressTintRow({
         style={tint}
       />
       {children}
+    </Pressable>
+  );
+}
+
+const INK_DOWN = 0.5;
+const INK_LEAVE = { ...RELEASE, duration: MOBILE_MOTION.enter, easing: MOBILE_EASING.arrive };
+
+/**
+ * A line of the transcript that opens something. It has no edges of its own, so a tint would draw a
+ * box around it. Its ink dims under the finger instead.
+ */
+export function InkPressable({
+  children,
+  contentClassName,
+  contentStyle,
+  onPressIn,
+  onPressOut,
+  ...props
+}: Omit<ComponentProps<typeof Pressable>, "children"> & {
+  readonly children: ReactNode;
+  readonly contentClassName?: string;
+  readonly contentStyle?: StyleProp<ViewStyle>;
+}) {
+  const pressed = useSharedValue(0);
+  const ink = useAnimatedStyle(() => ({ opacity: 1 - pressed.get() * INK_DOWN }));
+  return (
+    <Pressable
+      unstable_pressDelay={PRESS_DELAY}
+      {...props}
+      onPressIn={(event: GestureResponderEvent) => {
+        pressed.set(1);
+        onPressIn?.(event);
+      }}
+      onPressOut={(event: GestureResponderEvent) => {
+        pressed.set(withTiming(0, INK_LEAVE));
+        onPressOut?.(event);
+      }}
+    >
+      <Animated.View className={contentClassName} style={[contentStyle, ink]}>
+        {children}
+      </Animated.View>
     </Pressable>
   );
 }

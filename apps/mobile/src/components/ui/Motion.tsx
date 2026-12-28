@@ -65,6 +65,38 @@ export const BAR_OUT = FadeOut.duration(MOBILE_MOTION.adjust)
   .easing(MOBILE_EASING.arrive)
   .reduceMotion(ReduceMotion.Never);
 
+/** A round control over the page: it comes up in place, and goes a little faster. */
+export const CONTROL_ENTERING = () => {
+  "worklet";
+  const timing = {
+    duration: MOBILE_MOTION.enter,
+    easing: MOBILE_EASING.enter,
+    reduceMotion: ReduceMotion.Never,
+  };
+  return {
+    initialValues: { opacity: 0, transform: [{ scale: 0.8 }] },
+    animations: {
+      opacity: withTiming(1, timing),
+      transform: [{ scale: withTiming(1, timing) }],
+    },
+  };
+};
+export const CONTROL_EXITING = () => {
+  "worklet";
+  const timing = {
+    duration: MOBILE_MOTION.exit,
+    easing: MOBILE_EASING.arrive,
+    reduceMotion: ReduceMotion.Never,
+  };
+  return {
+    initialValues: { opacity: 1, transform: [{ scale: 1 }] },
+    animations: {
+      opacity: withTiming(0, timing),
+      transform: [{ scale: withTiming(0.8, timing) }],
+    },
+  };
+};
+
 export function arrivalDelay(index: number) {
   return Math.min(index, MOBILE_MOTION.staggerLimit) * MOBILE_MOTION.stagger;
 }
@@ -219,6 +251,8 @@ export function PageSettle({
 }
 
 type ContentKey = string | number;
+const SWAP_OUT = MOBILE_MOTION.adjust;
+
 type ContentValue = ContentKey | { readonly ios: string; readonly android: string };
 function contentKey(value: ContentValue): ContentKey {
   return typeof value === "object" ? `${value.ios}:${value.android}` : value;
@@ -324,22 +358,21 @@ function SwapLayer({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the two UI-thread layers and retires only the layer that finished fading
   useLayoutEffect(() => {
     if (initial || !ready) return;
-    progress.set(
-      withTiming(
-        current ? 1 : 0,
-        {
-          duration: reduced ? MOBILE_MOTION.adjust : MOBILE_MOTION.swap,
-          // Full rows can contain words that are themselves just starting to
-          // fade in. Keep half the outgoing ink through the midpoint.
-          easing: fullWidth ? MOBILE_EASING.move : MOBILE_EASING.arrive,
-          reduceMotion: ReduceMotion.Never,
-        },
-        (done) => {
-          if (done && !current) scheduleOnRN(finish, id);
-        },
-      ),
+    // Two different labels in one place read as a smear, so the old one is mostly
+    // gone before the new one shows. An icon keeps its place and can cross over.
+    const fade = withTiming(
+      current ? 1 : 0,
+      {
+        duration: reduced || icon ? MOBILE_MOTION.swap : current ? MOBILE_MOTION.swap : SWAP_OUT,
+        easing: fullWidth && !current ? MOBILE_EASING.move : MOBILE_EASING.arrive,
+        reduceMotion: ReduceMotion.Never,
+      },
+      (done) => {
+        if (done && !current) scheduleOnRN(finish, id);
+      },
     );
-  }, [current, finish, fullWidth, id, initial, progress, ready, reduced]);
+    progress.set(current && !icon && !reduced ? withDelay(SWAP_OUT / 2, fade) : fade);
+  }, [current, finish, fullWidth, icon, id, initial, progress, ready, reduced]);
   const style = useAnimatedStyle(() => ({
     opacity: progress.get(),
     filter: softMask(progress.get(), reduced),

@@ -10,12 +10,13 @@ import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { part, plural, useGT } from "gt-react-native";
 import { useRef } from "react";
-import { Pressable, View, type ViewInstance } from "react-native";
+import { View, type ViewInstance } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { environmentThreadDetails } from "../../state/threads";
 import { DiffCounts } from "./thread-file-change-diff";
 import { TodoDetails, useTodoProgress } from "./ThreadTodoPanel";
+import { InkPressable } from "../../components/ui/RowPressable";
 import { TranscriptBody, TranscriptCaret } from "./work-log-layout";
 
 export function ThreadTurnRecap(props: {
@@ -66,11 +67,11 @@ export function ThreadTurnRecap(props: {
   }
   return (
     <View ref={opener} collapsable={false} className="mt-[8px]">
-      <Pressable
+      <InkPressable
         accessibilityRole="button"
         accessibilityState={{ expanded: props.open }}
         onPress={() => props.onToggle(opener.current)}
-        className="min-h-[44px] flex-row flex-wrap items-center gap-1.5 active:bg-subtle"
+        contentClassName="min-h-[44px] flex-row flex-wrap items-center gap-1.5"
       >
         {tasks.length ? <Text className="text-[13px] text-foreground-muted">{label}</Text> : null}
         {tasks.length && count ? <Text className="text-foreground-muted">·</Text> : null}
@@ -79,7 +80,7 @@ export function ThreadTurnRecap(props: {
         ) : null}
         <DiffCounts additions={totals?.additions} deletions={totals?.deletions} />
         <TranscriptCaret expanded={props.open} right />
-      </Pressable>
+      </InkPressable>
       <TranscriptBody open={props.open}>
         <View className="rounded-[12px] border border-border px-[12px] py-1">
           {props.plan && tasks.length ? (
@@ -92,11 +93,11 @@ export function ThreadTurnRecap(props: {
             const parts = file.path.split(/[\\/]/);
             const name = parts.pop();
             return (
-              <Pressable
+              <InkPressable
                 key={file.path}
                 accessibilityRole="link"
                 onPress={() => review(file.path)}
-                className="min-h-[44px] flex-row items-center gap-2 active:bg-subtle"
+                contentClassName="min-h-[44px] flex-row items-center gap-2"
               >
                 <SymbolView
                   name="doc.text"
@@ -110,17 +111,17 @@ export function ThreadTurnRecap(props: {
                   ) : null}
                 </View>
                 <DiffCounts additions={file.additions} deletions={file.deletions} />
-              </Pressable>
+              </InkPressable>
             );
           })}
           {count > files.length ? (
-            <Pressable
+            <InkPressable
               accessibilityRole="link"
               onPress={() => review()}
-              className="min-h-[44px] justify-center active:bg-subtle"
+              contentClassName="min-h-[44px] justify-center"
             >
               <Text className="text-sm">{gt`View all changes`}</Text>
-            </Pressable>
+            </InkPressable>
           ) : null}
         </View>
       </TranscriptBody>

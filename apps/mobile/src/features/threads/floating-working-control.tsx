@@ -22,7 +22,14 @@ import { withUniwind } from "uniwind";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { FADE_IN, FADE_OUT, useMobileMotion } from "../../components/ui/Motion";
+import { useDisclosureLayout } from "../../components/ui/ListMotion";
+import {
+  CONTROL_ENTERING,
+  CONTROL_EXITING,
+  FADE_IN,
+  FADE_OUT,
+  useMobileMotion,
+} from "../../components/ui/Motion";
 import { MOBILE_EASING } from "../../lib/easing";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
@@ -196,9 +203,12 @@ function WorkingControl(props: FloatingWorkingControlProps) {
     width: capsuleWidth.value ?? 0,
   }));
 
+  const capsuleLayout = useDisclosureLayout();
+
   // Pressing "Scroll to end" hides it, so it must act on release, not press-in: React Native's
   // responder stays on a view removed mid-touch, and the next tap (often Send) is lost.
-  if (!hasCapsule && !props.showScrollToEnd) {
+  // The minimal row stays, for its controls to leave by themselves.
+  if (!minimal && !hasCapsule && !props.showScrollToEnd) {
     return null;
   }
 
@@ -385,7 +395,12 @@ function WorkingControl(props: FloatingWorkingControlProps) {
         onLayout={(e) => setOverlayWidth(e.nativeEvent.layout.width)}
       >
         {hasCapsule ? (
-          <View className="h-[48px] min-w-0 shrink justify-center">
+          <Animated.View
+            entering={FADE_IN}
+            exiting={FADE_OUT}
+            layout={capsuleLayout}
+            className="h-[48px] min-w-0 shrink justify-center"
+          >
             <View
               pointerEvents="none"
               className="absolute inset-x-0 rounded-full border border-raised-border bg-raised"
@@ -399,23 +414,32 @@ function WorkingControl(props: FloatingWorkingControlProps) {
             >
               {capsuleContent}
             </ScrollView>
-          </View>
+          </Animated.View>
         ) : null}
         {props.showScrollToEnd ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Scroll to end`}
-            onPress={props.onScrollToEnd}
-            className="size-[44px] items-center justify-center active:opacity-70"
+          <Animated.View
+            entering={reduced ? FADE_IN : CONTROL_ENTERING}
+            exiting={reduced ? FADE_OUT : CONTROL_EXITING}
           >
-            <View className="size-[34px] items-center justify-center rounded-full border border-raised-border bg-raised">
-              <SymbolView
-                name="chevron.down"
-                size={15}
-                tintColorClassName="accent-foreground-secondary"
-              />
-            </View>
-          </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Scroll to end`}
+              onPress={props.onScrollToEnd}
+              className="size-[44px] items-center justify-center active:opacity-70"
+            >
+              {/* The list leaves this disc out of the picture of a page it sends away. */}
+              <View
+                nativeID="scroll-to-end"
+                className="size-[34px] items-center justify-center rounded-full border border-raised-border bg-raised"
+              >
+                <SymbolView
+                  name="chevron.down"
+                  size={15}
+                  tintColorClassName="accent-foreground-secondary"
+                />
+              </View>
+            </Pressable>
+          </Animated.View>
         ) : null}
       </Animated.View>
     );

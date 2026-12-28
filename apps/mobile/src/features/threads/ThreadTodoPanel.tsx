@@ -7,12 +7,13 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
-import { type ColorValue, Pressable, View } from "react-native";
+import { type ColorValue, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useMobileMotion } from "../../components/ui/Motion";
 
+import { InkPressable, RowPressable } from "../../components/ui/RowPressable";
 import { TranscriptBody, TranscriptCaret } from "./work-log-layout";
 
 export function useTodoProgress(tasks: readonly NativeTodoTask[]) {
@@ -98,18 +99,18 @@ function Phase({ phase, live }: { phase: NativeTodoPlan["phases"][number]; live:
   const open = choice ?? phase.tasks.some((task) => task.status === "current");
   return (
     <View>
-      <Pressable
+      <InkPressable
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
         onPress={() => choose(!open)}
-        className="min-h-[44px] flex-row items-center gap-2 active:bg-subtle"
+        contentClassName="min-h-[44px] flex-row items-center gap-2"
       >
         <TranscriptCaret expanded={open} right />
         <Text className="flex-1 font-t3-medium text-sm">{phase.name}</Text>
         <Text className="text-xs tabular-nums text-foreground-muted">
           {phase.tasks.filter((task) => task.status === "completed").length} / {phase.tasks.length}
         </Text>
-      </Pressable>
+      </InkPressable>
       <TranscriptBody open={open}>
         <TodoRows tasks={phase.tasks} live={live} />
       </TranscriptBody>
@@ -163,11 +164,12 @@ export function ThreadTodoPanel({
       className="mt-[6px] overflow-hidden rounded-[14px] border border-border bg-card/70"
       style={{ width: width < 480 ? width : Math.min(432, width * 0.8) }}
     >
-      <Pressable
+      <RowPressable
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
         onPress={onToggle}
-        className="min-h-[44px] flex-row items-center gap-2 px-[12px] active:bg-subtle"
+        interactionClassName="bg-subtle"
+        className="min-h-[44px] flex-row items-center gap-2 px-[12px]"
       >
         {completed === tasks.length ? (
           <SymbolView name="checkmark.circle" size={16} tintColor={ink} />
@@ -195,17 +197,17 @@ export function ThreadTodoPanel({
           {open ? null : current?.content}
         </Text>
         <TranscriptCaret expanded={open} />
-      </Pressable>
+      </RowPressable>
       <TranscriptBody open={open}>
         <View className="px-[12px] pb-[12px]">
           {page && page.start > 0 ? (
-            <Pressable
+            <InkPressable
               accessibilityRole="button"
               onPress={() => setAll(true)}
-              className="min-h-[44px] justify-center active:bg-subtle"
+              contentClassName="min-h-[44px] justify-center"
             >
               <Text className="text-xs text-foreground-muted">{gt`${{ count: page.start }} earlier`}</Text>
-            </Pressable>
+            </InkPressable>
           ) : null}
           {plan.kind === "phased" ? (
             <TodoDetails plan={plan} live={live} />
@@ -213,13 +215,13 @@ export function ThreadTodoPanel({
             <TodoRows live={live} tasks={page ? tasks.slice(page.start, page.end) : tasks} />
           )}
           {page && page.end < tasks.length ? (
-            <Pressable
+            <InkPressable
               accessibilityRole="button"
               onPress={() => setAll(true)}
-              className="min-h-[44px] justify-center active:bg-subtle"
+              contentClassName="min-h-[44px] justify-center"
             >
               <Text className="text-xs text-foreground-muted">{gt`${{ count: tasks.length - page.end }} more`}</Text>
-            </Pressable>
+            </InkPressable>
           ) : null}
         </View>
       </TranscriptBody>

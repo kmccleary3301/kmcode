@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/secret-request";
 import * as Atom from "effect/reactivity/Atom";
 import { FOLD_OPEN_MS, FOLD_CLOSE_MS, TranscriptCaret } from "./work-log-layout";
+import { InkPressable } from "../../components/ui/RowPressable";
 import { FoldedMessageCard } from "./FoldedMessageCard";
 import { ThreadTurnRecap } from "./ThreadTurnRecap";
 import { ThreadTodoPanel } from "./ThreadTodoPanel";
@@ -2427,7 +2428,7 @@ function RunFoldButton({
 
   return (
     <View className="min-w-0 flex-1">
-      <Pressable
+      <InkPressable
         accessible={!passive}
         accessibilityLabel={workingSince || waiting ? undefined : settled}
         accessibilityRole={passive ? "text" : "button"}
@@ -2435,11 +2436,7 @@ function RunFoldButton({
         disabled={passive}
         onPress={passive ? undefined : toggle}
         hitSlop={rowSizing.minimal ? 0 : 4}
-        className={
-          rowSizing.minimal
-            ? "min-w-0 flex-1 justify-center active:bg-subtle"
-            : "min-w-0 flex-1 justify-center"
-        }
+        className="min-w-0 flex-1 justify-center"
         style={{
           minHeight: Math.max(
             rowSizing.minimal || entry.agents || passive ? 44 : TURN_FOLD_HEIGHT - 3.5,
@@ -2455,7 +2452,7 @@ function RunFoldButton({
         ) : (
           content(entry.workingSince)
         )}
-      </Pressable>
+      </InkPressable>
       {loading && !rowSizing.minimal ? (
         <View
           accessible={false}
@@ -4168,7 +4165,7 @@ const placeholderIn = (duration: number) =>
     .duration(duration)
     .easing(MOBILE_EASING.arrive)
     .reduceMotion(ReduceMotion.Never);
-const FOLD_OUT = FadeOut.duration(100).easing(MOBILE_EASING.enter);
+const FOLD_OUT = FadeOut.duration(MOBILE_MOTION.swap).easing(MOBILE_EASING.arrive);
 const FEED_PLACEHOLDER_IN = placeholderIn(120);
 const FEED_PLACEHOLDER_REDUCED = placeholderIn(0);
 const FEED_HIDDEN = { opacity: 0, transitionDuration: 0 } as const;
@@ -4313,7 +4310,9 @@ function DisclosureRow(props: {
                     ? 140
                     : MOBILE_MOTION.adjust
                   : layout.duration,
-                transitionTimingFunction: MOBILE_TRANSITION.enter,
+                transitionTimingFunction: entering
+                  ? MOBILE_TRANSITION.enter
+                  : MOBILE_TRANSITION.settle,
               }
             : props.dimmed
               ? SYNC_DIMMED_STYLE

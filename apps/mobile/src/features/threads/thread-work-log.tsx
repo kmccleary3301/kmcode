@@ -1381,11 +1381,13 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(row.projectedItem.item), messages)
     : null;
   const answerPreview = history?.preview;
+  const openText =
+    readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(workEntry, true, messages);
   const displayText =
     terminal && workEntry.command
       ? `$ ${workEntry.command.trim()}`
       : expanded && !step && (!minimal || reasoning)
-        ? (readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(workEntry, true, messages))
+        ? openText
         : previewText;
   const expandedRetry = expanded && notice.type === "error" && notice.retry !== undefined;
   const accessiblePreview = [
@@ -1591,13 +1593,17 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               )}
             </MotionSwap>
           ) : minimal && reasoning ? (
-            <Text
-              numberOfLines={large ? 2 : 1}
-              style={{ fontFamily: messageFontFamily, includeFontPadding: false }}
-              className="min-w-0 flex-1 text-sm leading-[21px] text-foreground-muted"
-            >
-              {displayText}
-            </Text>
+            <MotionSwap value={expanded ? "open" : "closed"} style={{ flex: 1, minWidth: 0 }}>
+              {(state) => (
+                <Text
+                  numberOfLines={large ? 2 : 1}
+                  style={{ fontFamily: messageFontFamily, includeFontPadding: false }}
+                  className="text-sm leading-[21px] text-foreground-muted"
+                >
+                  {state === "open" ? openText : previewText}
+                </Text>
+              )}
+            </MotionSwap>
           ) : answerPreview ? (
             <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
               <Text numberOfLines={1} className="shrink text-sm text-foreground-muted">

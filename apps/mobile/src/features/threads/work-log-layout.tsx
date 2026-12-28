@@ -2,19 +2,20 @@ import Animated, {
   cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
-  withDelay,
+  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useMobileMotion } from "../../components/ui/Motion";
-import { MOBILE_EASING, MOBILE_TRANSITION } from "../../lib/easing";
+import { MOBILE_EASING, MOBILE_SPRING, MOBILE_TRANSITION } from "../../lib/easing";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
+import { MOBILE_MOTION } from "../../lib/designTokens";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Pressable, StyleSheet, View, type ViewInstance } from "react-native";
-import { RowPressable } from "../../components/ui/RowPressable";
+import { InkPressable, RowPressable } from "../../components/ui/RowPressable";
 import { THREAD_WORK_ROW_MIN_HEIGHT, type deriveThreadWorkLogSizing } from "../../lib/layout";
 
 export function WorkLogBlock({
@@ -82,26 +83,28 @@ export function WorkLogPressable({
   density?: "compact" | "balanced" | "generous";
   trailing?: ReactNode;
 }) {
-  const pressable = (
+  const minHeight = rowSizing?.estimatedRowHeight ?? THREAD_WORK_ROW_MIN_HEIGHT;
+  const pressable = rowSizing?.minimal ? (
+    <InkPressable
+      {...props}
+      contentClassName="flex-row items-center gap-[8px]"
+      contentStyle={{ minHeight }}
+    >
+      {children}
+    </InkPressable>
+  ) : (
     <RowPressable
       {...props}
-      hitSlop={rowSizing?.minimal ? 0 : 8}
-      {...(rowSizing?.minimal ? { unstable_pressDelay: 0 } : {})}
+      hitSlop={8}
       interactionClassName="bg-subtle"
-      className={rowSizing?.minimal ? "rounded-md" : "rounded-lg px-0.5 py-0"}
+      className="rounded-lg px-0.5 py-0"
     >
       <View
         className={cn(
           "flex-row items-center",
-          rowSizing?.minimal
-            ? "gap-[8px]"
-            : density === "compact"
-              ? "gap-1"
-              : density === "generous"
-                ? "gap-2"
-                : "gap-1.5",
+          density === "compact" ? "gap-1" : density === "generous" ? "gap-2" : "gap-1.5",
         )}
-        style={{ minHeight: rowSizing?.estimatedRowHeight ?? THREAD_WORK_ROW_MIN_HEIGHT }}
+        style={{ minHeight }}
       >
         {children}
       </View>
@@ -153,8 +156,8 @@ const styles = StyleSheet.create({
   body: { flexShrink: 0 },
 });
 
-export const FOLD_OPEN_MS = 240;
-export const FOLD_CLOSE_MS = 160;
+export const FOLD_OPEN_MS = 480;
+export const FOLD_CLOSE_MS = 360;
 
 export function TranscriptCaret({
   expanded,
@@ -172,7 +175,7 @@ export function TranscriptCaret({
         transform: [{ rotate: expanded ? (right ? "90deg" : "180deg") : "0deg" }],
         transitionProperty: "transform",
         transitionDuration: reduced ? 0 : expanded ? FOLD_OPEN_MS : FOLD_CLOSE_MS,
-        transitionTimingFunction: MOBILE_TRANSITION.enter,
+        transitionTimingFunction: MOBILE_TRANSITION.settle,
       }}
     >
       <SymbolView
@@ -237,21 +240,17 @@ function BodyClip({
   useLayoutEffect(() => {
     const measured = body.current?.getBoundingClientRect().height;
     if (measured) height.set(measured);
-    const easing = MOBILE_EASING.enter;
     progress.set(
-      withTiming(
-        open ? 1 : 0,
-        { duration: open ? FOLD_OPEN_MS : FOLD_CLOSE_MS, easing },
-        (done) => {
-          if (done && !open) scheduleOnRN(finish);
-        },
-      ),
+      withSpring(open ? 1 : 0, open ? MOBILE_SPRING.open : MOBILE_SPRING.close, (done) => {
+        if (done && !open) scheduleOnRN(finish);
+      }),
     );
     cancelAnimation(ink);
     ink.set(
-      open
-        ? withDelay(40, withTiming(1, { duration: 140, easing }))
-        : withTiming(0, { duration: 100, easing }),
+      withTiming(open ? 1 : 0, {
+        duration: open ? MOBILE_MOTION.enter : MOBILE_MOTION.swap,
+        easing: MOBILE_EASING.arrive,
+      }),
     );
   }, [open, progress, ink, height, finish]);
   const clip = useAnimatedStyle(() => ({
@@ -261,6 +260,7 @@ function BodyClip({
   return (
     <Animated.View
       collapsable={false}
+      nativeID="fold-body"
       pointerEvents={open ? "auto" : "none"}
       aria-hidden={!open}
       style={[styles.clip, clip]}

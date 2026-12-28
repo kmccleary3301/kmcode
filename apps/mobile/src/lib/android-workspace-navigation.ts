@@ -67,6 +67,7 @@ export function returnToAndroidWorkspaceList(
 }
 
 // The fork provides mirrored push resources, independent of the platform default on API 33+.
+// Settings is a tab beside the others, so it takes their place instead of going on top.
 export function androidWorkspaceDestinationAnimation(
   route: { readonly name: string },
   usesSplitView: boolean,
@@ -74,5 +75,6 @@ export function androidWorkspaceDestinationAnimation(
   rtl: boolean,
 ) {
   if (!enabled || usesSplitView || route.name === "Home" || route.name === "Welcome") return "none";
+  if (route.name === "Settings") return "fade";
   return rtl ? "ios_from_left" : "ios_from_right";
 }

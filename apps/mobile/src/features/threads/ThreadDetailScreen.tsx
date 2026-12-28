@@ -820,9 +820,11 @@ function ThreadDetailBody(
   if (anchorMessageId === null && creationMessageId) setAnchorMessageId(creationMessageId);
   const [isAtEnd, setIsAtEnd] = useState(true);
   const [leftEnd, setLeftEnd] = useState(false);
+  if (isAtEnd && leftEnd) setLeftEnd(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits out the moment new rows glide in, which would flash the scroll button
   useEffect(() => {
-    const timer = setTimeout(() => setLeftEnd(!isAtEnd), isAtEnd ? 0 : LEFT_END_AFTER_MS);
+    if (isAtEnd) return;
+    const timer = setTimeout(() => setLeftEnd(true), LEFT_END_AFTER_MS);
     return () => clearTimeout(timer);
   }, [isAtEnd]);
   const [sendingWithKeyboard, setSendingWithKeyboard] = useState(false);

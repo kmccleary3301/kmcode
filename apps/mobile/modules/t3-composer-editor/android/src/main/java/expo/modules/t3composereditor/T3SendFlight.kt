@@ -232,6 +232,7 @@ internal class T3SendFlight(
   var displacement = 0f
   var laterOffset = 0f
   val progress get() = if (animated) travel(elapsed) else 1f
+  val lifted get() = lift != null
   private val horizontal get() = if (promote) progress else travel(elapsed, 150L)
 
   init {

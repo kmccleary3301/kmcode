@@ -189,10 +189,10 @@ class ListEaseTest {
     page.bottom = 500
     answer.offsetTopAndBottom(-1700)
     containers.bottom = 600
-    for (now in listOf(10L, 145L, 280L)) {
+    for (now in listOf(10L, 145L, 500L)) {
       rows.note(content, 0)
       ease.step(600, 1f, now, false, folding = true, inset = 60)
-      assertEquals(230f + 170f * travel(now - 10, 270), page.y, 0.1f)
+      assertEquals(230f + 170f * settle(now - 10), page.y, 0.1f)
       assertEquals(500f, answer.y, 0f)
     }
   }
@@ -209,11 +209,11 @@ class ListEaseTest {
     // Scroll consumes the full shrink below the heading. The answer stays put.
     containers.bottom = 600
     answer.offsetTopAndBottom(-143)
-    for (now in listOf(10L, 145L, 280L)) {
+    for (now in listOf(10L, 145L, 500L)) {
       rows.note(content, 0)
       ease.step(600, 1f, now, false, folding = true)
       assertEquals(260f, answer.y, 0f)
-      assertEquals(-143f * (1f - travel(now - 10, 270)), heading.y, 0.1f)
+      assertEquals(-143f * (1f - settle(now - 10)), heading.y, 0.1f)
       assertTrue(rows.pageReady(content, 600))
       answer.alpha = 0f
       assertFalse(rows.pageReady(content, 600))
@@ -674,7 +674,7 @@ class ListEaseTest {
         val close = Disclosure(false, list, prompt, 60, origin)
         prompt.bottom = 800
         for (ms in listOf(60L, 120L, 270L)) {
-          prompt.translationY = -100f * (1 - travel(ms, 270))
+          prompt.translationY = -100f * (1 - settle(ms))
           close.step(list, ms, true)
           assertEquals(400, list.scrollY)
         }
@@ -746,7 +746,7 @@ class ListEaseTest {
     val step = line(100, 220)
     val detail = line(220, 340)
     reply.offsetTopAndBottom(240)
-    for (now in listOf(10L, 145L, 280L)) {
+    for (now in listOf(10L, 145L, 500L)) {
       rows.note(content, 240)
       ease.step(600, 1f, now, false, folding = true)
       assertEquals(prompt.y + prompt.height, step.y, 0.1f)
@@ -754,7 +754,7 @@ class ListEaseTest {
       for (view in listOf(step, detail)) {
         assertTrue(view.y + (view.clipBounds?.bottom ?: view.height) <= reply.y + 1f)
       }
-      assertEquals(240f * (1f - travel(now - 10, 270)), prompt.y, 0.1f)
+      assertEquals(240f * (1f - settle(now - 10)), prompt.y, 0.1f)
       assertNull(prompt.clipBounds)
     }
   }
@@ -783,15 +783,52 @@ class ListEaseTest {
     assertEquals(-143f, prompt.y)
     rows.note(content, 0)
     ease.step(600, 1f, 145, false, folding = true)
-    assertEquals(-71.5f, prompt.y, 0.5f)
+    assertEquals(-143f * (1f - settle(135)), prompt.y, 0.5f)
     val shown = prompt.y
     area.offsetTopAndBottom(40)
     rows.note(content, 0)
     ease.step(600, 1f, 161, false, folding = true)
     assertEquals(shown, prompt.y + area.top, 0.01f)
     rows.note(content, 0)
-    assertFalse(ease.step(600, 1f, 431, false))
+    assertFalse(ease.step(600, 1f, 700, false))
     assertEquals(0f, prompt.translationY, 0f)
+  }
+
+  @Test
+  fun aBodyThatGrowsCarriesTheRowsBelowBeforeTheListHasMovedThem() {
+    val ease = RowEase(rows)
+    rows.note(content, 0)
+    ease.step(600, 1f, 0, false)
+    val below = reply.top
+    // The list moves the reply two frames after the prompt has grown.
+    val heights = listOf(20, 60, 110, 150, 150, 150)
+    heights.forEachIndexed { frame, grown ->
+      prompt.bottom = 100 + grown
+      reply.offsetTopAndBottom(below + (heights.getOrNull(frame - 2) ?: 0) - reply.top)
+      rows.note(content, 0)
+      ease.step(600, 1f, 16L * (frame + 1), false, folding = true, body = prompt)
+      assertEquals((prompt.bottom + below - 100).toFloat(), reply.y, 0f)
+      assertNull(prompt.clipBounds)
+    }
+  }
+
+  @Test
+  fun aRowThatStaysIsNotCoveredByTheStepsThatFadeAboveIt() {
+    val ease = RowEase(rows)
+    val step = line(100, 220)
+    reply.offsetTopAndBottom(120)
+    rows.note(content, 0)
+    ease.step(600, 1f, 0, false)
+    // The reply already has the step's place in the list, and the step still fades there.
+    reply.offsetTopAndBottom(-121)
+    rows.note(content, 0)
+    ease.step(600, 1f, 16, false, folding = true)
+    assertEquals(220f, reply.y, 0f)
+    assertNull(reply.clipBounds)
+    rows.note(content, 0)
+    ease.step(600, 1f, 200, false, folding = true)
+    assertNull(reply.clipBounds)
+    assertEquals(reply.y - step.y, step.clipBounds.bottom.toFloat(), 1f)
   }
 
   @Test

@@ -89,7 +89,10 @@ internal class Row {
   /** Where it still is, compared to its place, and since when. */
   var held = 0f
   var since = 0L
-  var folding = false
+  var pace = 1f
+
+  /** How far the row above has grown past the place the list still gives this one. */
+  var lag = 0
 
   // Yoga rounds the two edges separately. Moving a report can change its
   // height by a pixel without replacing it with a retry message.
@@ -156,7 +159,7 @@ internal class Rows {
         if (next != null) {
           this[next].held = row.held
           this[next].since = row.since
-          this[next].folding = row.folding
+          this[next].pace = row.pace
         }
       }
       if (row.pendingPair) view.transitionAlpha = 1f
@@ -183,7 +186,7 @@ internal class Rows {
     if (layer.alpha <= 0f || area.alpha <= 0f || content.alpha <= 0f) return false
     val offset = content.translationY.roundToInt() - scroll
     val start = maxOf(0, area.top + layer.top + offset)
-    val end = minOf(viewport, area.top + layer.bottom + offset)
+    val end = minOf(viewport, area.top + layer.bottom + offset + this[views.last()].lag)
     if (start >= end) return false
     var through = start
     var message = false
@@ -197,7 +200,7 @@ internal class Rows {
       // A missing cell is a hole in the layout. Rows that still cross the
       // space another left, and clip each other there, are not. A picture
       // held for those would swallow their motion and end in a jump.
-      val from = row.top + offset
+      val from = row.top + row.lag + offset
       val to = from + row.height
       if (to > start && from < end && to > from) {
         if (from > through + AT_END_PX) return false
@@ -395,25 +398,29 @@ internal class RowEase(private val rows: Rows) {
 
   /** A fold owns the whole movement. During a live follow, SpaceEase already
    * carries the anchor, so only the layout change relative to it belongs here.
-   * With [resting] every row takes its place at once.
+   * With [resting] every row takes its place at once. The rows below [body] go
+   * wherever its own animated height puts them.
    */
   fun step(height: Int, density: Float, now: Long, watching: Boolean, anchor: Int? = null,
-           folding: Boolean = false, inset: Int = 0, resting: Boolean = false): Boolean {
+           folding: Boolean = false, inset: Int = 0, resting: Boolean = false,
+           pace: Float = 1f, body: View? = null): Boolean {
     val jumped = when {
       resting -> rest()
-      folding -> fold(now, inset, height)
+      body != null -> body in rows && stack(body, now)
+      folding -> fold(now, inset, height, pace)
       anchor != null -> reflow(height, density, now, anchor)
       else -> watching && lift(height, density, now)
     }
     gliding = if (jumped) 0 else rows.scrolled
-    if (!moving && !jumped) {
+    if (body == null) for (view in rows.views) rows[view].lag = 0
+    if (!moving && !jumped && body == null) {
       order.clear()
       order.addAll(rows.views)
       // A reply can grow a line some frames before the list makes room for it.
       cover()
       return false
     }
-    if (anchor == null && !folding) keepOrder() else {
+    if (anchor == null) keepOrder() else {
       order.clear()
       order.addAll(rows.views)
     }
@@ -423,29 +430,51 @@ internal class RowEase(private val rows: Rows) {
       val left = left(row, now)
       if (left != 0f) moving = true else {
         row.held = 0f
-        row.folding = false
+        row.pace = 1f
       }
-      place(view, left)
+      place(view, left + row.lag)
     }
-    if (moving) cover()
+    if (moving || body != null) cover()
     return moving
   }
 
   private fun left(row: Row, now: Long) =
     if (row.held == 0f || now <= row.since) row.held else
-      row.held * (1f - if (row.folding) travel(now - row.since, FOLD_MS) else settle(now - row.since))
+      row.held * (1f - settle(((now - row.since) * row.pace).toLong()))
 
   private fun rest(): Boolean {
     for (view in rows.views) {
       rows[view].held = 0f
-      rows[view].folding = false
+      rows[view].pace = 1f
     }
     return false
   }
 
+  // The list hears of a new height some frames after it is drawn. Easing each
+  // of those late steps keeps the rows a whole fold behind the body.
+  private fun stack(body: View, now: Long): Boolean {
+    var next: Int? = null
+    var changed = false
+    for (view in rows.views) {
+      val row = rows[view]
+      val lag = next?.let { it - row.top } ?: 0
+      val grown = if (next == null) 0 else rows[body].height - rows[body].previousHeight
+      val other = (row.move ?: 0) + row.lag - lag + grown
+      // Something else came or went in the same frame.
+      if (row.move != null && abs(other) > 1) {
+        row.held = left(row, now) + other
+        row.since = now
+        changed = true
+      }
+      row.lag = lag
+      if (view === body) next = row.top + row.height else if (next != null) next += row.height
+    }
+    return changed
+  }
+
   // Use each survivor's last drawn top. A close can change the height
   // before Android clamps scrollY, or retarget a still moving group.
-  private fun fold(now: Long, inset: Int, end: Int): Boolean {
+  private fun fold(now: Long, inset: Int, end: Int, pace: Float): Boolean {
     var changed = false
     for (view in rows.views) {
       val row = rows[view]
@@ -462,7 +491,7 @@ internal class RowEase(private val rows: Rows) {
       if (abs(start - view.translationY) <= 1f) continue
       row.held = start
       row.since = now
-      row.folding = true
+      row.pace = pace
       changed = true
     }
     // Newly mounted detail rows must follow their heading. Otherwise
@@ -485,8 +514,8 @@ internal class RowEase(private val rows: Rows) {
       // An invisible slot has no old position to preserve. Let it take the new
       // height now, so it neither clips the new line nor passes a phantom
       // offset to the first visible step that replaces it.
-      row.folding = false
       row.held = if (view.hasVisibleContent()) left(row, now) + jump else 0f
+      row.pace = 1f
       row.since = now
       jumped = true
     }
@@ -512,8 +541,8 @@ internal class RowEase(private val rows: Rows) {
       val row = rows[view]
       val jump = (row.move ?: continue) + rows.scrolled - gliding
       if (abs(jump) <= least) continue
-      row.folding = false
       row.held = left(row, now) + jump
+      row.pace = 1f
       row.since = if (together) maxOf(now, row.since) else now + HOLD_MS
       jumped = true
     }
@@ -533,7 +562,7 @@ internal class RowEase(private val rows: Rows) {
           ?: return
       row.held = guide.held
       row.since = guide.since
-      row.folding = guide.folding
+      row.pace = guide.pace
     }
   }
 

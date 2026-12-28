@@ -1,11 +1,12 @@
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import type { ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import Animated from "react-native-reanimated";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useMobileMotion } from "../../components/ui/Motion";
+import { RowPressable } from "../../components/ui/RowPressable";
 import { MOBILE_TRANSITION } from "../../lib/easing";
 import { TranscriptBody, TranscriptCaret } from "./work-log-layout";
 
@@ -28,7 +29,7 @@ export function FoldedMessageCard(props: {
       className="overflow-hidden rounded-[14px] border border-border bg-card/70"
       style={{ width: Math.min(props.width, 560) }}
     >
-      <Pressable
+      <RowPressable
         accessibilityRole="button"
         accessibilityLabel={gt`${{ label: props.label }}: ${{ summary: props.summary }}`}
         accessibilityState={{ expanded: props.expanded }}
@@ -39,7 +40,8 @@ export function FoldedMessageCard(props: {
           void Haptics.selectionAsync();
           props.onToggle();
         }}
-        className="min-h-[48px] flex-row items-center gap-[8px] px-[12px] active:bg-subtle"
+        interactionClassName="bg-subtle"
+        className="min-h-[48px] flex-row items-center gap-[8px] px-[12px]"
       >
         <View className="size-[24px] items-center justify-center rounded-[7px] bg-foreground/10">
           <SymbolView
@@ -67,7 +69,7 @@ export function FoldedMessageCard(props: {
           </Text>
         </Animated.View>
         <TranscriptCaret expanded={props.expanded} />
-      </Pressable>
+      </RowPressable>
       <TranscriptBody open={props.expanded}>
         <View
           style={{ paddingStart: props.width < 480 ? 12 : 44, paddingEnd: 12, paddingBottom: 6 }}

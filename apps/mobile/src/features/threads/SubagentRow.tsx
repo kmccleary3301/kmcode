@@ -27,7 +27,7 @@ import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { useState, type ComponentProps, type ReactNode } from "react";
-import { I18nManager, Platform, Pressable, useWindowDimensions, View } from "react-native";
+import { I18nManager, Platform, useWindowDimensions, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -42,6 +42,7 @@ import {
   resolveSubagentRowPresentation,
   type MinimalAgentState,
 } from "./threadAgentsPresentation";
+import { RowPressable } from "../../components/ui/RowPressable";
 import { TranscriptBody } from "./work-log-layout";
 
 type SubagentRowSubagent = Pick<
@@ -597,7 +598,7 @@ export function MinimalAgentRow(props: {
     <View>
       <View className="flex-row items-center">
         <View className="flex-1 flex-row" onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-          <Pressable
+          <RowPressable
             accessibilityRole={onOpen ? "link" : "button"}
             accessibilityState={onOpen ? undefined : { expanded: open }}
             accessibilityLabel={[
@@ -610,7 +611,8 @@ export function MinimalAgentRow(props: {
               .join(", ")}
             accessibilityHint={onOpen ? props.hint : toggleLabel}
             onPress={onOpen ?? onToggle}
-            className="min-h-[44px] flex-1 flex-row items-center active:bg-foreground/5"
+            interactionClassName="bg-foreground/5"
+            className="min-h-[44px] flex-1 flex-row items-center"
             style={{ paddingStart: 11 }}
           >
             <View className={cn("me-[8px]", stacked && "self-start mt-3")}>
@@ -667,17 +669,18 @@ export function MinimalAgentRow(props: {
               ) : null}
             </View>
             {!onOpen ? caret : null}
-          </Pressable>
+          </RowPressable>
           {onOpen ? (
-            <Pressable
+            <RowPressable
               accessibilityRole="button"
               accessibilityLabel={toggleLabel}
               accessibilityState={{ expanded: open }}
               onPress={onToggle}
-              className="justify-center active:bg-foreground/5"
+              interactionClassName="bg-foreground/5"
+              className="justify-center"
             >
               {caret}
-            </Pressable>
+            </RowPressable>
           ) : null}
         </View>
         {props.stop}

@@ -7,7 +7,7 @@ import type {
   PullRequestTraceInput,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import { ChevronDownIcon, ChevronRightIcon, SearchIcon } from "lucide-react";
+import { ChevronDownIcon, SearchIcon } from "lucide-react";
 import { T, Var, part, plural, useGT } from "gt-react";
 import {
   useDeferredValue,
@@ -23,10 +23,12 @@ import {
 import { useOpenLink } from "~/browser/useOpenLink";
 import { useNowSecond } from "~/hooks/useNowSecond";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import { foldRows } from "~/lib/foldRows";
 import { cn } from "~/lib/utils";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 
+import { CrossfadeMotion } from "../CrossfadeMotion";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Dialog, DialogDescription, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
@@ -174,6 +176,7 @@ function TraceDialogContent({ titleId, ...props }: TraceDialogProps & { titleId:
     changedAtMs: 0,
   });
   const overviewRef = useRef<HTMLDivElement>(null);
+  const rowsRef = useRef<HTMLDivElement>(null);
   const drag = useRef<TraceDrag | null>(null);
   const scrollSettled = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const hasPending =
@@ -237,8 +240,9 @@ function TraceDialogContent({ titleId, ...props }: TraceDialogProps & { titleId:
   const spanCount = displayedTrace?.spans.length ?? 0;
 
   // A screenful opens with the dialog and the rest follow, so scrolling never waits for rows.
-  const mountedRows = Math.max(FIRST_ROWS, useDeferredValue(rows.length, 0));
-  const visibleRows = rows.slice(0, mountedRows);
+  const source = showingProvisional ? "checks" : trace === null ? "none" : "spans";
+  const visibleRows =
+    useDeferredValue(source, "none") === source ? rows : rows.slice(0, FIRST_ROWS);
   const unmountedRows = rows.length - visibleRows.length;
 
   const positionAt = (clientX: number) => {
@@ -334,8 +338,10 @@ function TraceDialogContent({ titleId, ...props }: TraceDialogProps & { titleId:
     }, SCROLL_SETTLE_MS);
   };
 
+  const collapse = (next: SetStateAction<ReadonlySet<string>>) =>
+    foldRows(rowsRef.current, rowsRef.current?.parentElement ?? null, () => setCollapsedIds(next));
   const toggleCollapsed = (id: string) =>
-    setCollapsedIds((current) => {
+    collapse((current) => {
       const next = new Set(current);
       if (!next.delete(id)) next.add(id);
       return next;
@@ -387,12 +393,15 @@ function TraceDialogContent({ titleId, ...props }: TraceDialogProps & { titleId:
                 variant="ghost"
                 aria-label={allSpansLabel}
                 disabled={expandableIds.size === 0 || search.trim().length > 0}
-                onClick={() => setCollapsedIds(allCollapsed ? EMPTY_TRACE_IDS : expandableIds)}
+                onClick={() => collapse(allCollapsed ? EMPTY_TRACE_IDS : expandableIds)}
                 className="shrink-0"
               />
             }
           >
-            <ChevronDownIcon aria-hidden className={cn("size-3.5", allCollapsed && "-rotate-90")} />
+            <ChevronDownIcon
+              aria-hidden
+              className={cn("size-3.5 transition-[rotate]", allCollapsed && "-rotate-90")}
+            />
           </SharedTooltipTrigger>
         </div>
         <div
@@ -557,7 +566,8 @@ function TraceDialogContent({ titleId, ...props }: TraceDialogProps & { titleId:
           </div>
         ) : (
           <div
-            key={showingProvisional ? "checks" : "spans"}
+            key={source}
+            ref={rowsRef}
             className={cn(
               "relative group-data-scrolling/trace:pointer-events-none",
               showingProvisional && "opacity-70",
@@ -605,7 +615,7 @@ function TraceDialogContent({ titleId, ...props }: TraceDialogProps & { titleId:
               return (
                 <div
                   key={row.span.id}
-                  className="grid h-8 border-b border-border/40 text-xs hover:bg-muted/25"
+                  className="grid h-8 border-b border-border/40 text-xs hover:bg-muted/25 data-fold-over:relative data-fold-over:z-1 data-fold-over:bg-background"
                   style={TIMELINE_COLUMN_STYLE}
                 >
                   <div
@@ -649,11 +659,10 @@ function TraceDialogContent({ titleId, ...props }: TraceDialogProps & { titleId:
                         onClick={() => toggleCollapsed(row.span.id)}
                         className="size-4 shrink-0"
                       >
-                        {collapsed ? (
-                          <ChevronRightIcon aria-hidden className="size-3" />
-                        ) : (
-                          <ChevronDownIcon aria-hidden className="size-3" />
-                        )}
+                        <ChevronDownIcon
+                          aria-hidden
+                          className={cn("size-3 transition-[rotate]", collapsed && "-rotate-90")}
+                        />
                       </Button>
                     ) : (
                       <span aria-hidden className="size-4 shrink-0" />
@@ -734,6 +743,7 @@ function TraceDialogContent({ titleId, ...props }: TraceDialogProps & { titleId:
           </div>
         )}
       </div>
+      <CrossfadeMotion shows={source} target={rowsRef} />
     </>
   );
 }

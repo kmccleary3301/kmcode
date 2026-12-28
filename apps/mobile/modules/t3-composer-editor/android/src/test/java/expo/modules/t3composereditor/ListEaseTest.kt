@@ -424,6 +424,36 @@ class ListEaseTest {
     assertEquals(160f, content.translationY, 0.1f)
   }
 
+  /** After Stop the strip leaves, and the buttons of the reply come one or more commits later. */
+  @Test
+  fun theStripAboveTheComposerNeverDropsThePageAtOnce() {
+    for (later in listOf(0, 1, 6)) {
+      space.reset()
+      content.bottom = 1000
+      content.translationY = 0f
+      rows.note(content, 1000)
+      rows.note(content, 1000)
+      var shown = 0f
+      var lowest = 0f
+      fun frame(strip: Int = 0, growth: Int = 0) {
+        ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+        content.bottom += growth
+        rows.note(content, 1000)
+        // The content end follows the edge, and the new row pushes what is above it up.
+        val above = content.bottom - 1000
+        space.step(content, 2.625f, edgeShift = 126f - above, strip = strip)
+        val next = content.translationY
+        assertTrue("$later: $shown to $next", kotlin.math.abs(next - shown) <= 20f)
+        shown = next
+        lowest = maxOf(lowest, next)
+      }
+      frame(strip = -126, growth = if (later == 0) 94 else 0)
+      for (index in 1..90) frame(growth = if (index == later) 94 else 0)
+      assertEquals("$later", 32f, shown, 0.6f)
+      assertTrue("$later: $lowest", lowest <= 33f)
+    }
+  }
+
   @Test
   fun sendFollowsThePresentedEdgeAcrossKeyboardAndQueueChanges() {
     val activity = Robolectric.buildActivity(Activity::class.java).setup()

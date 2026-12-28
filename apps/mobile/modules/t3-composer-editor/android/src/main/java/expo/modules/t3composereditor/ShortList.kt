@@ -72,17 +72,18 @@ internal class SpaceEase(private val rows: Rows) {
     density: Float,
     anchor: Int = visibleJump(content),
     edgeShift: Float? = null,
+    strip: Int = 0,
     reserve: Int = 0
   ): Boolean {
     // At the moving composer, measure from the content end. Keyboard
     // padding changes scrollY but only the incoming reply changes that distance.
     val correction = reserve - previousReserve
     previousReserve = reserve
-    val movement = anchor + (if (edgeShift == null) rows.scrolled else rows.growth) - correction
+    val movement = anchor + (if (edgeShift == null) rows.scrolled else rows.growth) - correction + strip
     // The footer and the first reply can commit in different frames. If
     // space really disappeared, hold its pixels just as we do for growth.
     // Only the measured shrink can pull the content below its previous end.
-    val jump = maxOf(movement, minOf(0, rows.growth - correction))
+    val jump = maxOf(movement, minOf(0, rows.growth - correction + strip))
     if (movement < jump) offset = maxOf(0f, offset + movement - jump)
     // Only glide overlapping pages. Rows.pageReady owns the exchange
     // when a change leaves no common screen space. The list can reserve more

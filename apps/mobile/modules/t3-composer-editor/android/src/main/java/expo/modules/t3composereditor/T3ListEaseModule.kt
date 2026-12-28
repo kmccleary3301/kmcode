@@ -147,11 +147,12 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   private var heldSince = 0L
   private val letGo = Runnable { invalidate() }
   private var holdPage = false
-  private var steppedAt = 0L
     set(value) {
       if (field != value) invalidate()
       field = value
     }
+  private var steppedAt = 0L
+  private var edgeTop: Int? = null
 
   override fun dispatchDraw(canvas: Canvas) {
     val page = lastPage
@@ -499,6 +500,11 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       rows.stall(now - steppedAt)
     }
     steppedAt = now
+    // The strip above the composer takes and returns its space in one layout.
+    // Typing and the keyboard move the composer itself, and stay direct.
+    val top = edge()?.top
+    val strip = (edgeTop ?: top ?: 0) - (top ?: 0)
+    edgeTop = top
     // Fabric already laid out the visible cells. Until the list has their sizes
     // and the keyboard scroller has its inset, use those same views at the measured edge.
     // The jump promise clears the JS target in the same commit that ends
@@ -545,11 +551,12 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     // only when the physical scroll range reaches the same presented edge.
     // The sticky composer can move before the platform dispatches
     // onPrepare or JS launches a simultaneous send. At the physical
-    // end use the measured baseline from that first frame too.
+    // end use the measured baseline from that first frame too. A strip can
+    // leave with the commit that adds a row, before the scroll follows it.
     if (!aligning && !reading && !dragging && !pinned && disclosure == null && held == null) {
       val atEnd = kotlin.math.abs(list.fromEnd() ?: Int.MAX_VALUE) <= AT_END_PX
       aligning = (keyboard.running && (following || atEnd)) ||
-        (atEnd && glides() && edge().endCorrection(list, content) != 0f)
+        ((atEnd || (strip != 0 && following)) && glides() && edge().endCorrection(list, content) != 0f)
     }
     if (aligning && !dragging && !reading && !list.heldAtTop()) {
       list.toEnd()
@@ -557,7 +564,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       val edgeShift = edge().endCorrection(list, content, keyboard.running)
       aligning = keyboard.running || edgeShift != 0f
       if (glides()) {
-        if (spaceEase.step(content, resources.displayMetrics.density, edgeShift = edgeShift)) {
+        if (spaceEase.step(content, resources.displayMetrics.density, edgeShift = edgeShift, strip = strip)) {
           postInvalidateOnAnimation()
         }
       } else {

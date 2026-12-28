@@ -1,0 +1,1300 @@
+diff --git a/android/src/main/java/com/swmansion/rnscreens/core/modals/sheet/presentation/SheetPresentationManager.kt b/android/src/main/java/com/swmansion/rnscreens/core/modals/sheet/presentation/SheetPresentationManager.kt
+index 5514b6b..52ee9b5 100644
+--- a/android/src/main/java/com/swmansion/rnscreens/core/modals/sheet/presentation/SheetPresentationManager.kt
++++ b/android/src/main/java/com/swmansion/rnscreens/core/modals/sheet/presentation/SheetPresentationManager.kt
+@@ -7,6 +7,7 @@ import android.view.View
+ import androidx.core.view.doOnPreDraw
+ import com.google.android.material.bottomsheet.BottomSheetBehavior
+ import com.swmansion.rnscreens.core.common.event.ViewAppearanceEventEmitter
++import com.swmansion.rnscreens.react.module.PageMotion
+ 
+ internal class SheetPresentationManager(
+     private val presentationFactory: () -> SheetPresentation,
+@@ -104,6 +105,11 @@ internal class SheetPresentationManager(
+     }
+ 
+     private fun dismissIfNeeded() {
++        // A close can arrive before onShow or midway through the enter animator.
++        if (state == SheetPresentationState.PRESENTING && currentSheetAnimator != null) {
++            state = SheetPresentationState.PRESENTED
++            appearanceEventEmitter?.emitOnDidAppear()
++        }
+         if (state != SheetPresentationState.PRESENTED) {
+             return
+         }
+@@ -127,7 +133,7 @@ internal class SheetPresentationManager(
+             return
+         }
+ 
+-        if (shouldSkipExitAnimation) {
++        if (shouldSkipExitAnimation || !PageMotion.enabled) {
+             performInstantDismiss()
+             return
+         }
+@@ -171,6 +177,7 @@ internal class SheetPresentationManager(
+      * already known, but before anything is drawn - keeps the sheet off-screen from the very first frame.
+      */
+     private fun keepOffscreenUntilEnterAnimation(view: View) {
++        if (!PageMotion.enabled) return
+         view.doOnPreDraw {
+             if (currentSheetAnimator == null) {
+                 view.translationY = view.height.toFloat()
+@@ -189,6 +196,14 @@ internal class SheetPresentationManager(
+         currentSheetAnimator?.removeAllListeners()
+         currentSheetAnimator?.cancel()
+ 
++        if (!PageMotion.enabled || !shouldBeOpen) {
++            bottomSheetView.translationY = 0f
++            dimmingManager.dimmingAlpha = dimmingManager.maxAlpha
++            shouldSkipExitAnimation = !shouldBeOpen
++            onPresentationComplete()
++            return
++        }
++
+         dimmingManager.isTransitionAnimationRunning = true
+ 
+         currentSheetAnimator =
+@@ -203,6 +218,7 @@ internal class SheetPresentationManager(
+                         }
+                     },
+                 )
++                PageMotion.track(this)
+                 start()
+             }
+     }
+@@ -232,6 +248,7 @@ internal class SheetPresentationManager(
+                         }
+                     },
+                 )
++                PageMotion.track(this)
+                 start()
+             }
+     }
+diff --git a/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenContainer.kt b/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenContainer.kt
+index ca6c40d..acff1de 100644
+--- a/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenContainer.kt
++++ b/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenContainer.kt
+@@ -62,7 +62,7 @@ open class ScreenContainer(
+         object : UIManagerListener {
+             override fun willDispatchViewUpdates(uiManager: UIManager) = Unit
+ 
+-            override fun willMountItems(uiManager: UIManager) = Unit
++            override fun willMountItems(uiManager: UIManager) = willMount()
+ 
+             override fun didMountItems(uiManager: UIManager) = performUpdates()
+ 
+@@ -71,6 +71,9 @@ open class ScreenContainer(
+             override fun didScheduleMountItems(uiManager: UIManager) = Unit
+         }
+ 
++    /** Runs on the UI thread before a Fabric mount changes any view. */
++    protected open fun willMount() = Unit
++
+     override fun shouldDelayChildPressedState(): Boolean = false
+ 
+     override fun onLayout(
+@@ -133,6 +136,9 @@ open class ScreenContainer(
+     val isNested: Boolean
+         get() = parentScreenWrapper != null
+ 
++    internal val parentScreen: Screen?
++        get() = parentScreenWrapper?.screen
++
+     fun onChildUpdate() {
+         performUpdatesNow()
+     }
+diff --git a/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenStack.kt b/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenStack.kt
+index 52056ad..2bd6dbd 100644
+--- a/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenStack.kt
++++ b/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenStack.kt
+@@ -3,7 +3,9 @@ package com.swmansion.rnscreens.legacy
+ import android.content.Context
+ import android.graphics.Canvas
+ import android.os.Build
++import android.view.MotionEvent
+ import android.view.View
++import androidx.activity.ComponentActivity
+ import com.facebook.react.bridge.ReactContext
+ import com.facebook.react.uimanager.UIManagerHelper
+ import com.swmansion.rnscreens.core.containers.common.ContainerItem
+@@ -11,11 +13,14 @@ import com.swmansion.rnscreens.legacy.bottomsheet.requiresEnterTransitionPostpon
+ import com.swmansion.rnscreens.legacy.bottomsheet.sheetShouldUseDimmingView
+ import com.swmansion.rnscreens.legacy.bottomsheet.usesFormSheetPresentation
+ import com.swmansion.rnscreens.legacy.events.StackFinishTransitioningEvent
++import com.swmansion.rnscreens.legacy.stack.PageSwipe
+ import com.swmansion.rnscreens.legacy.stack.views.ChildrenDrawingOrderStrategy
++import com.swmansion.rnscreens.legacy.stack.views.PageEdge
+ import com.swmansion.rnscreens.legacy.stack.views.ReverseFromIndex
+ import com.swmansion.rnscreens.legacy.stack.views.ReverseOrder
+ import com.swmansion.rnscreens.legacy.stack.views.ScreensCoordinatorLayout
+ import com.swmansion.rnscreens.legacy.utils.setTweenAnimations
++import com.swmansion.rnscreens.react.module.PageMotion
+ import kotlin.collections.ArrayList
+ import kotlin.math.max
+ 
+@@ -53,6 +58,111 @@ class ScreenStack(
+     override val topScreen: Screen?
+         get() = topScreenWrapper?.screen
+ 
++    // region Pages that leave with the finger
++
++    private val pageSwipe by lazy { PageSwipe(this) }
++    private val pageEdge by lazy { PageEdge(resources.displayMetrics.density) }
++
++    private val activity: ComponentActivity?
++        get() = (context as? ReactContext)?.currentActivity as? ComponentActivity
++
++    override fun onAttachedToWindow() {
++        super.onAttachedToWindow()
++        activity?.onBackPressedDispatcher?.addCallback(pageSwipe.backCallback)
++    }
++
++    override fun onDetachedFromWindow() {
++        pageSwipe.detach()
++        super.onDetachedFromWindow()
++    }
++
++    override fun onInterceptTouchEvent(event: MotionEvent): Boolean =
++        pageSwipe.intercepts(event) || super.onInterceptTouchEvent(event)
++
++    @android.annotation.SuppressLint("ClickableViewAccessibility")
++    override fun onTouchEvent(event: MotionEvent): Boolean = pageSwipe.handles(event) || super.onTouchEvent(event)
++
++    private fun shown() =
++        screenWrappers.filter { !dismissedWrappers.contains(it) && it.screen.activityState !== Screen.ActivityState.INACTIVE }
++
++    /** The page on top and the one it would uncover, when the top one slid in from the side. */
++    internal fun swipePair(): Pair<ScreenStackFragmentWrapper, ScreenStackFragmentWrapper>? {
++        val pages = shown()
++        val top = pages.lastOrNull() as? ScreenStackFragmentWrapper ?: return null
++        val under = pages.getOrNull(pages.lastIndex - 1) as? ScreenStackFragmentWrapper ?: return null
++        val slides =
++            top.screen.stackAnimation === Screen.StackAnimation.IOS_FROM_RIGHT ||
++                top.screen.stackAnimation === Screen.StackAnimation.IOS_FROM_LEFT
++        val plain = top.screen.stackPresentation === Screen.StackPresentation.PUSH && !top.isTranslucent() && !under.isTranslucent()
++        return if (slides && plain && top === topScreenWrapper && top.fragment.isAdded && !removalTransitionStarted) top to under else null
++    }
++
++    internal fun comesFromLeft(page: ScreenStackFragmentWrapper) = page.screen.stackAnimation === Screen.StackAnimation.IOS_FROM_LEFT
++
++    internal fun holds(page: ScreenStackFragmentWrapper) = page.screen.container === this && !dismissedWrappers.contains(page)
++
++    /** Whether Back has a page to take off in this stack. */
++    internal fun canPop() = shown().size > 1
++
++    /** Whether a stack inside the top page has pages of its own to take off first. */
++    internal fun popsInside(): Boolean =
++        topScreenWrapper?.childScreenContainers.orEmpty().any { it is ScreenStack && (it.canPop() || it.popsInside()) }
++
++    internal fun isTop(page: ScreenStackFragmentWrapper) = shown().lastOrNull() === page
++
++    /** False while a sheet or another page covers the screen this stack is in. */
++    internal fun isFrontmost(): Boolean {
++        var stack: ScreenContainer = this
++        while (true) {
++            val screen = stack.parentScreen ?: return true
++            val container = screen.container ?: return true
++            if (container.topScreen !== screen) return false
++            stack = container
++        }
++    }
++
++    internal fun attachUnder(
++        top: ScreenStackFragmentWrapper,
++        under: ScreenStackFragmentWrapper,
++    ): Boolean {
++        if (!under.fragment.isAdded) createTransaction().add(id, under.fragment).commitNowAllowingStateLoss()
++        val leaving = top.fragment.view ?: return false
++        // A fragment that is added comes to lie on the ones that were there.
++        leaving.bringToFront()
++        return true
++    }
++
++    internal fun detachUnder(under: ScreenStackFragmentWrapper) {
++        if (!under.fragment.isAdded || under === topScreenWrapper) return
++        createTransaction().remove(under.fragment).commitNowAllowingStateLoss()
++    }
++
++    internal fun announce(
++        page: ScreenStackFragmentWrapper,
++        visible: Boolean,
++        done: Boolean,
++    ) {
++        if (visible) {
++            page.dispatchLifecycleEvent(
++                if (done) ScreenFragment.ScreenLifecycleEvent.DID_APPEAR else ScreenFragment.ScreenLifecycleEvent.WILL_APPEAR,
++                page,
++            )
++        } else {
++            page.dispatchLifecycleEvent(ScreenFragment.ScreenLifecycleEvent.WILL_DISAPPEAR, page)
++            page.dispatchLifecycleEvent(ScreenFragment.ScreenLifecycleEvent.DID_DISAPPEAR, page)
++        }
++    }
++
++    internal fun notifyDismissed(screen: Screen) = notifyScreenDetached(screen)
++
++    internal fun updateNow() = performUpdatesNow()
++
++    internal fun dispatchSystemBack() {
++        activity?.onBackPressedDispatcher?.onBackPressed()
++    }
++
++    // endregion
++
+     val fragments: ArrayList<ScreenStackFragmentWrapper>
+         get() = stack
+ 
+@@ -125,6 +235,14 @@ class ScreenStack(
+             ?.dispatchEvent(StackFinishTransitioningEvent(surfaceId, id))
+     }
+ 
++    // A mount takes a leaving screen's content out before the screen itself. The removal posted from
++    // the commit can still be waiting by then, and a screen without its content slides away empty.
++    override fun willMount() {
++        for (wrapper in screenWrappers) {
++            if (wrapper.screen.isBeingRemoved) wrapper.screen.startRemovalTransition()
++        }
++    }
++
+     override fun removeScreenAt(index: Int) {
+         dismissedWrappers.remove(getScreenFragmentWrapperAt(index))
+         super.removeScreenAt(index)
+@@ -154,7 +272,25 @@ class ScreenStack(
+     override fun hasScreen(screenFragmentWrapper: ScreenFragmentWrapper?): Boolean =
+         super.hasScreen(screenFragmentWrapper) && !dismissedWrappers.contains(screenFragmentWrapper)
+ 
++    // Launch restoration and redirects before the first interaction are immediate.
++    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
++        if (event.actionMasked == MotionEvent.ACTION_DOWN) PageMotion.update("pointer")
++        return super.dispatchTouchEvent(event)
++    }
++
++    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
++        if (event.action == android.view.KeyEvent.ACTION_DOWN &&
++            event.keyCode != android.view.KeyEvent.KEYCODE_BACK &&
++            !android.view.KeyEvent.isModifierKey(event.keyCode)
++        ) PageMotion.update("keyboard")
++        return super.dispatchKeyEvent(event)
++    }
++
+     override fun onUpdate() {
++        val swiped = pageSwipe.beforeUpdate()
++        pageSwipe.backCallback.isEnabled = canPop()
++        if (swiped == PageSwipe.Update.HOLD) return
++
+         // When going back from a nested stack with a single screen on it, we may hit an edge case
+         // when all screens are dismissed and no screen is to be displayed on top. We need to gracefully
+         // handle the case of newTop being NULL, which happens in several places below
+@@ -219,6 +355,11 @@ class ScreenStack(
+             stackAnimation = topScreenWrapper?.screen?.stackAnimation
+         }
+ 
++        if (topScreenWillChange &&
++            (!PageMotion.enabled || removalTransitionStarted || swiped == PageSwipe.Update.POPPED)
++        ) {
++            stackAnimation = Screen.StackAnimation.NONE
++        }
+         goingForward = shouldUseOpenAnimation
+ 
+         if (shouldUseOpenAnimation &&
+@@ -436,6 +577,7 @@ class ScreenStack(
+             return
+         }
+         super.drawChild(canvas, op.child, op.drawingTime)
++        op.child?.let { pageEdge.draw(canvas, it, op.drawingTime) }
+     }
+ 
+     // Can't use `drawingOpPool.removeLast` here due to issues with static name resolution in Android SDK 35+.
+@@ -482,6 +624,7 @@ class ScreenStack(
+                 Build.VERSION.SDK_INT >= 33 ||
+                     stackAnimation === Screen.StackAnimation.SLIDE_FROM_BOTTOM ||
+                     stackAnimation === Screen.StackAnimation.FADE_FROM_BOTTOM ||
++                    stackAnimation === Screen.StackAnimation.FADE ||
+                     stackAnimation === Screen.StackAnimation.IOS_FROM_RIGHT ||
+                     stackAnimation === Screen.StackAnimation.IOS_FROM_LEFT
+             ) &&
+diff --git a/android/src/main/java/com/swmansion/rnscreens/legacy/bottomsheet/SheetAnimationCoordinator.kt b/android/src/main/java/com/swmansion/rnscreens/legacy/bottomsheet/SheetAnimationCoordinator.kt
+index d1ffaca..fe8ad49 100644
+--- a/android/src/main/java/com/swmansion/rnscreens/legacy/bottomsheet/SheetAnimationCoordinator.kt
++++ b/android/src/main/java/com/swmansion/rnscreens/legacy/bottomsheet/SheetAnimationCoordinator.kt
+@@ -9,6 +9,7 @@ import androidx.coordinatorlayout.widget.CoordinatorLayout
+ import androidx.core.view.WindowInsetsCompat
+ import com.google.android.material.bottomsheet.BottomSheetBehavior
+ import com.swmansion.rnscreens.legacy.Screen
++import com.swmansion.rnscreens.react.module.PageMotion
+ import com.swmansion.rnscreens.legacy.ScreenStackFragment
+ import com.swmansion.rnscreens.legacy.events.ScreenAnimationDelegate
+ import com.swmansion.rnscreens.legacy.events.ScreenEventEmitter
+@@ -112,7 +113,7 @@ internal class SheetAnimationCoordinator(
+         // translationY writes. Then when the content size is changing, we silently
+         // update behavior metrics and re-layout so the ongoing slide animation
+         // lands at the correct final geometry, without firing a competing animation.
+-        if (isSheetAnimationInProgress || isKeyboardAnimationInProgress) {
++        if (!PageMotion.enabled || isSheetAnimationInProgress || isKeyboardAnimationInProgress) {
+             behavior.updateMetrics(clampedNewHeight)
+             screen.layoutBottomSheetAtHeight(clampedNewHeight)
+             screen.finalizeBottomSheetLayoutUpdates()
+@@ -328,12 +329,13 @@ internal class SheetAnimationCoordinator(
+     }
+ 
+     private fun createSheetSlideOutAnimator(coordinatorLayout: CoordinatorLayout): ValueAnimator {
+-        val endValue = (coordinatorLayout.bottom - screen.top - screen.translationY)
+-
+-        return ValueAnimator.ofFloat(0f, endValue).apply {
+-            addUpdateListener {
+-                updateSheetTranslationY(it.animatedValue as Float)
+-            }
++        // Both positions are in coordinator coordinates. The starting translation already
++        // includes any IME lift and any remaining distance from an interrupted entrance.
++        val start = screen.translationY
++        cancelCurrentContentAnimation()
++        val end = (coordinatorLayout.height - screen.top).toFloat()
++        return ValueAnimator.ofFloat(start, end).apply {
++            addUpdateListener { screen.translationY = it.animatedValue as Float }
+         }
+     }
+ 
+@@ -376,6 +378,8 @@ internal class SheetAnimationCoordinator(
+         isEnter: Boolean,
+         screenStackFragment: ScreenStackFragment,
+     ) {
++        animatorSet.duration = 300L
++        PageMotion.track(animatorSet)
+         animatorSet.addListener(
+             ScreenAnimationDelegate(
+                 screenStackFragment,
+diff --git b/android/src/main/java/com/swmansion/rnscreens/legacy/stack/PageSwipe.kt b/android/src/main/java/com/swmansion/rnscreens/legacy/stack/PageSwipe.kt
+new file mode 100644
+index 0000000..317862c
+--- /dev/null
++++ b/android/src/main/java/com/swmansion/rnscreens/legacy/stack/PageSwipe.kt
+@@ -0,0 +1,462 @@
++package com.swmansion.rnscreens.legacy.stack
++
++import android.annotation.SuppressLint
++import android.content.Context
++import android.os.SystemClock
++import android.view.Choreographer
++import android.view.MotionEvent
++import android.view.SurfaceView
++import android.view.TextureView
++import android.view.VelocityTracker
++import android.view.View
++import android.view.ViewConfiguration
++import android.view.ViewGroup
++import android.view.inputmethod.InputMethodManager
++import android.webkit.WebView
++import android.widget.AbsSeekBar
++import android.widget.EditText
++import androidx.activity.BackEventCompat
++import androidx.activity.OnBackPressedCallback
++import androidx.core.view.ViewCompat
++import androidx.core.view.WindowInsetsCompat
++import com.facebook.react.uimanager.events.NativeGestureUtil
++import com.swmansion.rnscreens.legacy.ScreenStack
++import com.swmansion.rnscreens.legacy.ScreenStackFragmentWrapper
++import com.swmansion.rnscreens.react.module.PageMotion
++import kotlin.math.abs
++import kotlin.math.exp
++import kotlin.math.max
++import kotlin.math.min
++
++/**
++ * Lets the reader pull the top page off the one under it: with the system's back gesture from an
++ * edge, or with a sideways drag that starts on the page. The page follows the finger one to one,
++ * keeps the finger's speed when it lets go, and only then is JS told that the page is gone.
++ */
++internal class PageSwipe(
++    private val stack: ScreenStack,
++) {
++    private enum class Phase {
++        REST,
++
++        /** Under the finger. */
++        FOLLOW,
++
++        /** Let go too early, on its way back. */
++        RETURN,
++
++        /** Let go, on its way out. */
++        LEAVE,
++
++        /** Out of sight, until JS takes it off the stack. */
++        GONE,
++    }
++
++    private var phase = Phase.REST
++    private var top: ScreenStackFragmentWrapper? = null
++    private var under: ScreenStackFragmentWrapper? = null
++
++    /** 1 when pages come from the right, -1 when the layout is mirrored. */
++    private var way = 1
++    private var x = 0f
++    private var speed = 0f
++    private var updateWaits = false
++    private var waitingSince = 0L
++
++    private val density = stack.resources.displayMetrics.density
++    private val width get() = stack.width.toFloat()
++    private val topView get() = top?.fragment?.view
++    private val underView get() = under?.fragment?.view
++
++    private fun canStart(): Boolean =
++        PageMotion.enabled && PageMotion.backPops && stack.width > 0 && stack.swipePair() != null
++
++    private fun start(): Boolean {
++        if (phase == Phase.RETURN) {
++            stopFrames()
++            phase = Phase.FOLLOW
++            return true
++        }
++        if (phase != Phase.REST || !canStart()) return false
++        val (leaving, staying) = stack.swipePair() ?: return false
++        way = if (stack.comesFromLeft(leaving)) -1 else 1
++        if (!stack.attachUnder(leaving, staying)) return false
++        top = leaving
++        under = staying
++        phase = Phase.FOLLOW
++        x = 0f
++        speed = 0f
++        place()
++        stack.announce(staying, visible = true, done = false)
++        return true
++    }
++
++    private fun place() {
++        val part = min(1f, max(0f, x / width))
++        topView?.translationX = way * x
++        underView?.let {
++            it.translationX = way * -UNDER_TRAVEL * width * (1f - part)
++            it.alpha = UNDER_ALPHA + (1f - UNDER_ALPHA) * part
++        }
++        // The stack draws the page's edge.
++        stack.invalidate()
++    }
++
++    private fun release(leaves: Boolean) {
++        if (phase != Phase.FOLLOW) return
++        phase = if (leaves) Phase.LEAVE else Phase.RETURN
++        if (leaves) hideKeyboard()
++        runFrames()
++    }
++
++    // region Motion
++
++    private var lastFrame = 0L
++    private val frame =
++        object : Choreographer.FrameCallback {
++            override fun doFrame(now: Long) {
++                val dt = min(0.064f, max(0f, (now - lastFrame) / 1e9f))
++                lastFrame = now
++                if (step(dt)) Choreographer.getInstance().postFrameCallback(this)
++            }
++        }
++
++    private fun runFrames() {
++        // From the frame that is being drawn, so the page moves on without a stop.
++        lastFrame = System.nanoTime()
++        Choreographer.getInstance().removeFrameCallback(frame)
++        Choreographer.getInstance().postFrameCallback(frame)
++    }
++
++    private fun stopFrames() = Choreographer.getInstance().removeFrameCallback(frame)
++
++    /** One step of a critically damped spring. Tells whether another one is due. */
++    private fun step(dt: Float): Boolean {
++        when (phase) {
++            Phase.LEAVE, Phase.RETURN -> {
++                // Past the edge, so the page crosses it at speed instead of creeping up to it.
++                val target = if (phase == Phase.LEAVE) width * 1.06f else 0f
++                val offset = x - target
++                val pull = speed + OMEGA * offset
++                val decay = exp(-OMEGA * dt)
++                x = target + (offset + pull * dt) * decay
++                speed = (speed - OMEGA * pull * dt) * decay
++                if (phase == Phase.LEAVE) {
++                    x = min(x, width)
++                    place()
++                    if (x >= width) leave()
++                } else {
++                    x = max(0f, x)
++                    place()
++                    if (x < 0.5f) stay()
++                }
++            }
++            // JS can refuse. Then the page comes back instead of leaving the reader on a dead one.
++            Phase.GONE ->
++                if (SystemClock.uptimeMillis() - waitingSince > REFUSED_AFTER_MS) {
++                    speed = 0f
++                    phase = Phase.RETURN
++                }
++            else -> return false
++        }
++        return phase != Phase.REST
++    }
++
++    private fun leave() {
++        phase = Phase.GONE
++        waitingSince = SystemClock.uptimeMillis()
++        under?.let { stack.announce(it, visible = true, done = true) }
++        // Not sooner: JS takes the page apart on this thread, which would hold up the last of the slide.
++        top?.screen?.let { stack.notifyDismissed(it) }
++        settleUpdate()
++    }
++
++    private fun stay() {
++        val staying = under
++        reset()
++        staying?.let {
++            stack.announce(it, visible = false, done = true)
++            stack.detachUnder(it)
++        }
++        settleUpdate()
++    }
++
++    private fun settleUpdate() {
++        if (!updateWaits) return
++        updateWaits = false
++        stack.updateNow()
++    }
++
++    private fun reset() {
++        stopFrames()
++        topView?.translationX = 0f
++        underView?.let {
++            it.translationX = 0f
++            it.alpha = 1f
++        }
++        top = null
++        under = null
++        x = 0f
++        speed = 0f
++        backAgain = false
++        phase = Phase.REST
++    }
++
++    // endregion
++
++    /**
++     * Called before the stack takes in new screens. `HOLD` keeps both pages where they are until the
++     * page has left; `POPPED` says it already did, so its removal needs no animation of its own.
++     */
++    fun beforeUpdate(): Update {
++        val leaving = top ?: return Update.PLAY
++        val removed = !stack.holds(leaving)
++        return when {
++            phase == Phase.GONE && removed -> {
++                // Stays where it is, out of sight, until its fragment is taken out.
++                stopFrames()
++                underView?.let {
++                    it.translationX = 0f
++                    it.alpha = 1f
++                }
++                top = null
++                under = null
++                phase = Phase.REST
++                updateWaits = false
++                if (backAgain) {
++                    backAgain = false
++                    stack.post { backCallback.handleOnBackPressed() }
++                }
++                Update.POPPED
++            }
++            phase == Phase.LEAVE && removed || !removed && stack.isTop(leaving) -> {
++                updateWaits = true
++                Update.HOLD
++            }
++            else -> {
++                // Something else changed the pages under the finger.
++                reset()
++                Update.POPPED
++            }
++        }
++    }
++
++    enum class Update { PLAY, HOLD, POPPED }
++
++    // region The system's back gesture
++
++    private var edgeStart = 0f
++    private var followsEdge = false
++
++    /** Back came again before the page of the first one was gone. */
++    private var backAgain = false
++    private val samples = ArrayDeque<Pair<Long, Float>>()
++
++    val backCallback =
++        object : OnBackPressedCallback(false) {
++            override fun handleOnBackStarted(backEvent: BackEventCompat) {
++                edgeStart = backEvent.touchX
++                samples.clear()
++                followsEdge = stack.isFrontmost() && start()
++                if (followsEdge) edgeStart -= way * x
++            }
++
++            override fun handleOnBackProgressed(backEvent: BackEventCompat) {
++                if (!followsEdge || phase != Phase.FOLLOW) return
++                val fromStart = (backEvent.swipeEdge == BackEventCompat.EDGE_LEFT) == (way == 1)
++                x =
++                    if (fromStart) {
++                        max(0f, (backEvent.touchX - edgeStart) * way)
++                    } else {
++                        // From the far edge the finger goes the other way, so the page only gives a hint.
++                        backEvent.progress * HINT * width
++                    }
++                sample(x)
++                place()
++            }
++
++            override fun handleOnBackCancelled() {
++                if (!followsEdge) return
++                followsEdge = false
++                speed = 0f
++                release(leaves = false)
++            }
++
++            override fun handleOnBackPressed() {
++                if (followsEdge) {
++                    followsEdge = false
++                    speed = max(0f, sampledSpeed())
++                    release(leaves = true)
++                    return
++                }
++                if (phase == Phase.LEAVE || phase == Phase.GONE) {
++                    backAgain = true
++                    return
++                }
++                // The Back key. JS takes a while to answer it, and the page can go at once.
++                if (!keyboardShows() && stack.isFrontmost() && start()) {
++                    release(leaves = true)
++                    return
++                }
++                isEnabled = false
++                try {
++                    stack.dispatchSystemBack()
++                } finally {
++                    isEnabled = stack.canPop()
++                }
++            }
++        }
++
++    private fun sample(value: Float) {
++        val now = SystemClock.uptimeMillis()
++        samples.addLast(now to value)
++        while (samples.size > 1 && now - samples.first().first > 80) samples.removeFirst()
++    }
++
++    private fun sampledSpeed(): Float {
++        if (samples.size < 2) return 0f
++        val (from, start) = samples.first()
++        val (to, end) = samples.last()
++        if (to - from < 8 || SystemClock.uptimeMillis() - to > 100) return 0f
++        return (end - start) * 1000f / (to - from)
++    }
++
++    // endregion
++
++    // region A drag that starts on the page
++
++    private val slop = ViewConfiguration.get(stack.context).scaledTouchSlop
++    private var armed = false
++    private var dragging = false
++    private var downX = 0f
++    private var downY = 0f
++    private var tracker: VelocityTracker? = null
++
++    fun intercepts(event: MotionEvent): Boolean {
++        when (event.actionMasked) {
++            MotionEvent.ACTION_DOWN -> {
++                dragging = false
++                downX = event.x
++                downY = event.y
++                armed = (phase == Phase.RETURN || phase == Phase.REST && canStart() && !stack.popsInside()) &&
++                    !takesSideways(stack.topScreen, event.rawX, event.rawY)
++                if (armed) track(event, restart = true)
++            }
++            MotionEvent.ACTION_MOVE -> {
++                if (!armed) return false
++                track(event)
++                way = stack.swipePair()?.let { if (stack.comesFromLeft(it.first)) -1 else 1 } ?: way
++                val along = (event.x - downX) * way
++                val across = abs(event.y - downY)
++                if (across > slop && across * 1.5f > along || along < -slop) {
++                    armed = false
++                } else if (along > slop && along > across * 1.8f && start()) {
++                    armed = false
++                    dragging = true
++                    downX = event.x - way * x
++                    NativeGestureUtil.notifyNativeGestureStarted(stack, event)
++                    stack.parent?.requestDisallowInterceptTouchEvent(true)
++                    return true
++                }
++            }
++            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
++                armed = false
++                endTracking()
++            }
++        }
++        return false
++    }
++
++    @SuppressLint("Recycle")
++    fun handles(event: MotionEvent): Boolean {
++        if (!dragging) return false
++        track(event)
++        when (event.actionMasked) {
++            MotionEvent.ACTION_MOVE -> {
++                if (phase == Phase.FOLLOW) {
++                    x = max(0f, (event.x - downX) * way)
++                    place()
++                }
++            }
++            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
++                dragging = false
++                tracker?.computeCurrentVelocity(1000)
++                speed = (tracker?.xVelocity ?: 0f) * way
++                endTracking()
++                NativeGestureUtil.notifyNativeGestureEnded(stack, event)
++                val fling = FLING_DP * density
++                val leaves =
++                    event.actionMasked == MotionEvent.ACTION_UP &&
++                        (speed > fling || x > width * LEAVE_AT && speed > -fling)
++                if (!leaves) speed = min(0f, speed)
++                release(leaves)
++            }
++        }
++        return true
++    }
++
++    private fun track(
++        event: MotionEvent,
++        restart: Boolean = false,
++    ) {
++        if (restart) endTracking()
++        val moved = tracker ?: VelocityTracker.obtain().also { tracker = it }
++        moved.addMovement(event)
++    }
++
++    private fun endTracking() {
++        tracker?.recycle()
++        tracker = null
++    }
++
++    /** Whether something under the finger has its own use for a drag to the side. */
++    private fun takesSideways(
++        view: View?,
++        rawX: Float,
++        rawY: Float,
++    ): Boolean {
++        if (view == null || view.visibility != View.VISIBLE) return false
++        val at = IntArray(2)
++        view.getLocationOnScreen(at)
++        if (rawX < at[0] || rawX > at[0] + view.width || rawY < at[1] || rawY > at[1] + view.height) return false
++        if (view is WebView || view is SurfaceView || view is TextureView || view is AbsSeekBar) return true
++        if (view is EditText && view.isFocused) return true
++        if (view.canScrollHorizontally(-1) || view.canScrollHorizontally(1)) return true
++        if (view is ViewGroup) {
++            for (index in 0 until view.childCount) {
++                if (takesSideways(view.getChildAt(index), rawX, rawY)) return true
++            }
++        }
++        return false
++    }
++
++    // endregion
++
++    private fun keyboardShows() =
++        ViewCompat.getRootWindowInsets(stack)?.isVisible(WindowInsetsCompat.Type.ime()) == true
++
++    private fun hideKeyboard() {
++        val manager = stack.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
++        manager?.hideSoftInputFromWindow(stack.windowToken, 0)
++    }
++
++    fun detach() {
++        reset()
++        updateWaits = false
++        endTracking()
++        backCallback.remove()
++    }
++
++    private companion object {
++        /** The app's spring for a hand-off from the finger: stiffness 439, critically damped. */
++        const val OMEGA = 20.95f
++
++        /** The page under it moves and dims as rns_ios_from_right_background_close does. */
++        const val UNDER_TRAVEL = 0.25f
++        const val UNDER_ALPHA = 0.90f
++        const val HINT = 0.12f
++        const val LEAVE_AT = 0.4f
++        const val FLING_DP = 450f
++        const val REFUSED_AFTER_MS = 1200L
++    }
++}
+diff --git b/android/src/main/java/com/swmansion/rnscreens/legacy/stack/views/PageEdge.kt b/android/src/main/java/com/swmansion/rnscreens/legacy/stack/views/PageEdge.kt
+new file mode 100644
+index 0000000..1e68074
+--- /dev/null
++++ b/android/src/main/java/com/swmansion/rnscreens/legacy/stack/views/PageEdge.kt
+@@ -0,0 +1,71 @@
++package com.swmansion.rnscreens.legacy.stack.views
++
++import android.graphics.Canvas
++import android.graphics.Color
++import android.graphics.Matrix
++import android.graphics.Paint
++import android.graphics.drawable.GradientDrawable
++import android.view.View
++import android.view.animation.Transformation
++import com.swmansion.rnscreens.legacy.Screen
++import kotlin.math.abs
++import kotlin.math.ceil
++import kotlin.math.min
++
++/**
++ * The edge of a page that slides over another one: a soft shadow on the page below and a hairline on
++ * the page itself, so two pages of the same colour do not run into each other.
++ */
++internal class PageEdge(
++    density: Float,
++) {
++    private val reach = ceil(24f * density).toInt()
++    private val line = ceil(density * 0.5f)
++    private val shadow =
++        GradientDrawable(
++            GradientDrawable.Orientation.LEFT_RIGHT,
++            intArrayOf(0x00000000, 0x0A000000, 0x20000000, 0x4D000000),
++        )
++    private val hairline = Paint().apply { color = Color.argb(26, 255, 255, 255) }
++    private val transformation = Transformation()
++    private val values = FloatArray(9)
++
++    fun draw(
++        canvas: Canvas,
++        page: View,
++        time: Long,
++    ) {
++        val fromLeft =
++            when ((page as? ScreensCoordinatorLayout)?.fragment?.screen?.stackAnimation) {
++                Screen.StackAnimation.IOS_FROM_RIGHT -> false
++                Screen.StackAnimation.IOS_FROM_LEFT -> true
++                else -> return
++            }
++        val shift = page.translationX + tweenShift(page, time)
++        val covers = if (fromLeft) shift < -0.5f else shift > 0.5f
++        val part = abs(shift) / page.width
++        if (!covers || part >= 1f) return
++        val strength = min(1f, (1f - part) * 4f)
++        canvas.save()
++        if (fromLeft) canvas.scale(-1f, 1f, canvas.width / 2f, 0f)
++        canvas.translate(if (fromLeft) canvas.width - page.width - shift else shift, 0f)
++        shadow.alpha = (255 * strength).toInt()
++        shadow.setBounds(-reach, 0, 0, page.height)
++        shadow.draw(canvas)
++        hairline.alpha = (26 * strength).toInt()
++        canvas.drawRect(0f, 0f, line, page.height.toFloat(), hairline)
++        canvas.restore()
++    }
++
++    private fun tweenShift(
++        page: View,
++        time: Long,
++    ): Float {
++        val tween = page.animation ?: return 0f
++        if (!tween.hasStarted() || tween.hasEnded()) return 0f
++        transformation.clear()
++        tween.getTransformation(time, transformation)
++        transformation.matrix.getValues(values)
++        return values[Matrix.MTRANS_X]
++    }
++}
+diff --git a/android/src/main/java/com/swmansion/rnscreens/legacy/stack/views/ScreensCoordinatorLayout.kt b/android/src/main/java/com/swmansion/rnscreens/legacy/stack/views/ScreensCoordinatorLayout.kt
+index d9fa2e9..80dcf80 100644
+--- a/android/src/main/java/com/swmansion/rnscreens/legacy/stack/views/ScreensCoordinatorLayout.kt
++++ b/android/src/main/java/com/swmansion/rnscreens/legacy/stack/views/ScreensCoordinatorLayout.kt
+@@ -73,6 +73,7 @@ internal class ScreensCoordinatorLayout(
+         // and also this is not necessary when going back since the lifecycle methods
+         // are correctly dispatched then.
+         // We also add fakeAnimation to the set of animations, which sends the progress of animation
++        com.swmansion.rnscreens.react.module.PageMotion.track(animation)
+         val fakeAnimation = ScreensAnimation(fragment).apply { duration = animation.duration }
+ 
+         if (fragment.isRemoving) {
+diff --git a/android/src/main/java/com/swmansion/rnscreens/legacy/utils/FragmentTransactionKt.kt b/android/src/main/java/com/swmansion/rnscreens/legacy/utils/FragmentTransactionKt.kt
+index 104c871..0687427 100644
+--- a/android/src/main/java/com/swmansion/rnscreens/legacy/utils/FragmentTransactionKt.kt
++++ b/android/src/main/java/com/swmansion/rnscreens/legacy/utils/FragmentTransactionKt.kt
+@@ -25,7 +25,7 @@ internal fun FragmentTransaction.setTweenAnimations(
+             StackAnimation.FADE ->
+                 this.setCustomAnimations(
+                     R.anim.rns_fade_in,
+-                    R.anim.rns_fade_out,
++                    R.anim.rns_fade_under,
+                 )
+ 
+             StackAnimation.SLIDE_FROM_RIGHT ->
+@@ -71,7 +71,7 @@ internal fun FragmentTransaction.setTweenAnimations(
+ 
+             StackAnimation.FADE ->
+                 this.setCustomAnimations(
+-                    R.anim.rns_fade_in,
++                    R.anim.rns_fade_under,
+                     R.anim.rns_fade_out,
+                 )
+ 
+diff --git b/android/src/main/java/com/swmansion/rnscreens/react/module/PageMotion.kt b/android/src/main/java/com/swmansion/rnscreens/react/module/PageMotion.kt
+new file mode 100644
+index 0000000..a833f96
+--- /dev/null
++++ b/android/src/main/java/com/swmansion/rnscreens/react/module/PageMotion.kt
+@@ -0,0 +1,70 @@
++package com.swmansion.rnscreens.react.module
++
++import android.animation.Animator
++import android.animation.AnimatorListenerAdapter
++import android.animation.ValueAnimator
++import android.os.Build
++import android.os.SystemClock
++import android.view.animation.Animation
++import com.facebook.react.bridge.UiThreadUtil
++import java.util.WeakHashMap
++
++// Both native sheet implementations and the stack observe the same app preference.
++// All animator registrations and completions run on the UI thread.
++internal object PageMotion {
++    @Volatile private var smooth = false
++    @Volatile private var keyboardUntil = 0L
++    @Volatile private var receivedTouch = false
++
++    /** False while Back has something to close on the page itself: a menu, a search, a selection. */
++    @Volatile var backPops = true
++        private set
++    private val sheets = WeakHashMap<Animator, Unit>()
++    private val pages = WeakHashMap<Animation, Unit>()
++
++    val enabled: Boolean
++        get() = smooth && receivedTouch && SystemClock.uptimeMillis() >= keyboardUntil &&
++            (Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled())
++
++    fun update(event: String) {
++        when (event) {
++            "hold" -> {
++                backPops = false
++                return
++            }
++            "free" -> {
++                backPops = true
++                return
++            }
++            "smooth" -> smooth = true
++            "instant" -> smooth = false
++            "keyboard" -> keyboardUntil = SystemClock.uptimeMillis() + 500
++            "pointer" -> {
++                receivedTouch = true
++                keyboardUntil = 0L
++                return
++            }
++        }
++        if (!enabled) UiThreadUtil.runOnUiThread {
++            sheets.keys.toList().forEach { if (it.isStarted) it.end() }
++            pages.keys.toList().forEach { if (!it.hasEnded()) it.restrictDuration(0L) }
++        }
++    }
++
++    fun track(page: Animation) {
++        pages[page] = Unit
++    }
++
++    fun track(sheet: Animator) {
++        if (!enabled) sheet.duration = 0L
++        sheet.addListener(object : AnimatorListenerAdapter() {
++            override fun onAnimationStart(animation: Animator) {
++                sheets[animation] = Unit
++            }
++
++            override fun onAnimationEnd(animation: Animator) {
++                sheets.remove(animation)
++            }
++        })
++    }
++}
+diff --git a/android/src/main/java/com/swmansion/rnscreens/react/module/ScreensModule.kt b/android/src/main/java/com/swmansion/rnscreens/react/module/ScreensModule.kt
+index 379328d..b615e83 100644
+--- a/android/src/main/java/com/swmansion/rnscreens/react/module/ScreensModule.kt
++++ b/android/src/main/java/com/swmansion/rnscreens/react/module/ScreensModule.kt
+@@ -72,6 +72,12 @@ class ScreensModule(
+ 
+     override fun getName(): String = NAME
+ 
++    // Synchronous so a shortcut can suppress a pop before Fabric removes the outgoing screen.
++    override fun setPageMotion(event: String): Boolean {
++        PageMotion.update(event)
++        return true
++    }
++
+     @DoNotStrip
+     private fun startTransition(reactTag: Int?): IntArray {
+         UiThreadUtil.assertOnUiThread()
+diff --git a/android/src/main/jni/CMakeLists.txt b/android/src/main/jni/CMakeLists.txt
+index 40cc6ea..2f17671 100644
+--- a/android/src/main/jni/CMakeLists.txt
++++ b/android/src/main/jni/CMakeLists.txt
+@@ -23,6 +23,11 @@ add_compile_options(
+ file(GLOB LIB_CUSTOM_SRCS CONFIGURE_DEPENDS *.cpp ${LIB_COMMON_COMPONENTS_DIR}/*.cpp ${LIB_COMMON_COMPONENTS_DIR}/legacy/*.cpp ${LIB_COMMON_COMPONENTS_DIR}/legacy/utils/*.cpp)
+ file(GLOB LIB_CODEGEN_SRCS CONFIGURE_DEPENDS ${LIB_ANDROID_GENERATED_COMPONENTS_DIR}/*.cpp)
+ 
++# Keep the custom component descriptors, but link the generated module provider.
++# The checked-in rnscreens.cpp stub always returns nullptr, including for RNSModule.
++list(REMOVE_ITEM LIB_CUSTOM_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/rnscreens.cpp")
++list(APPEND LIB_CODEGEN_SRCS "${LIB_ANDROID_GENERATED_JNI_DIR}/rnscreens-generated.cpp")
++
+ add_library(
+   ${LIB_TARGET_NAME}
+   SHARED
+diff --git a/android/src/main/res/base/anim/rns_fade_in.xml b/android/src/main/res/base/anim/rns_fade_in.xml
+index c78ea61..def5013 100644
+--- a/android/src/main/res/base/anim/rns_fade_in.xml
++++ b/android/src/main/res/base/anim/rns_fade_in.xml
+@@ -1,7 +1,8 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<!--Duration taken from debugging source code-->
++<!--Over the page it replaces, which stays opaque (rns_fade_under), so nothing dips in between.-->
+ <alpha xmlns:android="http://schemas.android.com/apk/res/android"
++    android:interpolator="@interpolator/rns_standard"
+     android:fromAlpha="0.0"
+     android:toAlpha="1.0"
+-    android:duration="150"
+-    />  <!--Remember to change duration in the corresponding xml when modifying it-->
++    android:duration="180"
++    />
+diff --git a/android/src/main/res/base/anim/rns_fade_out.xml b/android/src/main/res/base/anim/rns_fade_out.xml
+index 334e63f..a1270d4 100644
+--- a/android/src/main/res/base/anim/rns_fade_out.xml
++++ b/android/src/main/res/base/anim/rns_fade_out.xml
+@@ -1,7 +1,8 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<!--Duration taken from debugging source code-->
++<!--Off the page it uncovers, which is opaque from the start (rns_fade_under).-->
+ <alpha xmlns:android="http://schemas.android.com/apk/res/android"
++    android:interpolator="@interpolator/rns_standard"
+     android:fromAlpha="1.0"
+     android:toAlpha="0.0"
+-    android:duration="150"
+-    />  <!--Remember to change duration in the corresponding xml when modifying it-->
++    android:duration="120"
++    />
+diff --git b/android/src/main/res/base/anim/rns_fade_under.xml b/android/src/main/res/base/anim/rns_fade_under.xml
+new file mode 100644
+index 0000000..64604ef
+--- /dev/null
++++ b/android/src/main/res/base/anim/rns_fade_under.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--The page below in a fade. As long as rns_fade_in, so it is there until the end.-->
++<alpha xmlns:android="http://schemas.android.com/apk/res/android"
++    android:interpolator="@interpolator/rns_standard"
++    android:fromAlpha="1.0"
++    android:toAlpha="1.0"
++    android:duration="180"
++    />
+diff --git a/android/src/main/res/base/anim/rns_ios_from_left_background_close.xml b/android/src/main/res/base/anim/rns_ios_from_left_background_close.xml
+index 5d75e0b..af447aa 100644
+--- a/android/src/main/res/base/anim/rns_ios_from_left_background_close.xml
++++ b/android/src/main/res/base/anim/rns_ios_from_left_background_close.xml
+@@ -1,5 +1,12 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<translate xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:duration="@android:integer/config_shortAnimTime"
+-    android:fromXDelta="30%"
+-    android:toXDelta="0%" />
++<set xmlns:android="http://schemas.android.com/apk/res/android"
++    android:shareInterpolator="false">
++    <translate
++        android:duration="220"
++        android:interpolator="@interpolator/rns_page"
++        android:fromXDelta="25%" android:toXDelta="0%" />
++    <alpha
++        android:duration="220"
++        android:interpolator="@interpolator/rns_page"
++        android:fromAlpha="0.90" android:toAlpha="1" />
++</set>
+diff --git a/android/src/main/res/base/anim/rns_ios_from_left_background_open.xml b/android/src/main/res/base/anim/rns_ios_from_left_background_open.xml
+index 11a8d45..c27aec8 100644
+--- a/android/src/main/res/base/anim/rns_ios_from_left_background_open.xml
++++ b/android/src/main/res/base/anim/rns_ios_from_left_background_open.xml
+@@ -1,5 +1,12 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<translate xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:duration="@android:integer/config_shortAnimTime"
+-    android:fromXDelta="0%"
+-    android:toXDelta="30%" />
++<set xmlns:android="http://schemas.android.com/apk/res/android"
++    android:shareInterpolator="false">
++    <translate
++        android:duration="280"
++        android:interpolator="@interpolator/rns_page"
++        android:fromXDelta="0%" android:toXDelta="25%" />
++    <alpha
++        android:duration="280"
++        android:interpolator="@interpolator/rns_page"
++        android:fromAlpha="1" android:toAlpha="0.90" />
++</set>
+diff --git a/android/src/main/res/base/anim/rns_ios_from_left_foreground_close.xml b/android/src/main/res/base/anim/rns_ios_from_left_foreground_close.xml
+index 2cb6237..4fb8aa7 100644
+--- a/android/src/main/res/base/anim/rns_ios_from_left_foreground_close.xml
++++ b/android/src/main/res/base/anim/rns_ios_from_left_foreground_close.xml
+@@ -1,6 +1,8 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<translate xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:duration="@android:integer/config_shortAnimTime"
+-    android:interpolator="@android:interpolator/accelerate_decelerate"
+-    android:fromXDelta="0%"
+-    android:toXDelta="-100%" />
++<set xmlns:android="http://schemas.android.com/apk/res/android"
++    android:shareInterpolator="false">
++    <translate
++        android:duration="220"
++        android:interpolator="@interpolator/rns_page"
++        android:fromXDelta="0%" android:toXDelta="-100%" />
++</set>
+diff --git a/android/src/main/res/base/anim/rns_ios_from_left_foreground_open.xml b/android/src/main/res/base/anim/rns_ios_from_left_foreground_open.xml
+index 394ac66..766b4d7 100644
+--- a/android/src/main/res/base/anim/rns_ios_from_left_foreground_open.xml
++++ b/android/src/main/res/base/anim/rns_ios_from_left_foreground_open.xml
+@@ -1,6 +1,8 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<translate xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:duration="@android:integer/config_shortAnimTime"
+-    android:interpolator="@android:interpolator/accelerate_decelerate"
+-    android:fromXDelta="-100%"
+-    android:toXDelta="0%" />
++<set xmlns:android="http://schemas.android.com/apk/res/android"
++    android:shareInterpolator="false">
++    <translate
++        android:duration="280"
++        android:interpolator="@interpolator/rns_page"
++        android:fromXDelta="-100%" android:toXDelta="0%" />
++</set>
+diff --git a/android/src/main/res/base/anim/rns_ios_from_right_background_close.xml b/android/src/main/res/base/anim/rns_ios_from_right_background_close.xml
+index 66a611f..f3f120c 100644
+--- a/android/src/main/res/base/anim/rns_ios_from_right_background_close.xml
++++ b/android/src/main/res/base/anim/rns_ios_from_right_background_close.xml
+@@ -1,5 +1,12 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<translate xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:duration="@android:integer/config_shortAnimTime"
+-    android:fromXDelta="-30%"
+-    android:toXDelta="0%" />
++<set xmlns:android="http://schemas.android.com/apk/res/android"
++    android:shareInterpolator="false">
++    <translate
++        android:duration="220"
++        android:interpolator="@interpolator/rns_page"
++        android:fromXDelta="-25%" android:toXDelta="0%" />
++    <alpha
++        android:duration="220"
++        android:interpolator="@interpolator/rns_page"
++        android:fromAlpha="0.90" android:toAlpha="1" />
++</set>
+diff --git a/android/src/main/res/base/anim/rns_ios_from_right_background_open.xml b/android/src/main/res/base/anim/rns_ios_from_right_background_open.xml
+index 1d92c95..fe49d33 100644
+--- a/android/src/main/res/base/anim/rns_ios_from_right_background_open.xml
++++ b/android/src/main/res/base/anim/rns_ios_from_right_background_open.xml
+@@ -1,5 +1,12 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<translate xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:duration="@android:integer/config_shortAnimTime"
+-    android:fromXDelta="0%"
+-    android:toXDelta="-30%" />
++<set xmlns:android="http://schemas.android.com/apk/res/android"
++    android:shareInterpolator="false">
++    <translate
++        android:duration="280"
++        android:interpolator="@interpolator/rns_page"
++        android:fromXDelta="0%" android:toXDelta="-25%" />
++    <alpha
++        android:duration="280"
++        android:interpolator="@interpolator/rns_page"
++        android:fromAlpha="1" android:toAlpha="0.90" />
++</set>
+diff --git a/android/src/main/res/base/anim/rns_ios_from_right_foreground_close.xml b/android/src/main/res/base/anim/rns_ios_from_right_foreground_close.xml
+index 1073ae6..2b6c82f 100644
+--- a/android/src/main/res/base/anim/rns_ios_from_right_foreground_close.xml
++++ b/android/src/main/res/base/anim/rns_ios_from_right_foreground_close.xml
+@@ -1,6 +1,8 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<translate xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:duration="@android:integer/config_shortAnimTime"
+-    android:interpolator="@android:interpolator/accelerate_decelerate"
+-    android:fromXDelta="0%"
+-    android:toXDelta="100%"/>
++<set xmlns:android="http://schemas.android.com/apk/res/android"
++    android:shareInterpolator="false">
++    <translate
++        android:duration="220"
++        android:interpolator="@interpolator/rns_page"
++        android:fromXDelta="0%" android:toXDelta="100%" />
++</set>
+diff --git a/android/src/main/res/base/anim/rns_ios_from_right_foreground_open.xml b/android/src/main/res/base/anim/rns_ios_from_right_foreground_open.xml
+index e687584..2911a65 100644
+--- a/android/src/main/res/base/anim/rns_ios_from_right_foreground_open.xml
++++ b/android/src/main/res/base/anim/rns_ios_from_right_foreground_open.xml
+@@ -1,6 +1,8 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<translate xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:duration="@android:integer/config_shortAnimTime"
+-    android:interpolator="@android:interpolator/accelerate_decelerate"
+-    android:fromXDelta="100%"
+-    android:toXDelta="0%" />
++<set xmlns:android="http://schemas.android.com/apk/res/android"
++    android:shareInterpolator="false">
++    <translate
++        android:duration="280"
++        android:interpolator="@interpolator/rns_page"
++        android:fromXDelta="100%" android:toXDelta="0%" />
++</set>
+diff --git b/android/src/main/res/base/interpolator/rns_page.xml b/android/src/main/res/base/interpolator/rns_page.xml
+new file mode 100644
+index 0000000..9238319
+--- /dev/null
++++ b/android/src/main/res/base/interpolator/rns_page.xml
+@@ -0,0 +1,4 @@
++<?xml version="1.0" encoding="utf-8"?>
++<pathInterpolator xmlns:android="http://schemas.android.com/apk/res/android"
++    android:controlX1="0.32" android:controlY1="0.72"
++    android:controlX2="0" android:controlY2="1" />
+diff --git b/android/src/main/res/base/interpolator/rns_standard.xml b/android/src/main/res/base/interpolator/rns_standard.xml
+new file mode 100644
+index 0000000..ba1f696
+--- /dev/null
++++ b/android/src/main/res/base/interpolator/rns_standard.xml
+@@ -0,0 +1,4 @@
++<?xml version="1.0" encoding="utf-8"?>
++<pathInterpolator xmlns:android="http://schemas.android.com/apk/res/android"
++    android:controlX1="0.23" android:controlY1="1"
++    android:controlX2="0.32" android:controlY2="1" />
+diff --git a/lib/typescript/fabric/NativeScreensModule.d.ts b/lib/typescript/fabric/NativeScreensModule.d.ts
+index 13908c8..99d5011 100644
+--- a/lib/typescript/fabric/NativeScreensModule.d.ts
++++ b/lib/typescript/fabric/NativeScreensModule.d.ts
+@@ -1,5 +1,6 @@
+ import type { TurboModule } from 'react-native';
+ export interface Spec extends TurboModule {
++    setPageMotion?: (event: string) => boolean;
+ }
+ declare const _default: Spec | null | undefined;
+ export default _default;
+diff --git a/src/fabric/NativeScreensModule.ts b/src/fabric/NativeScreensModule.ts
+index d95e19c..77dc5ac 100644
+--- a/src/fabric/NativeScreensModule.ts
++++ b/src/fabric/NativeScreensModule.ts
+@@ -3,6 +3,8 @@
+ import type { TurboModule } from 'react-native';
+ import { TurboModuleRegistry } from 'react-native';
+ 
+-export interface Spec extends TurboModule {}
++export interface Spec extends TurboModule {
++  setPageMotion?: (event: string) => boolean;
++}
+ 
+ export default TurboModuleRegistry.get<Spec>('RNSModule');

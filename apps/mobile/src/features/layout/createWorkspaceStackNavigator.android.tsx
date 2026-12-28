@@ -2,6 +2,7 @@ import {
   createNavigatorFactory,
   StackRouter,
   useNavigationBuilder,
+  usePreventRemoveContext,
   type NavigatorTypeBagBase,
   type ParamListBase,
   type StackActionHelpers,
@@ -22,6 +23,8 @@ import { use, type ComponentProps } from "react";
 import { BottomSheetContext } from "../../components/ui/BottomSheetContext";
 import { SheetEdge } from "../../components/ui/SheetEdge";
 import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetContext";
+import { parentThreadIsBelow } from "../../lib/android-workspace-navigation";
+import { useHeldPageBack } from "../../lib/backHandler";
 
 import {
   isPresentedRoute,
@@ -39,6 +42,16 @@ type Route = ViewProps["state"]["routes"][number];
 
 function WorkspaceStackView(props: ViewProps) {
   const renderColumns = use(WorkspaceColumnsRendererContext);
+  const { preventedRoutes } = usePreventRemoveContext();
+  const top = props.state.routes[props.state.index];
+  useHeldPageBack(
+    top !== undefined &&
+      (preventedRoutes[top.key]?.preventRemove === true ||
+        props.descriptors[top.key]?.options.gestureEnabled === false ||
+        // Back skips the copies of a thread that lie under it, and a swipe takes off just one page.
+        (top.name === "Thread" &&
+          parentThreadIsBelow(props.state, top.params as ReactNavigation.RootParamList["Thread"]))),
+  );
   if (!renderColumns) return <NativeStackView {...props} />;
 
   const isOverlay = (route: Route) => {

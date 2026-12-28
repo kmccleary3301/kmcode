@@ -1,11 +1,5 @@
-import { Platform, TurboModuleRegistry, type TurboModule } from "react-native";
+import { screensModule as screens } from "../../../native/screensModule";
 
-interface ScreensModule extends TurboModule {
-  setPageMotion?: (event: "instant" | "smooth" | "keyboard" | "pointer") => boolean;
-}
-
-const screens =
-  Platform.OS === "android" ? TurboModuleRegistry.get<ScreensModule>("RNSModule") : null;
 let keyboardUntil = 0;
 
 export function setNativePageMotion(enabled: boolean) {

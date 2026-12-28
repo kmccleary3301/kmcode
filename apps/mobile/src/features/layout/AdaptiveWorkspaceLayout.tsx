@@ -39,15 +39,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  BackHandler,
-  Keyboard,
-  Platform,
-  Pressable,
-  StyleSheet,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { Keyboard, Platform, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import Animated, {
   useAnimatedStyle,
   useDerivedValue,
@@ -111,6 +103,7 @@ import {
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import { keyboardPageChange, pagePointer } from "./workspace/page-input";
 import { MOBILE_EASING } from "../../lib/easing";
+import { onHardwareBack } from "../../lib/backHandler";
 import { PaneContext } from "../../components/ui/Pane";
 import { WorkspaceInspectorPane } from "./workspace-inspector-pane";
 import { WorkspaceInspectorSheet } from "./workspace-inspector-sheet";
@@ -751,7 +744,7 @@ function AdaptiveWorkspaceLayoutContent(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Back closes a floating sidebar before it leaves the page
   useEffect(() => {
     if (!floatingSidebarOpen || nativeWorkspace) return;
-    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+    return onHardwareBack(() => {
       // A sheet or modal over the workspace takes Back first.
       const state = rootStackState(navigation);
       if (state && workspaceRoutesOf(state.routes.slice(0, state.index + 1)).overlays.length > 0) {
@@ -760,7 +753,6 @@ function AdaptiveWorkspaceLayoutContent(
       setPrimarySidebarVisible(false);
       return true;
     });
-    return () => subscription.remove();
   }, [floatingSidebarOpen, nativeWorkspace, navigation, setPrimarySidebarVisible]);
   const railAnimatedStyle = { width: navigationRailWidth };
   const listPaneAnimatedStyle = { width: layout.listPaneWidth ?? 0 };

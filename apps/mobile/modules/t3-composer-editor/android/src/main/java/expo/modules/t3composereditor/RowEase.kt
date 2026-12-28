@@ -80,8 +80,10 @@ internal class Row {
   var height = 0
   var previousHeight = 0
 
-  /** How far it went up in the content since the frame before, or null when it was not there. */
+  /** How far it went up in the content since the frame before, or null when it was not on screen. */
   var move: Int? = null
+  /** Mounted under a held page. Where the list first guessed it to be was never drawn. */
+  var unseen = false
   var frame = 0
   var pendingPair = false
   var page = false
@@ -108,6 +110,8 @@ internal class Rows {
     private set
   var scrolled = 0
     private set
+  /** The screen still shows an earlier page, not these rows. */
+  var waiting = false
   private var bottom = 0
   var growth = 0
     private set
@@ -132,7 +136,10 @@ internal class Rows {
         if (view.height == 0) continue
         val top = area.top + containers.top + view.top
         val row = byView.getOrPut(view) { Row() }
-        row.move = if (row.frame == frame - 1 && row.frame != 0) row.top - top else null
+        val first = row.frame == 0
+        row.unseen = first || (row.unseen && waiting)
+        if (row.unseen && !first) row.held = 0f
+        row.move = if (row.frame == frame - 1 && !row.unseen) row.top - top else null
         if (row.frame == 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
           val kind = view.rowKind()
           row.pendingPair = kind == "thread-reply-pair"
@@ -411,6 +418,7 @@ internal class RowEase(private val rows: Rows) {
       anchor != null -> reflow(height, density, now, anchor)
       else -> watching && lift(height, density, now)
     }
+    if (moving && !jumped && rows.waiting) lead()
     gliding = if (jumped) 0 else rows.scrolled
     if (body == null) for (view in rows.views) rows[view].lag = 0
     if (!moving && !jumped && body == null) {

@@ -1,8 +1,9 @@
-import { THREAD_WORK_ROW_MIN_HEIGHT } from "../../lib/layout";
+import { MINIMAL_WORK_ROW_HEIGHT, THREAD_WORK_ROW_MIN_HEIGHT } from "../../lib/layout";
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
 
 // Content-driven rows must be measured by LegendList: returning a fixed size
-// makes the list skip native measurement entirely.
+// makes the list skip native measurement entirely. One that is off by a few dp leaves a gap
+// under the row, and the native page then waits for a row it takes to be missing.
 const TURN_FOLD_HEIGHT = 42;
 const WORK_GROUP_TOGGLE_HEIGHT = THREAD_WORK_ROW_MIN_HEIGHT;
 
@@ -14,7 +15,7 @@ export function resolveThreadFeedFixedItemSize(
     case "run-fold":
       return minimal ? 44 : TURN_FOLD_HEIGHT;
     case "work-toggle":
-      return minimal ? 44 : WORK_GROUP_TOGGLE_HEIGHT;
+      return minimal ? MINIMAL_WORK_ROW_HEIGHT : WORK_GROUP_TOGGLE_HEIGHT;
     case "activity-group":
     case "message":
       return undefined;

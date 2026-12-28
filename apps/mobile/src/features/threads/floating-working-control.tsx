@@ -390,57 +390,64 @@ function WorkingControl(props: FloatingWorkingControlProps) {
     return (
       <Animated.View
         pointerEvents="box-none"
-        className="absolute inset-x-0 z-20 flex-row items-center justify-center gap-1 px-3"
+        className="absolute inset-x-0 z-20"
         style={[{ top: -48, height: 48 }, liftStyle]}
         onLayout={(e) => setOverlayWidth(e.nativeEvent.layout.width)}
       >
-        {hasCapsule ? (
-          <Animated.View
-            entering={FADE_IN}
-            exiting={FADE_OUT}
-            layout={capsuleLayout}
-            className="h-[48px] min-w-0 shrink justify-center"
-          >
-            <View
-              pointerEvents="none"
-              className="absolute inset-x-0 rounded-full border border-raised-border bg-raised"
-              style={{ height: Math.min(48, Math.max(34, Math.ceil(20 * fontScale) + 10)) }}
-            />
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              bounces={false}
-              contentContainerStyle={{ alignItems: "center" }}
+        {/* A message sent out of the queue below lets this down with the messages left there. */}
+        <View
+          nativeID="status-strip"
+          pointerEvents="box-none"
+          className="flex-1 flex-row items-center justify-center gap-1 px-3"
+        >
+          {hasCapsule ? (
+            <Animated.View
+              entering={FADE_IN}
+              exiting={FADE_OUT}
+              layout={capsuleLayout}
+              className="h-[48px] min-w-0 shrink justify-center"
             >
-              {capsuleContent}
-            </ScrollView>
-          </Animated.View>
-        ) : null}
-        {props.showScrollToEnd ? (
-          <Animated.View
-            entering={reduced ? FADE_IN : CONTROL_ENTERING}
-            exiting={reduced ? FADE_OUT : CONTROL_EXITING}
-          >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Scroll to end`}
-              onPress={props.onScrollToEnd}
-              className="size-[44px] items-center justify-center active:opacity-70"
-            >
-              {/* The list leaves this disc out of the picture of a page it sends away. */}
               <View
-                nativeID="scroll-to-end"
-                className="size-[34px] items-center justify-center rounded-full border border-raised-border bg-raised"
+                pointerEvents="none"
+                className="absolute inset-x-0 rounded-full border border-raised-border bg-raised"
+                style={{ height: Math.min(48, Math.max(34, Math.ceil(20 * fontScale) + 10)) }}
+              />
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                bounces={false}
+                contentContainerStyle={{ alignItems: "center" }}
               >
-                <SymbolView
-                  name="chevron.down"
-                  size={15}
-                  tintColorClassName="accent-foreground-secondary"
-                />
-              </View>
-            </Pressable>
-          </Animated.View>
-        ) : null}
+                {capsuleContent}
+              </ScrollView>
+            </Animated.View>
+          ) : null}
+          {props.showScrollToEnd ? (
+            <Animated.View
+              entering={reduced ? FADE_IN : CONTROL_ENTERING}
+              exiting={reduced ? FADE_OUT : CONTROL_EXITING}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Scroll to end`}
+                onPress={props.onScrollToEnd}
+                className="size-[44px] items-center justify-center active:opacity-70"
+              >
+                {/* The list leaves this disc out of the picture of a page it sends away. */}
+                <View
+                  nativeID="scroll-to-end"
+                  className="size-[34px] items-center justify-center rounded-full border border-raised-border bg-raised"
+                >
+                  <SymbolView
+                    name="chevron.down"
+                    size={15}
+                    tintColorClassName="accent-foreground-secondary"
+                  />
+                </View>
+              </Pressable>
+            </Animated.View>
+          ) : null}
+        </View>
       </Animated.View>
     );
   }

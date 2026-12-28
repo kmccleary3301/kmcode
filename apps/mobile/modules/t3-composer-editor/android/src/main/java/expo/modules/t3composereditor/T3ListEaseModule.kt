@@ -335,6 +335,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     val oldBottom = gap.bottom
     gap.setEmpty()
     val folding = disclosure?.tall == true && glides()
+    val stale = holdPage && !crop
     val waiting = !ready && !dragging && !expired && !pageBounds.isEmpty && leaving == null &&
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && appContext.currentActivity?.window != null
     // A send can already be painting above an initially empty list. Once
@@ -344,8 +345,11 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       if (changingScale || content == null || content.width == 0) gap.set(0, inset, width, end)
       else rows.exposed(content, inset, end, gap)
     }
-    crop = folding && ready && !gap.isEmpty
+    // After a hold the window still shows the page from before the fold. None of it belongs
+    // between the rows of this one.
+    crop = folding && ready && !stale && !gap.isEmpty
     holdPage = waiting || crop
+    rows.waiting = waiting
     if (oldTop != gap.top || oldBottom != gap.bottom) invalidate()
     if (holdPage) return retainPage()
     lastPage = null

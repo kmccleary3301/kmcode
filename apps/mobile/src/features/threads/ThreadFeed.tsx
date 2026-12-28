@@ -2767,7 +2767,8 @@ function renderFeedEntry(
     if (entry.label)
       return (
         <View style={{ height }}>
-          <View
+          <Animated.View
+            entering={FADE_IN}
             className="flex-row items-center gap-[7px]"
             style={{ minHeight: estimatedRowHeight }}
           >
@@ -2775,7 +2776,7 @@ function renderFeedEntry(
             <Text className="text-foreground-muted" style={{ fontSize: 13, lineHeight: 20 }}>
               {entry.label}
             </Text>
-          </View>
+          </Animated.View>
         </View>
       );
     return (

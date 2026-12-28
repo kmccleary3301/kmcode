@@ -10,6 +10,8 @@ export const RECEIPT_VISIBLE_MS = 1200;
 const PACKET_WAIT_MS = 120;
 /** The answer reached the feed up to 290 ms after the end of its run. */
 const ANSWER_WAIT_MS = 3000;
+/** A server that answers sooner gets no "Sending…", instead of a flash of it. */
+const SENDING_AFTER_MS = 800;
 export const RECEIPT_ENTER_MS = 120;
 export const RECEIPT_SIZE = 14;
 
@@ -36,8 +38,10 @@ type Attempt = {
   instant: boolean;
   consumed: boolean;
   unconfirmed: boolean;
+  late?: boolean;
   localPrompt?: Prompt;
   timer?: ReturnType<typeof setTimeout>;
+  sending?: ReturnType<typeof setTimeout>;
   release?: ReturnType<typeof setTimeout>;
   packet?: ReturnType<typeof setTimeout>;
   packetDue?: boolean;
@@ -100,7 +104,7 @@ export class SendPresentation {
 
   private makeSnapshot() {
     return {
-      joining: this.joining.size > 0,
+      joining: new Set(this.joining),
       retained: this.retained,
       present: this.present.bind(this),
       ids: new Set(this.attempts.keys()),
@@ -150,6 +154,10 @@ export class SendPresentation {
       attempt.unconfirmed = true;
       this.changed();
     }, 8000);
+    attempt.sending = setTimeout(() => {
+      attempt.late = true;
+      this.changed();
+    }, SENDING_AFTER_MS);
     const land = (animated: boolean) => {
       if (this.attempts.get(id) !== attempt || attempt.phase !== "flying") return;
       attempt.instant = !animated;
@@ -176,6 +184,7 @@ export class SendPresentation {
     const attempt = this.get(id);
     if (!attempt || attempt.consumed || attempt.phase === "flying") return false;
     clearTimeout(attempt.timer);
+    clearTimeout(attempt.sending);
     attempt.consumed = true;
     return true;
   }
@@ -184,6 +193,7 @@ export class SendPresentation {
     const attempt = this.get(id);
     if (!attempt) return;
     clearTimeout(attempt.timer);
+    clearTimeout(attempt.sending);
     clearTimeout(attempt.release);
     clearTimeout(attempt.packet);
     clearTimeout(attempt.ending);
@@ -335,7 +345,7 @@ export class SendPresentation {
         id: "delivery:" + prompt.id,
         messageId: prompt.id,
         createdAt: prompt.createdAt,
-        label,
+        ...(attempt.late ? { label } : { reserve: true }),
       },
     ];
   }

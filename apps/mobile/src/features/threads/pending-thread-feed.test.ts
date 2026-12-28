@@ -627,14 +627,18 @@ describe("local send handoff", () => {
     sends.leave();
   });
 
-  it("reserves a single line, changes at eight seconds and never treats an echo as a receipt", async () => {
+  it("names a slow send only, changes at eight seconds and never treats an echo as a receipt", async () => {
     vi.useFakeTimers();
     const sends = new SendPresentation();
     sends.begin("local", undefined);
     const visible = () => sends.present([prompt("local"), wait], "waiting", "sending", "uncertain");
     expect(visible()).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(799);
+    expect(visible().at(-1)).toMatchObject({ reserve: true });
+    expect(visible().at(-1)).not.toHaveProperty("label");
+    await vi.advanceTimersByTimeAsync(1);
     expect(visible().at(-1)).toMatchObject({ label: "sending" });
-    await vi.advanceTimersByTimeAsync(7999);
+    await vi.advanceTimersByTimeAsync(7199);
     expect(visible().at(-1)).toMatchObject({ label: "sending" });
     await vi.advanceTimersByTimeAsync(1);
     expect(visible().at(-1)).toMatchObject({ label: "uncertain" });
@@ -695,10 +699,10 @@ describe("local send handoff", () => {
     const sends = new SendPresentation();
     const joining = Promise.withResolvers<boolean>();
     sends.joinQueue("second", joining.promise);
-    expect(sends.snapshot().joining).toBe(true);
+    expect([...sends.snapshot().joining]).toEqual(["second"]);
     joining.resolve(true);
     await joining.promise;
-    expect(sends.snapshot().joining).toBe(false);
+    expect(sends.snapshot().joining.size).toBe(0);
     sends.begin(
       "card",
       Promise.withResolvers<boolean>().promise,

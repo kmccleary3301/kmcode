@@ -1543,7 +1543,7 @@ function ThreadDetailBody(
   const reservesStatusSpace =
     Platform.OS === "android" && !questionInFlow ? hasStatusContent : showFloatingStatus;
   const floatingCoverageTarget = reservesStatusSpace ? stripCoverage : 0;
-  const movingQueue = presentation.joining || presentation.flying;
+  const movingQueue = presentation.joining.size > 0 || presentation.flying;
   const floatingControlCoverage = useDerivedValue(
     () =>
       openingPanel
@@ -2237,7 +2237,12 @@ function ThreadDetailBody(
                         threadId: props.selectedThread.id,
                       });
                     }}
-                    queuedCount={presentation.joining ? 0 : queuedCount}
+                    // A message is counted once it has landed among the others.
+                    queuedCount={
+                      queuedMessageIds.filter(
+                        (id) => !presentation.ids.has(id) && !presentation.joining.has(id),
+                      ).length
+                    }
                     onOpenQueue={() => {
                       Keyboard.dismiss();
                       navigation.navigate("ThreadQueue", {
@@ -2470,6 +2475,7 @@ function ThreadDetailBody(
                     joining={messagesJoiningQueue}
                     sends={sends}
                     launch={launch}
+                    overTranscript={showScrollToEndButton}
                     onOpen={() =>
                       navigation.navigate("ThreadQueue", {
                         environmentId: props.environmentId,

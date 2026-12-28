@@ -42,6 +42,7 @@ import { cn } from "../../lib/cn";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
+import { EdgeFade } from "../../components/ui/EdgeFade";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -674,6 +675,8 @@ function QueuePicture(props: {
   );
 }
 
+const QUEUE_FADE_HEIGHT = 24;
+
 // Keep the queue's edit, reorder and removal sheet. These are the cards that actually
 // take space above the editor, so promotion and the list can share their measured geometry.
 export function InlineQueue(
@@ -682,6 +685,8 @@ export function InlineQueue(
     sends: SendPresentation;
     launch: (id: string, kind: SendKind) => Promise<boolean> | undefined;
     onOpen: () => void;
+    /** The reader is further up, so lines of the conversation pass behind the cards. */
+    overTranscript: boolean;
   },
 ) {
   const { environmentId, threadId, sends } = props;
@@ -720,6 +725,22 @@ export function InlineQueue(
   if (!cards.length) return null;
   return (
     <View className="w-full items-end gap-3 self-center px-4 py-1">
+      {props.overTranscript ? (
+        <Animated.View
+          entering={FADE_IN}
+          exiting={FADE_OUT}
+          pointerEvents="none"
+          className="absolute inset-x-0 bottom-0"
+          style={{ top: -QUEUE_FADE_HEIGHT }}
+        >
+          <EdgeFade
+            edge="bottom"
+            color={theme["--color-screen"]}
+            style={{ height: QUEUE_FADE_HEIGHT }}
+          />
+          <View className="flex-1 bg-screen" />
+        </Animated.View>
+      ) : null}
       {cards.map(({ id, text, attachments, entry }) => {
         const enabled =
           canOperate &&

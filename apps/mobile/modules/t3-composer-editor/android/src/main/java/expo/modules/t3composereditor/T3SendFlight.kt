@@ -20,6 +20,7 @@ import android.view.animation.PathInterpolator
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.RequiresApi
+import com.facebook.react.uimanager.util.ReactFindViewUtil
 import expo.modules.kotlin.Promise
 import kotlin.math.abs
 import kotlin.math.max
@@ -216,9 +217,13 @@ internal class T3SendFlight(
     .filter { it.kind == if (promote) "tile" else "draft" }
     .map { tile -> PicturePixels.capture(tile)?.let { Picture(tile.box(root), tile.cornerRadius, it) } }
     .toList()
+  // What stays in the composer's stack, and where it stood: the other queued messages and the
+  // status strip above them.
   private val survivors = T3MessageBubbleView.attached.filter {
     it.kind == "queue" && it !== card && it.inside(owner)
-  }.associateWith { it.box(root).top }
+  }.mapNotNull { it.queueRow }.plus(
+    listOfNotNull(ReactFindViewUtil.findView(owner, "status-strip"))
+  ).associateWith { it.positionIn(root)[1] }
   private val targets = mutableListOf<T3MessageBubbleView>()
   private var lift: Long? = null
   private var elapsed = 0L
@@ -307,9 +312,8 @@ internal class T3SendFlight(
     if (elapsed >= SEND_MS) return false
     for ((view, from) in survivors) {
       if (!view.isAttachedToWindow) continue
-      val row = view.queueRow ?: continue
-      val delta = from - (view.positionIn(root)[1] - row.translationY)
-      row.translationY = delta * (1f - progress)
+      val delta = from - (view.positionIn(root)[1] - view.translationY)
+      view.translationY = delta * (1f - progress)
     }
     if (queue) (caption?.queueRow?.getChildAt(1))?.transitionAlpha = 0f
     editor?.invalidate()
@@ -326,7 +330,7 @@ internal class T3SendFlight(
       target.setCarried(false)
       target.invalidate()
     }
-    for (view in survivors.keys) view.queueRow?.translationY = 0f
+    for (view in survivors.keys) view.translationY = 0f
     if (editor != null && editor.departure === departure) {
       editor.departure = null
       editor.invalidate()

@@ -759,6 +759,31 @@ class ListEaseTest {
     }
   }
 
+  /** The list guesses the height of a new row and puts the next one there before it has measured. */
+  @Test
+  fun aStepNobodySawAtItsFirstPlaceComesInWithTheHeading() {
+    val ease = RowEase(rows)
+    rows.note(content, 0)
+    ease.step(600, 1f, 0, false)
+    val step = line(100, 220)
+    val detail = line(700, 760)
+    reply.offsetTopAndBottom(660)
+    rows.note(content, 240)
+    ease.step(600, 1f, 10, false, folding = true)
+    rows.waiting = true
+    detail.offsetTopAndBottom(-480)
+    reply.offsetTopAndBottom(-480)
+    rows.note(content, 240)
+    ease.step(600, 1f, 26, false, folding = true)
+    rows.waiting = false
+    for (now in listOf(42L, 145L, 400L)) {
+      rows.note(content, 240)
+      ease.step(600, 1f, now, false, folding = true)
+      assertEquals(prompt.y + prompt.height, step.y, 0.1f)
+      assertEquals(step.y + step.height, detail.y, 0.1f)
+    }
+  }
+
   @Test
   fun aTallCloseThatTurnsBackPutsEveryRowInPlace() {
     val ease = RowEase(rows)

@@ -28,7 +28,8 @@ it("uses 32 dp for individual steps and measures large text without fixing a row
   expect(size(1)).toMatchObject({ estimatedRowHeight: 32, fixedRowHeight: 32 });
   expect(size(1.3)).toMatchObject({ large: true, fixedRowHeight: undefined });
   expect(size(2)).toMatchObject({ stack: true, fixedRowHeight: undefined });
-  expect(resolveThreadFeedFixedItemSize("work-toggle", true)).toBe(44);
+  // A group of steps is one line among the steps.
+  expect(resolveThreadFeedFixedItemSize("work-toggle", true)).toBe(size(1).fixedRowHeight);
   expect(resolveThreadFeedFixedItemSize("run-fold", true)).toBe(44);
   expect(resolveThreadFeedFixedItemSize("work-toggle")).toBe(38);
 });

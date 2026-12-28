@@ -31,6 +31,7 @@ import {
   createPendingTurnAppender,
   createThreadFeedGrouping,
   TranscriptArrivals,
+  waitingRows,
   selectMessagesJoiningQueue,
   selectPendingAcknowledgedMessages,
 } from "./pending-thread-feed";
@@ -585,6 +586,44 @@ describe("local send handoff", () => {
     expect(sends.entrance([earlier, message, work, reply, wait], 3)).toBe(1);
     sends.mount(reply.id);
     expect(sends.entrance(rows, 4)).toBeNull();
+    sends.leave();
+  });
+
+  it("counts the rows under a prompt only until its answer, first step or settled fold", () => {
+    const sent = { ...prompt("send"), pendingMessage: undefined };
+    const header = { ...work, workingSince: "2026-12-25T01:00:00Z" };
+    expect(waitingRows([answer("previous"), prompt("send")])).toEqual([]);
+    expect(waitingRows([sent, header, wait])).toEqual([header, wait]);
+    for (const rows of [
+      [],
+      [sent],
+      [sent, work],
+      [sent, header, answer("reply")],
+      [sent, header, answer("reply"), wait],
+    ]) {
+      expect(waitingRows(rows)).toBeNull();
+    }
+  });
+
+  it("keeps the wait when a run ends before its answer arrives, for three seconds at most", async () => {
+    vi.useFakeTimers();
+    const sends = new SendPresentation();
+    const row = prompt("send");
+    const sent = {
+      ...row,
+      pendingMessage: undefined,
+      message: { ...row.message, runId: work.runId },
+    };
+    sends.begin("send", undefined);
+    const visible = (rows: Parameters<SendPresentation["present"]>[0]) =>
+      sends.present(rows, "working", "sending", "uncertain", null, work.runId);
+    expect(visible([sent]).at(-1)).toMatchObject({ type: "thinking", label: "working" });
+    const answered = [sent, answer("reply")];
+    expect(visible(answered)).toBe(answered);
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(visible([sent])).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(visible([sent])).toEqual([sent]);
     sends.leave();
   });
 

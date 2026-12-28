@@ -55,12 +55,15 @@ export function deriveThreadWorkLogSizing(input: {
   const minimal = input.minimal === true;
   const large = minimal && (input.fontScale >= 1.3 || lineHeight * input.fontScale > 28);
   const minimum = minimal ? (large ? 44 : MINIMAL_WORK_ROW_HEIGHT) : THREAD_WORK_ROW_MIN_HEIGHT;
+  const estimatedRowHeight = Math.max(minimum, Math.ceil(lineHeight * input.fontScale));
   return {
     minimal,
     large,
     stack: minimal && input.fontScale >= 1.8,
     textSizeKey: `${input.baseFontSize}:${input.fontScale}`,
-    estimatedRowHeight: Math.max(minimum, Math.ceil(lineHeight * input.fontScale)),
+    estimatedRowHeight,
+    /** The "Working for" row. Outside minimal it has a margin under its hairline. */
+    foldRowHeight: Math.max(44, estimatedRowHeight) + (minimal ? 0 : 3.5),
     fixedRowHeight: input.fontScale <= 1 && lineHeight <= minimum ? minimum : undefined,
   };
 }

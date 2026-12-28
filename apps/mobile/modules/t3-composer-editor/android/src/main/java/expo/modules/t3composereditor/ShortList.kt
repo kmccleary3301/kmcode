@@ -47,14 +47,22 @@ internal class SpaceEase(private val rows: Rows) {
   /** Keeps the rows where they are although their place went up by [distance]. */
   fun hold(distance: Float) {
     if (distance == 0f) return
-    if (offset == 0f) {
+    val before = offset
+    offset += distance
+    // At rest, or sent back to the other side while it still moved. The speed
+    // it had would carry the page further away first.
+    if (before * offset <= 0f) {
       speed = 0f
       steppedAt = AnimationUtils.currentAnimationTimeMillis()
       // The row that needs this space is often one commit behind the one that
       // left it. Going down for it and up again would nudge the whole page.
-      settlesAt = if (distance < 0f) steppedAt + SHRINK_WAIT_MS else 0L
+      settlesAt = if (offset < 0f) steppedAt + SHRINK_WAIT_MS else 0L
     }
-    offset += distance
+  }
+
+  /** The screen still shows the frame before, so this motion waits with it. */
+  fun stall(time: Long) {
+    steppedAt += time
   }
 
   /** Ease both sides of a measured height change. A scroll correction by

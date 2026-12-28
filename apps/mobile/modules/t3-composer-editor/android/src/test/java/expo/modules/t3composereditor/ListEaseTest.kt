@@ -91,9 +91,6 @@ class ListEaseTest {
     assertFalse(rows.pageReady(content, 800))
     text.offsetTopAndBottom(-80)
     rows.note(content, 0)
-    text.clipBounds = android.graphics.Rect(0, 0, 300, 120)
-    assertFalse(rows.pageReady(content, 800))
-    text.clipBounds = null
     footer.visibility = View.INVISIBLE
     assertTrue(rows.pageReady(content, 400))
     containers.removeAllViews()
@@ -108,6 +105,23 @@ class ListEaseTest {
     assertTrue(rows.pageReady(content, 400))
     rows.note(content, 700)
     assertFalse(rows.pageReady(content, 100))
+  }
+
+  /** A picture held for these would swallow their motion and end in a jump. */
+  @Test
+  fun rowsThatCloseASpaceTogetherAreNotAHoleInThePage() {
+    containers.removeAllViews()
+    line(0, 300)
+    val answer = line(300, 500)
+    val next = line(500, 800)
+    rows.note(content, 0)
+    answer.translationY = 116f
+    answer.clipBounds = android.graphics.Rect(0, 0, 300, 84)
+    next.translationY = 60f
+    assertTrue(rows.pageReady(content, 700))
+    next.offsetTopAndBottom(20)
+    rows.note(content, 0)
+    assertFalse(rows.pageReady(content, 700))
   }
 
   @Test
@@ -822,6 +836,53 @@ class ListEaseTest {
       space.step(content, 2.625f)
     }
     assertEquals(0f, content.translationY)
+  }
+
+  /** The step row, the header and the buttons of a reply change in three commits. */
+  @Test
+  fun theEndOfATurnNeverMovesThePageBackAndForth() {
+    var end = 300
+    var shown = 300f
+    fun frame(change: Int = 0) {
+      ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+      content.bottom += change
+      end += change
+      rows.note(content, end)
+      space.step(content, 2.625f)
+      val next = end - content.translationY
+      assertTrue("$shown to $next", next >= shown - 1f)
+      shown = next
+    }
+    rows.note(content, end)
+    frame(233)
+    repeat(5) { frame() }
+    frame(-84)
+    repeat(3) { frame() }
+    assertTrue(content.translationY in 20f..60f)
+    frame(-161)
+    repeat(3) { frame() }
+    frame(146)
+    repeat(60) { frame() }
+    assertEquals(434f, shown)
+  }
+
+  @Test
+  fun motionWaitsForAHeldPicture() {
+    rows.note(content, 300)
+    content.bottom += 160
+    rows.note(content, 460)
+    space.step(content, 2.625f)
+    repeat(4) {
+      ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+      space.stall(16)
+      rows.note(content, 460)
+      assertTrue(space.step(content, 2.625f))
+      assertEquals(160f, content.translationY)
+    }
+    ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+    rows.note(content, 460)
+    space.step(content, 2.625f)
+    assertTrue(content.translationY in 140f..159f)
   }
 
   @Test

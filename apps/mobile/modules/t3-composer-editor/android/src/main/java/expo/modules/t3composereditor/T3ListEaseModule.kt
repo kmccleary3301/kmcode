@@ -147,6 +147,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   private var heldSince = 0L
   private val letGo = Runnable { invalidate() }
   private var holdPage = false
+  private var steppedAt = 0L
     set(value) {
       if (field != value) invalidate()
       field = value
@@ -491,6 +492,13 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     val list = list ?: return
     val content = list.getChildAt(0) as? ViewGroup ?: return
     val now = AnimationUtils.currentAnimationTimeMillis()
+    // The first drawn frame continues from the picture, not from where the
+    // motion would have been by then.
+    if (holdPage && !crop) {
+      spaceEase.stall(now - steppedAt)
+      rows.stall(now - steppedAt)
+    }
+    steppedAt = now
     // Fabric already laid out the visible cells. Until the list has their sizes
     // and the keyboard scroller has its inset, use those same views at the measured edge.
     // The jump promise clears the JS target in the same commit that ends

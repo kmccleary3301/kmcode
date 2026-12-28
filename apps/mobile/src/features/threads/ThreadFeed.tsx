@@ -412,6 +412,7 @@ import {
   isCompactionCommandFeedEntry,
   TranscriptArrivals,
   adjacentAssistantReply,
+  waitingRows,
   type GroupedThreadFeedRow,
   type ThreadFeedRow,
 } from "./pending-thread-feed";
@@ -537,6 +538,8 @@ const ASSISTANT_ROW_HORIZONTAL_PADDING = 3.5;
 
 /** How long a jump to a message may keep looking for it. */
 const JUMP_LIMIT_MS = 12_000;
+/** The rows above a hit can still change size while it is being placed. */
+const JUMP_AIMS = 4;
 const JUMP_GONE_MS = 2_500;
 
 function nowTimestampMs(): number {
@@ -2762,14 +2765,22 @@ function renderFeedEntry(
   }
 
   if (entry.type === "pending-fold") {
-    if (entry.reserve) return <View aria-hidden style={{ height: 20 }} />;
+    const { estimatedRowHeight, foldRowHeight } = props.workRowSizing;
+    // Both hold the room of the two rows that follow them.
+    const height = foldRowHeight + estimatedRowHeight;
+    if (entry.reserve) return <View aria-hidden style={{ height }} />;
     if (entry.label)
       return (
-        <View className="flex-row items-center gap-[7px]">
-          <SymbolView name="clock" size={14} tintColor={iconSubtleColor} />
-          <Text className="text-foreground-muted" style={{ fontSize: 13, lineHeight: 20 }}>
-            {entry.label}
-          </Text>
+        <View style={{ height }}>
+          <View
+            className="flex-row items-center gap-[7px]"
+            style={{ minHeight: estimatedRowHeight }}
+          >
+            <SymbolView name="clock" size={14} tintColor={iconSubtleColor} />
+            <Text className="text-foreground-muted" style={{ fontSize: 13, lineHeight: 20 }}>
+              {entry.label}
+            </Text>
+          </View>
         </View>
       );
     return (
@@ -2782,12 +2793,7 @@ function renderFeedEntry(
       >
         <View
           className="min-h-11 min-w-0 flex-1 flex-row items-center"
-          style={{
-            minHeight: Math.max(
-              minimal ? 44 : TURN_FOLD_HEIGHT - 3.5,
-              props.workRowSizing.estimatedRowHeight,
-            ),
-          }}
+          style={{ minHeight: foldRowHeight - (minimal ? 0 : 3.5) }}
         >
           <Text
             key={props.workRowSizing.textSizeKey}
@@ -5505,6 +5511,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     m(msg("Sending…")),
     m(msg("Receipt unconfirmed")),
     props.latestRun?.status === "running" ? latestId : null,
+    activeRunId === null ? latestId : null,
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Capture the visible boundary before a later submission can change the feed.
   useLayoutEffect(() => props.sends.committed(presentedFeed), [props.sends, presentedFeed]);
@@ -5513,14 +5520,36 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     if (!focused || !appActive) props.sends.leave();
     return () => props.sends.leave();
   }, [props.sends, focused, appActive]);
-  const lastRow = presentedFeed.at(-1);
+  const waiting = waitingRows(presentedFeed);
   // From the send on, so the list's end does not move again when the run starts. The list also
   // hides its rows for a moment to take in a footer that appears later.
   const runShown =
     unsettledTurnId !== null ||
     draining ||
-    lastRow?.type === "thinking" ||
-    (lastRow?.type === "message" && lastRow.pendingMessage !== undefined);
+    presentedFeed.at(-1)?.type === "thinking" ||
+    waiting !== null;
+  // Rows come and go under a prompt. With this they always fill the height of a one-line
+  // answer, so the page moves only once the answer needs more.
+  const { estimatedRowHeight: waitHeight, foldRowHeight } = workRowSizing;
+  const answerSpace =
+    waiting === null
+      ? replyActionSize.button + 17.5
+      : Math.max(
+          0,
+          markdownStyles.assistant.nativeTextStyle.lineHeight * fontScale +
+            replyActionSize.button +
+            (minimal ? 35.5 : 21) -
+            waiting.reduce(
+              (sum, row) =>
+                sum +
+                (row.type === "thinking"
+                  ? waitHeight
+                  : row.type === "pending-fold" && (row.reserve || row.label)
+                    ? foldRowHeight + waitHeight
+                    : foldRowHeight),
+              0,
+            ),
+        );
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;
   const jumpRunId =
@@ -5740,7 +5769,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       return;
     let cancelled = false;
     let aiming = false;
-    let aimed = jumpsToOpenAnchor;
+    let aims = jumpsToOpenAnchor ? JUMP_AIMS : 0;
     const progress =
       entry.type === "message"
         ? threadMessageJumpProgress(
@@ -5768,7 +5797,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       };
     };
     // In a message taller than the page, put the hit a third of the way down. The list
-    // still measures the rows above it, so look again until it stands where it should.
+    // still measures the rows above, so look again until the row stands where it should.
     const aim = async () => {
       let still = 0;
       for (let tries = 0; tries < 12 && still < 2 && !isDraggingRef.current; tries++) {
@@ -5786,7 +5815,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         };
         const room = at.bottom - at.top;
         const place = (hit ?? top + height * progress) - room * 0.3;
-        const inside = Math.min(Math.max(place, top - 8), top + height + 8 - room);
+        const inside =
+          height > room
+            ? Math.min(Math.max(place, top - 8), top + height + 8 - room)
+            : top - (room - height) * jumpPlacement.viewPosition;
         const offset = Math.max(0, Math.min(end, inside - anchorTopInset));
         if (Math.abs(offset - scroll) <= 2) still++;
         else {
@@ -5800,8 +5832,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       const at = aiming ? null : measure();
       if (!at) return;
       const { target, top, bottom } = at;
-      if (!aimed && target.height > bottom - top) {
-        aimed = true;
+      const gone = target.bottom <= top || target.top >= bottom;
+      if (aims < JUMP_AIMS && (aims > 0 ? gone : target.top < top || target.bottom > bottom)) {
+        aims++;
         aiming = true;
         const done = () => {
           aiming = false;
@@ -5810,7 +5843,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         void aim().then(done, done);
         return;
       }
-      if (target.bottom <= top || target.top >= bottom) return;
+      if (gone) return;
       cancelled = true;
       checkJump.current = null;
       setLandedListKey(feedThreadKey);
@@ -6532,20 +6565,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     if (gapSeamsByRow.has(entry.id)) return undefined;
     if (entry.type === "guest-pending") return undefined;
     if (entry.type === "pending-fold") {
-      if (entry.reserve || entry.label) return entry.reserve ? 20 : undefined;
-      return workRowSizing.fixedRowHeight === undefined
-        ? undefined
-        : resolveThreadFeedFixedItemSize("run-fold", minimal);
+      return entry.reserve || entry.label ? foldRowHeight + waitHeight : foldRowHeight;
     }
+    // These replace each other under a prompt. A guess at one of them would move the page.
+    if (entry.type === "thinking") return waitHeight;
+    if (entry.type === "run-fold" && entry.workingSince && !entry.agentsOnly) return foldRowHeight;
     if (workRowSizing.fixedRowHeight === undefined) {
       return undefined;
     }
     switch (entry.type) {
       case "run-fold":
-        // A live fold already has the taller button and bottom margin. Measure
-        // it from the start so the first agent doesn't shift all the rows below.
         if (
-          entry.workingSince ||
           entry.runId === unsettledTurnId ||
           entry.agents ||
           entry.agentsOnly ||
@@ -6557,8 +6587,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         return entry.thought || entry.streamingThoughtItemId
           ? undefined
           : resolveThreadFeedFixedItemSize(entry.type, minimal);
-      case "thinking":
-        return workRowSizing.fixedRowHeight;
       case "activity-group":
         if (entry.activities[0]?.projectedItem.item.type === "subagent") {
           return undefined;
@@ -7155,7 +7183,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                     {/* Trade this reading space for the action row and its margins at completion. A
                         card over the composer needs the room itself. */}
                     {runShown && !props.awaitingAnswer ? (
-                      <View style={{ height: replyActionSize.button + 17.5 }} />
+                      <View style={{ height: answerSpace }} />
                     ) : null}
                   </>
                 ) : null

@@ -119,6 +119,24 @@ export function adjacentAssistantReply(rows: readonly ThreadFeedRow[], index: nu
   return sameRun(rows[index - 1]) || sameRun(rows[index + 1]);
 }
 
+/** What stands under a prompt until its answer or first step. Null when nothing is on its way. */
+export function waitingRows(rows: readonly ThreadFeedRow[]) {
+  let first = rows.length;
+  while (first > 0) {
+    const row = rows[first - 1]!;
+    if (
+      row.type !== "thinking" &&
+      row.type !== "pending-fold" &&
+      !(row.type === "run-fold" && row.workingSince !== undefined)
+    )
+      break;
+    first--;
+  }
+  const prompt = rows[first - 1];
+  if (prompt?.type !== "message" || prompt.message.role !== "user") return null;
+  return first < rows.length || prompt.pendingMessage !== undefined ? rows.slice(first) : null;
+}
+
 type WaitRow = Extract<GroupedThreadFeedRow, { type: "thinking" }>;
 
 // LegendList can mount an inserted cell either in the data commit or just after it.

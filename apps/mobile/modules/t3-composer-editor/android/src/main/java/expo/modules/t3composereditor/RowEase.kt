@@ -194,10 +194,11 @@ internal class Rows {
       val clipped = view.getClipBounds(bounds)
       val first = top + if (clipped) maxOf(0, bounds.top) else 0
       val last = top + if (clipped) minOf(row.height, bounds.bottom) else row.height
-      // During a close the disappearing children occupy the space the
-      // survivors are crossing. Check their joined layout and their actual ink.
-      val from = if (row.folding) row.top + offset else first
-      val to = if (row.folding) from + row.height else last
+      // A missing cell is a hole in the layout. Rows that still cross the
+      // space another left, and clip each other there, are not. A picture
+      // held for those would swallow their motion and end in a jump.
+      val from = row.top + offset
+      val to = from + row.height
       if (to > start && from < end && to > from) {
         if (from > through + AT_END_PX) return false
         through = maxOf(through, to)
@@ -339,6 +340,11 @@ internal class Rows {
         this[second].pendingPair = !show
       }
     }
+  }
+
+  /** The screen still shows the frame before, so the motion of the rows waits with it. */
+  fun stall(time: Long) {
+    for (row in byView.values) if (row.held != 0f) row.since += time
   }
 
   /** A scroll that only replaced an equal offset of the content. No row moved on screen. */

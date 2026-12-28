@@ -8,6 +8,8 @@ import {
 export const RECEIPT_VISIBLE_MS = 1200;
 /** The two halves of one provider update reach the feed up to 66 ms apart. */
 const PACKET_WAIT_MS = 120;
+/** The answer reached the feed up to 290 ms after the end of its run. */
+const ANSWER_WAIT_MS = 3000;
 export const RECEIPT_ENTER_MS = 120;
 export const RECEIPT_SIZE = 14;
 
@@ -39,6 +41,8 @@ type Attempt = {
   release?: ReturnType<typeof setTimeout>;
   packet?: ReturnType<typeof setTimeout>;
   packetDue?: boolean;
+  ending?: ReturnType<typeof setTimeout>;
+  ended?: boolean;
   opened?: number;
 };
 
@@ -182,6 +186,7 @@ export class SendPresentation {
     clearTimeout(attempt.timer);
     clearTimeout(attempt.release);
     clearTimeout(attempt.packet);
+    clearTimeout(attempt.ending);
     this.attempts.delete(id);
     this.changed();
   }
@@ -218,6 +223,7 @@ export class SendPresentation {
     sending: string,
     unconfirmed: string,
     runningId: string | null = null,
+    settledId: string | null = null,
   ): readonly ThreadFeedRow[] {
     if (!this.attempts.size) return rows;
     const local: Prompt[] = [];
@@ -295,7 +301,15 @@ export class SendPresentation {
       suffix.some(
         (row) => row.type === "run-fold" && row.workingSince && row.runId === prompt.message.runId,
       );
-    if (agentAccepted(prompt.message) || running) {
+    const settled = settledId !== null && prompt.message.runId === settledId;
+    if (settled && !attempt.ended) {
+      attempt.ending ??= setTimeout(() => {
+        attempt.ended = true;
+        this.changed();
+      }, ANSWER_WAIT_MS);
+    }
+    if (settled && attempt.ended) return result;
+    if (agentAccepted(prompt.message) || running || settled) {
       if (
         suffix.some(
           (row) => row.type === "run-fold" || (row.type === "thinking" && row.runId !== null),

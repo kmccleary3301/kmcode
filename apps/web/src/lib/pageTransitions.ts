@@ -1,29 +1,21 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { isAppModalPage } from "../components/sidebar/mainAppLocation";
+import { isAppModalPage, isSidebarUtilityPage } from "../components/sidebar/mainAppLocation";
 import { subscribeThemeCss } from "../themeCss";
 import {
-  ARRIVE_EASING,
-  ARRIVE_MS,
+  FADE_EASING,
+  FADE_IN_MS,
+  FADE_OUT_MS,
   GLIDE_EASING,
   GLIDE_MS,
   motionPreference,
-  OPEN_MS,
 } from "./motion";
 import { onNavigationBlocked } from "./navigationBlockers";
 import { captureGhost, type PageGhost } from "./pageGhost";
 import { glideHighlight } from "./rowHighlight";
 import "./pageTransitions.css";
 
-/** How far a thread travels. The one that leaves goes half of it, so the two never collide. */
-const THREAD_TRAVEL = 28;
-const PAGE_TRAVEL = 14;
 /** How long the page before stays while the next one loads. After that the reader sees it load. */
 const HOLD_MS = 600;
-const LABEL_TRAVEL = 6;
-/** The page before covers the next one while it goes, so the text never drops to the bare page. */
-const LEAVE_MS = 160;
-const LEAVE_FROM = { opacity: 1, filter: "blur(0px)" };
-const LEAVE_TO = { opacity: 0, filter: "blur(4px)" };
 
 const rowOf = (key: string) =>
   `[data-thread-item="${key}"] [data-sidebar-row], [data-thread-key="${key}"] [data-testid^="thread-row-"]`;
@@ -35,8 +27,6 @@ type Trip = {
   readonly pathname: string;
   readonly key: string | undefined;
   readonly started: number;
-  /** 1 when the next page stands below this one in its list, -1 above. */
-  readonly way: 1 | -1;
   readonly abort: AbortController;
 };
 
@@ -106,10 +96,6 @@ export function installPageTransitions(doc: Document, router: AnyRouter, smooth:
         pathname,
         key: toLocation.state.__TSR_key,
         started: performance.now(),
-        way:
-          from && to && from.compareDocumentPosition(to) & Node.DOCUMENT_POSITION_PRECEDING
-            ? -1
-            : 1,
         abort: new AbortController(),
       });
     },
@@ -135,9 +121,6 @@ export function installPageTransitions(doc: Document, router: AnyRouter, smooth:
 const mainOf = (doc: Document) =>
   doc.querySelector<HTMLElement>('[data-slot="sidebar-inset"]:not([inert])');
 
-const isThread = (pathname: string) =>
-  /^\/[^/]+\/[^/]+$/.test(pathname) && !/^\/(settings|projects|linked|draft)\//.test(pathname);
-
 /** The box a page shows its content in, which stands still while the content changes. */
 function regionOf(doc: Document, pathname: string) {
   if (pathname.startsWith("/settings/"))
@@ -155,7 +138,7 @@ function partsOf(region: HTMLElement) {
   return [...rows, ...region.querySelectorAll<HTMLElement>("[data-page-part]")];
 }
 
-/** What moves when a page comes in, once it is ready to be seen. Never the scroll viewport. */
+/** What fades in with a page, once it is ready to be seen. Never the scroll viewport. */
 function readyBody(doc: Document, pathname: string): HTMLElement | null {
   if (pathname.startsWith("/settings/"))
     return doc.querySelector('[data-t3-surface="settings-panel"]');
@@ -195,22 +178,40 @@ const LABELS = [
 const COMPOSER = "[data-chat-composer-stack]";
 /** Stands in the same place on every thread, at the height of what it lists. */
 const CARD = "[data-thread-details-panel='inline']";
-const EFFECT = { id: "page-change", easing: GLIDE_EASING } as const;
+const EFFECT = "page-change";
 
 interface LeftPage {
   readonly ghost: PageGhost | null;
+  /** The copy is of the page with its header and composer, not only of what it showed in them. */
+  readonly whole: boolean;
   readonly labels: readonly (PageGhost | null)[];
   readonly card: PageGhost | null;
   readonly composer: DOMRect | undefined;
 }
 
 /** The copy that still stands in for a page that never got to show. */
-let standing: { readonly ghost: PageGhost; readonly leave: (way: number) => void } | null = null;
+let standing: { readonly ghost: PageGhost; readonly leave: () => void } | null = null;
 
 /** Call before the next page is committed: takes what this one shows. */
-export function leavePage(doc: Document, from: string, to: string, key: string | undefined) {
+export function leavePage(
+  doc: Document,
+  from: string,
+  to: string,
+  key: string | undefined,
+): LeftPage | null {
   if (!pageRequest(doc, to, key)) return null;
   const main = mainOf(doc);
+  // Pages that do not share a layout have nothing that could stand still.
+  if (
+    main &&
+    !isAppModalPage(from) &&
+    !isAppModalPage(to) &&
+    (isSidebarUtilityPage(from) || isSidebarUtilityPage(to))
+  ) {
+    const ghost = captureGhost(main, Array.from(main.children) as HTMLElement[]);
+    standing?.leave();
+    return { ghost, whole: true, labels: [], card: null, composer: undefined };
+  }
   const region = regionOf(doc, from);
   const body = readyBody(doc, from);
   const card = main?.querySelector<HTMLElement>(CARD);
@@ -219,50 +220,32 @@ export function leavePage(doc: Document, from: string, to: string, key: string |
       region && body && !standing
         ? captureGhost(region, partsOf(region), getComputedStyle(body).opacity)
         : null,
+    whole: false,
     labels: LABELS.map((selector) => {
       const label = main?.querySelector<HTMLElement>(selector);
       return label ? captureGhost(label, [label]) : null;
     }),
     card: card ? captureGhost(card, [card]) : null,
     composer: main?.querySelector(COMPOSER)?.getBoundingClientRect(),
-  } satisfies LeftPage;
+  };
 }
 
-const away = (ghost: PageGhost, way: number, travel: number) => {
-  ghost.node.animate([{ translate: "0px 0px" }, { translate: `0px ${way * travel * -0.5}px` }], {
-    ...EFFECT,
-    duration: OPEN_MS,
+function fadeOut({ node }: PageGhost, duration = FADE_OUT_MS) {
+  const fade = node.animate([{ opacity: 1 }, { opacity: 0 }], {
+    duration,
+    easing: FADE_EASING,
     fill: "forwards",
   });
-  // Out of focus on its way, so what shows through it is the text to read.
-  const fade = ghost.node.animate([LEAVE_FROM, LEAVE_TO], {
-    duration: LEAVE_MS,
-    easing: ARRIVE_EASING,
-    fill: "forwards",
-  });
-  fade.onfinish = fade.oncancel = () => ghost.node.remove();
-};
-
-function arrive(
-  node: HTMLElement,
-  property: "translate" | "transform",
-  [from, to]: readonly [string, string],
-  fadeMs: number,
-) {
-  for (const effect of node.getAnimations()) if (effect.id === EFFECT.id) effect.cancel();
-  node.animate([{ [property]: from }, { [property]: to }], { ...EFFECT, duration: OPEN_MS });
-  if (fadeMs)
-    node.animate([{ opacity: 0 }, { opacity: 1 }], {
-      id: EFFECT.id,
-      duration: fadeMs,
-      easing: ARRIVE_EASING,
-    });
+  fade.onfinish = fade.oncancel = () => node.remove();
 }
 
-/** Brings a page's content in from `from` pixels below its place. */
-export function showBody(body: HTMLElement, from = PAGE_TRAVEL, covered = false) {
-  const travel = [`translateY(${from}px)`, "translateY(0)"] as const;
-  arrive(body, "transform", travel, covered ? 0 : ARRIVE_MS);
+export function fadeIn(node: HTMLElement) {
+  for (const effect of node.getAnimations()) if (effect.id === EFFECT) effect.cancel();
+  node.animate([{ opacity: 0 }, { opacity: 1 }], {
+    id: EFFECT,
+    duration: FADE_IN_MS,
+    easing: FADE_EASING,
+  });
 }
 
 /** Call after the next page is committed, before its first frame. */
@@ -274,10 +257,7 @@ export function enterPage(
 ) {
   const trip = pageRequest(doc, pathname, key);
   if (!trip) return;
-  const { way } = trip;
   const main = mainOf(doc);
-  const travel = isThread(pathname) ? THREAD_TRAVEL : PAGE_TRAVEL;
-
   const region = regionOf(doc, pathname);
   for (const [index, selector] of LABELS.entries()) {
     const old = left?.labels[index];
@@ -285,14 +265,14 @@ export function enterPage(
     const neighbour = label ?? region;
     if (!old || !neighbour || label?.textContent === old.node.textContent) continue;
     old.cover(neighbour);
-    away(old, way, LABEL_TRAVEL);
-    if (label) arrive(label, "translate", [`0px ${way * LABEL_TRAVEL}px`, "0px 0px"], LEAVE_MS);
+    fadeOut(old);
+    if (label) fadeIn(label);
   }
   const card = main?.querySelector<HTMLElement>(CARD);
   if (card && left?.card && card.textContent !== left.card.node.textContent) {
     left.card.cover(card);
     left.card.node.style.zIndex = getComputedStyle(card).zIndex;
-    away(left.card, way, 0);
+    fadeOut(left.card);
   }
   // The composer is the same one on every thread. A new draft holds it in the middle.
   const composer = main?.querySelector<HTMLElement>(COMPOSER);
@@ -302,46 +282,54 @@ export function enterPage(
     const y = left.composer.top - now.top;
     if (now.width && (Math.abs(x) >= 1 || Math.abs(y) >= 1))
       composer.animate([{ translate: `${x}px ${y}px` }, { translate: "0px 0px" }], {
-        ...EFFECT,
+        id: EFFECT,
         duration: GLIDE_MS,
+        easing: GLIDE_EASING,
       });
   }
 
-  if (left?.ghost && region) {
+  // The page before lies over the next one, which is whole from the start. Two half faded pages
+  // would both be dim in the middle.
+  const place = left?.whole ? main : region;
+  let covered = false;
+  if (left?.ghost && place) {
     const { ghost } = left;
-    ghost.node.dataset.covers = "";
-    ghost.cover(region);
-    const timer = setTimeout(() => standing?.ghost === ghost && standing.leave(way), HOLD_MS);
+    covered = true;
+    ghost.node.dataset.covers = left.whole ? "page" : "";
+    ghost.cover(place);
+    const timer = setTimeout(() => standing?.ghost === ghost && standing.leave(), HOLD_MS);
     standing = {
       ghost,
-      leave(direction) {
+      leave() {
         clearTimeout(timer);
         standing = null;
-        away(ghost, direction, travel);
+        fadeOut(ghost, FADE_IN_MS);
       },
     };
+    // A list draws its own placeholder, so nobody waits for it.
+    if (isSidebarUtilityPage(pathname)) standing.leave();
   }
   const show = () => {
     if (trip.abort.signal.aborted) return true;
     const body = readyBody(doc, pathname);
     if (!body) return false;
     trips.delete(doc);
-    const covered = standing !== null;
-    standing?.leave(way);
-    showBody(body, way * travel, covered);
+    if (standing) standing.leave();
+    else if (!covered) fadeIn(body);
     return true;
   };
   if (show()) return;
+  covered = false;
   const scope = isAppModalPage(pathname) ? doc.querySelector("[data-app-modal]") : main;
   if (!scope || scope.hasAttribute("data-page-error")) {
     trips.delete(doc);
-    standing?.leave(way);
+    standing?.leave();
     return;
   }
   const observer = new MutationObserver(() => {
     if (scope.hasAttribute("data-page-error")) {
       trips.delete(doc);
-      standing?.leave(way);
+      standing?.leave();
       observer.disconnect();
     } else if (show()) observer.disconnect();
   });

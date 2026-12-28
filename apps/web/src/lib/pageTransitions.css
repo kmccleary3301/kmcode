@@ -51,6 +51,10 @@
   &[data-covers] {
     background: var(--background);
   }
+  /* The composer, the details card and the panel buttons stand above the conversation. */
+  &[data-covers="page"] {
+    z-index: 50;
+  }
   &,
   *,
   *::before,

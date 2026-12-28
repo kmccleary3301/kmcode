@@ -23,14 +23,23 @@ function copyInto(source: Element, copy: Element) {
   }
 }
 
-/** Copies `source` as painted. `scrolled` receives what has to be scrolled once it is attached. */
-function copyOf(source: HTMLElement, scrolled: Map<Element, Element>) {
+/**
+ * Copies `source` as painted. `scrolled` receives what has to be scrolled once it is attached, and
+ * what is `moving` stays as bright as it was, since a copy plays no animation.
+ */
+function copyOf(
+  source: HTMLElement,
+  scrolled: Map<Element, Element>,
+  moving: ReadonlySet<Element | null | undefined>,
+) {
   const copy = source.cloneNode(true) as HTMLElement;
   const from = [source, ...source.querySelectorAll("*")];
   const to = [copy, ...copy.querySelectorAll("*")];
   from.forEach((element, index) => {
     const twin = to[index]!;
     copyInto(element, twin);
+    if (moving.has(element) && twin instanceof HTMLElement)
+      twin.style.opacity = getComputedStyle(element).opacity;
     if (element.scrollTop || element.scrollLeft) scrolled.set(twin, element);
     if (!element.matches(LIVE)) return;
     const { width, height } = element.getBoundingClientRect();
@@ -80,10 +89,15 @@ export function captureGhost(
     inner = shell;
   }
   const scrolled = new Map<Element, Element>();
+  const moving = new Set(
+    region
+      .getAnimations({ subtree: true })
+      .map(({ effect }) => (effect instanceof KeyframeEffect ? effect.target : null)),
+  );
   const offsets = new Map<Element, readonly [number, number]>();
   for (const part of seen) {
     const box = part.getBoundingClientRect();
-    const copy = copyOf(part, scrolled);
+    const copy = copyOf(part, scrolled, moving);
     Object.assign(copy.style, {
       position: "absolute",
       top: `${box.top - view.top}px`,

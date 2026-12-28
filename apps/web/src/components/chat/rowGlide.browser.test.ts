@@ -650,14 +650,6 @@ describe("row glide", () => {
       expect(glided.viewport.getAnimations({ subtree: true })).toEqual([]);
     });
 
-    it("lands at once from the keyboard", async () => {
-      using glided = edge();
-      await seen();
-      glided.toggle(0);
-      await seen();
-      expect(glided.viewport.scrollTop).toBe(2 * ROW);
-    });
-
     it.each([
       [
         "wheel",
@@ -709,7 +701,7 @@ describe("row glide", () => {
     });
   });
 
-  it("shows the first screen of work without a second text arrival", async () => {
+  it("opens the first screen of work right under its header", async () => {
     using glided = list(["old", "header", "answer"], false);
     await seen();
     glided.press("header");
@@ -721,40 +713,16 @@ describe("row glide", () => {
     expect(first.getBoundingClientRect().top).toBe(
       glided.cells.get("header")!.getBoundingClientRect().bottom,
     );
-    expect(getComputedStyle(first).opacity).toBe("1");
-    expect(
-      first
-        .getAnimations()
-        .some(({ effect }) =>
-          (effect as KeyframeEffect).getKeyframes().some((frame) => frame.opacity === "0"),
-        ),
-    ).toBe(false);
   });
 
-  it("opens at once from the keyboard", async () => {
-    using glided = list(["a", "b", "c"], false);
-    await seen();
-    glided.press("a", 0);
-    glided.show(["a", "a1", "b", "c"]);
-    await seen();
-    expect(carried(glided.cells)).toEqual([]);
-  });
-
-  it.each([
-    ["a key follows it", 0, () => {}],
-    [
-      "motion was reduced before the next",
-      1,
-      () => document.documentElement.style.setProperty("--t3-reduced-motion", "always-reduce"),
-    ],
-  ])("lands rows a press set in motion when %s", async (_case, detail, change) => {
+  it("lands rows a press set in motion when motion is reduced before the next", async () => {
     using glided = list(["a", "b", "c"], false);
     await seen();
     glided.press("a");
     glided.show(["a", "a1", "b", "c"]);
     await vi.waitFor(() => expect(carried(glided.cells)).not.toEqual([]));
-    change();
-    glided.press("a", detail);
+    document.documentElement.style.setProperty("--t3-reduced-motion", "always-reduce");
+    glided.press("a");
     glided.show(["a", "b", "c"]);
     await seen();
     expect(carried(glided.cells)).toEqual([]);
@@ -787,18 +755,25 @@ describe("row glide", () => {
     expect(detail.isConnected).toBe(false);
   });
 
-  it("opens a thought at once from the keyboard", async () => {
+  it.each(["Enter", " "])("carries the rows under a thought opened with %j", async (key) => {
     using glided = list(["a", "b", "c"], false);
     const thought = glided.cells.get("a")!.querySelector("button")!;
-    thought.outerHTML = '<div role="button" tabindex="0" aria-expanded="false">a</div>';
+    thought.outerHTML =
+      '<div role="button" tabindex="0" aria-expanded="false" data-timeline-row-id="a">a</div>';
     await seen();
     glided.cells
       .get("a")!
       .querySelector("[role=button]")!
-      .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      .dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
     glided.show(["a", "a1", "b", "c"]);
-    await seen();
-    expect(carried(glided.cells)).toEqual([]);
+    await vi.waitFor(() =>
+      expect(new Map(carried(glided.cells))).toEqual(
+        new Map([
+          ["b", -ROW],
+          ["c", -ROW],
+        ]),
+      ),
+    );
   });
 
   it("closes over no more than is open when it is pressed again on the way", async () => {
@@ -996,6 +971,7 @@ it("starts a long fold that turns around from where its answer is drawn", async 
   using glided = list(["a", "fold", "answer"]);
   await seen();
   const answer = glided.cells.get("answer")!;
+  const fold = glided.cells.get("fold")!.querySelector("button")!;
   const settle = () => {
     for (const cell of glided.cells.values())
       for (const move of cell.getAnimations()) move.finish();
@@ -1004,6 +980,7 @@ it("starts a long fold that turns around from where its answer is drawn", async 
   glided.show(["a", "fold", ...steps, "answer"]);
   await seen();
   settle();
+  fold.ariaExpanded = "true";
   glided.press("fold");
   glided.show(["a", "fold", "answer"]);
   await seen();
@@ -1013,6 +990,7 @@ it("starts a long fold that turns around from where its answer is drawn", async 
   const drawn = answer.getBoundingClientRect().top;
   const place = drawn - glided.cells.get("fold")!.getBoundingClientRect().top;
   expect(place).toBeGreaterThan(ROW);
+  fold.ariaExpanded = "false";
   glided.press("fold");
   glided.show(["a", "fold", ...steps, "answer"]);
   await seen();
@@ -1020,8 +998,10 @@ it("starts a long fold that turns around from where its answer is drawn", async 
   expect(moves).toHaveLength(1);
   moves[0]!.pause();
   moves[0]!.currentTime = 0;
-  const fold = glided.cells.get("fold")!.getBoundingClientRect().top;
-  expect(answer.getBoundingClientRect().top - fold).toBeCloseTo(place, 0);
+  expect(answer.getBoundingClientRect().top - fold.getBoundingClientRect().top).toBeCloseTo(
+    place,
+    0,
+  );
 });
 
 it("holds the queue under the list until the message it gave up is there", () => {

@@ -270,8 +270,8 @@ export function carryTranscript(scrollNode: HTMLElement, until: number) {
 
 /**
  * Carries transcript rows from where they were seen to where the list has put them, which it does
- * once and at once. What arrives while rows still move bends that motion. A reader's own scrolling,
- * an opening thread and anything started from the keyboard land where they are.
+ * once and at once. What arrives while rows still move bends that motion. A reader's own scrolling
+ * and an opening thread land where they are.
  */
 export function createRowGlide(
   viewport: HTMLElement,
@@ -362,7 +362,6 @@ export function createRowGlide(
   let lastPress:
     | {
         trigger: Element;
-        instant: boolean;
         top: number;
         revealed: number;
         /** Where the pointer pressed it. */
@@ -930,7 +929,7 @@ export function createRowGlide(
         : revealing
           ? REVEAL_TIMING
           : toggled
-            ? { duration: opened > 0 ? OPEN_MS : CLOSE_MS, easing: DISCLOSURE_EASING }
+            ? { duration: toggle?.opening ? OPEN_MS : CLOSE_MS, easing: DISCLOSURE_EASING }
             : chasing || largeFold
               ? { duration: GLIDE_MS, easing: GLIDE_EASING }
               : { duration: grown < 0 ? ARRIVE_MS : MOVE_MS, easing: MOVE_EASING };
@@ -960,6 +959,8 @@ export function createRowGlide(
       if (laid) waiting.push(clip);
       return clip;
     };
+    /** Where a way ends: at the row's place, or where it leaves the view if that is screens away. */
+    const landing = (by: number) => (Math.abs(by) <= viewHeight ? 0 : Math.min(0, by + reach));
     lanes.forEach(({ row, own, by, start, end, covered, clear, edge }, index) => {
       // The replay can reach the next screen before the glide ends. Its rows must already
       // be travelling together or the incoming rows cover the ones still on screen.
@@ -1007,6 +1008,16 @@ export function createRowGlide(
           row.cell.style.clipPath = coveredBy(covered);
         } else reveals.push(uncover(row.cell, coveredBy(covered), coveredBy(clear)));
       }
+      // What opens comes into focus as the rows below uncover it.
+      if (toggle?.opening && !before.has(row.id) && pressed && row.top > pressed.top) {
+        const fade = row.cell.animate([{ opacity: 0 }, {}], {
+          id: GLIDE_ID,
+          duration: ARRIVE_MS,
+          easing: ARRIVE_EASING,
+          fill: "backwards",
+        });
+        if (laid) waiting.push(fade);
+      }
       const replaces = vacated.some((top) => top === row.top || top === row.top - scrolled);
       if (
         own === undefined &&
@@ -1023,7 +1034,7 @@ export function createRowGlide(
         });
       }
       if (Math.abs(by) < 1) return;
-      const to = Math.abs(by) <= viewHeight ? 0 : Math.min(0, by + reach);
+      const to = landing(by);
       const frames = laid
         ? [{ top: `${by}px` }, { top: `${to}px` }]
         : [{ translate: `0px ${by}px` }, { translate: "0px 0px" }];
@@ -1068,7 +1079,9 @@ export function createRowGlide(
       const place = top + shift;
       const start = place - nextScroll;
       const end = (seen.find((other) => other > top) ?? seenHeight) + start - top;
-      if (end + inset <= 0 || start + inset > viewHeight) continue;
+      // The list can put a row where it goes first, and drop it while it is still on its way.
+      const riding = toggle?.opening ? underway(cell) : 0;
+      if (end + riding + inset <= 0 || start + riding + inset > viewHeight) continue;
       const inWay = lanes.find(
         (lane) =>
           lane.own === undefined &&
@@ -1078,12 +1091,20 @@ export function createRowGlide(
           !lane.row.cell.querySelector("[data-timeline-row-id][data-waits]"),
       );
       const moved = (lane: (typeof lanes)[number]) => turned.get(lane.row) ?? lane.by;
+      // The first row below can come up from the composer's edge, over the foot of the last step.
       const below = lanes.find(
-        (lane) => lane.own !== undefined && lane.start + moved(lane) >= end - 1,
+        (lane) =>
+          lane.own !== undefined &&
+          lane.start + moved(lane) >= (toggled ? start + ROW_SEAM : end - 1),
       );
       const closes = below !== undefined && moved(below) >= 1;
+      // The list drops the rows an opening pushes out of view. They leave with the ones it keeps.
+      const pushed =
+        toggle?.opening && top > (before.get(toggle.row) ?? Infinity)
+          ? lanes.find((lane) => lane.own !== undefined && lane.by <= -1)
+          : undefined;
       // A finish can bring the prompt and summary back over the last visible steps.
-      if ((inWay && !closingTurn) || (toggled && !closes)) continue;
+      if (!pushed && !riding && ((inWay && !closingTurn) || (toggled && !closes))) continue;
       delete row.dataset.timelineRowId;
       cell.dataset.leaving = "";
       cell.ariaHidden = "true";
@@ -1097,6 +1118,23 @@ export function createRowGlide(
       list.append(cell);
       for (const box of cell.querySelectorAll("[data-bottom-stick-viewport]"))
         box.scrollTop = innerScroll.get(box) ?? 0;
+      if (riding) {
+        for (const ride of glides.get(cell)!.keys())
+          ride.addEventListener("finish", () => cell.remove());
+        continue;
+      }
+      if (pushed) {
+        const way = landing(pushed.by) - pushed.by;
+        const exit = cell.animate(
+          laid
+            ? [{ top: "0px" }, { top: `${way}px` }]
+            : [{ translate: "0px 0px" }, { translate: `0px ${way}px` }],
+          { ...timing, id: GLIDE_ID, composite: "add", fill: "both" },
+        );
+        if (laid) waiting.push(exit);
+        exit.onfinish = exit.oncancel = () => cell.remove();
+        continue;
+      }
       if (closes) {
         const exit = uncover(
           cell,
@@ -1104,7 +1142,9 @@ export function createRowGlide(
           coveredBy(end - below.start),
         );
         if (toggled) {
-          if (lead && !laid) shareClock(exit, lead);
+          const fade = cell.animate([{}, { opacity: 0 }], { ...timing, id: GLIDE_ID });
+          if (laid) waiting.push(fade);
+          if (lead && !laid) for (const move of [exit, fade]) shareClock(move, lead);
           exit.onfinish = exit.oncancel = () => cell.remove();
           continue;
         }
@@ -1269,8 +1309,7 @@ export function createRowGlide(
     if (scrollsPage(event, viewport)) readerScrolls();
     // A native button answers a key with a click.
     if ((event.key === "Enter" || event.key === " ") && event.target instanceof Element)
-      if (event.target.matches('[role="button"][aria-expanded]:not(button)'))
-        press(event.target, true);
+      if (event.target.matches('[role="button"][aria-expanded]:not(button)')) press(event.target);
   });
   on("pointerdown", (event) => {
     if (event.target !== viewport) return;
@@ -1286,7 +1325,8 @@ export function createRowGlide(
     else if (target === viewport) {
       const reading = view.performance.now() < readerUntil || !isLive();
       if (reading && !toggle) trim();
-      if (reading || (!slack && (replay ? viewport.scrollTop > scroll : watched <= 0)))
+      // A fold that closes can clamp the page for a moment. The press puts it back itself.
+      if ((reading && !toggle) || (!slack && (replay ? viewport.scrollTop > scroll : watched <= 0)))
         scroll = viewport.scrollTop;
     }
   });
@@ -1296,14 +1336,14 @@ export function createRowGlide(
     if (panel && target instanceof Element && doc.getElementById(panel)?.contains(target))
       pressOn();
   });
-  const press = (trigger: Element, instant: boolean, at?: Point, late = false) => {
+  const press = (trigger: Element, at?: Point, late = false) => {
     const row = trigger.closest<HTMLElement>("[data-timeline-row-id]");
     if (!row || trigger.hasAttribute("aria-haspopup")) return;
     clearOpenings();
     if (tops.size === 0) settle();
     for (const cell of viewport.querySelectorAll("[data-leaving]")) cell.remove();
-    // What a press before set in motion lands with a key, and once motion is reduced.
-    const still = instant || motionPreference(viewport) !== "full";
+    // What a press before set in motion lands once motion is reduced.
+    const still = motionPreference(viewport) !== "full";
     if (still)
       for (const animation of viewport.getAnimations({ subtree: true }))
         if (animation.id === GLIDE_ID) animation.cancel();
@@ -1314,7 +1354,7 @@ export function createRowGlide(
     const known = lastPress?.trigger === trigger ? lastPress : undefined;
     const top = known && Math.abs(known.top - measured) <= 0.5 ? known.top : measured;
     const given = known?.revealed ?? 0;
-    lastPress = { trigger, top, revealed: given, at, instant };
+    lastPress = { trigger, top, revealed: given, at };
     const card = trigger.closest("[data-draws-foot]");
     const canvas = viewport.closest('[data-t3-surface="canvas"]');
     const covers = [
@@ -1366,9 +1406,9 @@ export function createRowGlide(
   // reader has left the page where it was.
   const pressOn = () => {
     if (toggle || !lastPress?.trigger.isConnected) return;
-    const { trigger, top, at, instant } = lastPress;
+    const { trigger, top, at } = lastPress;
     if (trigger.getAttribute("aria-expanded") !== "true") return;
-    if (Math.abs(trigger.getBoundingClientRect().top - top) <= 1) press(trigger, instant, at, true);
+    if (Math.abs(trigger.getBoundingClientRect().top - top) <= 1) press(trigger, at, true);
   };
   // What opens near the edge moves up from under the pointer. A second press in the same place
   // is still meant for it, and not for the row that happened to stop there.
@@ -1407,8 +1447,7 @@ export function createRowGlide(
   doc.addEventListener("selectionchange", select, { signal: listeners.signal });
   on("click", (event) => {
     const trigger = event.target instanceof Element && event.target.closest("[aria-expanded]");
-    const keyed = event.detail === 0;
-    if (trigger) press(trigger, keyed, keyed ? undefined : { x: event.clientX, y: event.clientY });
+    if (trigger) press(trigger, event.detail ? { x: event.clientX, y: event.clientY } : undefined);
     else if (lastPress) lastPress.at = undefined;
   });
 

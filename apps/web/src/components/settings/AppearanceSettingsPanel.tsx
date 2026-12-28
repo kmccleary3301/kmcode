@@ -138,7 +138,7 @@ function PageTransitionsRow() {
       description={
         reduced
           ? gt`Reduced motion is on. Pages switch instantly.`
-          : gt`Smooth softens page changes and slides sheets into place. Keyboard shortcuts are always instant.`
+          : gt`Smooth softens page changes and slides sheets into place.`
       }
       resetAction={
         pageTransitions !== DEFAULT_UNIFIED_SETTINGS.pageTransitions ? (

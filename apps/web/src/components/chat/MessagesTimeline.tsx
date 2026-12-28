@@ -2794,37 +2794,43 @@ function useDeferredWorkLoading(
   const threadId = ref?.threadId;
   const anchorsKey = row.deferredWorkItemIds?.join("\n") ?? "";
   const [failed, setFailed] = useState(false);
+  const asked = useRef("");
   const load = () => {
     if (!anchorsKey || environmentId === undefined || threadId === undefined) return;
+    // The pointer asks before the press does.
+    if (asked.current === anchorsKey) return;
+    asked.current = anchorsKey;
     void Promise.all(
       anchorsKey
         .split("\n")
         .map((workAnchorId) => loadWork({ environmentId, input: { threadId, workAnchorId } })),
-    ).then((results) =>
+    ).then((results) => {
+      asked.current = "";
       setFailed(
         results.some((result) => result._tag === "Failure" || result.value._tag === "error"),
-      ),
-    );
+      );
+    });
   };
   const loadOnExpand = useEffectEvent(load);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Restored expanded folds load their deferred server history on mount.
   useEffect(() => {
     if (row.expanded && anchorsKey && environmentId && threadId) loadOnExpand();
   }, [row.expanded, anchorsKey, environmentId, threadId]);
-  const error = anchorsKey && failed ? gt`Couldn't load work. Click to retry.` : null;
+  const error =
+    anchorsKey && failed && row.expanded ? gt`Couldn't load work. Click to retry.` : null;
   const loading = ref !== null && row.expanded && anchorsKey !== "" && !failed;
   const toggle = () => {
     setFailed(false);
-    if (error && row.expanded) load();
+    if (error) load();
     else onToggle();
   };
 
-  return { loading, error, toggle };
+  return { loading, error, toggle, prepare: failed ? undefined : load };
 }
 
 function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-fold" }> }) {
   const ctx = use(TimelineRowCtx);
-  const { loading, error, toggle } = useDeferredWorkLoading(row, () =>
+  const { loading, error, toggle, prepare } = useDeferredWorkLoading(row, () =>
     ctx.onToggleTurnFold(row.runId),
   );
 
@@ -2838,6 +2844,7 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
           expanded={row.expanded}
           loading={loading}
           onToggle={toggle}
+          onPrepare={prepare}
           agents={row.agents}
           label={error ? `${row.label} · ${error}` : row.label}
         />
@@ -2900,7 +2907,7 @@ function BackgroundRunsFoldTimelineRow({
 
 function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "attempt-fold" }> }) {
   const ctx = use(TimelineRowCtx);
-  const { loading, error, toggle } = useDeferredWorkLoading(row, () =>
+  const { loading, error, toggle, prepare } = useDeferredWorkLoading(row, () =>
     ctx.onToggleAttemptFold(row.attemptId),
   );
   const reasonId = useId();
@@ -2913,6 +2920,7 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
         data-scroll-anchor-ignore
         data-superseded-attempt-id={row.attemptId}
         onClick={toggle}
+        onPointerMove={prepare}
         aria-busy={loading}
         aria-label={error ? undefined : row.label}
         aria-describedby={error ? undefined : reasonId}

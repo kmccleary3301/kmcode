@@ -3,6 +3,7 @@ import { use, useId, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { ActivityDisclosurePanel, useActivityDisclosure } from "./ActivityDisclosure";
+import { useLineTravel } from "./lineTravel";
 import { findRevealRef } from "./markdownFindContext";
 import { TranscriptStyleCtx } from "./transcriptStyle";
 
@@ -56,8 +57,9 @@ export function FoldedMessageCard(props: {
     defaultOpen: false,
   });
   const revealRef = findRevealRef(() => disclosure.onOpenChange(true));
+  const travel = useLineTravel(disclosure.open);
   const body = (
-    <div className="folded-message-body">
+    <div ref={travel.body} className="folded-message-body">
       <div className="folded-message-text" data-thread-find-text="true">
         {props.children}
       </div>
@@ -82,9 +84,9 @@ export function FoldedMessageCard(props: {
         aria-expanded={disclosure.open}
         aria-controls={bodyId}
         data-instant={disclosure.instant || undefined}
-        onClick={(event) => {
+        onClick={() => {
           props.onToggle?.();
-          disclosure.toggle(event);
+          disclosure.toggle();
         }}
       >
         <span className="user-message-folded-icon" aria-hidden="true">
@@ -93,7 +95,11 @@ export function FoldedMessageCard(props: {
         <span className="user-message-folded-label" data-fit={props.fitLabel || undefined}>
           {props.label}
         </span>
-        <span className="user-message-folded-summary" data-repeated={props.titled ? undefined : ""}>
+        <span
+          ref={props.titled ? undefined : travel.line}
+          className="user-message-folded-summary"
+          data-repeated={props.titled ? undefined : ""}
+        >
           {props.summary}
         </span>
         {props.time ? <span className="user-message-folded-time">{props.time}</span> : null}

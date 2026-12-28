@@ -1468,8 +1468,8 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
             size="xs"
             variant="ghost-muted"
             aria-expanded={expanded}
-            onClick={(event) => {
-              pressFold(event);
+            onClick={() => {
+              pressFold();
               setExpanded((value) => !value);
             }}
             className="-ml-1"

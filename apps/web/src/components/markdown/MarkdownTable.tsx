@@ -17,6 +17,7 @@ import { ScrollArea } from "../ui/scroll-area";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ARRIVE_EASING, MOTION_MS, motionPreference } from "~/lib/motion";
 import { observeResize } from "~/lib/observeResize";
+import { cn } from "~/lib/utils";
 import { reportMarkdownActionFailure } from "./markdownContext";
 
 export function MarkdownTablePresentation({ children, metadata }: NodeViewProps) {
@@ -180,13 +181,16 @@ function MarkdownTable({
   );
 
   return (
-    <div ref={containerRef} className="chat-markdown-table-container">
+    <div ref={containerRef} className="chat-markdown-table-container group/table relative">
       <ScrollArea radius="none" chainVerticalScroll scrollFade className="w-full max-w-full">
         {children}
       </ScrollArea>
+      {/* Over the heading row, like a code block's actions, so the table takes only its own room. */}
       <div
-        data-table-copy={finalized ? "ready" : "pending"}
-        className="mt-0.5 flex items-center justify-end select-none"
+        className={cn(
+          "absolute end-1.5 top-1.5 rounded-md bg-background transition-opacity duration-150 select-none has-focus-visible:opacity-100 group-hover/table:opacity-100 has-data-popup-open:opacity-100 [@media(hover:hover)]:opacity-0",
+          !finalized && "invisible",
+        )}
       >
         <Menu>
           <Tooltip>

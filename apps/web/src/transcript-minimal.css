@@ -519,26 +519,6 @@
       var(--motion-row-delay-limit)
     );
   }
-  /* Keep the control's slot while the table grows underneath the last visible row. */
-  @media (prefers-reduced-motion: no-preference) {
-    [data-table-copy] {
-      transition:
-        opacity var(--motion-arrive) var(--ease-arrive),
-        filter var(--motion-arrive) var(--ease-arrive);
-    }
-    [data-revealing] [data-table-copy="pending"] {
-      opacity: 0;
-      filter: blur(2px);
-      visibility: hidden;
-    }
-    [data-revealing] [data-table-copy="ready"] {
-      transition-delay: var(--motion-row-stagger);
-      @starting-style {
-        opacity: 0;
-        filter: blur(2px);
-      }
-    }
-  }
   [data-revealing] li::marker {
     animation: stream-marker-in var(--motion-arrive) var(--ease-arrive);
   }

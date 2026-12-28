@@ -906,7 +906,7 @@ describe("ChatMarkdown streaming", () => {
     const delays = rows.map((row) => Number.parseFloat(getComputedStyle(row).animationDelay));
     expect(delays[1]).toBeGreaterThan(delays[0]!);
     expect(delays[2]).toBeGreaterThan(delays[1]!);
-    const control = screen.container.querySelector("[data-table-copy]")!;
+    const control = screen.container.querySelector(".chat-markdown-table-container button")!;
     expect(getComputedStyle(control).visibility).toBe("hidden");
     await screen.rerender(message(text + "\n\nAfter"));
     await waitForMarkdown(screen.container, "After");

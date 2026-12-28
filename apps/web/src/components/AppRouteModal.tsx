@@ -90,14 +90,12 @@ export function AppRouteModal({
     closing.current = "leaving";
     void closeAppModal();
   };
-  // A press plays the exit, then leaves. A key leaves at once.
-  const dismiss = (reason: DialogPrimitive.Root.ChangeEventReason, pressed: boolean) => {
+  const dismiss = (reason: DialogPrimitive.Root.ChangeEventReason) => {
     if (closing.current !== "no") return;
     closing.current = "exiting";
     blurFocusedWithin(popupRef.current);
     closeReasonRef.current = reason;
     setOpen(false);
-    if (!pressed) leave();
   };
 
   return (
@@ -122,8 +120,7 @@ export function AppRouteModal({
         ) {
           return eventDetails.cancel();
         }
-        const { event, reason } = eventDetails;
-        dismiss(reason, event instanceof MouseEvent && event.detail > 0);
+        dismiss(eventDetails.reason);
       }}
       onOpenChangeComplete={(nextOpen) => {
         if (!nextOpen) leave();
@@ -151,7 +148,7 @@ export function AppRouteModal({
           }}
           onClick={(event) => {
             if (backdropPressRef.current && event.target === event.currentTarget)
-              dismiss("outside-press", true);
+              dismiss("outside-press");
             backdropPressRef.current = false;
           }}
         >
@@ -180,7 +177,7 @@ export function AppRouteModal({
             aria-label={label}
             data-slot="dialog-popup"
             data-app-modal=""
-            className="relative flex size-full min-h-0 min-w-0 flex-col overflow-hidden bg-background max-sm:pt-(--app-modal-top-inset) max-sm:pb-safe text-foreground outline-none transition-[opacity,scale] duration-(--motion-duration) ease-disclosure data-ending-style:duration-120 [-webkit-app-region:no-drag] data-ending-style:scale-[0.985] data-ending-style:opacity-0 data-starting-style:scale-[0.985] data-starting-style:opacity-0 sm:max-h-[60rem] sm:max-w-[80rem] sm:rounded-2xl sm:border sm:shadow-2xl/40"
+            className="relative flex size-full min-h-0 min-w-0 flex-col overflow-hidden bg-background max-sm:pt-(--app-modal-top-inset) max-sm:pb-safe text-foreground outline-none transition-[opacity,scale] duration-360 ease-disclosure data-ending-style:duration-200 [-webkit-app-region:no-drag] data-ending-style:scale-[0.97] data-ending-style:opacity-0 data-starting-style:scale-[0.95] data-starting-style:opacity-0 sm:max-h-[60rem] sm:max-w-[80rem] sm:rounded-2xl sm:border sm:shadow-2xl/40"
           >
             {/* The emptied strip still moves the window, as the titlebar it replaces does. */}
             <div

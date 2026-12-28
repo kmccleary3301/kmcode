@@ -2,26 +2,25 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { observeResize } from "./observeResize";
 
 /**
- * Mirrors the motion tokens in index.css. New content resolves on the arrival curve,
- * taps respond on the disclosure curve, and reflow eases both ways on the move curve.
+ * Mirrors the motion tokens in index.css. New content resolves on the arrival curve, what the
+ * reader opens or moves rides the house spring, and reflow eases both ways on the move curve.
  */
-export const ARRIVE_MS = 240;
+export const ARRIVE_MS = 320;
 export const ROW_STAGGER_MS = 36;
 export const MAX_ROW_DELAY_MS = ROW_STAGGER_MS * 4;
 export const ARRIVE_EASING = "cubic-bezier(0.33, 1, 0.68, 1)";
-export const MOTION_MS = 180;
+export const MOTION_MS = 280;
 /** What a press unfolds and folds: the panel, the rows around it and its chevron share a clock. */
-export const OPEN_MS = 240;
-export const CLOSE_MS = 160;
-export const ADJUST_MS = 150;
-export const FEEDBACK_MS = 100;
-export const DISCLOSURE_EASING = "cubic-bezier(0.23, 1, 0.32, 1)";
-export const MOVE_MS = 220;
+export const OPEN_MS = 400;
+export const CLOSE_MS = 300;
+export const ADJUST_MS = 220;
+export const FEEDBACK_MS = 140;
+export const MOVE_MS = 280;
 export const MOVE_EASING = "cubic-bezier(0.65, 0, 0.35, 1)";
 
 /**
- * The spring a sent message travels on, shared with the phone app: critically damped, at rest
- * after GLIDE_MS. As an easing it runs on the compositor.
+ * The house spring, shared with the phone app: critically damped, at rest after GLIDE_MS. Shorter
+ * moves run the same curve faster. As an easing it runs on the compositor.
  */
 export const GLIDE_MS = 480;
 export const GLIDE_OMEGA = 17;
@@ -30,6 +29,7 @@ const glideAt = (part: number) => 1 - (1 + GLIDE_RATE * part) * Math.exp(-GLIDE_
 export const GLIDE_EASING = `linear(${Array.from({ length: 49 }, (_, index) =>
   (glideAt(index / 48) / glideAt(1)).toFixed(4),
 ).join(", ")})`;
+export const DISCLOSURE_EASING = GLIDE_EASING;
 
 export function motionPreference(element: HTMLElement) {
   const view = element.ownerDocument.defaultView;
@@ -72,46 +72,6 @@ export function allowsInteractionMotion(node: HTMLElement) {
   );
 }
 
-const pageEffects = new WeakMap<Document, Animation>();
-
-export function cancelPageEffect(doc: Document) {
-  pageEffects.get(doc)?.cancel();
-  pageEffects.delete(doc);
-}
-
-export function pageEffectRunning(doc: Document) {
-  return pageEffects.get(doc)?.playState === "running";
-}
-
-export function settlePage(node: HTMLElement, distance: number) {
-  const doc = node.ownerDocument;
-  // The navigation listener tracks motion policy. Reading computed style during
-  // a route commit would flush the new page's styles before its first paint.
-  if (doc.hidden || !node.animate) {
-    cancelPageEffect(doc);
-    return;
-  }
-  const current = pageEffects.get(doc);
-  if (current?.playState === "running") {
-    // Keep the compositor clock and current values even if the outlet replaced its body.
-    if (current.effect instanceof KeyframeEffect) current.effect.target = node;
-    return;
-  }
-  const animation = node.animate(
-    [
-      { opacity: 0.55, transform: `translateY(${distance}px)` },
-      { opacity: 1, transform: "translateY(0)" },
-    ],
-    { id: "page-change", duration: MOTION_MS, easing: DISCLOSURE_EASING },
-  );
-  pageEffects.set(doc, animation);
-  const clear = () => {
-    if (pageEffects.get(doc) === animation) pageEffects.delete(doc);
-  };
-  animation.onfinish = clear;
-  animation.oncancel = clear;
-}
-
 export function resolveSurface(node: HTMLElement | null | undefined) {
   if (!node) return;
   const current = node.getAnimations().find((effect) => effect.id === "surface-change");
@@ -150,8 +110,8 @@ export function useSurfaceChange<T extends HTMLElement, Identity = unknown>(
   return ref;
 }
 
-// Critically damped: no overshoot, ~99% settled at MOTION_MS (e^-6.5 * 7.5).
-const SPRING_OMEGA = 6.5 / (MOTION_MS / 1000);
+// The house spring at the length of an open.
+const SPRING_OMEGA = GLIDE_RATE / (OPEN_MS / 1000);
 const SETTLE_DISTANCE_PX = 0.5;
 const SETTLE_VELOCITY_PX_S = 20;
 const MAX_FRAME_S = 0.064;
@@ -159,17 +119,14 @@ const MAX_FRAME_S = 0.064;
 export interface SpringChase {
   readonly running: boolean;
   readonly value: number;
-  /** Chase `target`; an idle chase starts from `from`, already moving. */
+  /** Chase `target`; an idle chase starts from `from`, at rest. */
   readonly to: (from: number, target: number) => void;
   /** Move a running chase's position and target together, keeping its velocity. */
   readonly shift: (by: number) => void;
   readonly stop: () => void;
 }
 
-/**
- * Retargeting preserves velocity. An idle start launches at ω·distance for an
- * immediate critically damped glide.
- */
+/** Retargeting preserves velocity, so a target that keeps moving is followed without steps. */
 export function createSpringChase(
   write: (value: number) => void,
   onSettle: () => void,
@@ -210,7 +167,7 @@ export function createSpringChase(
       target = nextTarget;
       if (frame !== null) return;
       value = from;
-      velocity = SPRING_OMEGA * (nextTarget - from);
+      velocity = 0;
       last = performance.now();
       frame = requestAnimationFrame(step);
     },

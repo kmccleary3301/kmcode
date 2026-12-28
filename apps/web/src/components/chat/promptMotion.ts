@@ -5,6 +5,8 @@ import {
   carryTranscript,
   FOLLOW_PROMPT,
   holdPromptRows,
+  SEND_ADJUST_MS,
+  SEND_SWAP_EASING,
   SEND_TIMING,
   shareClock,
   unfinished,
@@ -330,7 +332,7 @@ function fly(
       held[0]!.append(controls);
       controls.animate([{ opacity: 1 }, { opacity: 0 }], {
         duration: SWAP_MS,
-        easing: DISCLOSURE_EASING,
+        easing: SEND_SWAP_EASING,
         fill: "forwards",
       });
     }
@@ -594,7 +596,7 @@ function travelBy(node: HTMLElement, x: number, y: number, straight: boolean) {
   if (x)
     node.animate([{ transform: `translateX(${x}px)` }, { transform: "none" }], {
       ...SEND_TIMING,
-      duration: straight ? SEND_TIMING.duration : ADJUST_MS,
+      duration: straight ? SEND_TIMING.duration : SEND_ADJUST_MS,
     });
   return node.animate([{ translate: `0px ${y}px` }, { translate: "0px 0px" }], SEND_TIMING);
 }
@@ -661,13 +663,13 @@ function formBubble(
   travelBy(arriving, dx, dy, straight);
   width.animate([{ transform: `scaleX(${start.width / box.width})` }, { transform: "none" }], {
     ...SEND_TIMING,
-    duration: straight ? SEND_TIMING.duration : ADJUST_MS,
+    duration: straight ? SEND_TIMING.duration : SEND_ADJUST_MS,
   });
   height.animate(
     [{ transform: `scaleY(${start.height / box.height})` }, { transform: "none" }],
     SEND_TIMING,
   );
-  const tint = { duration: ADJUST_MS, easing: DISCLOSURE_EASING };
+  const tint = { duration: SEND_ADJUST_MS, easing: SEND_SWAP_EASING };
   paint.animate([{ opacity: 0 }, { opacity: 1 }], tint);
   if (draft.card) {
     // It passes over the cards that stood above it.
@@ -689,7 +691,7 @@ function formBubble(
     height.append(dash);
     dash.animate([{ opacity: 1 }, { opacity: 0 }], {
       duration: SWAP_MS,
-      easing: DISCLOSURE_EASING,
+      easing: SEND_SWAP_EASING,
       fill: "forwards",
     });
   }
@@ -718,7 +720,7 @@ function formBubble(
   const swap = {
     duration: SWAP_MS,
     delay: SWAP_MS,
-    easing: DISCLOSURE_EASING,
+    easing: SEND_SWAP_EASING,
     fill: "both",
   } as const;
   const fadeIn = (node: HTMLElement) => node.animate([{ opacity: 0 }, { opacity: 1 }], swap);

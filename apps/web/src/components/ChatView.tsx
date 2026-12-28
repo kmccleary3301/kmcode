@@ -13,6 +13,7 @@ import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import type { PendingApproval } from "../session-logic";
 import { createDockMotion, type DockMotion } from "./chat/dockMotion";
+import { PaneGlide } from "./PaneGlide";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
@@ -1404,10 +1405,8 @@ export default function ChatView(props: ChatViewProps) {
   const previewPanelOpen = activeRightPanelSurface?.kind === "preview" && browserAvailable;
   const rightPanelOpen = rightPanelState.isOpen;
   const phase = derivePhase(activeRuntime);
-  const { active: animatePanels, durationMs: panelAnimationDurationMs } =
+  const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
-  // A width transition would reflow streamed lines on every frame.
-  const panelAnimationsActive = animatePanels && phase !== "running";
   // `usePanelPresence` keeps the last open value and compares it by identity, so it takes the
   // store's own object. An object built in this render is new each time, and renders forever.
   const rightPanelPresence = usePanelPresence(
@@ -4579,6 +4578,7 @@ export default function ChatView(props: ChatViewProps) {
                                 threadSyncPhase={
                                   activeEnvironmentUnavailable ? null : threadSyncPhase
                                 }
+                                shownThreadSyncPhase={shownThreadSyncPhase}
                                 canSteer={canSteer}
                                 canInterrupt={canInterruptRunningThread}
                                 isSendBusy={
@@ -4968,6 +4968,12 @@ export default function ChatView(props: ChatViewProps) {
         ) : null}
       </div>
 
+      {embedded ? null : (
+        <PaneGlide
+          view={ownerDocument}
+          layout={`${rightPanelOpen} ${rightPanelMaximized} ${terminalUiState.terminalOpen}`}
+        />
+      )}
       {rightPanelPresent && activeThreadRef && !embedded ? (
         <ChatRightPanel
           ref={rightPanelTabsRef}

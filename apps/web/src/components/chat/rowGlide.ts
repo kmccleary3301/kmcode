@@ -16,9 +16,12 @@ import { LIVE_ACTIVITY_ROW_ID } from "./MessagesTimeline.logic";
 export const GLIDE_ID = "row-glide";
 
 /** How long a press takes to scroll what it opened into view, and back. */
-const REVEAL_TIMING = { duration: 270, easing: MOVE_EASING };
+const REVEAL_TIMING = { duration: OPEN_MS, easing: GLIDE_EASING };
 
-export const SEND_TIMING = { duration: ARRIVE_MS, easing: MOVE_EASING };
+export const SEND_TIMING = { duration: 240, easing: MOVE_EASING };
+/** What changes size or color while a message is on its way. */
+export const SEND_ADJUST_MS = 150;
+export const SEND_SWAP_EASING = "cubic-bezier(0.23, 1, 0.32, 1)";
 export const FOLLOW_PROMPT = "follow-prompt";
 
 /** How much of a clock's eased way is still to go. */

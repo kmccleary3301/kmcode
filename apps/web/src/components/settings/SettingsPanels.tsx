@@ -567,7 +567,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.pageTransitions !== DEFAULT_UNIFIED_SETTINGS.pageTransitions
       ? [gt`Page transitions`]
       : []),
-    ...(settings.panelAnimationDurationMs !== DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs
+    ...(settings.panelGlideMs !== DEFAULT_UNIFIED_SETTINGS.panelGlideMs
       ? [gt`Panel animations`]
       : []),
     ...(settings.shimmerFrameRate !== DEFAULT_UNIFIED_SETTINGS.shimmerFrameRate
@@ -809,7 +809,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
       glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
       pageTransitions: DEFAULT_UNIFIED_SETTINGS.pageTransitions,
-      panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
+      panelGlideMs: DEFAULT_UNIFIED_SETTINGS.panelGlideMs,
       shimmerFrameRate: DEFAULT_UNIFIED_SETTINGS.shimmerFrameRate,
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,

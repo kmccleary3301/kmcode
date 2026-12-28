@@ -2,7 +2,12 @@ import { DisclosureTurn } from "../../components/ui/Motion";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { Button } from "../../components/ui/Button";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
-import { ListCell, useListArrivals, useListMotion } from "../../components/ui/ListMotion";
+import {
+  ListCell,
+  ListDepartures,
+  useListArrivals,
+  useListMotion,
+} from "../../components/ui/ListMotion";
 import type { ProjectEntry } from "@t3tools/contracts/project";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -260,80 +265,83 @@ export function FileTreeBrowser(props: {
 
   // Keep the list as direct screen content so UIKit can apply header insets.
   return (
-    <AnimatedLegendList
-      itemLayoutAnimation={listMotion}
-      renderScrollComponent={NativeScrollView}
-      nestedScrollEnabled={false}
-      contentInset={{ top: headerInset, bottom: bottomInset }}
-      alwaysBounceVertical
-      className="flex-1"
-      data={visibleNodes}
-      keyExtractor={(item) => item.node.path}
-      contentInsetAdjustmentBehavior="never"
-      automaticallyAdjustsScrollIndicatorInsets
-      keyboardDismissMode="on-drag"
-      keyboardShouldPersistTaps="handled"
-      estimatedItemSize={Platform.OS === "android" ? 48 : 46}
-      recycleItems
-      maintainVisibleContentPosition
-      extraData={extraData}
-      contentContainerStyle={{ paddingTop: 8, paddingBottom: 8 + (props.bottomPadding ?? 0) }}
-      refreshControl={
-        <RefreshControl refreshing={props.isRefreshing} onRefresh={props.onRefresh} />
-      }
-      renderItem={renderItem}
-      ListHeaderComponent={
-        <>
-          {props.error && props.entries.length > 0 ? (
-            <Text accessibilityRole="alert" className="mx-4 my-2 text-xs text-foreground-muted">
-              {props.error}
-            </Text>
-          ) : null}
-          {props.searchTruncated ? (
-            <Text className="mx-4 my-2 text-xs text-foreground-muted">
-              <T>More search results available. Refine your search to see them.</T>
-            </Text>
-          ) : null}
-        </>
-      }
-      ListEmptyComponent={
-        <View className="px-4 py-5">
-          {props.error && props.entries.length === 0 ? (
-            <>
-              <Text className="text-sm font-t3-medium text-foreground">
-                <T>Files unavailable</T>
-              </Text>
-              <Text
-                accessibilityRole="alert"
-                className="mt-1 text-xs leading-normal text-foreground-muted"
-              >
+    <>
+      <AnimatedLegendList
+        itemLayoutAnimation={listMotion}
+        renderScrollComponent={NativeScrollView}
+        nestedScrollEnabled={false}
+        contentInset={{ top: headerInset, bottom: bottomInset }}
+        alwaysBounceVertical
+        className="flex-1"
+        data={visibleNodes}
+        keyExtractor={(item) => item.node.path}
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustsScrollIndicatorInsets
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
+        estimatedItemSize={Platform.OS === "android" ? 48 : 46}
+        recycleItems
+        maintainVisibleContentPosition
+        extraData={extraData}
+        contentContainerStyle={{ paddingTop: 8, paddingBottom: 8 + (props.bottomPadding ?? 0) }}
+        refreshControl={
+          <RefreshControl refreshing={props.isRefreshing} onRefresh={props.onRefresh} />
+        }
+        renderItem={renderItem}
+        ListHeaderComponent={
+          <>
+            {props.error && props.entries.length > 0 ? (
+              <Text accessibilityRole="alert" className="mx-4 my-2 text-xs text-foreground-muted">
                 {props.error}
               </Text>
-              <View className="mt-3">
-                <Button
-                  label={gt`Try again`}
-                  tone="secondary"
-                  onPress={props.onRefresh}
-                  disabled={props.isPending}
-                />
-              </View>
-            </>
-          ) : props.isPending ? (
-            <AppActivityIndicator size="small" />
-          ) : (
-            <>
-              <Text className="text-sm font-t3-medium text-foreground">
-                <T>No files found</T>
+            ) : null}
+            {props.searchTruncated ? (
+              <Text className="mx-4 my-2 text-xs text-foreground-muted">
+                <T>More search results available. Refine your search to see them.</T>
               </Text>
-              <Text className="mt-1 text-xs leading-normal text-foreground-muted">
-                {props.searchQuery.trim().length > 0
-                  ? gt`Try a different search.`
-                  : gt`The workspace is empty.`}
-              </Text>
-            </>
-          )}
-        </View>
-      }
-    />
+            ) : null}
+          </>
+        }
+        ListEmptyComponent={
+          <View className="px-4 py-5">
+            {props.error && props.entries.length === 0 ? (
+              <>
+                <Text className="text-sm font-t3-medium text-foreground">
+                  <T>Files unavailable</T>
+                </Text>
+                <Text
+                  accessibilityRole="alert"
+                  className="mt-1 text-xs leading-normal text-foreground-muted"
+                >
+                  {props.error}
+                </Text>
+                <View className="mt-3">
+                  <Button
+                    label={gt`Try again`}
+                    tone="secondary"
+                    onPress={props.onRefresh}
+                    disabled={props.isPending}
+                  />
+                </View>
+              </>
+            ) : props.isPending ? (
+              <AppActivityIndicator size="small" />
+            ) : (
+              <>
+                <Text className="text-sm font-t3-medium text-foreground">
+                  <T>No files found</T>
+                </Text>
+                <Text className="mt-1 text-xs leading-normal text-foreground-muted">
+                  {props.searchQuery.trim().length > 0
+                    ? gt`Try a different search.`
+                    : gt`The workspace is empty.`}
+                </Text>
+              </>
+            )}
+          </View>
+        }
+      />
+      {Platform.OS === "android" ? <ListDepartures arrivals={arrivals} /> : null}
+    </>
   );
 }

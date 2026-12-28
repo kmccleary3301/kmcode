@@ -147,6 +147,7 @@ vi.mock("../../components/ui/useBarInset", () => ({
 }));
 vi.mock("../../components/ui/ListMotion", () => ({
   ListCell: Children,
+  ListDepartures: () => null,
   useListArrivals: () => undefined,
   useListMotion: () => undefined,
 }));

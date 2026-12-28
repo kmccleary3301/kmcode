@@ -18,7 +18,12 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { LegendListRef, LegendListState } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
-import { ListCell, useListArrivals, useListMotion } from "../../components/ui/ListMotion";
+import {
+  ListCell,
+  ListDepartures,
+  useListArrivals,
+  useListMotion,
+} from "../../components/ui/ListMotion";
 import {
   type EnvironmentProject,
   type EnvironmentThreadShell,
@@ -205,6 +210,11 @@ interface HomeScreenProps {
 const ESTIMATED_THREAD_LIST_ROW_HEIGHT = 72;
 
 type HomeListItem = ThreadInboxListItem | ThreadListShelfSpacerItem;
+
+function homeItemKind(item: HomeListItem) {
+  return item.type === "list-thread" ? `list-thread:${item.item.variant}` : item.type;
+}
+
 // Rows away from the viewport skip their swipe actions (see
 // swipe-row-activation), so render further ahead: a fast fling then reaches
 // rows that are already built instead of rows still being rebuilt.
@@ -609,7 +619,17 @@ export function HomeScreen(props: HomeScreenProps) {
     hasRows: homeListItems.length > 0,
     searching: Boolean(props.searchActive) || hasSearchQuery,
   });
-  const arrivals = useListArrivals(homeListItems, props.visible && tabActive && !hasSearchQuery);
+  const placeOfRow = (key: string) => {
+    const state = listRef.current?.getState();
+    const position = state?.positionByKey(key);
+    return state && position !== undefined ? position - state.scroll : undefined;
+  };
+  const arrivals = useListArrivals(
+    homeListItems,
+    props.visible && tabActive && !hasSearchQuery,
+    homeItemKind,
+    placeOfRow,
+  );
   const hasAnyThreads =
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
@@ -687,7 +707,7 @@ export function HomeScreen(props: HomeScreenProps) {
     // Pending rows place their own hint, below the section divider they may start with.
     const jumpHint = item.type === "list-pending" ? undefined : jumpHintByKey?.get(item.key);
     return (
-      <ListCell arrivals={arrivals} id={item.key}>
+      <ListCell arrivals={arrivals} id={item.key} kind={homeItemKind(item)}>
         {renderRow(item)}
         {jumpHint ? <ThreadJumpHintBadge label={jumpHint} /> : null}
       </ListCell>
@@ -1171,9 +1191,7 @@ export function HomeScreen(props: HomeScreenProps) {
                 data={homeListItems}
                 renderItem={renderItem}
                 keyExtractor={keyExtractor}
-                getItemType={(item) =>
-                  item.type === "list-thread" ? `list-thread:${item.item.variant}` : item.type
-                }
+                getItemType={homeItemKind}
                 itemsAreEqual={homeItemsAreEqual}
                 estimatedItemSize={ESTIMATED_THREAD_LIST_ROW_HEIGHT}
                 drawDistance={THREAD_LIST_DRAW_DISTANCE}
@@ -1227,6 +1245,9 @@ export function HomeScreen(props: HomeScreenProps) {
                 }}
               />
             </GestureDetector>
+          </SwipeableScrollGateProvider>
+          <SwipeableScrollGateProvider enabled={false}>
+            <ListDepartures arrivals={arrivals} />
           </SwipeableScrollGateProvider>
           {recentSearchesOverlay}
         </View>

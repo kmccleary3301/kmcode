@@ -1,4 +1,12 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { View, type ViewInstance } from "react-native";
 import Animated, {
   LinearTransition,
   ReduceMotion,
@@ -96,16 +104,107 @@ function arrive(opacity: SharedValue<number>, index: number, reduced: boolean) {
   );
 }
 
+/** What a cell last drew for a row, and what it drew while the row was of another kind. */
+interface Drawn {
+  readonly view: RefObject<ViewInstance | null>;
+  readonly kind: string;
+  readonly row: ReactNode;
+  readonly was: Drawn | null;
+}
+
+interface Departure {
+  readonly id: number;
+  readonly box: { top: number; left: number; width: number; height: number };
+  readonly row: ReactNode;
+}
+
+type Kinds = ReadonlyMap<string, string>;
+
+const NONE_LEAVING: readonly Departure[] = [];
+
 class Arrivals {
   private readonly cells = new Map<string, SharedValue<number>>();
+  private readonly drawn = new Map<string, Drawn>();
+  private readonly listeners = new Set<() => void>();
+  private leaving = NONE_LEAVING;
+  private departures = 0;
+  private frame: RefObject<ViewInstance | null> | null = null;
   /** Rows the last insertion added that had no cell yet, and when it was. */
   private waiting = { keys: new Map<string, number>(), since: 0, reduced: false };
 
-  add(keys: Iterable<string>, reduced: boolean) {
+  draw(key: string, kind: string, row: ReactNode, view: RefObject<ViewInstance | null>) {
+    const last = this.drawn.get(key);
+    this.drawn.set(key, { view, kind, row, was: last && last.kind !== kind ? last : null });
+  }
+
+  erase(key: string, view: RefObject<ViewInstance | null>) {
+    if (this.drawn.get(key)?.view === view) this.drawn.delete(key);
+  }
+
+  subscribe = (notify: () => void) => {
+    this.listeners.add(notify);
+    return () => {
+      this.listeners.delete(notify);
+    };
+  };
+  departed = () => this.leaving;
+
+  /** The view the leaving rows are drawn in, over the list. */
+  over(frame: RefObject<ViewInstance | null>) {
+    this.frame = frame;
+    return () => {
+      this.frame = null;
+      this.leaving = NONE_LEAVING;
+    };
+  }
+
+  /**
+   * Runs in the commit that changes the rows, before the list has moved their cells. A row that
+   * only goes further than the list is high does not glide there, so it leaves like a removed one.
+   */
+  leave(before: Kinds, now: Kinds, placeOf: ((key: string) => number | undefined) | undefined) {
+    const frame = this.frame?.current?.getBoundingClientRect();
+    if (!frame) return;
+    const gone: Departure[] = [];
+    for (const [key, last] of this.drawn) {
+      const kind = before.get(key);
+      const drawn = last.kind === kind ? last : last.was;
+      const place = now.get(key) === kind ? placeOf?.(key) : Infinity;
+      const box = drawn && place !== undefined && last.view.current?.getBoundingClientRect();
+      if (!box || box.height === 0 || box.bottom <= frame.top || box.top >= frame.bottom) continue;
+      const top = box.top - frame.top;
+      if (Math.abs(place - top) <= frame.height) continue;
+      const { width, height } = box;
+      const left = box.left - frame.left;
+      gone.push({ id: ++this.departures, box: { top, left, width, height }, row: drawn.row });
+    }
+    if (gone.length > 0) this.show([...this.leaving, ...gone]);
+  }
+
+  /** Rows that had no cell, in a place the reader can see now. */
+  returning(keys: Iterable<string>, placeOf: ((key: string) => number | undefined) | undefined) {
+    const height = this.frame?.current?.getBoundingClientRect().height ?? 0;
+    return [...keys].filter((key) => {
+      const place = this.drawn.has(key) ? undefined : placeOf?.(key);
+      return place !== undefined && place >= 0 && place < height;
+    });
+  }
+
+  gone(id: number) {
+    this.show(this.leaving.filter((row) => row.id !== id));
+  }
+
+  private show(leaving: readonly Departure[]) {
+    this.leaving = leaving;
+    for (const notify of this.listeners) notify();
+  }
+
+  /** [changed] rows are drawn by another cell from now on, so theirs is no longer in place. */
+  add(keys: Iterable<string>, changed: ReadonlySet<string>, reduced: boolean) {
     const waiting = new Map<string, number>();
     let index = 0;
     for (const key of keys) {
-      const opacity = this.cells.get(key);
+      const opacity = changed.has(key) ? undefined : this.cells.get(key);
       if (opacity) arrive(opacity, index, reduced);
       else waiting.set(key, index);
       index++;
@@ -132,31 +231,44 @@ class Arrivals {
 
 // Only a data commit can start a fade. Rows outside the rendered window get no cell in time,
 // so scrolling to an inserted item later cannot replay its arrival.
-export function useListArrivals(items: readonly { readonly key: string }[], enabled: boolean) {
+// A row whose [kindOf] changes leaves one cell of the list and arrives in another, and so does one
+// whose [placeOf] below the list's top edge moves by more than the list shows.
+export function useListArrivals<Item extends { readonly key: string }>(
+  items: readonly Item[],
+  enabled: boolean,
+  kindOf?: (item: Item) => string,
+  placeOf?: (key: string) => number | undefined,
+) {
   const { reduced } = useMobileMotion();
   const [arrivals] = useState(() => new Arrivals());
-  const previous = useRef<Set<string> | null>(null);
+  const previous = useRef<Kinds | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends insertions to the UI thread once the list has committed the new data
   useLayoutEffect(() => {
     const before = previous.current;
-    const keys = new Set(items.map((item) => item.key));
-    previous.current = enabled ? keys : null;
-    if (enabled && before?.size)
-      arrivals.add(
-        [...keys].filter((key) => !before.has(key)),
-        reduced,
-      );
-  }, [arrivals, items, enabled, reduced]);
+    const kinds = new Map(items.map((item) => [item.key, kindOf?.(item) ?? ""]));
+    previous.current = enabled ? kinds : null;
+    if (!enabled || !before?.size) return;
+    arrivals.leave(before, kinds, placeOf);
+    const changed = new Set([...before.keys()].filter((key) => kinds.get(key) !== before.get(key)));
+    const returning = new Set(arrivals.returning(before.keys(), placeOf));
+    arrivals.add(
+      [...kinds.keys()].filter((key) => !before.has(key) || changed.has(key) || returning.has(key)),
+      changed,
+      reduced,
+    );
+  }, [arrivals, items, enabled, kindOf, placeOf, reduced]);
   return arrivals;
 }
 
 export function ListCell({
   arrivals,
   id,
+  kind = "",
   children,
 }: {
   readonly arrivals: Arrivals;
   readonly id: string;
+  readonly kind?: string;
   readonly children: ReactNode;
 }) {
   // A cell made for a new row starts clear, so the row never shows for a frame before its fade.
@@ -167,7 +279,63 @@ export function ListCell({
     () => arrivals.bind(id, opacity, initial === 0),
     [arrivals, id, initial, opacity],
   );
+  const view = useRef<ViewInstance>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the committed row at hand for the fade it leaves with
+  useLayoutEffect(
+    () => arrivals.draw(id, kind, children, view),
+    [arrivals, id, kind, children, view],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a pooled cell that goes to another row no longer shows this one
+  useLayoutEffect(() => () => arrivals.erase(id, view), [arrivals, id, view]);
   const { reduced } = useMobileMotion();
   const style = useAnimatedStyle(() => arrivalStyle(opacity.get(), reduced));
-  return <Animated.View style={style}>{children}</Animated.View>;
+  return (
+    <Animated.View style={style}>
+      <View ref={view} collapsable={false}>
+        {children}
+      </View>
+    </Animated.View>
+  );
+}
+
+/** Rows that left the list, each fading where it stood while the others close the gap. */
+export function ListDepartures({ arrivals }: { readonly arrivals: Arrivals }) {
+  const rows = useSyncExternalStore(arrivals.subscribe, arrivals.departed);
+  const frame = useRef<ViewInstance>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lends the rows' owner the view it measures against
+  useLayoutEffect(() => arrivals.over(frame), [arrivals]);
+  return (
+    <View
+      ref={frame}
+      collapsable={false}
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      className="absolute inset-0 overflow-hidden"
+    >
+      {rows.map((row) => (
+        <LeavingRow key={row.id} arrivals={arrivals} departure={row} />
+      ))}
+    </View>
+  );
+}
+
+function LeavingRow({ arrivals, departure }: { arrivals: Arrivals; departure: Departure }) {
+  const { exit } = useMobileMotion();
+  const { id, box, row } = departure;
+  const opacity = useSharedValue(1);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fades on the UI thread from the first committed frame, then drops the copy
+  useLayoutEffect(() => {
+    opacity.set(
+      withTiming(0, {
+        duration: exit,
+        easing: MOBILE_EASING.arrive,
+        reduceMotion: ReduceMotion.Never,
+      }),
+    );
+    const timer = setTimeout(() => arrivals.gone(id), exit + 50);
+    return () => clearTimeout(timer);
+  }, [arrivals, exit, id, opacity]);
+  const style = useAnimatedStyle(() => ({ opacity: opacity.get() }));
+  return <Animated.View style={[{ position: "absolute", ...box }, style]}>{row}</Animated.View>;
 }

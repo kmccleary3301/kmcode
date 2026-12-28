@@ -3195,12 +3195,12 @@ function renderFeedEntry(
       <View
         accessible
         accessibilityLabel={intentBadge.accessibilityLabel}
-        className="flex-row items-center gap-1"
+        className="min-w-0 shrink flex-row items-center gap-1"
       >
         {intentBadge.label ? (
           <SymbolView name="arrow.uturn.forward" size={12} tintColor={iconSubtleColor} />
         ) : null}
-        <Text className="font-t3-medium text-xs text-foreground-secondary">
+        <Text className="shrink font-t3-medium text-xs text-foreground-secondary" numberOfLines={1}>
           {intentBadge.label}
           {intentBadge.problemLabel ? (
             <>
@@ -3432,7 +3432,8 @@ function renderFeedEntry(
         <AfterSend
           className={
             minimal
-              ? "mb-[4px] flex-row flex-wrap items-center justify-end gap-1"
+              ? // A second line would move the bubble whenever the receipt changes.
+                "mb-[4px] max-w-full flex-row items-center justify-end gap-1"
               : "mt-1 flex-row items-center justify-end gap-1 pr-0.5"
           }
         >

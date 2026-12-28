@@ -231,15 +231,18 @@ function WorkingControl(props: FloatingWorkingControlProps) {
           className="absolute h-12 items-center justify-center"
           style={{ width: labelWidth }}
         >
-          <FloatingStatusLabel
-            key={
-              props.status.kind === "extension"
-                ? props.status.kind
-                : `${props.status.kind}:${props.status.label}`
-            }
-            status={props.status}
-            onLayout={handleLabelLayout}
-          />
+          {/* The first label comes with its capsule; only a later one fades in. */}
+          <LayoutAnimationConfig skipEntering>
+            <FloatingStatusLabel
+              key={
+                props.status.kind === "extension"
+                  ? props.status.kind
+                  : `${props.status.kind}:${props.status.label}`
+              }
+              status={props.status}
+              onLayout={handleLabelLayout}
+            />
+          </LayoutAnimationConfig>
         </View>
       </View>
     ) : null;

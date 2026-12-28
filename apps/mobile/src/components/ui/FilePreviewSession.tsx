@@ -35,8 +35,7 @@ import type {
 } from "./FilePreviewModal.types";
 
 interface FilePreviewSessionOptions {
-  /** Opens before every image resolves; the viewer takes later URLs as they arrive. */
-  readonly progressiveGallery: boolean;
+  /** Opens before every image resolves and takes later URLs as they arrive. */
   readonly Viewer: ComponentType<FilePreviewViewerProps>;
 }
 
@@ -126,7 +125,7 @@ function ResolvedFilePreview(
   const m = useMessages();
   const readMessages = useEffectEvent(() => m);
   const gt = useGT();
-  const { progressiveGallery, Viewer } = props;
+  const { Viewer } = props;
   // Freeze the group at opening; streaming messages and URL refreshes must not reopen the viewer.
   const [items] = useState(() => filePreviewGallery(props.source, []));
   const selectedKey = filePreviewKey(props.source);
@@ -177,14 +176,15 @@ function ResolvedFilePreview(
   }, [items, selectedIndex]);
   const selected = { ...items[selectedIndex]!, name: filePreviewName(items[selectedIndex]!) };
   if (selected.kind === "image") {
-    // A viewer that resets image gestures when its sources change waits for every image.
-    if (!progressiveGallery && uris.some((uri) => uri === undefined)) return null;
     const images = items.map((item, index) => {
       const uri = uris[index];
       return {
         ...item,
         name: filePreviewName(item),
         sourceIdentifier: filePreviewSourceIdentifier(item),
+        ...("resource" in item
+          ? { asset: { environmentId: item.environmentId, resource: item.resource } }
+          : {}),
         ...(uri ? { uri } : uri === null ? { failed: true } : {}),
       };
     });
@@ -297,7 +297,6 @@ export function FilePreviewSession(props: FilePreviewModalProps & FilePreviewSes
       key={`${opening.count}:${filePreviewKey(source)}`}
       source={source}
       onRequestClose={props.onRequestClose}
-      progressiveGallery={props.progressiveGallery}
       Viewer={props.Viewer}
       onAttachFile={props.onAttachFile}
       onPresent={onPresent}

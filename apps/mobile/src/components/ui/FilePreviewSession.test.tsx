@@ -1,4 +1,4 @@
-import { act, useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { act, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
@@ -95,29 +95,19 @@ vi.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0 }) }));
-vi.mock("react-native-image-viewing", () => ({
-  default: function ImageViewing(props: {
-    images: readonly { uri?: string }[];
-    imageIndex: number;
-    HeaderComponent?: ComponentType<{ imageIndex: number }>;
+vi.mock("./ImageViewer", () => ({
+  ImageViewer: function ImageViewer(props: {
+    images: readonly unknown[];
+    initialIndex: number;
+    renderHeader: (index: number, close: () => void) => ReactNode;
   }) {
     useState(() => harness.mounts++);
     harness.previews.push({
       kind: "image",
       images: props.images,
-      selectedIndex: props.imageIndex,
+      selectedIndex: props.initialIndex,
     });
-    const [index, setIndex] = useState(props.imageIndex);
-    const Header = props.HeaderComponent;
-    if (!Header) return null;
-    return (
-      <>
-        <Header imageIndex={index} />
-        {props.images.map(({ uri }, imageIndex) => (
-          <button key={uri} data-page={imageIndex} onClick={() => setIndex(imageIndex)} />
-        ))}
-      </>
-    );
+    return props.renderHeader(props.initialIndex, () => {});
   },
 }));
 
@@ -144,7 +134,7 @@ const image = (url: string): FilePreviewItem => ({
 async function openGallery(
   selected: FilePreviewItem,
   gallery: readonly FilePreviewItem[],
-  progressiveGallery: boolean,
+  platform: "ios" | "android",
 ) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   harness.previews.length = 0;
@@ -156,13 +146,8 @@ async function openGallery(
   const source = { ...selected, gallery };
   await act(async () =>
     root.render(
-      progressiveGallery ? (
-        <FilePreviewSession
-          source={source}
-          onRequestClose={onRequestClose}
-          progressiveGallery
-          Viewer={Viewer}
-        />
+      platform === "ios" ? (
+        <FilePreviewSession source={source} onRequestClose={onRequestClose} Viewer={Viewer} />
       ) : (
         <AndroidFilePreviewModal source={source} onRequestClose={onRequestClose} />
       ),
@@ -175,52 +160,39 @@ async function openGallery(
   };
 }
 
-it.each([true, false])(
-  "keeps the gallery stable while a sibling is still resolving (progressive: %s)",
-  async (progressiveGallery) => {
-    const slow = Promise.withResolvers<string>();
-    harness.refreshAssetUrl.mockImplementation(async (_environmentId, resource) =>
-      resource.url.endsWith("slow.png") ? slow.promise : "https://signed.test/a.png",
-    );
-    const selected = image("https://github.com/a.png");
-    await using _preview = await openGallery(
-      selected,
-      [image("https://github.com/slow.png"), selected],
-      progressiveGallery,
-    );
+const platforms = ["ios", "android"] as const;
 
-    if (progressiveGallery) {
-      expect(harness.previews.at(-1)).toMatchObject({
-        kind: "image",
-        selectedIndex: 1,
-        images: [
-          expect.not.objectContaining({ uri: expect.anything() }),
-          { uri: "https://signed.test/a.png" },
-        ],
-      });
-    } else {
-      expect(harness.previews).toEqual([]);
-    }
-    await act(async () => slow.resolve("https://signed.test/slow.png"));
-    expect(harness.previews.at(-1)).toMatchObject({
-      selectedIndex: 1,
-      images: [{ uri: "https://signed.test/slow.png" }, { uri: "https://signed.test/a.png" }],
-    });
-    expect(harness.mounts).toBe(1);
-  },
-);
+it.each(platforms)("opens while a sibling is still resolving, on %s", async (platform) => {
+  const slow = Promise.withResolvers<string>();
+  harness.refreshAssetUrl.mockImplementation(async (_environmentId, resource) =>
+    resource.url.endsWith("slow.png") ? slow.promise : "https://signed.test/a.png",
+  );
+  const selected = image("https://github.com/a.png");
+  await using _preview = await openGallery(
+    selected,
+    [image("https://github.com/slow.png"), selected],
+    platform,
+  );
 
-it.each([
-  // The progressive viewer already gave the missing image a page; a viewer that waits opens without it.
-  [
-    true,
-    1,
-    [{ failed: true }, { uri: "https://signed.test/a.png" }, { uri: "https://signed.test/c.png" }],
-  ],
-  [false, 0, [{ uri: "https://signed.test/a.png" }, { uri: "https://signed.test/c.png" }]],
-])(
-  "opens the gallery when a sibling cannot be resolved (progressive: %s)",
-  async (progressiveGallery, selectedIndex, images) => {
+  expect(harness.previews.at(-1)).toMatchObject({
+    kind: "image",
+    selectedIndex: 1,
+    images: [
+      expect.not.objectContaining({ uri: expect.anything() }),
+      { uri: "https://signed.test/a.png" },
+    ],
+  });
+  await act(async () => slow.resolve("https://signed.test/slow.png"));
+  expect(harness.previews.at(-1)).toMatchObject({
+    selectedIndex: 1,
+    images: [{ uri: "https://signed.test/slow.png" }, { uri: "https://signed.test/a.png" }],
+  });
+  expect(harness.mounts).toBe(1);
+});
+
+it.each(platforms)(
+  "keeps the page of a sibling that cannot be resolved, on %s",
+  async (platform) => {
     harness.refreshAssetUrl.mockImplementation(async (_environmentId, resource) => {
       if (resource.url.endsWith("missing.png")) throw new Error("not found");
       return `https://signed.test/${resource.url.split("/").pop()}`;
@@ -229,15 +201,19 @@ it.each([
     await using preview = await openGallery(
       selected,
       [image("https://github.com/missing.png"), selected, image("https://github.com/c.png")],
-      progressiveGallery,
+      platform,
     );
 
     expect(preview.onRequestClose).not.toHaveBeenCalled();
     expect(harness.alert).not.toHaveBeenCalled();
-    expect(harness.previews.at(-1)).toEqual({
+    expect(harness.previews.at(-1)).toMatchObject({
       kind: "image",
-      selectedIndex,
-      images: images.map((page) => expect.objectContaining(page)),
+      selectedIndex: 1,
+      images: [
+        { failed: true },
+        { uri: "https://signed.test/a.png" },
+        { uri: "https://signed.test/c.png" },
+      ],
     });
   },
 );
@@ -251,7 +227,7 @@ it("closes the preview when the selected image cannot be resolved", async () => 
   await using preview = await openGallery(
     selected,
     [image("https://github.com/a.png"), selected],
-    true,
+    "ios",
   );
 
   expect(preview.onRequestClose).toHaveBeenCalledOnce();
@@ -279,7 +255,7 @@ it("loads a workspace PDF when retried after reconnecting through a new address"
     if (url !== reachableUrl) throw new Error("Address unreachable");
     return { uri: localPdf, share: async () => {}, dispose: () => {} };
   });
-  await using preview = await openGallery(pdf, [], false);
+  await using preview = await openGallery(pdf, [], "android");
   expect(preview.container.textContent).toContain("Could not load PDF");
 
   reachableUrl = currentUrl;

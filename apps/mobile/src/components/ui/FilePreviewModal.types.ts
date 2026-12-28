@@ -35,6 +35,8 @@ export interface ResolvedFilePreviewDocument extends FilePreviewMetadata {
 export interface FilePreviewImage extends FilePreviewMetadata {
   readonly uri?: string;
   readonly failed?: boolean;
+  /** Where the page that shows this image loads it from. */
+  readonly asset?: { readonly environmentId: EnvironmentId; readonly resource: AssetResource };
 }
 
 /** Opens before every URL resolves; images keep their slot as URLs arrive. */

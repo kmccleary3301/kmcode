@@ -1,8 +1,9 @@
-import { MessageId } from "@t3tools/contracts";
+import { MessageId, RunId } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
-import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
-import { agentAccepted, createTimelineArrivals } from "./timelineArrival";
+import type { TimelineEntry } from "../../session-logic";
+import type { MessagesTimelineRow, TimelineLatestRun } from "./MessagesTimeline.logic";
+import { agentAccepted, createRunHandover, createTimelineArrivals } from "./timelineArrival";
 
 const message = (id: string, role: "assistant" | "user") =>
   ({ kind: "message", id, message: { id: MessageId.make(id), role } }) as MessagesTimelineRow;
@@ -36,6 +37,32 @@ it("only fades a prior wait over a reply to the same user message", () => {
     "reply",
   );
   expect(next.get("reply")?.wait).toBeUndefined();
+});
+
+it("stays on the turn in view until a queued message's own run has something to show", () => {
+  const entry = (id: string, role: "assistant" | "user", runId: string) =>
+    ({
+      kind: "message",
+      id,
+      message: { id: MessageId.make(id), role, runId: RunId.make(runId) },
+    }) as TimelineEntry;
+  const run = (id: string) => ({
+    latestRun: { runId: RunId.make(id), status: "running" } as TimelineLatestRun,
+    runningRunId: RunId.make(id),
+    activeTurnStartedAt: `start of ${id}`,
+  });
+  const handOver = createRunHandover();
+  const first = [entry("ask", "user", "one"), entry("reply", "assistant", "one")];
+  expect(handOver(run("one"), "thread", true, first)).toEqual(run("one"));
+  expect(handOver(run("two"), "thread", true, first)).toEqual(run("one"));
+  expect(handOver(run("two"), "thread", true, [...first, entry("next", "user", "two")])).toEqual(
+    run("two"),
+  );
+
+  // Another thread, and a turn after the last one ended, start on their own time.
+  expect(handOver(run("three"), "other", true, first)).toEqual(run("three"));
+  handOver(run("three"), "other", false, first);
+  expect(handOver(run("four"), "other", true, first)).toEqual(run("four"));
 });
 
 it("opens a settled burst in order once, even if the run ended during flight", () => {

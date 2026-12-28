@@ -231,12 +231,18 @@ function fly(
   // refusal has nothing to put back. Its last frame says where everything was seen.
   let places: Map<string, number> | undefined;
   const actions = item?.querySelector<HTMLElement>("[data-queue-actions]");
-  let actionsAt: DOMRect | undefined;
+  let actionsAt: { readonly box: DOMRect; readonly opacity: string } | undefined;
+  let workingAt = working?.getBoundingClientRect();
   const look = () => {
     if (!viewport || !origin.isConnected) return;
     source = origin.getBoundingClientRect();
     edge = host.getBoundingClientRect().top;
-    actionsAt = actions?.getBoundingClientRect();
+    if (actions)
+      actionsAt = {
+        box: actions.getBoundingClientRect(),
+        opacity: getComputedStyle(actions).opacity,
+      };
+    if (working?.isConnected) workingAt = working.getBoundingClientRect();
     places = carriedPlaces(viewport);
   };
   const key = CSS.escape(id);
@@ -319,22 +325,35 @@ function fly(
       node.style.top = `${-offset.top}px`;
     }
     for (const photo of photos) carriers[1]!.append(photo.node);
-    if (actions && actionsAt) {
-      const controls = bareCopy(actions);
-      for (const span of controls.querySelectorAll<HTMLElement>("span.opacity-0"))
-        span.style.opacity = "1";
-      Object.assign(controls.style, {
+    /** What the message leaves behind goes from where it was last seen. */
+    const letGo = (copy: HTMLElement, { top, left, width }: DOMRect, opacity: string) => {
+      Object.assign(copy.style, {
         position: "absolute",
-        top: `${actionsAt.top}px`,
-        left: `${actionsAt.left}px`,
-        width: `${actionsAt.width}px`,
+        top: `${top}px`,
+        left: `${left}px`,
+        width: `${width}px`,
       });
-      held[0]!.append(controls);
-      controls.animate([{ opacity: 1 }, { opacity: 0 }], {
+      copy.animate([{ opacity }, { opacity: 0 }], {
         duration: SWAP_MS,
         easing: SEND_SWAP_EASING,
         fill: "forwards",
       });
+    };
+    if (actions && actionsAt) {
+      const controls = bareCopy(actions);
+      for (const span of controls.querySelectorAll<HTMLElement>("span.opacity-0"))
+        span.style.opacity = "1";
+      held[0]!.append(controls);
+      letGo(controls, actionsAt.box, actionsAt.opacity);
+    }
+    // The work under way comes back below the message.
+    if (working && workingAt) {
+      const { outer, inner } = dressing(working);
+      const copy = bareCopy(working);
+      delete copy.dataset.timelineRowId;
+      inner.append(copy);
+      held[0]!.append(outer);
+      letGo(copy, workingAt, "1");
     }
     frame = view.requestAnimationFrame(step);
   };

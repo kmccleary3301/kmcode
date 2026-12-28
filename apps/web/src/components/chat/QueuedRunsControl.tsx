@@ -88,7 +88,7 @@ export interface EditQueuedRunRequest {
 // A longer queue shows its first messages and a button that shows the rest.
 const QUEUE_VISIBLE_ROWS = 3;
 /** A send this slow says which message it is about. */
-const SLOW_SEND_MS = 150;
+const SLOW_SEND_MS = 600;
 
 export interface QueuedRunsControlHandle {
   steerNext: (repeat: boolean) => boolean;
@@ -149,6 +149,7 @@ export function QueuedRunsControl({
   const [showAll, setShowAll] = useState(false);
   const queueListId = useId();
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
+  const [sendingRunId, setSendingRunId] = useState<RunId | null>(null);
   const [slowRunId, setSlowRunId] = useState<RunId | null>(null);
   const steerInFlightRef = useRef(false);
   // Run-only acknowledgements can resurrect pending rows after cancellation or startup.
@@ -238,6 +239,7 @@ export function QueuedRunsControl({
       messageId && cancelFlight ? { id: messageId, cancel: cancelFlight } : undefined;
     steerInFlightRef.current = true;
     setBusyRunId(queuedRunId);
+    setSendingRunId(queuedRunId);
     const slow = window.setTimeout(() => setSlowRunId(queuedRunId), SLOW_SEND_MS);
     const result = workflow?.canSendNow
       ? await resume({
@@ -253,6 +255,7 @@ export function QueuedRunsControl({
     steerInFlightRef.current = false;
     window.clearTimeout(slow);
     setSlowRunId(null);
+    setSendingRunId(null);
     setBusyRunId(null);
     if (!result || result._tag === "Failure") cancelFlight?.();
     if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -436,6 +439,13 @@ export function QueuedRunsControl({
             <li
               key={item.messageId ?? item.key}
               data-queued-message-id={item.messageId ?? item.key}
+              data-sending={
+                item.runId === null || item.runId !== sendingRunId
+                  ? undefined
+                  : sending
+                    ? "slow"
+                    : "quick"
+              }
               aria-label={gt`Queued message ${{ position: position + 1 }} of ${{ total: items.length }}, not sent`}
               aria-posinset={position + 1}
               aria-setsize={items.length}
@@ -514,6 +524,7 @@ export function QueuedRunsControl({
                         variant="ghost-muted"
                         disabled={item.runId === null || busyRunId !== null || betweenSteers}
                         aria-busy={sending}
+                        data-send-now=""
                         onPointerDown={(event) => event.preventDefault()}
                         onClick={() => {
                           if (item.runId !== null) void sendQueuedMessage(item.runId);

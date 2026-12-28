@@ -11,6 +11,7 @@ import {
   MOVE_MS,
   motionPreference,
 } from "~/lib/motion";
+import { captureGhost } from "~/lib/pageGhost";
 import { LIVE_ACTIVITY_ROW_ID } from "./MessagesTimeline.logic";
 
 export const GLIDE_ID = "row-glide";
@@ -71,6 +72,42 @@ export function carriedPlaces(viewport: HTMLElement) {
 }
 
 /**
+ * The way down from history. The list takes it at once and may drop the rows that were in view, so
+ * a copy of them leaves upwards while the end comes in below it. Further than a screen looks the
+ * same as a screen.
+ */
+function leaveHistory(viewport: HTMLElement, visible: number, distance: number) {
+  const { left, top, width } = viewport.getBoundingClientRect();
+  const cells = carriedCells(viewport).flatMap(({ cell }) => cell ?? []);
+  const ghost = captureGhost(viewport, cells, "1", new DOMRect(left, top, width, visible));
+  if (!ghost) return;
+  ghost.node.style.maskImage = getComputedStyle(viewport).maskImage;
+  ghost.cover(viewport);
+  let leave: Animation | undefined;
+  let from = 0;
+  let to = 0;
+  return {
+    way: Math.min(distance, visible),
+    /** Goes up by as much as the rows below it. A late change bends what is left of the way. */
+    go(by: number, clock?: Animation) {
+      if (leave && Math.abs(by + to) < 0.5) return;
+      const left = Math.max(0.01, unfinished(leave));
+      from = leave ? from + ((to + by) * (1 - left)) / left : 0;
+      to = -by;
+      leave?.cancel();
+      leave = ghost.node.animate([{ translate: `0px ${from}px` }, { translate: `0px ${to}px` }], {
+        ...SEND_TIMING,
+        fill: "both",
+      });
+      if (clock) shareClock(leave, clock);
+      else leave.pause();
+    },
+    play: () => leave?.play(),
+    remove: () => ghost.node.remove(),
+  };
+}
+
+/**
  * A prompt has to capture the old layout even after a long idle period, when the live
  * observer is asleep. Translate the Legend cells (their contents are paint-contained).
  * Reused cells are always matched by message ID, never by position in the virtual list.
@@ -87,8 +124,10 @@ export function holdPromptRows(
   const gap = Math.max(0, end - viewport.scrollTop);
   const visible = Math.max(0, edge - viewport.getBoundingClientRect().top);
   const cut = cuts ? historyCut(gap, visible) : 0;
+  const history = cut ? leaveHistory(viewport, visible, cut) : undefined;
+  const way = history?.way ?? 0;
   const cells = () => carriedCells(viewport);
-  const from = new Map([...places].map(([key, top]) => [key, top - cut]));
+  const from = new Map([...places].map(([key, top]) => [key, top - cut + way]));
   const effects = new Map<HTMLElement, { animation: Animation; distance: number; whole: number }>();
   for (const { cell } of cells()) {
     for (const animation of cell?.getAnimations() ?? []) {
@@ -102,6 +141,7 @@ export function holdPromptRows(
     const left = Math.max(0.01, unfinished(clock));
     const nextEnd = scrollEnd(viewport);
     if (follow && Math.abs(viewport.scrollTop - nextEnd) > 0.5) viewport.scrollTop = nextEnd;
+    history?.go(way + nextEnd - end, clock);
     const measured = cells().flatMap(({ cell, key }) => {
       if (!cell || key === id) return [];
       const before = from.get(key);
@@ -111,10 +151,10 @@ export function holdPromptRows(
       const whole =
         before === undefined
           ? cut
-            ? nextEnd - end
+            ? nextEnd - end + way
             : 0
           : before - cell.getBoundingClientRect().top + held;
-      if (Math.abs(whole) >= visible) return [{ cell, whole: 0, distance: 0, old }];
+      if (!way && Math.abs(whole) >= visible) return [{ cell, whole: 0, distance: 0, old }];
       // A late change bends what is left of the way. Only a row that was not here yet joins midway.
       const distance =
         before === undefined && !old
@@ -127,8 +167,16 @@ export function holdPromptRows(
       old?.animation.cancel();
       effects.delete(cell);
       if (Math.abs(distance) < 0.5) continue;
+      // What ends above the view would come down over the rows that leave it.
+      const above = way
+        ? viewport.getBoundingClientRect().top - cell.getBoundingClientRect().top
+        : 0;
+      const clip = above > 0 ? { clipPath: `inset(${above}px -100vw -100vh)` } : {};
       const animation = cell.animate(
-        [{ translate: `0px ${distance}px` }, { translate: "0px 0px" }],
+        [
+          { translate: `0px ${distance}px`, ...clip },
+          { translate: "0px 0px", ...clip },
+        ],
         {
           ...SEND_TIMING,
           id: GLIDE_ID,
@@ -144,6 +192,7 @@ export function holdPromptRows(
     track,
     play() {
       if (!owns()) return;
+      history?.play();
       for (const { animation } of effects.values()) animation.play();
     },
     finish(interrupted: boolean) {
@@ -165,6 +214,7 @@ export function holdPromptRows(
       }
       for (const { animation } of effects.values()) animation.cancel();
       effects.clear();
+      history?.remove();
     },
   };
 }

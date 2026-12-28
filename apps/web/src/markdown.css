@@ -73,6 +73,16 @@
   text-decoration: var(--shiki-dark-text-decoration);
 }
 
+.chat-markdown .chat-markdown-codeblock .shiki .diff-line-add {
+  --shiki-dark: var(--diff-addition-foreground);
+  --shiki-light: var(--diff-addition-foreground);
+}
+
+.chat-markdown .chat-markdown-codeblock .shiki .diff-line-del {
+  --shiki-dark: var(--diff-deletion-foreground);
+  --shiki-light: var(--diff-deletion-foreground);
+}
+
 .chat-markdown .chat-markdown-table-container table {
   width: max-content;
   margin: 0;
@@ -88,6 +98,15 @@
   padding: 0.45rem 0.75rem;
   text-align: start;
   vertical-align: top;
+}
+
+/* A row that streams in carries its column's alignment only as an attribute. */
+.chat-markdown .chat-markdown-table-container :is(th, td)[align="right"] {
+  text-align: right;
+}
+
+.chat-markdown .chat-markdown-table-container :is(th, td)[align="center"] {
+  text-align: center;
 }
 
 .chat-markdown .chat-markdown-table-container thead th {

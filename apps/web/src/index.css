@@ -2755,11 +2755,11 @@ body[data-keyboard-action]
 }
 
 /* GitHub-style task lists: the checkbox replaces the list marker. */
-.chat-markdown li.task-list-item {
+.chat-markdown li:is(.task-list-item, .markdown-list-item-task) {
   list-style-type: none;
 }
 
-.chat-markdown li.task-list-item input[type="checkbox"] {
+.chat-markdown li:is(.task-list-item, .markdown-list-item-task) input[type="checkbox"] {
   margin-block: 0 0.15em;
   margin-inline: calc(-1 * var(--list-gutter, 1.25rem)) 0.35em;
   vertical-align: middle;

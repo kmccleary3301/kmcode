@@ -730,6 +730,11 @@ export default function FileBrowserPanel({
           <T>Loading files…</T>
         </div>
       )}
+      {ready && !isPending && !error && !query.trim() && entries.length === 0 ? (
+        <div role="status" className="px-3 py-4 text-xs text-muted-foreground">
+          <T>No files found.</T>
+        </div>
+      ) : null}
       {hasNoSearchMatches ? (
         ready && !isPending && !pathSearch.isPending && !error && !pathSearch.error ? (
           <div role="status" className="px-3 py-4 text-xs text-muted-foreground">

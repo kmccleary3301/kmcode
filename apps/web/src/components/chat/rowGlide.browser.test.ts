@@ -471,17 +471,19 @@ describe("row glide", () => {
   describe("what opens under the composer", () => {
     const closed = ["old", ...five];
     const open = ["old", "a", "b", "c", "d", "d1", "d2", "e"];
+    /** The row under what opened is still out of view, so the button to the end comes up over it. */
+    const opened = 2 * ROW + 36;
     const edge = () => {
       const glided = list(closed, false);
       const end = glided.viewport.appendChild(document.createElement("div"));
       end.dataset.timelineEndSpace = "";
-      const toggle = (detail?: number, opened = open) => {
+      const toggle = (detail?: number, rows = open) => {
         const button = glided.cells.get("d")!.querySelector("button")!;
         const opens = button.ariaExpanded === "false";
         glided.press("d", detail);
         button.ariaExpanded = String(opens);
         const { scrollTop } = glided.viewport;
-        glided.show(opens ? opened : closed);
+        glided.show(opens ? rows : closed);
         glided.viewport.scrollTop = scrollTop;
       };
       return Object.assign(glided, { toggle });
@@ -500,7 +502,7 @@ describe("row glide", () => {
         () => {
           expect(glided.viewport.scrollTop).toBeGreaterThanOrEqual(last);
           last = glided.viewport.scrollTop;
-          expect(last).toBe(2 * ROW);
+          expect(last).toBe(opened);
         },
         { interval: 8 },
       );
@@ -523,14 +525,13 @@ describe("row glide", () => {
       glided.toggle();
       await seen();
       let last = start;
-      await vi.waitFor(
-        () => {
-          expect(top()).toBeGreaterThanOrEqual(last - 1);
-          last = top();
-          expect(last).toBeCloseTo(start + ROW, 0);
-        },
-        { interval: 4 },
-      );
+      // Between two frames the row can be read ahead of the page.
+      while (next.getAnimations().length) {
+        await seen();
+        expect(top()).toBeGreaterThanOrEqual(last - 1);
+        last = top();
+      }
+      expect(last).toBeCloseTo(start + 3 * ROW - opened, 0);
     });
 
     it("takes the row below a long run down to the composer, however far the page comes up", async () => {
@@ -597,7 +598,7 @@ describe("row glide", () => {
     );
 
     it.each([
-      ["stayed", 2 * ROW],
+      ["stayed", opened],
       ["scrolled", ROW],
       ["selects text", ROW],
     ])(
@@ -681,7 +682,7 @@ describe("row glide", () => {
       using glided = edge();
       await seen();
       glided.toggle(1);
-      await vi.waitFor(() => expect(glided.viewport.scrollTop).toBe(2 * ROW));
+      await vi.waitFor(() => expect(glided.viewport.scrollTop).toBe(opened));
       const again = vi.fn();
       glided.cells.get("d")!.addEventListener("click", again);
       const other = vi.fn();

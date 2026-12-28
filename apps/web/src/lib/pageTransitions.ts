@@ -1,7 +1,14 @@
 import type { AnyRouter } from "@tanstack/react-router";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { subscribeThemeCss } from "../themeCss";
-import { ARRIVE_EASING, GLIDE_EASING, GLIDE_MS, motionPreference, OPEN_MS } from "./motion";
+import {
+  ARRIVE_EASING,
+  ARRIVE_MS,
+  GLIDE_EASING,
+  GLIDE_MS,
+  motionPreference,
+  OPEN_MS,
+} from "./motion";
 import { onNavigationBlocked } from "./navigationBlockers";
 import { captureGhost, type PageGhost } from "./pageGhost";
 import { glideHighlight } from "./rowHighlight";
@@ -13,9 +20,10 @@ const PAGE_TRAVEL = 14;
 /** How long the page before stays while the next one loads. After that the reader sees it load. */
 const HOLD_MS = 600;
 const LABEL_TRAVEL = 6;
-/** The old text is gone before the new one can be read, so two texts never lie over each other. */
-const LEAVE_MS = 130;
-const ARRIVE_DELAY_MS = 40;
+/** The page before covers the next one while it goes, so the text never drops to the bare page. */
+const LEAVE_MS = 160;
+const LEAVE_FROM = { opacity: 1, filter: "blur(0px)" };
+const LEAVE_TO = { opacity: 0, filter: "blur(4px)" };
 
 const rowOf = (key: string) =>
   `[data-thread-item="${key}"] [data-sidebar-row], [data-thread-key="${key}"] [data-testid^="thread-row-"]`;
@@ -185,11 +193,14 @@ const LABELS = [
   "[data-draft-hero-headline]",
 ] as const;
 const COMPOSER = "[data-chat-composer-stack]";
+/** Stands in the same place on every thread, at the height of what it lists. */
+const CARD = "[data-thread-details-panel='inline']";
 const EFFECT = { id: "page-change", easing: GLIDE_EASING } as const;
 
 interface LeftPage {
   readonly ghost: PageGhost | null;
   readonly labels: readonly (PageGhost | null)[];
+  readonly card: PageGhost | null;
   readonly composer: DOMRect | undefined;
 }
 
@@ -202,6 +213,7 @@ export function leavePage(doc: Document, from: string, to: string, key: string |
   const main = mainOf(doc);
   const region = regionOf(doc, from);
   const body = readyBody(doc, from);
+  const card = main?.querySelector<HTMLElement>(CARD);
   return {
     ghost:
       region && body && !standing
@@ -211,18 +223,19 @@ export function leavePage(doc: Document, from: string, to: string, key: string |
       const label = main?.querySelector<HTMLElement>(selector);
       return label ? captureGhost(label, [label]) : null;
     }),
+    card: card ? captureGhost(card, [card]) : null,
     composer: main?.querySelector(COMPOSER)?.getBoundingClientRect(),
   } satisfies LeftPage;
 }
 
 const away = (ghost: PageGhost, way: number, travel: number) => {
-  delete ghost.node.dataset.holds;
   ghost.node.animate([{ translate: "0px 0px" }, { translate: `0px ${way * travel * -0.5}px` }], {
     ...EFFECT,
     duration: OPEN_MS,
     fill: "forwards",
   });
-  const fade = ghost.node.animate([{ opacity: 1 }, { opacity: 0 }], {
+  // Out of focus on its way, so what shows through it is the text to read.
+  const fade = ghost.node.animate([LEAVE_FROM, LEAVE_TO], {
     duration: LEAVE_MS,
     easing: ARRIVE_EASING,
     fill: "forwards",
@@ -230,20 +243,26 @@ const away = (ghost: PageGhost, way: number, travel: number) => {
   fade.onfinish = fade.oncancel = () => ghost.node.remove();
 };
 
-function arrive(node: HTMLElement, property: "translate" | "transform", from: string, to: string) {
+function arrive(
+  node: HTMLElement,
+  property: "translate" | "transform",
+  [from, to]: readonly [string, string],
+  fadeMs: number,
+) {
   for (const effect of node.getAnimations()) if (effect.id === EFFECT.id) effect.cancel();
   node.animate([{ [property]: from }, { [property]: to }], { ...EFFECT, duration: OPEN_MS });
-  node.animate([{ opacity: 0 }, { opacity: 1 }], {
-    ...EFFECT,
-    duration: OPEN_MS - ARRIVE_DELAY_MS,
-    delay: ARRIVE_DELAY_MS,
-    fill: "backwards",
-  });
+  if (fadeMs)
+    node.animate([{ opacity: 0 }, { opacity: 1 }], {
+      id: EFFECT.id,
+      duration: fadeMs,
+      easing: ARRIVE_EASING,
+    });
 }
 
 /** Brings a page's content in from `from` pixels below its place. */
-export function showBody(body: HTMLElement, from = PAGE_TRAVEL) {
-  arrive(body, "transform", `translateY(${from}px)`, "translateY(0)");
+export function showBody(body: HTMLElement, from = PAGE_TRAVEL, covered = false) {
+  const travel = [`translateY(${from}px)`, "translateY(0)"] as const;
+  arrive(body, "transform", travel, covered ? 0 : ARRIVE_MS);
 }
 
 /** Call after the next page is committed, before its first frame. */
@@ -267,7 +286,13 @@ export function enterPage(
     if (!old || !neighbour || label?.textContent === old.node.textContent) continue;
     old.cover(neighbour);
     away(old, way, LABEL_TRAVEL);
-    if (label) arrive(label, "translate", `0px ${way * LABEL_TRAVEL}px`, "0px 0px");
+    if (label) arrive(label, "translate", [`0px ${way * LABEL_TRAVEL}px`, "0px 0px"], LEAVE_MS);
+  }
+  const card = main?.querySelector<HTMLElement>(CARD);
+  if (card && left?.card && card.textContent !== left.card.node.textContent) {
+    left.card.cover(card);
+    left.card.node.style.zIndex = getComputedStyle(card).zIndex;
+    away(left.card, way, 0);
   }
   // The composer is the same one on every thread. A new draft holds it in the middle.
   const composer = main?.querySelector<HTMLElement>(COMPOSER);
@@ -284,7 +309,7 @@ export function enterPage(
 
   if (left?.ghost && region) {
     const { ghost } = left;
-    ghost.node.dataset.holds = "";
+    ghost.node.dataset.covers = "";
     ghost.cover(region);
     const timer = setTimeout(() => standing?.ghost === ghost && standing.leave(way), HOLD_MS);
     standing = {
@@ -301,8 +326,9 @@ export function enterPage(
     const body = readyBody(doc, pathname);
     if (!body) return false;
     trips.delete(doc);
+    const covered = standing !== null;
     standing?.leave(way);
-    showBody(body, way * travel);
+    showBody(body, way * travel, covered);
     return true;
   };
   if (show()) return;

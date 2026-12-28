@@ -110,11 +110,31 @@ async function prepareStreamScripts() {
   }
 }
 
+const uniwindPressable = path.join(
+  path.dirname(fs.realpathSync(require.resolve("uniwind/package.json"))),
+  "src/components/native/Pressable.tsx",
+);
+const easedPressable = path.join(__dirname, "src/components/ui/EasedPressable.tsx");
+
+// The app's one Pressable, so every press eases out without each caller wiring its own animation.
+function withEasedPressable(metro) {
+  const resolve = metro.resolver.resolveRequest;
+  metro.resolver.resolveRequest = (context, moduleName, platform) => {
+    const resolution = resolve(context, moduleName, platform);
+    return resolution.filePath === uniwindPressable && context.originModulePath !== easedPressable
+      ? { ...resolution, filePath: easedPressable }
+      : resolution;
+  };
+  return metro;
+}
+
 module.exports = Promise.all([generateMobileThirdPartyLicenses(), prepareStreamScripts()]).then(
   () =>
-    withUniwindConfig(config, {
-      cssEntryFile: "./global.css",
-      extraThemes,
-      polyfills: { rem: 14 },
-    }),
+    withEasedPressable(
+      withUniwindConfig(config, {
+        cssEntryFile: "./global.css",
+        extraThemes,
+        polyfills: { rem: 14 },
+      }),
+    ),
 );

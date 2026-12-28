@@ -83,7 +83,11 @@ function PressTintRow({
 }
 
 const INK_DOWN = 0.5;
-const INK_LEAVE = { ...RELEASE, duration: MOBILE_MOTION.enter, easing: MOBILE_EASING.arrive };
+export const INK_LEAVE = {
+  ...RELEASE,
+  duration: MOBILE_MOTION.enter,
+  easing: MOBILE_EASING.arrive,
+};
 
 /**
  * A line of the transcript that opens something. It has no edges of its own, so a tint would draw a

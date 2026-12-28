@@ -56,7 +56,16 @@ export function workEntryPresentation(entry: ToolWorkEntryCardEntry) {
   const projected = entry.projectedItem?.item ?? entry.structuredPayload;
   const deviceOperation = workEntryDeviceOperation(projected);
   const toolLabel =
-    resolveWorkEntryToolPresentation(entry)?.displayName ??
+    resolveWorkEntryToolPresentation(
+      projected?.type === "command_execution" && deviceOperation?.kind === "call"
+        ? {
+            label: entry.label,
+            toolTitle: deviceOperation.toolName,
+            toolData: { input: deviceOperation.input },
+            ...(entry.toolLifecycleStatus && { toolLifecycleStatus: entry.toolLifecycleStatus }),
+          }
+        : entry,
+    )?.displayName ??
     entry.toolTitle ??
     normalizeCompactToolLabel(entry.label);
   let semanticToolName = toolLabel;

@@ -708,62 +708,64 @@ export function MarkdownFileLink({
   });
 
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          hasPrimaryAction ? (
-            <ContextChip
-              kind="mention"
-              render={<a href={href} />}
-              className={MARKDOWN_FILE_LINK_CLASS_NAME}
-              {...nativeDrag}
-              data-markdown-copy={copyMarkdown}
-              onClick={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                if (onOpen && shouldOpenMarkdownFileLinkInEditor(event)) {
-                  handleOpenInEditor();
-                  return;
-                }
-                if (useBrowserPrimaryAction) {
-                  handleOpenInBrowser();
-                  return;
-                }
-                handleOpenInFilePreview();
-              }}
-              onAuxClick={(event) => {
-                // Middle-clicking an <a> skips onClick and would open href as a broken app route.
-                if (event.button === 1) event.preventDefault();
-              }}
-              onContextMenu={handleContextMenu}
-            >
-              <FileTagChipContent path={iconPath} label={label} theme={theme} />
-            </ContextChip>
-          ) : (
-            <ContextChip
-              kind="mention"
-              render={<button type="button" />}
-              aria-label={gt`File options for ${{ label }}`}
-              aria-haspopup="menu"
-              className={cn(MARKDOWN_FILE_LINK_CLASS_NAME, "select-text")}
-              {...nativeDrag}
-              data-markdown-copy={copyMarkdown}
-              onClick={handleContextMenu}
-              onContextMenu={handleContextMenu}
-            >
-              <FileTagChipContent path={iconPath} label={label} theme={theme} />
-            </ContextChip>
-          )
-        }
-      />
-      <TooltipPopup side="top" variant="code">
-        {/* The full path: the chip already shows the shortened form, and a link
-            to the workspace root collapses to a bare label that repeats it. */}
-        <div className="overflow-x-auto whitespace-nowrap scrollbar-thumb-border/78 scrollbar-track-transparent [scrollbar-width:thin] [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-border/78 [&::-webkit-scrollbar-track]:bg-transparent">
-          {targetPath}
-        </div>
-      </TooltipPopup>
-    </Tooltip>
+    <span className="chip-glue">
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            hasPrimaryAction ? (
+              <ContextChip
+                kind="mention"
+                render={<a href={href} />}
+                className={MARKDOWN_FILE_LINK_CLASS_NAME}
+                {...nativeDrag}
+                data-markdown-copy={copyMarkdown}
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  if (onOpen && shouldOpenMarkdownFileLinkInEditor(event)) {
+                    handleOpenInEditor();
+                    return;
+                  }
+                  if (useBrowserPrimaryAction) {
+                    handleOpenInBrowser();
+                    return;
+                  }
+                  handleOpenInFilePreview();
+                }}
+                onAuxClick={(event) => {
+                  // Middle-clicking an <a> skips onClick and would open href as a broken app route.
+                  if (event.button === 1) event.preventDefault();
+                }}
+                onContextMenu={handleContextMenu}
+              >
+                <FileTagChipContent path={iconPath} label={label} theme={theme} />
+              </ContextChip>
+            ) : (
+              <ContextChip
+                kind="mention"
+                render={<button type="button" />}
+                aria-label={gt`File options for ${{ label }}`}
+                aria-haspopup="menu"
+                className={cn(MARKDOWN_FILE_LINK_CLASS_NAME, "select-text")}
+                {...nativeDrag}
+                data-markdown-copy={copyMarkdown}
+                onClick={handleContextMenu}
+                onContextMenu={handleContextMenu}
+              >
+                <FileTagChipContent path={iconPath} label={label} theme={theme} />
+              </ContextChip>
+            )
+          }
+        />
+        <TooltipPopup side="top" variant="code">
+          {/* The full path: the chip already shows the shortened form, and a link
+              to the workspace root collapses to a bare label that repeats it. */}
+          <div className="overflow-x-auto whitespace-nowrap scrollbar-thumb-border/78 scrollbar-track-transparent [scrollbar-width:thin] [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-border/78 [&::-webkit-scrollbar-track]:bg-transparent">
+            {targetPath}
+          </div>
+        </TooltipPopup>
+      </Tooltip>
+    </span>
   );
 }
 export function MarkdownAnchor({
@@ -819,12 +821,14 @@ export function MarkdownAnchor({
     const label =
       plainText && parseChatThreadLinkHref(plainText, environmentId) === null ? plainText : null;
     return environmentId ? (
-      <MarkdownThreadLink
-        environmentId={environmentId}
-        threadRef={threadRef}
-        link={threadLink}
-        label={label}
-      />
+      <span className="chip-glue">
+        <MarkdownThreadLink
+          environmentId={environmentId}
+          threadRef={threadRef}
+          link={threadLink}
+          label={label}
+        />
+      </span>
     ) : (
       <span>{label ?? gt`Thread`}</span>
     );

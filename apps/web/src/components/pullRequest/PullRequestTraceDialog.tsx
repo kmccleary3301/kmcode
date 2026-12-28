@@ -624,27 +624,37 @@ function TraceDialogContent({ titleId, ...props }: TraceDialogProps & { titleId:
                   >
                     {row.depth === 0 && !hasVisibleChild ? null : (
                       <span aria-hidden className="pointer-events-none absolute inset-0">
-                        {row.connectors.map(({ id, continues }, index) => (
-                          <span
-                            key={id}
-                            className="absolute border-l border-border/70"
-                            style={{
-                              left: `${20 + index * 18}px`,
-                              top: 0,
-                              bottom: continues ? 0 : "50%",
-                            }}
-                          />
-                        ))}
+                        {row.connectors.map(({ id, continues }, index) =>
+                          // An outer branch that already ended draws nothing beside later rows.
+                          continues || index === row.depth - 1 ? (
+                            <span
+                              key={id}
+                              className="absolute border-l border-border/70"
+                              style={{
+                                left: `${20 + index * 18}px`,
+                                top: 0,
+                                bottom: continues ? 0 : "50%",
+                              }}
+                            />
+                          ) : null,
+                        )}
                         {row.depth === 0 ? null : (
                           <span
                             className="absolute top-1/2 border-t border-border/70"
-                            style={{ left: `${20 + (row.depth - 1) * 18}px`, width: "18px" }}
+                            style={{
+                              left: `${20 + (row.depth - 1) * 18}px`,
+                              width: row.childCount > 0 ? "9px" : "18px",
+                            }}
                           />
                         )}
                         {hasVisibleChild ? (
                           <span
                             className="absolute border-l border-border/70"
-                            style={{ left: `${20 + row.depth * 18}px`, top: "50%", bottom: 0 }}
+                            style={{
+                              left: `${20 + row.depth * 18}px`,
+                              top: "calc(50% + 7px)",
+                              bottom: 0,
+                            }}
                           />
                         ) : null}
                       </span>
@@ -657,7 +667,7 @@ function TraceDialogContent({ titleId, ...props }: TraceDialogProps & { titleId:
                         aria-expanded={!collapsed}
                         disabled={search.trim().length > 0}
                         onClick={() => toggleCollapsed(row.span.id)}
-                        className="size-4 shrink-0"
+                        className="size-4 shrink-0 sm:size-4"
                       >
                         <ChevronDownIcon
                           aria-hidden

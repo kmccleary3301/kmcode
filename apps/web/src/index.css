@@ -2362,9 +2362,12 @@ code {
   box-shadow: var(--t3-shadow-high, 0 12px 32px rgb(0 0 0 / 18%));
 }
 
-[data-t3-app] :where(button, input, textarea, select, a, [tabindex]):focus-visible {
-  outline: var(--t3-outline-width, 2px) var(--t3-outline-style, solid) var(--contrast-ring);
-  outline-offset: var(--t3-outline-offset, 2px);
+/* In the base layer, so a control that draws its own focus ring does not get a second one. */
+@layer base {
+  [data-t3-app] :where(button, input, textarea, select, a, [tabindex]):focus-visible {
+    outline: var(--t3-outline-width, 2px) var(--t3-outline-style, solid) var(--contrast-ring);
+    outline-offset: var(--t3-outline-offset, 2px);
+  }
 }
 
 [data-app-sidebar] [data-slot="sidebar-inner"],
@@ -2776,6 +2779,18 @@ body[data-keyboard-action]
   overflow-x: clip;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A line may break on either side of an inline block, even against a bracket or a full stop.
+   These two joiners keep the chip on the line of the punctuation touching it. */
+.chip-glue {
+  white-space: nowrap;
+}
+.chip-glue::before {
+  content: "\034F";
+}
+.chip-glue::after {
+  content: "\2060";
 }
 
 /* Italic ink overhangs the content box; the clip stops at the padding edge, so padding makes

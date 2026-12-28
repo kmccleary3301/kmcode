@@ -527,6 +527,8 @@ export interface ChatComposerProps {
   isRevertingCheckpoint?: boolean;
   sendDisabledReason: string | null;
   threadSyncPhase: ThreadSyncPhase | null;
+  /** The phase once it has lasted long enough to say so. */
+  shownThreadSyncPhase: ThreadSyncPhase | null;
   isPreparingWorktree: boolean;
   canSteer: boolean;
   bannerItems: readonly ComposerBannerStackItem[];
@@ -5064,8 +5066,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       citationVoiceDraft={citationVoiceDraft}
                       onPaste={onComposerPasteStable}
                       placeholder={
-                        props.threadSyncPhase !== null
-                          ? threadSyncLabel(props.threadSyncPhase)
+                        props.shownThreadSyncPhase !== null
+                          ? threadSyncLabel(props.shownThreadSyncPhase)
                           : isComposerApprovalState
                             ? activePendingApproval?.supportsFeedback
                               ? gt`Send feedback to decline this request`

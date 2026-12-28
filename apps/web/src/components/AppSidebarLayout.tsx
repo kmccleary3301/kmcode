@@ -1,4 +1,4 @@
-import { commitPage, installPageTransitions } from "~/lib/pageTransitions";
+import { installPageTransitions } from "~/lib/pageTransitions";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
@@ -48,6 +48,8 @@ import {
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
+import { PageMotion } from "./PageMotion";
+import { PaneGlide } from "./PaneGlide";
 import { RecentThreadSwitcher } from "./recentThreads/RecentThreadSwitcher";
 import ThreadSidebar from "./Sidebar";
 import { LegacySidebar } from "./LegacySidebar";
@@ -456,6 +458,11 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   );
 }
 
+function SidebarPaneGlide() {
+  const { open } = useSidebar();
+  return <PaneGlide layout={String(open)} />;
+}
+
 export function AppSidebarLayout({
   children,
   showSidebar = true,
@@ -491,11 +498,6 @@ export function AppSidebarLayout({
   useLayoutEffect(
     () => installPageTransitions(document, router, hydrated && transitions === "smooth"),
     [hydrated, transitions, router],
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The destination body must be positioned before its first paint.
-  useLayoutEffect(
-    () => commitPage(document, rendered.pathname, router.state.location.state.__TSR_key),
-    [rendered, router],
   );
   const panelAnimationsSuppressed = usePanelNavigationSuppression(
     rendered.pathname,
@@ -576,6 +578,8 @@ export function AppSidebarLayout({
           </>
         ) : null}
         {children}
+        <SidebarPaneGlide />
+        <PageMotion page={rendered} entry={() => router.state.location.state.__TSR_key} />
         <BackgroundThreadAnnouncer />
         <RecentThreadSwitcher />
         <SidebarControl showSidebar={showSidebar} />

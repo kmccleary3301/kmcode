@@ -1,7 +1,63 @@
-/* A route change can replace the row before pointerup (compact sidebar). */
-[data-page-pressed] {
+/* The row a press or a key chose is the selected one from that moment, whatever the page still
+   shows. On its way there the highlight is drawn on its own (rowHighlight.ts). */
+[data-page-chosen] {
   background-color: var(--color-sidebar-row-active) !important;
   color: var(--sidebar-foreground) !important;
+  &[data-settings-section] {
+    background-color: var(--color-sidebar-row-selected) !important;
+  }
+}
+:root[data-page-choosing]
+  :is(
+    [data-thread-item] [data-sidebar-row][aria-current="page"],
+    [data-thread-key] [data-active="true"],
+    [data-settings-section][aria-current="page"]
+  ):not([data-page-chosen]),
+:root[data-row-gliding]
+  :is(
+    [data-page-chosen],
+    [data-thread-item] [data-sidebar-row][aria-current="page"],
+    [data-thread-key] [data-active="true"],
+    [data-settings-section][aria-current="page"]
+  ) {
+  background-color: transparent !important;
+  box-shadow: none !important;
+  transition: none !important;
+}
+/* The pointer rests on the chosen row, and its fill goes as the highlight comes. */
+:root[data-row-gliding] [data-page-chosen] {
+  transition: background-color var(--motion-adjust) var(--ease-disclosure) !important;
+}
+:root[data-row-landing] :is([data-sidebar-row], [data-active="true"], [data-settings-section]) {
+  transition: none !important;
+}
+[data-row-highlight] {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--color-sidebar-row-active);
+}
+[data-slot="scroll-area-viewport"]:has(> [data-row-highlight]) {
+  position: relative;
+  isolation: isolate;
+}
+
+/* The page before, over the one that is not ready yet (pageGhost.ts). */
+[data-page-ghost] {
+  position: absolute;
+  z-index: 10;
+  overflow: clip;
+  pointer-events: none;
+  &[data-holds] {
+    background: var(--background);
+  }
+  &,
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 /* Base UI leaves the starting style in place until the next frame. For a cut
@@ -31,7 +87,7 @@
     opacity: 0;
   }
   :root[data-page-motion] :is([data-app-modal], [data-slot="dialog-popup"]) {
-    scale: 0.985;
+    scale: 0.95;
   }
 }
 

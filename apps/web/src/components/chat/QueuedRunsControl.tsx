@@ -41,10 +41,10 @@ import {
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { ADJUST_MS, motionPreference } from "~/lib/motion";
+import { motionPreference } from "~/lib/motion";
 import { dropPrompt, promotePrompt, settlePrompt } from "./promptMotion";
 import type { useQueuedFlight } from "./useQueuedFlight";
-import { GLIDE_ID, SEND_TIMING } from "./rowGlide";
+import { GLIDE_ID, SEND_ADJUST_MS, SEND_TIMING } from "./rowGlide";
 import {
   useId,
   useImperativeHandle,
@@ -356,7 +356,7 @@ export function QueuedRunsControl({
       card.animate([{ translate: `0px ${by}px` }, { translate: "0px 0px" }], {
         ...SEND_TIMING,
         id: GLIDE_ID,
-        duration: before.size === next.size ? ADJUST_MS : SEND_TIMING.duration,
+        duration: before.size === next.size ? SEND_ADJUST_MS : SEND_TIMING.duration,
       });
     }
   }, [order, list, flightRef]);

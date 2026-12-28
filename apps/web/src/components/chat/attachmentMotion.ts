@@ -1,4 +1,4 @@
-import { SEND_TIMING } from "./rowGlide";
+import { SEND_ADJUST_MS, SEND_TIMING } from "./rowGlide";
 import {
   ADJUST_MS,
   DISCLOSURE_EASING,
@@ -291,7 +291,7 @@ export function movePromptImages(
     layer.append(node);
     node.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], {
       ...SEND_TIMING,
-      duration: straight ? SEND_TIMING.duration : ADJUST_MS,
+      duration: straight ? SEND_TIMING.duration : SEND_ADJUST_MS,
     });
     travel = node.animate([{ translate: `0px ${dy}px` }, { translate: "0px 0px" }], SEND_TIMING);
     if (!parts && !regroups) {

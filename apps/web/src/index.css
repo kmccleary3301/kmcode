@@ -270,31 +270,64 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --text-4xs--line-height: 1;
   --text-5xs: 0.4375rem;
   --text-5xs--line-height: 1;
-  /* Motion. Pick the curve by who started it. disclosure: whatever answers the
-     reader (press, hover, open, close, enter, exit). move: what the app moves
-     across the screen by itself (reflow, autoscroll, pulses). drawer: a surface
-     that slides in from an edge. linear: progress and playback. The CSS keywords
-     start slowly and read as lag, so Tailwind's defaults point here too. */
+  /* Motion. One critically damped spring (GLIDE_EASING in lib/motion.ts) moves everything that
+     answers the reader or slides. It leaves gently, so the eye catches the start of it. move:
+     what the app moves by itself (reflow, autoscroll). linear: progress and playback. */
   --inset-shadow-control-highlight: 0 1px rgb(255 255 255 / 16%);
   --inset-shadow-control-pressed: 0 1px rgb(0 0 0 / 8%);
-  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
-  --ease-disclosure: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-glide: linear(
+    0,
+    0.0276,
+    0.0935,
+    0.1792,
+    0.2723,
+    0.3653,
+    0.4534,
+    0.5341,
+    0.6063,
+    0.6697,
+    0.7247,
+    0.7718,
+    0.8118,
+    0.8454,
+    0.8736,
+    0.8971,
+    0.9165,
+    0.9325,
+    0.9457,
+    0.9565,
+    0.9653,
+    0.9725,
+    0.9784,
+    0.9831,
+    0.9869,
+    0.99,
+    0.9925,
+    0.9945,
+    0.9962,
+    0.9975,
+    0.9985,
+    0.9993,
+    1
+  );
+  --ease-drawer: var(--ease-glide);
+  --ease-disclosure: var(--ease-glide);
   --ease-move: cubic-bezier(0.65, 0, 0.35, 1);
-  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-out: var(--ease-glide);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
-  --default-transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+  --default-transition-timing-function: var(--ease-glide);
   /* Keep in sync with lib/motion.ts. */
   --ease-arrive: cubic-bezier(0.33, 1, 0.68, 1);
-  --motion-arrive: 240ms;
+  --motion-arrive: 320ms;
   --motion-row-stagger: 36ms;
   --motion-row-delay-limit: calc(4 * var(--motion-row-stagger));
-  --motion-duration: 180ms;
+  --motion-duration: 280ms;
   /* What a press unfolds and folds: the panel, the rows around it and its chevron share a clock. */
-  --motion-open: 240ms;
-  --motion-close: 160ms;
-  --motion-adjust: 150ms;
-  --motion-move: 220ms;
-  --motion-exit: var(--t3-motion-duration-fast, 100ms);
+  --motion-open: 400ms;
+  --motion-close: 300ms;
+  --motion-adjust: 220ms;
+  --motion-move: 280ms;
+  --motion-exit: 140ms;
   /* The composer's elevation: a soft drop pulled in under the surface, shared
      by the composer, its context strip and attached banners. */
   --shadow-composer: 0 1px 2px rgb(0 0 0 / 5%);
@@ -2355,13 +2388,37 @@ code {
   transition-property: color, background-color, border-color, opacity, transform;
 }
 
-/* Reserve final space once. Resizing only changes the resting dimensions. */
+/* Layout reserves the final space once; PaneGlide moves what the pane holds on this clock. */
 [data-panel-animations="true"] [data-panel-slide] {
-  transition: translate var(--panel-animation-duration) var(--ease-drawer);
+  transition: translate var(--panel-animation-duration) var(--ease-glide);
 }
-[data-panel-animations="true"] [data-panel-slide="sidebar"] {
-  transition-duration: var(--motion-close);
-  transition-timing-function: var(--ease-disclosure);
+
+/* The chat travels to its new edges with the panel, so they must not cut it off on the way.
+   Only the header above it still does. */
+[data-pane-gliding] [data-chat-column] {
+  overflow: visible;
+}
+[data-pane-gliding] [data-assistant-citation-viewport] {
+  clip-path: inset(0 -100vw -100vh);
+  > .topbar-scroll-fade {
+    mask: none;
+  }
+  /* The fade stays under the header while the rows it belongs to move. */
+  &:has(> .topbar-scroll-fade)::before {
+    content: "";
+    position: absolute;
+    z-index: 11;
+    inset: 0 0 auto;
+    height: var(--workspace-titlebar-scroll-fade-height);
+    pointer-events: none;
+    background: linear-gradient(
+      to bottom,
+      var(--background),
+      color-mix(in srgb, var(--background) 70%, transparent) 24%,
+      color-mix(in srgb, var(--background) 18%, transparent) 62%,
+      transparent
+    );
+  }
 }
 
 @starting-style {
@@ -2459,10 +2516,11 @@ code {
   transition-duration: var(--motion-duration);
 
   &:is([data-starting-style], [data-ending-style]) {
-    scale: 0.97;
+    scale: 0.95;
   }
   &[data-ending-style] {
-    transition-duration: 130ms;
+    scale: 0.98;
+    transition-duration: 160ms;
   }
 }
 
@@ -2481,38 +2539,16 @@ code {
   transition-duration: 200ms;
 }
 
-/* On an instant open the first paint must already have the final values.
-   Removing just the transition leaves one invisible frame. */
+/* Arrow keys step through a list faster than its fills can fade. */
 body[data-keyboard-action]
   :is(
-    [data-slot$="-popup"],
-    [data-slot$="-positioner"],
-    [data-t3-part="toast"],
-    [data-t3-part="toast"] *,
-    .motion-press,
-    .motion-copy > svg,
-    [data-slot="switch"],
-    [data-slot="switch-thumb"],
-    [data-slot="checkbox-indicator"],
-    [data-slot="menu-checkbox-item"] *,
     [data-highlighted],
     [role^="menuitem"],
     [role="option"],
     [data-sidebar-row],
-    [data-sidebar="menu-button"],
-    [data-t3-part="tab"],
-    [data-t3-surface="terminal-subtabs"] button,
-    [data-slot="toggle"],
-    [data-slot="select-trigger"],
-    [data-panel-slide],
-    [data-workspace-titlebar-controls] *
+    [data-sidebar="menu-button"]
   ) {
   transition: none !important;
-}
-
-body[data-keyboard-action] [data-slot$="-popup"]:is([data-starting-style], [data-ending-style]) {
-  opacity: 1 !important;
-  scale: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3444,6 +3480,23 @@ body[data-keyboard-action] [data-slot$="-popup"]:is([data-starting-style], [data
 
 .composer-tiptap li[data-checked] > div > p {
   margin: 0;
+}
+
+/* Rows go under the composer when the reader scrolls up. They sink into the page there instead of
+   coming out again below it. */
+[data-chat-composer-overlay]:not([data-chat-draft-hero]) [data-chat-composer-stack]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: auto -2.5rem -1.5rem;
+  height: 10.5rem;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    color-mix(in srgb, var(--background) 55%, transparent) 24%,
+    var(--background) 62%
+  );
 }
 
 /* The details card can dock when the sidebar closes. Stop the canvas

@@ -8,10 +8,9 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadStateAtom } from "../state/threads";
 import { resolveThreadRouteRef } from "../threadRoutes";
 
-// A key marks the row it chose at once, so the page can take longer to follow than it can under
-// a pointer.
-const CLICK_HOLD_MS = 150;
-const KEY_HOLD_MS = 400;
+// A thread that is ready within this time comes in with one render. After it the new title shows,
+// over a still copy of the thread before (pageGhost.ts).
+const HOLD_MS = 60;
 
 /** Steps the navigation being held aside for a newer one. */
 let standAside: (() => void) | undefined;
@@ -31,7 +30,7 @@ function holdForThread(
 ): Promise<void> | undefined {
   const request = pageRequest(document, location.pathname, location.state.__TSR_key);
   if (!request && !document.querySelector('[data-thread-page="server"]')) return;
-  const remaining = request ? CLICK_HOLD_MS - (performance.now() - request.started) : KEY_HOLD_MS;
+  const remaining = HOLD_MS - (request ? performance.now() - request.started : 0);
   const ref = resolveThreadRouteRef(params);
   if (remaining <= 0 || !ref || peekRememberedThreadTimeline(scopedThreadKey(ref))) return;
   const atom = environmentThreadStateAtom(ref.environmentId, ref.threadId);

@@ -35,6 +35,7 @@ import {
 } from "./timelineActivityPolicy";
 import {
   type Arrival,
+  createRunHandover,
   createTimelineArrivals,
   TimelineArrivalCtx,
   useRowArrival,
@@ -462,7 +463,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   isWorking,
   syncing = false,
   runlessWorkActive = false,
-  activeTurnStartedAt = null,
+  activeTurnStartedAt: newestTurnStartedAt = null,
   providerStartingLabel = null,
   providerStarting = null,
   worktreeSetup = null,
@@ -485,10 +486,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
   findQuery = "",
   activeFindMatch = null,
   findNavigationId = 0,
-  latestRun,
+  latestRun: newestRun,
   announcedRun = null,
   detailBehindShell = false,
-  runningRunId = null,
+  runningRunId: newestRunningRunId = null,
   turnDiffSummaries,
   routeThreadKey,
   displayThreadKey,
@@ -543,6 +544,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const contentInsetEndAdjustment =
     previewEndInset == null ? composerInsetEnd : Math.max(composerInsetEnd, previewEndInset);
   const listIdentityKey = displayThreadKey ?? routeThreadKey;
+  const [handOver] = useState(createRunHandover);
+  const { latestRun, runningRunId, activeTurnStartedAt } = handOver(
+    {
+      latestRun: newestRun,
+      runningRunId: newestRunningRunId,
+      activeTurnStartedAt: newestTurnStartedAt,
+    },
+    listIdentityKey,
+    isWorking && !replaySpeed,
+    timelineEntries,
+  );
   // LegendList keys its WeakMap size cache by keyExtractor; a per-mount instance lets
   // unmounted timelines and their detached DOM be collected.
   const [keyExtractor] = useState(createTimelineKeyExtractor);
@@ -2441,6 +2453,7 @@ function getItemType(item: MessagesTimelineRow) {
 
 // The message can finish before its run. During that interval the trailing
 // thinking indicator occupies the same slot as the eventual reply controls.
+const SLOW_DELIVERY_MS = 900;
 function DeliveryLine({
   rowId,
   startedAt,
@@ -2452,6 +2465,8 @@ function DeliveryLine({
 }) {
   const gt = useGT();
   const [unconfirmed, setUnconfirmed] = useState(false);
+  // Most agents answer sooner than this can be read.
+  const [wait] = useState(() => Math.max(delay, startedAt + SLOW_DELIVERY_MS - Date.now()));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Timeout changes only the label. Sending is never retried here.
   useEffect(() => {
     const timer = window.setTimeout(
@@ -2463,11 +2478,8 @@ function DeliveryLine({
   const label = unconfirmed ? gt`Receipt unconfirmed` : gt`Sending…`;
   return (
     <div
-      className={cn(
-        "delivery-line flex h-9 items-start gap-1.75 leading-5 text-muted-foreground",
-        delay && "response-enter",
-      )}
-      style={delay ? { animationDelay: `${delay}ms` } : undefined}
+      className="delivery-line response-enter flex h-9 items-start gap-1.75 leading-5 text-muted-foreground"
+      style={{ animationDelay: `${wait}ms` }}
       data-timeline-row-id={rowId}
       data-timeline-row-kind="thinking"
       role="status"

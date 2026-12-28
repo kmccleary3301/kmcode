@@ -3,7 +3,12 @@ import type { TimelineEntry } from "../../session-logic";
 import { ARRIVE_MS, MAX_ROW_DELAY_MS, ROW_STAGGER_MS } from "~/lib/motion";
 import { useStreamingReveal } from "~/lib/useStreamingReveal";
 import { TimelineRowCtx } from "./timelineRowContext";
-import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
+import type { RunId } from "@t3tools/contracts";
+import {
+  timelineEntryRunId,
+  type MessagesTimelineRow,
+  type TimelineLatestRun,
+} from "./MessagesTimeline.logic";
 
 // The network and the projection keep advancing. Only the rendered suffix waits for its
 // own submission. Keys are client-generated message UUIDs, retained by the canonical echo.
@@ -246,6 +251,52 @@ export function useRowArrival(arrival: Arrival | undefined) {
     if (first) displayed.add(first);
   }, [first]);
   return first;
+}
+
+interface RunInView {
+  readonly latestRun: TimelineLatestRun | null;
+  readonly runningRunId: RunId | null;
+  readonly activeTurnStartedAt: string | null;
+}
+
+/**
+ * A queued message's run starts a moment before the message is there. Until then the page is still
+ * about the turn before it, so its header keeps its time instead of starting over at zero.
+ */
+export function createRunHandover() {
+  let shown: RunInView | undefined;
+  let thread: string | undefined;
+  let prompt: string | undefined;
+  return (
+    { latestRun, runningRunId, activeTurnStartedAt }: RunInView,
+    identity: string,
+    working: boolean,
+    entries: readonly TimelineEntry[],
+  ): RunInView => {
+    const last = entries.findLast(
+      (entry) => entry.kind === "message" && entry.message.role === "user",
+    )?.id;
+    const next = latestRun?.runId;
+    if (
+      shown?.latestRun &&
+      working &&
+      thread === identity &&
+      prompt === last &&
+      next !== undefined &&
+      next !== shown.latestRun.runId &&
+      !entries.some((entry) => timelineEntryRunId(entry) === next)
+    )
+      return shown;
+    thread = identity;
+    prompt = last;
+    const same =
+      shown?.latestRun === latestRun &&
+      shown.runningRunId === runningRunId &&
+      shown.activeTurnStartedAt === activeTurnStartedAt;
+    const view = same && shown ? shown : { latestRun, runningRunId, activeTurnStartedAt };
+    shown = working ? view : undefined;
+    return view;
+  };
 }
 
 export function createTimelineArrivals() {

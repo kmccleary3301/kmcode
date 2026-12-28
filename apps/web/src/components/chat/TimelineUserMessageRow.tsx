@@ -1279,6 +1279,7 @@ function UserTimelineRow({
             </MessageAuthorHeading>
           )}
           <div dir={markdownProseDirection(resolvedContext.text)}>{messageContent}</div>
+          {receiptShown && !mediaOnly ? <span data-send-glint="" aria-hidden /> : null}
           {receiptShown ? (
             <span
               role="status"
@@ -1340,6 +1341,7 @@ function UserMessageIntentMarker({
         <div
           className="me-1 flex items-center justify-end gap-1 text-xs leading-none text-muted-foreground"
           data-user-message-intent={intent}
+          data-unread={unread || undefined}
         />
       }
       label={
@@ -1350,10 +1352,16 @@ function UserMessageIntentMarker({
             : gt`Steered the active turn`
       }
     >
-      <Redo2Icon aria-hidden="true" className="size-3" />
-      {unread
-        ? gt`Steer · waiting to be read`
-        : gt({ context: "noun, a message that steers the running turn" })`Steer`}
+      <span className="steer-state">
+        <span className="flex items-center gap-1" aria-hidden={unread || undefined}>
+          <Redo2Icon aria-hidden="true" className="size-3" />
+          {gt({ context: "noun, a message that steers the running turn" })`Steer`}
+        </span>
+        <span className="flex items-center gap-1" aria-hidden={!unread || undefined}>
+          <Redo2Icon aria-hidden="true" className="size-3" />
+          {gt`Steer · waiting to be read`}
+        </span>
+      </span>
     </SharedTooltipTrigger>
   );
 }

@@ -14,7 +14,7 @@ import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
-const MAX_VISIBLE_ROLE_CHIPS = 2;
+const MAX_VISIBLE_ROLE_CHIPS = 1;
 
 export const ModelListRow = memo(function ModelListRow(props: {
   index: number;
@@ -87,7 +87,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
         badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"
       />
       <div className="flex min-w-0 flex-1 items-center gap-2 text-left">
-        <div className="min-w-0 flex-1">
+        {/* The name keeps its width; the provider beside it gives way first. */}
+        <div className="max-w-[80%] shrink-0 grow">
           <div
             className="min-w-0 truncate text-sm font-normal leading-snug"
             onPointerEnter={(event) => {

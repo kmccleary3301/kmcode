@@ -104,14 +104,16 @@ export function captureGhost(
   return {
     node,
     cover(target) {
-      const now = target.getBoundingClientRect();
       Object.assign(node.style, {
-        top: `${target.offsetTop + view.top - now.top}px`,
-        left: `${target.offsetLeft + view.left - now.left}px`,
+        top: "0",
+        left: "0",
         width: `${view.width}px`,
         height: `${view.height}px`,
       });
       target.after(node);
+      const origin = node.getBoundingClientRect();
+      node.style.top = `${view.top - origin.top}px`;
+      node.style.left = `${view.left - origin.left}px`;
       for (const [twin, [left, top]] of offsets) twin.scrollTo(left, top);
     },
   };

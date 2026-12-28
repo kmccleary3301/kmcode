@@ -267,6 +267,8 @@ const FRAME_MS = 17;
 const PROBE_DEPTH = 64;
 /** Room a row keeps under what it holds. */
 const ROW_PADDING = 24;
+/** What the button to the end takes above the composer. It comes up when a press leaves the end. */
+const TO_END_ROOM = 36;
 /** Rows can lie over each other by this much of their padding and still show no text twice. */
 const ROW_SEAM = 6;
 /** Rows start below the list's header, so one can still be in view a little above zero. */
@@ -727,7 +729,9 @@ export function createRowGlide(
         Math.abs(top - box.top - toggle.offset) > 0.5 ||
         (clip && clip.compareDocumentPosition(toggle.trigger) & Node.DOCUMENT_POSITION_FOLLOWING);
       if (toggle.opening && (toggle.card || !follows)) {
-        const overflow = openedEnd(toggle, rows) - top + toggle.top - toggle.bottom;
+        const under = openedEnd(toggle, rows) - top + toggle.top - toggle.bottom;
+        const toEnd = scrollEnd(viewport) - viewport.scrollTop - top + toggle.top;
+        const overflow = under + (toEnd - Math.max(0, under) > TO_END_ROOM ? TO_END_ROOM : 0);
         const room = toggle.top - viewport.getBoundingClientRect().top - toggle.head;
         const before = toggle.reveal.now;
         brought = revealed(toggle, Math.max(0, Math.min(overflow, room))) - before;

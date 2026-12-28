@@ -2396,6 +2396,11 @@ code {
   transition: translate var(--panel-animation-duration) var(--ease-glide);
 }
 
+/* What floats over the chat stands still while the panel passes over it. */
+[data-pane-gliding] [data-panel-slide="right"] {
+  z-index: 25;
+}
+
 /* The chat travels to its new edges with the panel, so they must not cut it off on the way.
    Only the header above it still does. */
 [data-pane-gliding] [data-chat-column] {

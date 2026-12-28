@@ -74,7 +74,7 @@ async function setup(smooth = true) {
     copies: () =>
       Array.from(
         screen.container.querySelectorAll<HTMLElement>("[data-page-ghost]"),
-        (copy) => `${copy.textContent}${copy.dataset.holds === undefined ? "" : " held"}`,
+        (copy) => `${copy.textContent}${copy.getAnimations().length ? "" : " held"}`,
       ),
   };
 }

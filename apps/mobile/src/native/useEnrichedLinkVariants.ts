@@ -207,7 +207,8 @@ export function useEnrichedLinkVariants(
                       borderColor: "transparent",
                       borderWidth: 0,
                       borderRadius: 6,
-                      paddingHorizontal: 5,
+                      // Nothing is drawn around it, so padding would only push it off the text's edge.
+                      paddingHorizontal: 0,
                       paddingVertical: 2,
                     },
                   }),

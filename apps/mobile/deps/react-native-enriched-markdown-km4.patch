@@ -641,6 +641,27 @@ index e71f3cc..35e10fe 100644
 +    invalidate: Boolean,
 +  ): Boolean = startDelay <= ViewConfiguration.getScrollDefaultDelay() && super.awakenScrollBars(startDelay, invalidate)
  }
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/segments/SegmentHeightMeasurer.kt b/android/src/main/java/com/swmansion/enriched/markdown/segments/SegmentHeightMeasurer.kt
+index 44b1543..92fcb8a 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/segments/SegmentHeightMeasurer.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/segments/SegmentHeightMeasurer.kt
+@@ -13,6 +13,7 @@ import com.swmansion.enriched.markdown.utils.text.extensions.replaceMathSpansWit
+ import com.swmansion.enriched.markdown.utils.text.span.prepareWidthAwareSpans
+ import com.swmansion.enriched.markdown.utils.text.view.inViewSpanOrder
+ import kotlin.math.ceil
++import kotlin.math.roundToInt
+ 
+ /** A stack's height and, for the root stack, the widest text line (px). */
+ data class StackMeasurement(
+@@ -139,7 +140,7 @@ object SegmentHeightMeasurer {
+ 
+         is RenderedSegment.Table -> {
+           totalHeightPx += style.tableStyle.marginTop.toInt()
+-          totalHeightPx += TableContainerView.measureTableNodeHeight(segment.node, style, context)
++          totalHeightPx += TableContainerView.measureTableNodeHeight(segment.node, style, context, contentWidthPx.roundToInt())
+           maxContentWidthPx = contentWidthPx
+           if (includeBottomMargin) {
+             totalHeightPx += style.tableStyle.marginBottom.toInt()
 diff --git a/android/src/main/java/com/swmansion/enriched/markdown/segments/SegmentViewFactory.kt b/android/src/main/java/com/swmansion/enriched/markdown/segments/SegmentViewFactory.kt
 index 4972165..565397f 100644
 --- a/android/src/main/java/com/swmansion/enriched/markdown/segments/SegmentViewFactory.kt
@@ -653,10 +674,20 @@ index 4972165..565397f 100644
    )
  }
 diff --git a/android/src/main/java/com/swmansion/enriched/markdown/segments/TableContainerView.kt b/android/src/main/java/com/swmansion/enriched/markdown/segments/TableContainerView.kt
-index 90f02b8..6330dbe 100644
+index 90f02b8..e20f1b2 100644
 --- a/android/src/main/java/com/swmansion/enriched/markdown/segments/TableContainerView.kt
 +++ b/android/src/main/java/com/swmansion/enriched/markdown/segments/TableContainerView.kt
-@@ -85,6 +85,8 @@ class TableContainerView(
+@@ -51,7 +51,9 @@ import com.swmansion.enriched.markdown.utils.text.span.prepareWidthAwareSpans
+ import com.swmansion.enriched.markdown.utils.text.view.LinkLongPressMovementMethod
+ import com.swmansion.enriched.markdown.utils.text.view.cancelJSTouchForLinkTap
+ import com.swmansion.enriched.markdown.views.ContextMenuPopup
++import java.text.BreakIterator
+ import kotlin.math.ceil
++import kotlin.math.floor
+ import kotlin.math.max
+ import kotlin.math.min
+ 
+@@ -85,6 +87,8 @@ class TableContainerView(
    private val scrollView =
      OverflowScrollView(context, detectsOverflow = false).apply {
        overScrollMode = View.OVER_SCROLL_NEVER
@@ -665,7 +696,7 @@ index 90f02b8..6330dbe 100644
        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
        addView(
          GridContainerView(context).apply {
-@@ -96,20 +98,33 @@ class TableContainerView(
+@@ -96,20 +100,38 @@ class TableContainerView(
  
    val rowCount: Int get() = rows.size
  
@@ -680,6 +711,11 @@ index 90f02b8..6330dbe 100644
 -    if (rowCount <= previousRowCount) return
 -    // By row, not child index: the rows' accessibility overlays come first among the grid's children.
 +    if (rowCount <= previousRowCount && previous == null) return
++    // A replacement has not been measured yet; it takes the place, and the width, of the last one.
++    if (fitWidth <= 0 && previous != null && previous.fitWidth > 0) {
++      fitWidth = previous.fitWidth
++      layoutRows()
++    }
 +    // A style change can replace the grid while a row is fading. Carry the
 +    // remaining part of its cubic ease-out across that replacement.
 +    val carried = previous?.placedCells?.associate { cellPosition(it.row, it.column) to it.view.alpha }
@@ -708,7 +744,59 @@ index 90f02b8..6330dbe 100644
      }
    }
  
-@@ -805,7 +820,7 @@ class TableContainerView(
+@@ -302,14 +324,20 @@ class TableContainerView(
+     columnCount = rows.maxOfOrNull { it.size } ?: 0
+     tableMarkdown = buildMarkdownFromRows()
+ 
++    if (fitWidth > 0) layoutRows()
++    if (isAttachedToWindow) resumeEmojiCompatWait()
++  }
++
++  // The width the columns share, from the last measure. Until the first one there is nothing to place.
++  private var fitWidth = 0
++
++  private fun layoutRows() {
+     val (widths, heights) = measureRows()
+     columnWidths = widths
+     rowHeights = heights
+     totalTableWidth = columnWidths.sum() + tableStyle.borderWidth
+     totalTableHeight = rowHeights.sum() + tableStyle.borderWidth
+-
+     renderGrid()
+-    if (isAttachedToWindow) resumeEmojiCompatWait()
+   }
+ 
+   // The column widths and row heights, measuring only the cells no earlier apply measured at these widths.
+@@ -320,6 +348,7 @@ class TableContainerView(
+       },
+       styleConfig,
+       context,
++      fitWidth,
+       rows.map { row -> row.map { it.measure } },
+     )
+ 
+@@ -731,7 +760,7 @@ class TableContainerView(
+   }
+ 
+   private fun remeasureForImageLoad() {
+-    if (rows.isEmpty()) return
++    if (rows.isEmpty() || fitWidth <= 0) return
+     // An image or chip resized in place: every cell is measured again.
+     rows.forEach { row -> row.forEach { it.measure.reset() } }
+     val (widths, heights) = measureRows()
+@@ -752,6 +781,11 @@ class TableContainerView(
+     heightSpec: Int,
+   ) {
+     val measuredWidth = MeasureSpec.getSize(widthSpec)
++    val available = measuredWidth - max(ceil(tableStyle.horizontalOverflow).toInt(), 0) * 2
++    if (available > 0 && available != fitWidth) {
++      fitWidth = available
++      if (rows.isNotEmpty()) layoutRows()
++    }
+     val measuredHeight = ceil(totalTableHeight).toInt()
+     scrollView.measure(
+       MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
+@@ -805,7 +839,7 @@ class TableContainerView(
    private fun showContextMenu(anchor: View): Boolean {
      if (!dynamicProps.enableBlockContextMenu) return false
      val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -717,7 +805,7 @@ index 90f02b8..6330dbe 100644
        item(ContextMenuPopup.Icon.COPY, dynamicProps.copyLabel) {
          val linksAsMarkdown = dynamicProps.copiesLinksAsMarkdown
          val plainText =
-@@ -847,6 +862,9 @@ class TableContainerView(
+@@ -847,6 +881,9 @@ class TableContainerView(
      }
  
    companion object {
@@ -727,6 +815,137 @@ index 90f02b8..6330dbe 100644
      /**
       * Draws emoji the system font lacks (on older Android versions) with EmojiCompat's glyphs, as an
       * AppCompatTextView would: cells are plain text views (see [CellTextView]). Done on the text itself, so
+@@ -882,24 +919,66 @@ class TableContainerView(
+       return spanned.getSpans(0, spanned.length, ImageSpan::class.java).any { !it.isInline }
+     }
+ 
++    // A column of text keeps about a dozen characters a line; more columns than that fits, scroll.
++    private const val READABLE_COLUMN_WIDTH_DP = 96f
++
+     // A cell's measurements, kept with its data from one apply to the next. The height is kept for the
+     // last width only: measuring sizes the cell's images and chips for that width, so a hit must mean
+     // they are still sized for it.
+     private class CellMeasure {
+       var effectiveWidth = Float.NaN
++      var narrowestWidth = Float.NaN
+       var heightWidth = -1
+       var height = 0f
+ 
+       fun reset() {
+         effectiveWidth = Float.NaN
++        narrowestWidth = Float.NaN
+         heightWidth = -1
+       }
+     }
+ 
++    // The widest piece of [text] a line cannot break: narrower than this, words split.
++    private fun narrowestWidth(
++      text: CharSequence,
++      paint: TextPaint,
++    ): Float {
++      if (cellHasBlockImage(text)) return Float.MAX_VALUE
++      val breaks = BreakIterator.getLineInstance().apply { setText(text.toString()) }
++      var widest = 0f
++      var start = breaks.first()
++      var end = breaks.next()
++      while (end != BreakIterator.DONE) {
++        var last = end
++        while (last > start && text[last - 1].isWhitespace()) last--
++        if (last > start) widest = max(widest, Layout.getDesiredWidth(text, start, last, paint))
++        start = end
++        end = breaks.next()
++      }
++      return ceil(widest)
++    }
++
++    // Columns wider together than [available] give up width, the widest first and none below its
++    // floor, and their text wraps.
++    private fun fitColumns(
++      widths: FloatArray,
++      floors: FloatArray,
++      available: Float,
++    ): FloatArray {
++      var (low, high) = 0f to widths.max()
++      repeat(16) {
++        val cap = (low + high) / 2
++        val total = widths.indices.sumOf { min(widths[it], max(cap, floors[it])).toDouble() }
++        if (total > available) high = cap else low = cap
++      }
++      return FloatArray(widths.size) { min(widths[it], max(floor(low), floors[it])) }
++    }
++
+     private fun computeTableDimensions(
+       texts: List<List<CharSequence>>,
+       config: StyleConfig,
+       context: Context,
++      availableWidth: Int,
+       // Per cell, like [texts]: what earlier applies measured, filled in by this one.
+       measures: List<List<CellMeasure>>? = null,
+     ): Pair<List<Float>, List<Float>> {
+@@ -913,7 +992,8 @@ class TableContainerView(
+           typeface = config.tableTypeface
+         }
+ 
+-      val columnWidths = FloatArray(texts.maxOfOrNull { it.size } ?: 0)
++      var columnWidths = FloatArray(texts.maxOfOrNull { it.size } ?: 0)
++      val bodyWidths = FloatArray(columnWidths.size)
+       texts.forEachIndexed { rowIndex, row ->
+         row.forEachIndexed { colIndex, cellText ->
+           val measure = measures?.get(rowIndex)?.get(colIndex)
+@@ -931,8 +1011,34 @@ class TableContainerView(
+               val textWidth: Float = (0 until layout.lineCount).maxOfOrNull { line -> layout.getLineWidth(line) } ?: 0f
+               (if (cellHasBlockImage(cellText)) maxColumnWidth else ceil(textWidth)).also { measure?.effectiveWidth = it }
+             }
+-          columnWidths[colIndex] =
+-            max(columnWidths[colIndex], min(max(effectiveWidth + horizontalPadding, minColumnWidth), maxColumnWidth + horizontalPadding))
++          val cellWidth = min(max(effectiveWidth + horizontalPadding, minColumnWidth), maxColumnWidth + horizontalPadding)
++          columnWidths[colIndex] = max(columnWidths[colIndex], cellWidth)
++          if (rowIndex > 0) bodyWidths[colIndex] = max(bodyWidths[colIndex], cellWidth)
++        }
++      }
++
++      val available = availableWidth - style.borderWidth
++      if (columnWidths.sum() > available) {
++        val floors = FloatArray(columnWidths.size) { min(bodyWidths[it], READABLE_COLUMN_WIDTH_DP * density) }
++        texts.forEachIndexed { rowIndex, row ->
++          row.forEachIndexed { colIndex, cellText ->
++            val measure = measures?.get(rowIndex)?.get(colIndex)
++            val narrowest =
++              measure?.narrowestWidth?.takeUnless { it.isNaN() }
++                ?: narrowestWidth(cellText, paint).also { measure?.narrowestWidth = it }
++            floors[colIndex] = max(floors[colIndex], min(columnWidths[colIndex], narrowest + horizontalPadding))
++          }
++        }
++        // A table that cannot fit keeps its widths and scrolls. One that can wraps its headings
++        // first: a long heading over short values must not take the room of a column of text.
++        if (floors.sum() <= available) {
++          val wanted = FloatArray(columnWidths.size) { max(bodyWidths[it], floors[it]) }
++          columnWidths =
++            if (wanted.sum() > available) {
++              fitColumns(wanted, floors, available)
++            } else {
++              fitColumns(columnWidths, wanted, available)
++            }
+         }
+       }
+ 
+@@ -971,6 +1077,7 @@ class TableContainerView(
+       node: MarkdownASTNode,
+       config: StyleConfig,
+       context: Context,
++      availableWidth: Int,
+     ): Float {
+       val tableStyle = config.tableStyle
+       val headerTypeface = config.tableHeaderTypeface ?: Typeface.DEFAULT_BOLD
+@@ -998,7 +1105,7 @@ class TableContainerView(
+           }
+         }
+       if (texts.isEmpty()) return 0f
+-      val (_, heights) = computeTableDimensions(texts, config, context)
++      val (_, heights) = computeTableDimensions(texts, config, context, availableWidth)
+       return heights.sum() + tableStyle.borderWidth
+     }
+   }
 diff --git a/android/src/main/java/com/swmansion/enriched/markdown/slots/BlockSlotRevealAnimator.kt b/android/src/main/java/com/swmansion/enriched/markdown/slots/BlockSlotRevealAnimator.kt
 index 5d916ba..93136d4 100644
 --- a/android/src/main/java/com/swmansion/enriched/markdown/slots/BlockSlotRevealAnimator.kt
@@ -806,7 +1025,7 @@ index 1bf9c98..8a69fb6 100644
 +    val visibility = streamingVisibility(text, start, end) * ((text as? Spanned)?.spoilerTextAlpha(start, end) ?: 1f)
      if (visibility <= 0f) return
      if (!startsPill(text, start)) return
-
+ 
 diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/OrderedListSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/OrderedListSpan.kt
 index 02b47cc..67b4ef5 100644
 --- a/android/src/main/java/com/swmansion/enriched/markdown/spans/OrderedListSpan.kt
@@ -905,7 +1124,7 @@ index 32bcc72..83bed5e 100644
      paint.withStyle(lineColor, lineHeight) {
 +      paint.alpha = (paint.alpha * streamingVisibility(text, start, end)).toInt()
        val lineY = top + marginTop + (lineHeight / 2f)
-
+ 
        canvas.drawLine(0f, lineY, canvas.width.toFloat(), lineY, paint)
 diff --git a/android/src/main/java/com/swmansion/enriched/markdown/utils/text/StreamingEffectsAnimator.kt b/android/src/main/java/com/swmansion/enriched/markdown/utils/text/StreamingEffectsAnimator.kt
 index e90ccef..3062cc7 100644
@@ -1313,7 +1532,7 @@ index 5c5b994..bada116 100644
 -    val visibility = (text as? Spanned)?.spoilerTextAlpha(start, end) ?: 1f
 +    val visibility = streamingVisibility(text, start, end) * ((text as? Spanned)?.spoilerTextAlpha(start, end) ?: 1f)
      if (visibility <= 0f) return
-
+ 
      prepareResources()
 diff --git a/android/src/video/java/com/swmansion/enriched/markdown/segments/VideoContainerView.kt b/android/src/video/java/com/swmansion/enriched/markdown/segments/VideoContainerView.kt
 index 975df13..c3801b9 100644
@@ -1422,7 +1641,7 @@ index d59f00b..c0c6bee 100644
  
  size_t StreamingPacer::revealed(double time) const {
 diff --git a/t3-fork.json b/t3-fork.json
-index 4f28ca6..0aabdfb 100644
+index 4f28ca6..60e8cea 100644
 --- a/t3-fork.json
 +++ b/t3-fork.json
 @@ -2,5 +2,6 @@
@@ -1431,5 +1650,5 @@ index 4f28ca6..0aabdfb 100644
    "upstreamCommit": "44f1d1342ab2d5eb86c8311557e7a816f25b24cc",
 -  "version": "1.2.0-t3.21"
 +  "version": "1.2.0-t3.21",
-+  "localPatch": "react-native-enriched-markdown-km3.patch"
++  "localPatch": "react-native-enriched-markdown-km4.patch"
  }

@@ -1,6 +1,7 @@
 import { useMinimalThreadMarkdown, threadCodeMetrics } from "./CodeBlockFrame";
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { useMarkdownReveal } from "./markdownReveal";
+import { writtenLinkUrls } from "../lib/markdownLinks";
 import { nativeMarkdown } from "../lib/nativeMarkdownStream";
 import { useGT } from "gt-react-native";
 import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
@@ -300,7 +301,9 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       }),
     [props.markdown, fileEmbedLabel, mathEnabled, windowsDrivePaths, localFileLinks],
   );
-  const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
+  const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>(() =>
+    writtenLinkUrls(markdown),
+  );
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
     const urls = [...new Set(links.map((link) => link.url))];
     setParsedLinkUrls((previous) =>

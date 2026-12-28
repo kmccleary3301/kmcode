@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveMarkdownLinkPresentation } from "./markdownLinks";
+import { resolveMarkdownLinkPresentation, writtenLinkUrls } from "./markdownLinks";
+import {
+  parseEnrichedMarkdown,
+  type EnrichedMarkdownAstNode,
+} from "./parseEnrichedMarkdown.test-support";
 
 describe("resolveMarkdownLinkPresentation", () => {
   it.each([
@@ -41,4 +45,28 @@ describe("resolveMarkdownLinkPresentation", () => {
       path: "package.json",
     });
   });
+});
+
+it("guesses the links the native parser will report, in its order", async () => {
+  const markdown = [
+    'See [src/a.ts:2](<src/a.ts:2>), [docs](https://docs.test/a_(b) "Docs") and `[no](code)`.',
+    "",
+    "| File | Link |",
+    "| --- | --- |",
+    "| [C:\\\\me\\\\b.ts](<C:\\\\me\\\\b.ts>) | https://t3.gg/x. |",
+    "",
+    "```md",
+    "[not](a-link.md)",
+    "```",
+    "",
+    "<https://auto.test/y> and [src/a.ts:2](<src/a.ts:2>) again.",
+  ].join("\n");
+  const reported = new Set<string>();
+  const visit = (node: EnrichedMarkdownAstNode) => {
+    if (node.type === "Link" && node.attributes?.url) reported.add(node.attributes.url);
+    node.children?.forEach(visit);
+  };
+  visit(await parseEnrichedMarkdown(markdown));
+  expect(reported.size).toBe(5);
+  expect(writtenLinkUrls(markdown)).toEqual([...reported]);
 });

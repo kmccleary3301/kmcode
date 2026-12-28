@@ -3,11 +3,13 @@ package expo.modules.t3composereditor
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Bitmap
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.os.Build
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -77,6 +79,7 @@ class T3ListEaseModule : Module() {
 
     View(T3ListEaseView::class) {
       Prop("barColor") { view: T3ListEaseView, value: Int -> view.barColor = value }
+      Prop("pageColor") { view: T3ListEaseView, value: Int -> view.pageColor = value }
       Prop("topInset") { view: T3ListEaseView, value: Double -> view.topInset = value }
       Prop("placedScale") { view: T3ListEaseView, value: Double -> view.placedScale = value.toFloat() }
       Prop("openingInset") { view: T3ListEaseView, value: Double -> view.openingInset = value }
@@ -146,6 +149,13 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   private val gap = Rect()
   private val bars = Paint(Paint.ANTI_ALIAS_FLAG)
   var barColor = 0
+  var pageColor = 0
+    set(value) {
+      field = value
+      veil.shader = LinearGradient(0f, 0f, 0f, VEIL_DP * resources.displayMetrics.density,
+        value and 0xffffff, value, Shader.TileMode.CLAMP)
+    }
+  private val veil = Paint()
   private var crop = false
   private var heldSince = 0L
   private val letGo = Runnable { invalidate() }
@@ -186,7 +196,10 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     arrivedAt = 0L
     // The list may contain the old reading position while a measured
     // scroll is outstanding. Never mix it with the placement feedback.
-    if (!changingScale || gap.isEmpty) super.dispatchDraw(canvas)
+    if (!changingScale || gap.isEmpty) {
+      super.dispatchDraw(canvas)
+      drawVeil(canvas)
+    }
     leaving?.let {
       it.draw(canvas, left)
       return
@@ -197,6 +210,20 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     if (crop && page != null) canvas.drawBitmap(page, 0f, 0f, null)
     else drawBars(canvas, gap.bottom, 1f)
     canvas.restoreToCount(save)
+  }
+
+  /** What stands over the composer has no ground of its own, so rows on their way up from
+   * behind it wait at the feed's end. Nothing is below that end once they are in place. */
+  private fun drawVeil(canvas: Canvas) {
+    val edge = edge() ?: return
+    if (!spaceEase.rising || dragging || flights.isNotEmpty() || pageColor == 0 ||
+        -edge.top < STATUS_DP * resources.displayMetrics.density) return
+    val top = edge.positionIn(this)[1]
+    if (top >= height) return
+    canvas.save()
+    canvas.translate(0f, top)
+    canvas.drawRect(0f, 0f, width.toFloat(), height - top, veil)
+    canvas.restore()
   }
 
   // Match OpeningBars even when the JS thread cannot mount a placeholder.
@@ -783,6 +810,10 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     const val ARRIVE_MS = 260L
     /** The rows at the end mount within a few frames. The message must not seem stuck. */
     const val LEAVE_WAIT_MS = 250L
+    /** Between the feed's end and the first control over the composer. */
+    const val VEIL_DP = 8f
+    /** More than the plain gap under a feed: something stands over the composer. */
+    const val STATUS_DP = 24f
   }
 }
 

@@ -23,6 +23,10 @@ internal class SpaceEase(private val rows: Rows) {
   private var previousReserve = 0
   /** How far the rows are from their place, and how fast that changes each second. */
   private var offset = 0f
+
+  /** New rows are still coming up from below the end. */
+  val rising get() = offset > 0f
+
   private var speed = 0f
   private var steppedAt = 0L
   /** Resting rows take back lost space from here on. */

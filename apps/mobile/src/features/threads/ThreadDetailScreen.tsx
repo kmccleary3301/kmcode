@@ -1,6 +1,6 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { SendPresentation, type LaunchSend, type SendKind } from "./send-presentation";
-import { InlineQueue } from "./ThreadQueueControl";
+import { InlineQueue, QueueHandoff } from "./ThreadQueueControl";
 import { ComposerSlot } from "./ComposerSlot";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -449,6 +449,27 @@ const USAGE_LIMITS_PANEL_MIN_HEIGHT = 44;
 
 const LEFT_END_AFTER_MS = 250;
 
+/**
+ * Whether the reader is at the end. The list reports "away" with every new row until it has
+ * followed it, two or three frames on, and each report would draw this whole screen again.
+ */
+function useAtEnd() {
+  const [atEnd, setAtEnd] = useState(true);
+  const leaving = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const report = useCallback((now: boolean) => {
+    if (now) {
+      clearTimeout(leaving.current);
+      leaving.current = undefined;
+      setAtEnd(true);
+    } else {
+      leaving.current ??= setTimeout(() => setAtEnd(false), LEFT_END_AFTER_MS);
+    }
+  }, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the pending report with the screen
+  useEffect(() => () => clearTimeout(leaving.current), []);
+  return [atEnd, report] as const;
+}
+
 // A card that needs an answer rises out of the composer. Notices only fade.
 const CARD_ENTERING = FadeInDown.duration(MOBILE_MOTION.enter)
   .easing(MOBILE_EASING.arrive)
@@ -818,15 +839,7 @@ function ThreadDetailBody(
   const [anchorMessageId, setAnchorMessageId] = useState<MessageId | null>(null);
   const creationMessageId = props.pendingCreationMessage?.messageId;
   if (anchorMessageId === null && creationMessageId) setAnchorMessageId(creationMessageId);
-  const [isAtEnd, setIsAtEnd] = useState(true);
-  const [leftEnd, setLeftEnd] = useState(false);
-  if (isAtEnd && leftEnd) setLeftEnd(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits out the moment new rows glide in, which would flash the scroll button
-  useEffect(() => {
-    if (isAtEnd) return;
-    const timer = setTimeout(() => setLeftEnd(true), LEFT_END_AFTER_MS);
-    return () => clearTimeout(timer);
-  }, [isAtEnd]);
+  const [isAtEnd, reportAtEnd] = useAtEnd();
   const [sendingWithKeyboard, setSendingWithKeyboard] = useState(false);
   if (sendingWithKeyboard && !isKeyboardVisible) setSendingWithKeyboard(false);
   const hasSidebarTabBar = useSidebarWorkspaceTabs() === "picker";
@@ -1218,8 +1231,7 @@ function ThreadDetailBody(
     }
     return null;
   })();
-  const showScrollToEndButton =
-    !props.draftMode && contentPresentationKind === "ready" && !isAtEnd && leftEnd;
+  const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
   const showWorkingControl = floatingStatus !== null;
   const hasStatusContent =
     showWorkingControl ||
@@ -2037,7 +2049,7 @@ function ThreadDetailBody(
     followingEnd: isAtEnd,
     awaitingAnswer: requestId !== null || waitingForPanel,
     overlayCard,
-    onIsAtEndChange: setIsAtEnd,
+    onIsAtEndChange: reportAtEnd,
     skills: selectedProviderSkills,
     canCiteInThread,
     onCiteAssistantText: canCiteAssistantText ? handleCiteAssistantText : undefined,
@@ -2468,6 +2480,15 @@ function ThreadDetailBody(
                   </ComposerPanels>
                 </View>
 
+                {Platform.OS === "android" && !composerSlotHidden ? (
+                  <QueueHandoff
+                    environmentId={props.environmentId}
+                    threadId={props.selectedThread.id}
+                    sends={sends}
+                    launch={launch}
+                    following={isAtEnd}
+                  />
+                ) : null}
                 {Platform.OS === "android" && !composerSlotHidden && queuedCount > 0 ? (
                   <InlineQueue
                     environmentId={props.environmentId}

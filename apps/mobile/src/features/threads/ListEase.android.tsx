@@ -20,6 +20,7 @@ interface NativeListEaseRef {
 const NativeListEase = requireNativeView<{
   readonly ref: Ref<NativeListEaseRef>;
   readonly barColor: number;
+  readonly pageColor: number;
   readonly cue: string | null;
   readonly topInset: number;
   readonly placedScale: number;
@@ -36,6 +37,7 @@ const NativeListEase = requireNativeView<{
 
 export function ListEase(props: ListEaseProps) {
   const color = processColor(props.barColor);
+  const page = processColor(props.pageColor);
   const native = useRef<NativeListEaseRef>(null);
   useImperativeHandle(
     props.launchSend,
@@ -53,6 +55,7 @@ export function ListEase(props: ListEaseProps) {
       <NativeListEase
         ref={native}
         barColor={typeof color === "number" ? color : 0}
+        pageColor={typeof page === "number" ? page : 0}
         cue={props.cue}
         topInset={props.topInset}
         placedScale={props.placedScale}

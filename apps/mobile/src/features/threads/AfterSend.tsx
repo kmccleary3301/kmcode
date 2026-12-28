@@ -6,6 +6,7 @@ import Animated from "react-native-reanimated";
 import { FADE_OUT, useMobileMotion } from "../../components/ui/Motion";
 import { MOBILE_TRANSITION } from "../../lib/easing";
 import { MOBILE_MOTION } from "../../lib/designTokens";
+import type { SendPresentation } from "./send-presentation";
 
 const noReveals = () => () => {};
 
@@ -14,6 +15,41 @@ const FADE_BEHIND_BUBBLE = {
   transitionDuration: MOBILE_MOTION.enter,
   transitionTimingFunction: MOBILE_TRANSITION.arrive,
 } as const;
+
+/** A message's time and actions. They keep their room, and come up once its bubble has landed. */
+export function SentReceipt(props: {
+  readonly sends: SendPresentation;
+  readonly id: string;
+  readonly className: string;
+  readonly children: ReactNode;
+}) {
+  const { sends, id } = props;
+  const { reduced } = useMobileMotion();
+  const flying = useSyncExternalStore(
+    sends.subscribe,
+    () => (sends.get(id)?.phase ?? "open") !== "open",
+  );
+  const [late] = useState(flying);
+  return (
+    <Animated.View
+      className={props.className}
+      pointerEvents={flying ? "none" : "auto"}
+      importantForAccessibility={flying ? "no-hide-descendants" : "auto"}
+      accessibilityElementsHidden={flying}
+      style={
+        late && !reduced
+          ? {
+              opacity: flying ? 0 : 1,
+              ...FADE_BEHIND_BUBBLE,
+              transitionDuration: MOBILE_MOTION.swap,
+            }
+          : undefined
+      }
+    >
+      {props.children}
+    </Animated.View>
+  );
+}
 
 /** What a send adds around its bubble. It fades in once the bubble has flown past. */
 export function AfterSend(props: {

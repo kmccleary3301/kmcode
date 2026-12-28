@@ -401,7 +401,7 @@ import { ThreadSubagentGroup } from "./thread-subagent-group";
 import { MarkdownReveal, MarkdownReveals } from "../../native/markdownReveal";
 import { AgentReceipt, ResponseArrival } from "./SendFeedback";
 import { type LaunchSend, type SendPresentation } from "./send-presentation";
-import { AfterSend } from "./AfterSend";
+import { AfterSend, SentReceipt } from "./AfterSend";
 import { ListEase } from "./ListEase";
 import { MessageBubble } from "./MessageBubble";
 import { useTranscriptDisclosures } from "./transcript-disclosures";
@@ -3425,7 +3425,9 @@ function renderFeedEntry(
         </View>
       );
       const receipt = (
-        <AfterSend
+        <SentReceipt
+          sends={props.sends}
+          id={message.id}
           className={
             minimal
               ? // A second line would move the bubble whenever the receipt changes.
@@ -3498,7 +3500,7 @@ function renderFeedEntry(
               tintColor={iconSubtleColor}
             />
           ) : null}
-        </AfterSend>
+        </SentReceipt>
       );
       const header =
         foldRowId !== null ? (
@@ -6984,6 +6986,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             launchSend={props.launchSend}
             topInset={anchorTopInset}
             barColor={presentedFeed.length ? theme["--color-foreground"] : null}
+            pageColor={theme["--color-screen"]}
             placedScale={displayAnchor ? 0 : viewportScale}
             // A measured height change can make JS report "away" before native
             // draws the new end. Only a jump or a native gesture leaves it.

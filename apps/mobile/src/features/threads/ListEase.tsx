@@ -20,6 +20,8 @@ export interface ListEaseProps {
   readonly topInset: number;
   /** An empty feed has its own heading and needs no replacement rows. */
   readonly barColor: string | null;
+  /** The ground the rows lie on. */
+  readonly pageColor: string;
   readonly placedScale: number;
   readonly launchSend: Ref<LaunchSend>;
   readonly children: ReactNode;

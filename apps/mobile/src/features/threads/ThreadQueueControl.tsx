@@ -2,7 +2,6 @@ import { MessageBubble } from "./MessageBubble";
 import { sentImageHandoff, rememberSentImage } from "../../lib/sentImageHandoff";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { promotedPrompt, type SendPresentation, type SendKind } from "./send-presentation";
-import { useSyncExternalStore } from "react";
 import { useWindowDimensions } from "react-native";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -29,7 +28,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import ReanimatedSwipeable, {
@@ -676,6 +675,29 @@ function QueuePicture(props: {
 }
 
 const QUEUE_FADE_HEIGHT = 24;
+
+/** A queued message that the server starts by itself goes to its place like one sent by hand. */
+export function QueueHandoff(
+  props: QueueTarget & {
+    sends: SendPresentation;
+    launch: (id: string, kind: SendKind) => Promise<boolean> | undefined;
+    /** A reader further up keeps their place, and the message waits for them at the end. */
+    following: boolean;
+  },
+) {
+  const { environmentId, threadId, sends, launch, following } = props;
+  const workflow = useThreadQueueWorkflow({ environmentId, threadId });
+  const waiting = useRef<ReadonlySet<string>>(new Set());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Lifts the card before the commit that drops it reaches the screen.
+  useLayoutEffect(() => {
+    const before = waiting.current;
+    waiting.current = new Set(workflow?.queuedRuns.map((run) => run.messageId));
+    const id = workflow?.activeRun?.userMessageId;
+    if (!id || !following || !before.has(id) || waiting.current.has(id) || sends.get(id)) return;
+    sends.begin(id, launch(id, "promote"));
+  }, [workflow, following, sends, launch]);
+  return null;
+}
 
 // Keep the queue's edit, reorder and removal sheet. These are the cards that actually
 // take space above the editor, so promotion and the list can share their measured geometry.

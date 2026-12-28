@@ -19,10 +19,9 @@ import {
   observeTimelineRun,
   type TimelineRunObservation,
 } from "./timelineScrollAnchoring";
+import { GLIDE_MS, GLIDE_PEAK, glideAt, motionPreference } from "~/lib/motion";
 import {
-  animatePageScroll,
   createPageScrollController,
-  getPageScrollEnv,
   type PageScrollKey,
   type TimelineScrollKey,
 } from "./pageScrollController";
@@ -165,6 +164,41 @@ interface TimelineFollowInput {
   readonly setTimelineAnchor: Dispatch<SetStateAction<TimelineAnchor>>;
 }
 
+/** The furthest a jump travels, in screens. What lies further off is skipped at full speed. */
+const FURTHEST_JUMP = 2;
+
+/** Rides the house spring to the top or the end, which can still move while it is on its way. */
+function glideScroll(
+  node: HTMLElement,
+  target: (node: HTMLElement) => number,
+  scrollTo: (offset: number) => void,
+  signal: AbortSignal,
+) {
+  const view = node.ownerDocument.defaultView ?? window;
+  const start = node.scrollTop;
+  const by = target(node) - start;
+  const furthest = FURTHEST_JUMP * node.clientHeight;
+  const skips = Math.abs(by) > furthest;
+  if (motionPreference(node) !== "full") {
+    scrollTo(target(node));
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    const from = view.performance.now();
+    const step = (now: number) => {
+      if (signal.aborted) return resolve();
+      const part = (now - from) / GLIDE_MS;
+      const gone = glideAt(part);
+      const end = target(node);
+      const way = skips ? Math.sign(by) * furthest : end - start;
+      scrollTo(gone < GLIDE_PEAK ? start + way * gone : end - way * (1 - gone));
+      if (part < 1) view.requestAnimationFrame(step);
+      else resolve();
+    };
+    view.requestAnimationFrame(step);
+  });
+}
+
 async function scrollToTimelineBoundary(
   viewport: TimelineViewport,
   list: LegendListRef,
@@ -183,18 +217,14 @@ async function scrollToTimelineBoundary(
   signal.addEventListener("abort", cancelListScroll, { once: true });
   const target = key === "Home" ? () => 0 : measuredEndOffset;
   try {
-    const start = viewport.scrollNode.scrollTop;
-    if (start !== target(viewport.scrollNode)) {
-      // A frame can cross the entire render buffer. Let the list mount its rows before paint.
-      await animatePageScroll(
-        (progress) => {
-          const offset = start + (target(viewport.scrollNode) - start) * progress;
-          void list.scrollToOffset({ offset, animated: false });
-        },
+    // A frame can cross the entire render buffer. Let the list mount its rows before paint.
+    if (viewport.scrollNode.scrollTop !== target(viewport.scrollNode))
+      await glideScroll(
+        viewport.scrollNode,
+        target,
+        (offset) => void list.scrollToOffset({ offset, animated: false }),
         signal,
-        getPageScrollEnv(view),
       );
-    }
     if (!signal.aborted) await settleListScroll(list, target, () => signal.aborted);
   } finally {
     signal.removeEventListener("abort", cancelListScroll);
@@ -367,7 +397,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     setShowScrollToBottom(false);
     setTimelineAnchor(releaseChatTimelineAnchor);
   };
-  const scrollToEnd = (animated: boolean = false) => {
+  const scrollToEnd = () => {
     followEnd();
     // The anchored end space must be gone before the scroll measures, or the
     // list lands short of the real end.
@@ -376,11 +406,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       const isCancelled = () =>
         readCurrentVisit() !== visit || readCurrentFollow().mode !== "following";
       if (!list || isCancelled()) return;
-      void Promise.resolve(
-        list.scrollToEnd?.({
-          animated: animated && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-        }),
-      ).then(() =>
+      void Promise.resolve(list.scrollToEnd?.({ animated: false })).then(() =>
         settleListScroll(
           list,
           measuredEndOffset,

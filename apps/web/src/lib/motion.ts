@@ -25,9 +25,13 @@ export const MOVE_EASING = "cubic-bezier(0.65, 0, 0.35, 1)";
 export const GLIDE_MS = 480;
 export const GLIDE_OMEGA = 17;
 const GLIDE_RATE = GLIDE_OMEGA * (GLIDE_MS / 1000);
-const glideAt = (part: number) => 1 - (1 + GLIDE_RATE * part) * Math.exp(-GLIDE_RATE * part);
+const springAt = (part: number) => 1 - (1 + GLIDE_RATE * part) * Math.exp(-GLIDE_RATE * part);
+/** How far along the house spring is, from 0 to 1, that part of its time in. */
+export const glideAt = (part: number) => springAt(Math.min(1, Math.max(0, part))) / springAt(1);
+/** Where it is at its fastest. */
+export const GLIDE_PEAK = glideAt(1 / GLIDE_RATE);
 export const GLIDE_EASING = `linear(${Array.from({ length: 49 }, (_, index) =>
-  (glideAt(index / 48) / glideAt(1)).toFixed(4),
+  glideAt(index / 48).toFixed(4),
 ).join(", ")})`;
 export const DISCLOSURE_EASING = GLIDE_EASING;
 

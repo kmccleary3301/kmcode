@@ -793,10 +793,27 @@ export type WorkEntryDeviceOperation =
   | { readonly kind: "call"; readonly toolName: string; readonly input: unknown }
   | { readonly kind: "lookup"; readonly toolName: string };
 
-/** The call or usage lookup represented by an OMP tool-device turn item. */
+// Some agents call the app's own tools from the shell, plain or in a loop that waits for a result.
+const APP_TOOL_COMMAND =
+  /^(?:(?:while|until|for)\b[^;]*;\s*do\s+|sleep\s+[\d.]+\w?\s*(?:;|&&)\s*)*(?:\w+=\$\()?(mcp__[\w-]+?__\w+)\b(?:\s+(?:-j|--json)\s+'([^']*)')?/u;
+
+function appToolCommand(command: string): WorkEntryDeviceOperation | null {
+  if (!command.includes("mcp__")) return null;
+  const [, toolName, json] = APP_TOOL_COMMAND.exec(commandHeadline(command).text) ?? [];
+  if (toolName === undefined || resolveT3McpToolDefinition(toolName) === null) return null;
+  try {
+    return { kind: "call", toolName, input: json === undefined ? {} : JSON.parse(json) };
+  } catch {
+    // The shell filled part of it in, so only the tool is known.
+    return { kind: "call", toolName, input: {} };
+  }
+}
+
+/** The call or usage lookup represented by an OMP tool-device turn item, or by a shell command. */
 export function workEntryDeviceOperation(
   item: OrchestrationV2TurnItem | undefined,
 ): WorkEntryDeviceOperation | null {
+  if (item?.type === "command_execution") return appToolCommand(item.input);
   if (item?.type === "file_change") {
     const toolName = parseToolDeviceName(item.fileName);
     return toolName === undefined

@@ -213,7 +213,12 @@ export function workEntryIconName(workEntry: TimelineWorkEntry): WorkEntryIconNa
 const THOUGHT_PREVIEW_SOURCE_MAX_LENGTH = 8_192;
 const THOUGHT_PREVIEW_MAX_LENGTH = 2_048;
 
+// A thought that opens with a heading is named by it alone, live and settled.
+const THOUGHT_HEADING = /^\s*(\*\*[^*\r\n]+\*\*)[ \t]*\r?(?:\n|$)/;
+
 export function sliceThoughtPreviewSource(text: string): string {
+  const heading = THOUGHT_HEADING.exec(text)?.[1];
+  if (heading !== undefined) return heading;
   return text.slice(
     0,
     splitsSurrogatePair(text, THOUGHT_PREVIEW_SOURCE_MAX_LENGTH)

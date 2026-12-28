@@ -592,6 +592,12 @@ describe("restored work-log presentation helpers", () => {
       input: { task: "Run checks" },
     });
     expect(workEntryDeviceOperation(fileChangeItem())).toBeNull();
+    expect(
+      workEntryDeviceOperation(
+        commandItem({ input: `sleep 240; ${deviceName} -j '{"task":"Run checks"}'` }),
+      ),
+    ).toEqual({ kind: "call", toolName: deviceName, input: { task: "Run checks" } });
+    expect(workEntryDeviceOperation(commandItem({ input: `rg ${deviceName}` }))).toBeNull();
   });
 
   it("extracts text from provider command output shapes", () => {

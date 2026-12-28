@@ -28,7 +28,7 @@ import {
 import { useCustomThemes } from "../../hooks/useCustomThemes";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { motionPreference } from "../../lib/motion";
-import { showBody } from "../../lib/pageTransitions";
+import { fadeIn } from "../../lib/pageTransitions";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
@@ -185,7 +185,7 @@ function PageTransitionsRow() {
                   body.current &&
                   motionPreference(body.current) === "full"
                 ) {
-                  showBody(body.current, second ? -14 : 14);
+                  fadeIn(body.current);
                 }
               }}
             >

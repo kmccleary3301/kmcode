@@ -65,12 +65,7 @@ async function setup(smooth = true) {
     navigate,
     ready: () => viewport.removeAttribute("data-timeline-loading"),
     root: doc.documentElement,
-    /** Where the new rows start from. `undefined` while they do not move. */
-    start: () =>
-      plane
-        .getAnimations()
-        .map((effect) => (effect.effect as KeyframeEffect).getKeyframes()[0]?.transform)
-        .find((transform) => transform !== undefined),
+    fadesIn: () => plane.getAnimations().length > 0,
     copies: () =>
       Array.from(
         screen.container.querySelectorAll<HTMLElement>("[data-page-ghost]"),
@@ -79,13 +74,11 @@ async function setup(smooth = true) {
   };
 }
 
-it("brings a thread in from its side of the list while the one before it leaves", async () => {
+it("fades the thread before it out over the next one", async () => {
   await using screen = await setup();
   await screen.navigate("last");
-  expect(screen.start()).toBe("translateY(28px)");
   expect(screen.copies()).toEqual(["middle text"]);
   await screen.navigate("first");
-  expect(screen.start()).toBe("translateY(-28px)");
   expect(screen.copies()).toEqual(["last text", "middle text"]);
 });
 
@@ -93,10 +86,8 @@ it("holds the thread before it until a slow one has its rows", async () => {
   await using screen = await setup();
   await screen.navigate("last", true);
   expect(screen.copies()).toEqual(["middle text held"]);
-  expect(screen.start()).toBeUndefined();
   screen.ready();
-  await vi.waitFor(() => expect(screen.start()).toBe("translateY(28px)"));
-  expect(screen.copies()).toEqual(["middle text"]);
+  await vi.waitFor(() => expect(screen.copies()).toEqual(["middle text"]));
 });
 
 it("keeps the thread the reader saw when they choose again before the first choice showed", async () => {
@@ -105,7 +96,7 @@ it("keeps the thread the reader saw when they choose again before the first choi
   await screen.navigate("first", true);
   expect(screen.copies()).toEqual(["middle text held"]);
   screen.ready();
-  await vi.waitFor(() => expect(screen.start()).toBe("translateY(-28px)"));
+  await vi.waitFor(() => expect(screen.copies()).toEqual(["middle text"]));
 });
 
 it("lets the reader see a thread load once it takes too long", async () => {
@@ -114,12 +105,14 @@ it("lets the reader see a thread load once it takes too long", async () => {
   await screen.navigate("last", true);
   vi.advanceTimersByTime(600);
   expect(screen.copies()).toEqual(["middle text"]);
+  screen.ready();
+  await vi.waitFor(() => expect(screen.fadesIn()).toBe(true));
 });
 
 it("cuts on Instant", async () => {
   await using screen = await setup(false);
   await screen.navigate("first");
-  expect(screen.start()).toBeUndefined();
+  expect(screen.fadesIn()).toBe(false);
   expect(screen.copies()).toEqual([]);
 });
 
@@ -132,6 +125,6 @@ it("cuts under reduced motion even with Smooth selected", async () => {
     );
   await using screen = await setup();
   await screen.navigate("first");
-  expect(screen.start()).toBeUndefined();
+  expect(screen.fadesIn()).toBe(false);
   expect(screen.copies()).toEqual([]);
 });

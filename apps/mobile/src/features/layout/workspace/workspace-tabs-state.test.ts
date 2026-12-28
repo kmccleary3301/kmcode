@@ -159,8 +159,8 @@ vi.mock("react-native-reanimated", async () => {
     LayoutAnimationConfig: ({ children }: { children: ReactNode }) => children,
   };
 });
-vi.mock("../../../components/ui/Motion", () => ({
-  PageSettle: ({ children }: { children: ReactNode }) => children,
+vi.mock("../../../components/ui/Motion", async () => ({
+  FadePane: (await import("react-native")).View,
 }));
 vi.mock("react-native-safe-area-context", async () => {
   const { createContext, useContext } = await import("react");

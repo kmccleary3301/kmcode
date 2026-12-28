@@ -27,7 +27,6 @@ import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "./components/ui/AppText";
 import { androidWorkspaceDestinationAnimation } from "./lib/android-workspace-navigation";
-import { PageSettle } from "./components/ui/Motion";
 import { useMobilePresentation } from "./features/settings/appearance/AppearancePreferencesProvider";
 import { FILE_PATH_LINK_PARAM } from "./lib/appLinking";
 import { getCompactBrandHeaderOptions } from "./features/layout/workspace/brand-header-options";
@@ -1071,13 +1070,6 @@ function GuardedScreenLayout(props: {
   readonly children: ReactNode;
   readonly route: { readonly name: string; readonly params?: object | undefined };
 }) {
-  const thread =
-    Platform.OS === "android" && props.route.name === "Thread"
-      ? (props.route.params as ReactNavigation.RootParamList["Thread"])
-      : undefined;
-  const selection = thread?.threadId
-    ? JSON.stringify([thread.environmentId, thread.threadId])
-    : null;
   return (
     <RenderErrorBoundary
       resetKeys={[props.route.params]}
@@ -1085,11 +1077,7 @@ function GuardedScreenLayout(props: {
         <ScreenRenderFallback {...fallback} routeName={props.route.name} />
       )}
     >
-      {Platform.OS === "android" && props.route.name === "Thread" ? (
-        <PageSettle identity={selection}>{props.children}</PageSettle>
-      ) : (
-        props.children
-      )}
+      {props.children}
       {FULL_SCREEN_MODAL_ROUTES.has(props.route.name) ? <AccountSheetHost /> : null}
     </RenderErrorBoundary>
   );

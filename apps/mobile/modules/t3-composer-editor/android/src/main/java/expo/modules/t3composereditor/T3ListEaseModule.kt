@@ -77,6 +77,10 @@ class T3ListEaseModule : Module() {
       })
     }.runOnQueue(Queues.MAIN)
 
+    Function("coverSession") { SessionFade.cover(appContext.currentActivity) }
+
+    AsyncFunction("uncoverSession") { SessionFade.uncover() }.runOnQueue(Queues.MAIN)
+
     View(T3ListEaseView::class) {
       Prop("barColor") { view: T3ListEaseView, value: Int -> view.barColor = value }
       Prop("pageColor") { view: T3ListEaseView, value: Int -> view.pageColor = value }
@@ -350,8 +354,11 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       cover.layout(0, 0, width, height)
       if (ready && cover.alpha != 0f) {
         cover.alpha = 0f
+        // The page before fades into this one, so it has to be all there.
+        val replaces = SessionFade.covers
+        SessionFade.uncover()
         val last = (cover as? ViewGroup)?.getChildAt(cover.childCount - 1)
-        if (last != null && barColor != 0 && ValueAnimator.areAnimatorsEnabled()) {
+        if (!replaces && last != null && barColor != 0 && ValueAnimator.areAnimatorsEnabled()) {
           barsEnd = last.bottom + (20 * scale).roundToInt()
           arrivedAt = now
           invalidate()

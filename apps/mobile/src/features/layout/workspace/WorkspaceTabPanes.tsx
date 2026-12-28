@@ -6,9 +6,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { StyleSheet, View } from "react-native";
+import { View } from "react-native";
 
-import { PageSettle } from "../../../components/ui/Motion";
+import { FadePane } from "../../../components/ui/Motion";
 import { cn } from "../../../lib/cn";
 import { NativeWorkspaceTabActivityContext } from "../../../native/v5-workspace-context";
 
@@ -25,7 +25,8 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   /** The page color. A pane covers the one under it, so it must be opaque. */
   readonly className?: string;
 }) {
-  const [visited, setVisited] = useState<readonly Tab[]>(() => [props.selected]);
+  const [first] = useState(props.selected);
+  const [visited, setVisited] = useState<readonly Tab[]>([first]);
   const prewarm = props.prewarm;
   const warm = prewarm === undefined || visited.includes(prewarm);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- let the first list draw before warming the virtualized rows of a second tab
@@ -42,21 +43,21 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
     setVisited([...visited, props.selected]);
   }
   return (
-    <PageSettle identity={props.selected}>
-      <View className="flex-1">
-        {props.tabs.map((tab) =>
-          visited.includes(tab) ? (
-            <WorkspaceTabPane
-              key={tab}
-              tab={tab}
-              active={tab === props.selected}
-              className={props.className}
-              renderTab={props.renderTab}
-            />
-          ) : null,
-        )}
-      </View>
-    </PageSettle>
+    // Its own view, or the pane in front would also cover the bar next to it.
+    <View className="flex-1" collapsable={false}>
+      {props.tabs.map((tab) =>
+        visited.includes(tab) ? (
+          <WorkspaceTabPane
+            key={tab}
+            tab={tab}
+            active={tab === props.selected}
+            initial={tab === first}
+            className={props.className}
+            renderTab={props.renderTab}
+          />
+        ) : null,
+      )}
+    </View>
   );
 }
 
@@ -65,6 +66,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
 function WorkspaceTabPane<Tab extends string>(props: {
   readonly tab: Tab;
   readonly active: boolean;
+  readonly initial: boolean;
   readonly className?: string;
   readonly renderTab: (tab: Tab) => ReactNode;
 }) {
@@ -77,15 +79,16 @@ function WorkspaceTabPane<Tab extends string>(props: {
   const activity = { active: props.active, isActive: () => activeRef.current };
   return (
     <NativeWorkspaceTabActivityContext value={activity}>
-      <View
+      <FadePane
+        active={props.active}
+        initial={props.initial}
         className={cn("bg-screen", props.className)}
-        style={[StyleSheet.absoluteFill, { opacity: props.active ? 1 : 0 }]}
         pointerEvents={props.active ? "auto" : "none"}
         importantForAccessibility={props.active ? "auto" : "no-hide-descendants"}
         accessibilityElementsHidden={!props.active}
       >
         {props.renderTab(props.tab)}
-      </View>
+      </FadePane>
     </NativeWorkspaceTabActivityContext>
   );
 }

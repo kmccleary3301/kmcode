@@ -1,6 +1,6 @@
 import { keyboardPageChange } from "../../features/layout/workspace/page-input";
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Platform, View, type ViewProps } from "react-native";
+import { Platform, StyleSheet, View, type ViewProps } from "react-native";
 import Animated, {
   FadeIn,
   FadeOut,
@@ -11,7 +11,7 @@ import Animated, {
   withTiming,
   type ExitAnimationsValues,
 } from "react-native-reanimated";
-import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
+import { scheduleOnRN } from "react-native-worklets";
 
 import { useMobilePresentation } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useReduceMotionEnabled } from "../../lib/appState";
@@ -211,42 +211,41 @@ export function MotionStage({
   return <View {...props} />;
 }
 
-// A single retained layer owns the settle. A new selection during a settle lands at once.
-export function PageSettle({
-  identity,
+/**
+ * One of several pages in the same place. The next fades in over the last, which stays whole until
+ * it is covered, so the ground never shows between them. Each page has to be opaque.
+ */
+export function FadePane({
+  active,
+  initial,
   preview = false,
-  children,
-}: {
-  readonly identity: string | number | null;
+  style,
+  ...props
+}: ViewProps & {
+  readonly active: boolean;
+  /** The page that was there first does not arrive. */
+  readonly initial: boolean;
   readonly preview?: boolean;
-  readonly children: ReactNode;
 }) {
   const { animatePages } = useMobilePresentation();
-  const previous = useRef(identity);
-  const progress = useSharedValue(1);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- send only committed selections to the UI thread, keeping the editor and list mounted
+  const opacity = useSharedValue(initial ? 1 : 0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fades on the UI thread, from wherever an earlier switch had got to
   useLayoutEffect(() => {
-    const changed = previous.current !== null && identity !== null && previous.current !== identity;
-    previous.current = identity;
-    const play = changed && animatePages && (preview || !keyboardPageChange());
-    scheduleOnUI(() => {
-      "worklet";
-      if (!play || progress.get() < 1) {
-        progress.set(1);
-        return;
-      }
-      progress.set(0);
-      progress.set(withTiming(1, { duration: 160, easing: MOBILE_EASING.enter }));
-    });
-  }, [animatePages, identity, preview, progress]);
-  const style = useAnimatedStyle(() => ({
-    opacity: 0.6 + progress.get() * 0.4,
-    transform: [{ translateY: (1 - progress.get()) * 6 }],
-  }));
+    const duration = animatePages && (preview || !keyboardPageChange()) ? MOBILE_MOTION.enter : 0;
+    const timing = { duration, easing: MOBILE_EASING.enter, reduceMotion: ReduceMotion.Never };
+    opacity.set(
+      active
+        ? withTiming(1, timing)
+        : withDelay(duration, withTiming(0, { ...timing, duration: 0 }), ReduceMotion.Never),
+    );
+  }, [active, animatePages, opacity, preview]);
+  const fade = useAnimatedStyle(() => ({ opacity: opacity.get() }));
   return (
-    <Animated.View className="flex-1" style={style} needsOffscreenAlphaCompositing>
-      {children}
-    </Animated.View>
+    <Animated.View
+      {...props}
+      needsOffscreenAlphaCompositing
+      style={[StyleSheet.absoluteFill, { zIndex: active ? 1 : 0 }, style, fade]}
+    />
   );
 }
 

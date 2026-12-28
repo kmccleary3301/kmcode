@@ -5,7 +5,7 @@ import { View } from "react-native";
 import { AppText } from "../../../../components/ui/AppText";
 import { Button } from "../../../../components/ui/Button";
 import { ListChoiceRow } from "../../../../components/ui/ListChoiceRow";
-import { PageSettle } from "../../../../components/ui/Motion";
+import { FadePane } from "../../../../components/ui/Motion";
 import { useReduceMotionEnabled } from "../../../../lib/appState";
 import { saveMobilePreferences } from "../../../../state/preferences";
 import { useAtomCommand } from "../../../../state/use-atom-command";
@@ -86,17 +86,28 @@ function PagePreview() {
         </View>
         <View className="flex-1 gap-3 p-4">
           <View className="h-2 w-1/2 rounded-full bg-foreground-secondary" />
-          <PageSettle identity={Number(second)} preview>
-            <View className="gap-2">
-              {(second ? [65, 100, 80] : [100, 82, 53]).map((width) => (
-                <View
-                  key={width}
-                  className="h-1.5 rounded-full bg-foreground-muted/40"
-                  style={{ width: `${width}%` }}
-                />
-              ))}
-            </View>
-          </PageSettle>
+          <View className="flex-1">
+            {[
+              [100, 82, 53],
+              [65, 100, 80],
+            ].map((widths, index) => (
+              <FadePane
+                key={widths.join()}
+                active={index === Number(second)}
+                initial={index === 0}
+                preview
+                className="gap-2 bg-screen"
+              >
+                {widths.map((width) => (
+                  <View
+                    key={width}
+                    className="h-1.5 rounded-full bg-foreground-muted/40"
+                    style={{ width: `${width}%` }}
+                  />
+                ))}
+              </FadePane>
+            ))}
+          </View>
         </View>
       </View>
       <View>

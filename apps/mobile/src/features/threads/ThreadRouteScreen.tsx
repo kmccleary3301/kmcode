@@ -852,12 +852,13 @@ function ThreadRouteContent(
           input: { threadId: selectedThread.id },
         });
       },
-      onLoadThrough: (throughEntryId: string) => {
-        void loadEarlierHistory({
+      onLoadThrough: async (throughEntryId: string) => {
+        const result = await loadEarlierHistory({
           environmentId: selectedThread.environmentId,
           // The feed draws gaps, so a message far back loads as the page around it.
           input: { threadId: selectedThread.id, throughEntryId, detach: true },
         });
+        return result._tag === "Success" ? result.value._tag : "error";
       },
     };
   })();

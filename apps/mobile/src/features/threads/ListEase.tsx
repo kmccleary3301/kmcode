@@ -9,6 +9,8 @@ export interface ListEaseProps {
   readonly cue: string | null;
   readonly openingInset: number;
   readonly openingOffset: number;
+  /** The list looks for a message. The page it leaves stays on screen until it is there. */
+  readonly jumping: boolean;
   /** The view whose top is where the transcript ends, above the composer and what stands on it. */
   readonly feedEdge: number;
   /** The first message holds the top while the thread is short, so new rows move nothing. */

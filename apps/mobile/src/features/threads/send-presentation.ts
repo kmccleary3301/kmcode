@@ -192,7 +192,8 @@ export class SendPresentation {
       this.changed();
     }
     for (const id of this.attempts.keys()) this.remove(id);
-    this.prior = [];
+    // The rows on screen stay. A return that changes none of them commits nothing, and the
+    // next send would hold back the whole conversation.
     this.mounted.clear();
   }
 

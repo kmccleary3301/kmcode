@@ -516,6 +516,24 @@ describe("local send handoff", () => {
     expect(during()).toEqual([]);
   });
 
+  it("keeps the conversation when a send follows a return that changed nothing", async () => {
+    vi.useFakeTimers();
+    const sends = new SendPresentation();
+    const page = [prompt("earlier"), answer("reply")];
+    sends.committed(page);
+    sends.leave();
+    const flight = Promise.withResolvers<boolean>();
+    sends.begin("send", flight.promise);
+    expect(sends.present(page, "a", "b", "c")).toEqual(page);
+    expect(
+      sends
+        .present([...page, prompt("send"), answer("next")], "a", "b", "c")
+        .map((row) => row.id)
+        .slice(0, 3),
+    ).toEqual(["earlier", "reply", "send"]);
+    sends.leave();
+  });
+
   it("holds a whole first packet only for its other half, without holding a stream", async () => {
     vi.useFakeTimers();
     const sends = new SendPresentation();

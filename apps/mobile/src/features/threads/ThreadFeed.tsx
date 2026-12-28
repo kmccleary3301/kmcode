@@ -535,6 +535,10 @@ const VIEWED_IMAGE_GAP = 8;
 const USER_BUBBLE_HORIZONTAL_PADDING = 3.5 * 3.5;
 const ASSISTANT_ROW_HORIZONTAL_PADDING = 3.5;
 
+/** How long a jump to a message may keep looking for it. */
+const JUMP_LIMIT_MS = 12_000;
+const JUMP_GONE_MS = 2_500;
+
 function nowTimestampMs(): number {
   return performance.now();
 }
@@ -545,7 +549,7 @@ export interface ThreadFeedHistoryControls {
   readonly error: string | null;
   readonly onLoadEarlier: () => void;
   /** Loads the entry: the history down to it, or the page around it when it is far back. */
-  readonly onLoadThrough: (entryId: string) => void;
+  readonly onLoadThrough: (entryId: string) => Promise<"loaded" | "noop" | "busy" | "error">;
   readonly gaps: ReadonlyArray<ThreadHistoryGapSeam>;
   readonly onLoadGap: (seamItemId: string) => Promise<unknown>;
   /** A visible turn item holds a deferred turn fold, which can hide a jump target. */
@@ -2523,11 +2527,14 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
     [reveals, message.runId],
   );
   // A packet can contain a whole message. Give the native pacer a stream to drain even
-  // in that case. An existing stream opened mid-answer starts at its current text.
+  // in that case, unless its turn is over: pacing would take the actions away again.
+  // An existing stream opened mid-answer starts at its current text.
   const [initialText] = useState(() =>
     EASES_ROWS && !bornLive && message.streaming ? renderedText : null,
   );
-  const [firstPacket, setFirstPacket] = useState(bornLive && !message.streaming);
+  const [firstPacket, setFirstPacket] = useState(
+    bornLive && !message.streaming && !mountedWithMeta,
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The native view must commit the live packet before the end-of-stream flag.
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- Only once for a row born complete, never on word updates.
@@ -2550,7 +2557,8 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   const hasWideBlock = hasWideMarkdownBlock(renderedText, WIDE_MARKDOWN_BLOCK_OPTIONS);
   const readAloudId = `${props.environmentId}:${props.threadId}:${message.id}`;
   const content = (
-    <View
+    <Animated.View
+      entering={mountedWithMeta && bornLive ? FADE_IN : undefined}
       // Android can draw newly revealed lines before the list commits the taller
       // cell. Keep them inside the reply's measured bounds until that layout lands.
       className={cn(
@@ -2595,7 +2603,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       {showAssistantMeta && !streaming ? props.recap : null}
       {showAssistantMeta && !streaming ? (
         <Animated.View
-          entering={mountedWithMeta && !bornLive ? undefined : FADE_IN}
+          entering={mountedWithMeta ? undefined : FADE_IN}
           className={
             props.minimal ? "mt-1 flex-row flex-wrap items-center" : "mt-1 flex-row items-center"
           }
@@ -2640,7 +2648,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
           </Text>
         </Animated.View>
       ) : null}
-    </View>
+    </Animated.View>
   );
 
   const gallery =
@@ -5672,38 +5680,54 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const history = props.historyControls;
   const canPage =
     !!history && (history.hasMoreHistory || history.gaps.length > 0 || history.hasDeferredTurnWork);
-  const loadJump = useEffectEvent((page: boolean) => {
-    if (!sourceId) return;
-    if (history && page) {
-      history.onLoadThrough(sourceId);
-      return;
-    }
-    void listRef.current?.scrollToEnd({ animated: false });
-    showToast(history?.error ?? gt`This message is no longer available.`);
-    props.onJumpedToMessage?.();
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Only a live snapshot can establish that paging has finished. A cached page can have no history controls.
-  useEffect(() => {
+  const loadJump = useEffectEvent(async () => {
+    // Only a live snapshot can tell that there is nothing left to load.
     if (
-      !sourceId ||
-      sourceLoaded ||
       props.contentPresentation.kind !== "ready" ||
       props.catchingUp ||
       props.syncing ||
       history?.loading
     )
-      return;
-    loadJump(canPage && !history?.error);
-  }, [
-    sourceId,
-    sourceLoaded,
-    props.contentPresentation.kind,
-    props.catchingUp,
-    props.syncing,
-    history?.loading,
-    history?.error,
-    canPage,
-  ]);
+      return "waiting";
+    return canPage && sourceId ? history.onLoadThrough(sourceId) : "noop";
+  });
+  const giveUpJump = useEffectEvent((gone: boolean) => {
+    void listRef.current?.scrollToEnd({ animated: false });
+    showToast(
+      gone
+        ? gt`This message is no longer available.`
+        : (history?.error ?? gt`Could not load earlier activity.`),
+    );
+    props.onJumpedToMessage?.();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Pages toward a message the thread does not hold yet, and never leaves its bars up for good.
+  useEffect(() => {
+    if (!sourceId || sourceLoaded) return;
+    let stopped = false;
+    const stop = (gone: boolean) => {
+      if (stopped) return;
+      stopped = true;
+      giveUpJump(gone);
+    };
+    const limit = setTimeout(stop, JUMP_LIMIT_MS, false);
+    // A thread opened again shows its rows before its history can answer, and says there is
+    // nothing to load. Only the same answer for a while means the message is gone.
+    const seek = async () => {
+      let progress = Date.now();
+      while (!stopped) {
+        const result = await loadJump();
+        if (result === "error") return stop(false);
+        if (result !== "noop") progress = Date.now();
+        else if (Date.now() - progress > JUMP_GONE_MS) return stop(true);
+        await new Promise((next) => setTimeout(next, result === "loaded" ? 0 : 100));
+      }
+    };
+    void seek();
+    return () => {
+      stopped = true;
+      clearTimeout(limit);
+    };
+  }, [sourceId, sourceLoaded]);
   const landJump = useEffectEvent((index: number) => {
     const list = listRef.current;
     const entry = groupedFeed[index];
@@ -5726,7 +5750,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           )
         : 0;
     const measure = () => {
-      if (cancelled || listRef.current !== list) return null;
+      // The list can hand out a new handle on any commit. A new thread cancels this jump.
+      if (cancelled || !listRef.current) return null;
       const state = list.getState();
       if (state.indexByKey(entry.id) !== index) return null;
       const row = state.elementAtIndex(index)?.firstElementChild;
@@ -6926,6 +6951,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             pinned={anchoredEndSpace !== undefined}
             openingInset={pinOpeningRows || openingIndex !== null ? bottomContentInset : -1}
             openingOffset={jumpPlacement.viewOffset ?? -1}
+            jumping={!!sourceId && openingIndex === null && jumpIndex !== null && jumpIndex >= 0}
             feedEdge={props.feedEdge}
             launchSend={props.launchSend}
             topInset={anchorTopInset}

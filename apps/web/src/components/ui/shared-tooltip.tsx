@@ -34,8 +34,10 @@ import {
 // Wait for a rest on the first trigger only.
 const OPEN_DELAY_MS = 300;
 const REOPEN_WINDOW_MS = 400;
-// Time to travel from the trigger into a hoverable popup.
+// Time to travel from the trigger into a hoverable popup, or across the gap to the next trigger.
 const CLOSE_GRACE_MS = 100;
+// A closed popup is still on screen, fading, for this long.
+const EXIT_MS = 150;
 
 interface SharedTooltipContent {
   readonly render: () => ReactNode;
@@ -54,8 +56,10 @@ interface SharedTooltipState extends SharedTooltipContent {
   readonly anchor: HTMLElement;
   readonly positionAnchor: ReturnType<typeof createPositionAnchor> | undefined;
   readonly open: boolean;
-  /** Jump to the new anchor instead of sliding there from the previous one. */
+  /** Jump to the new anchor instead of gliding there from the previous one. */
   readonly instant: boolean;
+  /** Keyboard focus shows and moves it without any motion. */
+  readonly immediate: boolean;
 }
 
 interface HoveredTrigger {
@@ -100,6 +104,12 @@ function setAriaDescribedBy(element: HTMLElement, id: string, present: boolean) 
     : tokens.filter((token) => token !== id);
   if (next.length > 0) element.setAttribute("aria-describedby", next.join(" "));
   else element.removeAttribute("aria-describedby");
+}
+
+// Gliding between unlike tooltips (a row's side card and its button's label) sweeps the popup across
+// the row under the pointer, stealing its hover; only like tooltips, as down a list, glide.
+function isLikePlacement(a: SharedTooltipContent, b: SharedTooltipContent) {
+  return a.side === b.side && a.align === b.align && a.variant === b.variant;
 }
 
 function createPositionAnchor(anchor: HTMLElement) {
@@ -152,13 +162,6 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     safePolygon.current = null;
     active.stop();
   };
-  const closeNow = (anchor: HTMLElement) => {
-    clearTimer();
-    if (current.current?.anchor !== anchor || !current.current.open) return;
-    lastClosedAt.current = performance.now();
-    current.current.positionAnchor?.freeze();
-    commit({ ...current.current, open: false });
-  };
   const findHoveredAncestor = (
     relatedTarget: EventTarget | null,
   ): [HTMLElement, HoveredTrigger] | null => {
@@ -176,17 +179,21 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     const show: SharedTooltipApi["show"] = (anchor, content, immediate) => {
       stopSafePolygon();
       clearTimer();
-      const reopen = performance.now() - lastClosedAt.current < REOPEN_WINDOW_MS;
+      const last = current.current;
+      const closedFor = performance.now() - lastClosedAt.current;
+      const onScreen = last !== null && (last.open || closedFor < EXIT_MS);
       const next = {
         ...content,
         anchor,
         positionAnchor: content.holdPositionOnExit ? createPositionAnchor(anchor) : undefined,
         open: true,
-        instant: immediate || reopen || current.current?.open === true,
+        instant:
+          immediate || (onScreen && last.anchor !== anchor && !isLikePlacement(last, content)),
+        immediate,
       };
       // A Root that mounts open skips Base UI's mount transition, so the popup would slide in from (0,0).
-      if (!current.current) flushSync(() => commit({ ...next, open: false }));
-      if (next.instant) {
+      if (!last) flushSync(() => commit({ ...next, open: false }));
+      if (immediate || last?.open || closedFor < REOPEN_WINDOW_MS) {
         commit(next);
         return;
       }
@@ -276,7 +283,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
                   return;
                 }
               }
-              closeNow(anchor);
+              hide(anchor);
             },
           });
           if (tracker.active) {
@@ -385,6 +392,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
             collisionAvoidance={state.collisionAvoidance}
             variant={state.variant ?? "default"}
             instantPosition={state.instant}
+            data-instant={state.immediate || undefined}
             className={cn("pointer-events-auto", state.className)}
             onMouseEnter={() => api.holdOpen()}
             onMouseLeave={(event) => {

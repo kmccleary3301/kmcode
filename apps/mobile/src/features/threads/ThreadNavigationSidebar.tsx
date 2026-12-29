@@ -437,7 +437,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     hasRows: listItems.length > 0,
     searching: searchActive || searching,
   });
-  const arrivals = useListArrivals(listItems, props.visible && tabActive && !searching);
+  const arrivals = useListArrivals(listItems, !searching, { away: !props.visible || !tabActive });
   const iosListPaddingBottom = Math.max(noticeClearance, Math.max(insets.bottom, 16) + 16);
   const androidListPaddingBottom = Math.max(
     // The list ends this inset above the bottom the notice measures from.

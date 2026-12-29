@@ -86,14 +86,16 @@ export function useListMotion({
 }
 
 // The list assigns cells to new rows a moment after the commit that adds them.
-const CELL_WAIT_MS = 100;
+const CELL_WAIT_MS = 300;
 
-// The rows below are still gliding clear of the gap, so the new one waits for them.
-function arrive(opacity: SharedValue<number>, index: number, reduced: boolean) {
+// By now the rows below have glided clear of the gap, so no two rows are read over each other.
+const CLEARED_MS = 160;
+
+function arrive(opacity: SharedValue<number>, delay: number, reduced: boolean) {
   opacity.set(0);
   opacity.set(
     withDelay(
-      reduced ? 0 : MOBILE_MOTION.stagger + arrivalDelay(index),
+      reduced ? 0 : delay,
       withTiming(1, {
         duration: reduced ? MOBILE_MOTION.adjust : MOBILE_MOTION.enter,
         easing: MOBILE_EASING.arrive,
@@ -120,6 +122,34 @@ interface Departure {
 
 type Kinds = ReadonlyMap<string, string>;
 
+const NONE_CROSSING: ReadonlySet<string> = new Set();
+
+/**
+ * The rows that would have to pass others on the way to their new place. The longest run that keeps
+ * its order stays, so one row that jumps to the top does not count as many that sink.
+ */
+function crossing(before: Kinds, now: Kinds): ReadonlySet<string> {
+  const places = new Map([...before.keys()].map((key, index) => [key, index]));
+  const kept = [...now.keys()].filter((key) => places.has(key));
+  const order = kept.map((key) => places.get(key)!);
+  const ends: number[] = [];
+  const previous = order.map((place, index) => {
+    let low = 0;
+    let high = ends.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (order[ends[middle]!]! < place) low = middle + 1;
+      else high = middle;
+    }
+    ends[low] = index;
+    return low > 0 ? ends[low - 1]! : -1;
+  });
+  if (ends.length === kept.length) return NONE_CROSSING;
+  const moved = new Set(kept);
+  for (let index = ends.at(-1)!; index >= 0; index = previous[index]!) moved.delete(kept[index]!);
+  return moved;
+}
+
 const NONE_LEAVING: readonly Departure[] = [];
 
 class Arrivals {
@@ -129,7 +159,7 @@ class Arrivals {
   private leaving = NONE_LEAVING;
   private departures = 0;
   private frame: RefObject<ViewInstance | null> | null = null;
-  /** Rows the last insertion added that had no cell yet, and when it was. */
+  /** Rows the last insertion added that had no cell yet with their delays, and when it was. */
   private waiting = { keys: new Map<string, number>(), since: 0, reduced: false };
 
   draw(key: string, kind: string, row: ReactNode, view: RefObject<ViewInstance | null>) {
@@ -158,18 +188,28 @@ class Arrivals {
     };
   }
 
+  /** Rows that would slide through others. Without a view to leave in, they have to. */
+  crossing(before: Kinds, now: Kinds) {
+    return this.frame ? crossing(before, now) : NONE_CROSSING;
+  }
+
   /**
    * Runs in the commit that changes the rows, before the list has moved their cells. A row that
-   * only goes further than the list is high does not glide there, so it leaves like a removed one.
+   * passes others, or goes further than the list is high, leaves like a removed one.
    */
-  leave(before: Kinds, now: Kinds, placeOf: ((key: string) => number | undefined) | undefined) {
+  leave(
+    before: Kinds,
+    now: Kinds,
+    moved: ReadonlySet<string>,
+    placeOf: ((key: string) => number | undefined) | undefined,
+  ) {
     const frame = this.frame?.current?.getBoundingClientRect();
     if (!frame) return;
     const gone: Departure[] = [];
     for (const [key, last] of this.drawn) {
       const kind = before.get(key);
       const drawn = last.kind === kind ? last : last.was;
-      const place = now.get(key) === kind ? placeOf?.(key) : Infinity;
+      const place = now.get(key) === kind && !moved.has(key) ? placeOf?.(key) : Infinity;
       const box = drawn && place !== undefined && last.view.current?.getBoundingClientRect();
       if (!box || box.height === 0 || box.bottom <= frame.top || box.top >= frame.bottom) continue;
       const top = box.top - frame.top;
@@ -185,6 +225,7 @@ class Arrivals {
     this.leave(
       new Map([...this.drawn].map(([key, last]) => [key, last.kind])),
       new Map(),
+      NONE_CROSSING,
       undefined,
     );
   }
@@ -207,14 +248,18 @@ class Arrivals {
     for (const notify of this.listeners) notify();
   }
 
-  /** [changed] rows are drawn by another cell from now on, so theirs is no longer in place. */
-  add(keys: Iterable<string>, changed: ReadonlySet<string>, reduced: boolean) {
+  /**
+   * [coming] tells of each row whether others stand below it and have to make room first.
+   * [changed] rows are drawn by another cell from now on, so theirs is no longer in place.
+   */
+  add(coming: ReadonlyMap<string, boolean>, changed: ReadonlySet<string>, reduced: boolean) {
     const waiting = new Map<string, number>();
     let index = 0;
-    for (const key of keys) {
+    for (const [key, between] of coming) {
       const opacity = changed.has(key) ? undefined : this.cells.get(key);
-      if (opacity) arrive(opacity, index, reduced);
-      else waiting.set(key, index);
+      const delay = (between ? CLEARED_MS : MOBILE_MOTION.stagger) + arrivalDelay(index);
+      if (opacity) arrive(opacity, delay, reduced);
+      else waiting.set(key, delay);
       index++;
     }
     if (waiting.size > 0) this.waiting = { keys: waiting, since: performance.now(), reduced };
@@ -239,8 +284,8 @@ class Arrivals {
 
 // Only a data commit can start a fade, so a row scrolled into view later cannot replay its own.
 // A row whose [kindOf] changes, or whose [placeOf] below the list's top edge moves by more than the
-// list shows, leaves one cell and arrives in another. The first rows of a list are there with it,
-// unless they [followLoader].
+// list shows, leaves one cell and arrives in another. One that passes others does it in its own.
+// First rows are there with the list, unless they [followLoader]. Changes made [away] show later.
 export function useListArrivals<Item extends { readonly key: string }>(
   items: readonly Item[],
   enabled: boolean,
@@ -248,10 +293,12 @@ export function useListArrivals<Item extends { readonly key: string }>(
     kindOf,
     placeOf,
     followLoader = false,
+    away = false,
   }: {
     readonly kindOf?: (item: Item) => string;
     readonly placeOf?: (key: string) => number | undefined;
     readonly followLoader?: boolean;
+    readonly away?: boolean;
   } = {},
 ) {
   const { reduced } = useMobileMotion();
@@ -259,19 +306,24 @@ export function useListArrivals<Item extends { readonly key: string }>(
   const previous = useRef<Kinds | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends insertions to the UI thread once the list has committed the new data
   useLayoutEffect(() => {
+    if (enabled && away) return;
     const before = previous.current;
     const kinds = new Map(items.map((item) => [item.key, kindOf?.(item) ?? ""]));
     previous.current = enabled ? kinds : null;
     if (!enabled || !before || (before.size === 0 && !followLoader)) return;
-    arrivals.leave(before, kinds, placeOf);
+    const moved = arrivals.crossing(before, kinds);
+    arrivals.leave(before, kinds, moved, placeOf);
     const changed = new Set([...before.keys()].filter((key) => kinds.get(key) !== before.get(key)));
     const returning = new Set(arrivals.returning(before.keys(), placeOf));
-    arrivals.add(
-      [...kinds.keys()].filter((key) => !before.has(key) || changed.has(key) || returning.has(key)),
-      changed,
-      reduced,
-    );
-  }, [arrivals, items, enabled, kindOf, placeOf, followLoader, reduced]);
+    const coming: [string, boolean][] = [];
+    let above = false;
+    for (const key of [...kinds.keys()].reverse()) {
+      if (!before.has(key) || changed.has(key) || moved.has(key) || returning.has(key))
+        coming.push([key, above]);
+      else above = true;
+    }
+    arrivals.add(new Map(coming.reverse()), changed, reduced);
+  }, [arrivals, items, enabled, away, kindOf, placeOf, followLoader, reduced]);
   return arrivals;
 }
 

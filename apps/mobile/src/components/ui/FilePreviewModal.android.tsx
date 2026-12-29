@@ -174,6 +174,8 @@ function DocumentPreview(props: {
 function ImagePreviewHeader(
   props: Pick<FilePreviewViewerProps, "onAttachFile" | "onRequestClose"> & {
     readonly image: FilePreviewImage | undefined;
+    /** The picture the reader swiped away from. Its name leaves before this one's shows. */
+    readonly lastImage: FilePreviewImage | undefined;
   },
 ) {
   const gt = useGT();
@@ -186,6 +188,7 @@ function ImagePreviewHeader(
     <View className="bg-black/70" style={{ paddingTop: insets.top }}>
       <MediaPreviewHeader
         title={props.image?.name ?? gt`Image`}
+        lastTitle={props.lastImage?.name}
         media={mediaActions}
         closeAccessibilityLabel={gt`Close image`}
         onClose={props.onRequestClose}
@@ -203,11 +206,12 @@ function AndroidFilePreview(props: FilePreviewViewerProps) {
       images={source.images}
       initialIndex={source.selectedIndex}
       onRequestClose={props.onRequestClose}
-      renderHeader={(index, close) => (
+      renderHeader={(index, close, last) => (
         // Keyed by page so swiping away clears the busy state and aborts pending share preparation.
         <ImagePreviewHeader
           key={index}
           image={source.images[index]}
+          lastImage={last === undefined ? undefined : source.images[last]}
           onRequestClose={close}
           onAttachFile={props.onAttachFile}
         />

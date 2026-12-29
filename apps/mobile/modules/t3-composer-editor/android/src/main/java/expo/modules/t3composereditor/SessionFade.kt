@@ -27,7 +27,7 @@ internal object SessionFade {
   /** After this the reader sees the next session load. */
   private const val HOLD_MS = 350L
   private const val OUT_MS = 120f
-  private const val WAIT_MS = 40f
+  private const val WAIT_MS = 60f
   private const val IN_MS = 180f
   private const val COPY_LIMIT_MS = 60L
   private const val LONGEST_FRAME_MS = 34L

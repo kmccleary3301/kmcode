@@ -27,9 +27,11 @@ export function PageTransitionsSection() {
     const result = await save({ pageTransitions: value });
     if (request === revision.current) setFailed(AsyncResult.isFailure(result));
   };
+  const smooth = gt`Smooth slides pages and sheets into place. Shortcuts are always instant.`;
   return (
     <SettingsSection
       title={gt`Page transitions`}
+      longestFooter={smooth}
       problem={failed ? gt`Couldn’t save page transitions. Try again.` : undefined}
       footer={
         reduced
@@ -38,7 +40,7 @@ export function PageTransitionsSection() {
             ? gt`Motion is set to Immediate.`
             : pageTransitions === "instant"
               ? gt`Pages and sheets switch at once.`
-              : gt`Smooth slides pages and sheets into place. Shortcuts are always instant.`
+              : smooth
       }
     >
       <View accessibilityRole="radiogroup">

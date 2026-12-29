@@ -75,7 +75,8 @@ export function SegmentedControl<Value extends string | number>(
   const selectedPosition = useDerivedValue(() =>
     withTiming(selectedIndex, {
       duration: reduceMotion ? 0 : duration,
-      easing: MOBILE_EASING.move,
+      // The label changes with the tap, so the pill sets off at once too.
+      easing: MOBILE_EASING.enter,
     }),
   );
   const selectionStyle = useAnimatedStyle(() => {

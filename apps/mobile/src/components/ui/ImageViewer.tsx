@@ -70,7 +70,7 @@ interface Twin extends Size {
 interface ImageViewerProps {
   readonly images: readonly FilePreviewImage[];
   readonly initialIndex: number;
-  readonly renderHeader: (index: number, close: () => void) => ReactNode;
+  readonly renderHeader: (index: number, close: () => void, last: number | undefined) => ReactNode;
   readonly onRequestClose: () => void;
 }
 
@@ -301,6 +301,7 @@ export function ImageViewer(props: ImageViewerProps) {
   const { reduced } = useMobileMotion();
   const motion = useViewerMotion();
   const [page, setPage] = useState(props.initialIndex);
+  const [lastPage, setLastPage] = useState<number>();
   const [sharp, setSharp] = useState(false);
   const [late, setLate] = useState(false);
   // Undefined until the page below has been asked for the picture that was tapped.
@@ -410,6 +411,7 @@ export function ImageViewer(props: ImageViewerProps) {
     if (phase.current !== "open" || index === page) return;
     conceal(null);
     motion.origin.set(null);
+    setLastPage(page);
     setPage(index);
     setSharp(false);
     const size = sizes.current.get(index);
@@ -700,7 +702,7 @@ export function ImageViewer(props: ImageViewerProps) {
           </View>
         </GestureDetector>
         <Animated.View style={[{ position: "absolute", top: 0, left: 0, right: 0 }, chromeStyle]}>
-          {props.renderHeader(page, () => void close())}
+          {props.renderHeader(page, () => void close(), lastPage)}
         </Animated.View>
       </GestureHandlerRootView>
     </Modal>

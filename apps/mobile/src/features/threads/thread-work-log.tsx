@@ -1006,6 +1006,40 @@ function thoughtFitsRow(text: string, windowWidth: number, fontSize: number) {
 }
 
 const DETAIL_EDGE_FADE = { start: 16, end: 28 } as const;
+
+/**
+ * A long detail in a small window. Android fades an edge at one strength wherever the list stands,
+ * so each edge gets a fade only as deep as what is left beyond it. A detail that fits has none.
+ */
+function DetailScroll(props: { readonly children: ReactNode }) {
+  const seen = useRef({ y: 0, height: 0, content: 0 });
+  const [fade, setFade] = useState({ start: 0, end: 0 });
+  const measure = (change: { y?: number; height?: number; content?: number }) => {
+    Object.assign(seen.current, change);
+    const { y, height, content } = seen.current;
+    if (!height || !content) return;
+    const start = Math.round(Math.min(Math.max(y, 0), DETAIL_EDGE_FADE.start));
+    const end = Math.round(Math.min(Math.max(content - height - y, 0), DETAIL_EDGE_FADE.end));
+    setFade((old) => (old.start === start && old.end === end ? old : { start, end }));
+  };
+  return (
+    <ScrollView
+      nestedScrollEnabled
+      directionalLockEnabled
+      showsVerticalScrollIndicator
+      fadingEdgeLength={fade}
+      className="max-h-60"
+      contentContainerStyle={{ paddingRight: 8 }}
+      scrollEventThrottle={16}
+      onLayout={(event) => measure({ height: event.nativeEvent.layout.height })}
+      onContentSizeChange={(_, content) => measure({ content })}
+      onScroll={(event) => measure({ y: event.nativeEvent.contentOffset.y })}
+    >
+      {props.children}
+    </ScrollView>
+  );
+}
+
 const LABEL_FILLS = { flex: 1, minWidth: 0 } as const;
 const LABEL_HUGS = { flexShrink: 1, minWidth: 0 } as const;
 
@@ -1842,15 +1876,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 }
               >
                 {fileChange || todo ? null : (
-                  <ScrollView
-                    nestedScrollEnabled
-                    directionalLockEnabled
-                    showsVerticalScrollIndicator
-                    // A line that goes on below the edge fades there instead of being cut through.
-                    fadingEdgeLength={DETAIL_EDGE_FADE}
-                    className="max-h-60"
-                    contentContainerStyle={{ paddingRight: 8 }}
-                  >
+                  <DetailScroll>
                     {work ? (
                       <JobList
                         work={work}
@@ -1981,7 +2007,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                       </Text>
                     ) : null}
                     {streamsOutput ? null : exitLine}
-                  </ScrollView>
+                  </DetailScroll>
                 )}
                 {!streamsOutput &&
                 shownItem.type === "command_execution" &&

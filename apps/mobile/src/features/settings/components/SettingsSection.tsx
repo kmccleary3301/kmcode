@@ -2,7 +2,7 @@ import { createContext, use, type ComponentProps } from "react";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../../components/ui/AppText";
-import { ListSection } from "../../../components/ui/ListSection";
+import { ListSection, SectionFooter } from "../../../components/ui/ListSection";
 
 /**
  * Set while the Settings list is a split view's sidebar, naming the page open beside it. Like the
@@ -29,9 +29,7 @@ export function SettingsSection(props: ComponentProps<typeof ListSection>) {
       ) : null}
       <View>{props.children}</View>
       {props.footer ? (
-        <Text textRole="footnote" className="px-2 text-foreground-muted">
-          {props.footer}
-        </Text>
+        <SectionFooter text={props.footer} longest={props.longestFooter} className="mx-2" />
       ) : null}
     </View>
   );

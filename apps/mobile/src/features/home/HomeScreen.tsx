@@ -624,7 +624,8 @@ export function HomeScreen(props: HomeScreenProps) {
     const position = state?.positionByKey(key);
     return state && position !== undefined ? position - state.scroll : undefined;
   };
-  const arrivals = useListArrivals(homeListItems, props.visible && tabActive && !hasSearchQuery, {
+  const arrivals = useListArrivals(homeListItems, !hasSearchQuery, {
+    away: !props.visible || !tabActive,
     kindOf: homeItemKind,
     placeOf: placeOfRow,
   });

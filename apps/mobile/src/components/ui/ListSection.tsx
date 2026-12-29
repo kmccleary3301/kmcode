@@ -3,6 +3,7 @@ import { Children, Fragment, isValidElement, useEffect, type ReactNode } from "r
 import { AccessibilityInfo, Platform, View } from "react-native";
 
 import { AppText as Text } from "./AppText";
+import { MotionSwap } from "./Motion";
 import { RaisedSurface } from "./RaisedSurface";
 import { useMobilePresentation } from "../../features/settings/appearance/AppearancePreferencesProvider";
 
@@ -31,6 +32,8 @@ export function ListSection(props: {
   readonly children: ReactNode;
   /** Explains the section, or why its rows are locked. */
   readonly footer?: string;
+  /** The longest footer the section can have. It keeps that room, so a choice moves nothing. */
+  readonly longestFooter?: string;
   /** What is wrong with the section's values, above the footer and read out when it appears. */
   readonly problem?: string | undefined;
   /** Draws a hairline between rows, for forms. */
@@ -71,10 +74,31 @@ export function ListSection(props: {
       )}
       {props.problem ? <SectionProblem message={props.problem} /> : null}
       {props.footer ? (
-        <Text textRole="footnote" className="px-4 text-foreground-muted">
-          {props.footer}
-        </Text>
+        <SectionFooter text={props.footer} longest={props.longestFooter} className="mx-4" />
       ) : null}
+    </View>
+  );
+}
+
+export function SectionFooter(props: {
+  readonly text: string;
+  readonly longest: string | undefined;
+  readonly className: string;
+}) {
+  const footer = (text: string) => (
+    <Text textRole="footnote" className="text-foreground-muted">
+      {text}
+    </Text>
+  );
+  if (!props.longest) return <View className={props.className}>{footer(props.text)}</View>;
+  return (
+    <View className={props.className}>
+      <View aria-hidden className="opacity-0">
+        {footer(props.longest)}
+      </View>
+      <MotionSwap value={props.text} className="absolute inset-x-0 top-0">
+        {footer}
+      </MotionSwap>
     </View>
   );
 }

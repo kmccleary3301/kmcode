@@ -1,8 +1,7 @@
 import { View } from "react-native";
-import Animated from "react-native-reanimated";
 
 import type { useMediaActions } from "../state/mediaActions";
-import { SHORT_FADE_IN } from "./ui/Motion";
+import { MotionSwap } from "./ui/Motion";
 import { PressScale } from "./ui/PressScale";
 import { SymbolView } from "./ui/AppSymbol";
 import { AppText } from "./ui/AppText";
@@ -12,6 +11,7 @@ import { MediaSourceCaption } from "./MediaSourceCaption";
 /** The bar over a full-screen image or video: always dark, whatever the app theme. */
 export function MediaPreviewHeader(props: {
   readonly title: string;
+  readonly lastTitle?: string | undefined;
   readonly media: ReturnType<typeof useMediaActions>;
   readonly closeAccessibilityLabel: string;
   readonly onClose: () => void;
@@ -19,11 +19,13 @@ export function MediaPreviewHeader(props: {
   return (
     <>
       <View className="min-h-14 flex-row items-center gap-3 pl-4 pr-2">
-        <Animated.View key={props.title} entering={SHORT_FADE_IN} className="flex-1">
-          <AppText className="font-t3-medium text-base text-white" numberOfLines={2}>
-            {props.title}
-          </AppText>
-        </Animated.View>
+        <MotionSwap value={props.title} from={props.lastTitle} className="flex-1 justify-center">
+          {(title) => (
+            <AppText className="font-t3-medium text-base text-white" numberOfLines={2}>
+              {title}
+            </AppText>
+          )}
+        </MotionSwap>
         <MediaActionsMenu media={props.media} inModal />
         <PressScale
           accessibilityRole="button"

@@ -6,7 +6,7 @@ import { ReceiptMark } from "../../features/threads/SendFeedback";
 import { AfterSend } from "../../features/threads/AfterSend";
 import { MarkdownReveals } from "../../native/markdownReveal";
 import { MOBILE_MOTION } from "../../lib/designTokens";
-import { ListCell, useListArrivals } from "./ListMotion";
+import { ListCell, ListDepartures, useListArrivals } from "./ListMotion";
 import { Arrive, MotionSwap, useMobileMotion } from "./Motion";
 
 const motion = vi.hoisted(() => ({
@@ -155,6 +155,60 @@ it("fades an insertion whose cell the list assigns after the commit", () => {
   expect(motion.timings).toEqual([]);
   act(() => root.render(<Late ids="abc" visible="c" />));
   expect(motion.timings).toEqual([MOBILE_MOTION.enter]);
+});
+
+it("shows what changed while the list was away once it is back", () => {
+  const root = createRoot(document.createElement("div"));
+  using _dispose = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  function Rows({ ids, away }: { ids: string; away: boolean }) {
+    const arrivals = useListArrivals(
+      Array.from(ids, (key) => ({ key })),
+      true,
+      { away },
+    );
+    return Array.from(ids, (key) => (
+      <ListCell key={key} arrivals={arrivals} id={key}>
+        {key}
+      </ListCell>
+    ));
+  }
+  const show = (ids: string, away: boolean) =>
+    act(() => root.render(<Rows ids={ids} away={away} />));
+  show("ab", false);
+  show("ab", true);
+  show("cab", true);
+  expect(motion.timings).toEqual([]);
+  show("cab", false);
+  expect(motion.timings).toEqual([MOBILE_MOTION.enter]);
+});
+
+it("fades a row that jumps over others and leaves the ones it passes alone", () => {
+  const root = createRoot(document.createElement("div"));
+  using _dispose = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  function Rows({ ids }: { ids: string }) {
+    const arrivals = useListArrivals(
+      Array.from(ids, (key) => ({ key })),
+      true,
+    );
+    return (
+      <>
+        {Array.from(ids, (key) => (
+          <ListCell key={key} arrivals={arrivals} id={key}>
+            {key}
+          </ListCell>
+        ))}
+        <ListDepartures arrivals={arrivals} />
+      </>
+    );
+  }
+  const show = (ids: string) => act(() => root.render(<Rows ids={ids} />));
+  show("abcd");
+  show("dabc");
+  expect(motion.timings).toEqual([MOBILE_MOTION.enter]);
+  // Rows on both sides, so it waits until they have made room.
+  expect(motion.delays).toEqual([160]);
+  show("dabce");
+  expect(motion.delays).toEqual([160, MOBILE_MOTION.stagger]);
 });
 
 it("caps stagger and never delays a reduced-motion insertion", () => {

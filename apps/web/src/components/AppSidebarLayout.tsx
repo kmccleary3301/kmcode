@@ -1,4 +1,4 @@
-import { installPageTransitions } from "~/lib/pageTransitions";
+import { installPageTransitions, setPageSpeed } from "~/lib/pageTransitions";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
@@ -499,6 +499,9 @@ export function AppSidebarLayout({
     () => installPageTransitions(document, router, hydrated && transitions === "smooth"),
     [hydrated, transitions, router],
   );
+  const pageSpeed = useClientSettings((settings) => settings.pageSpeed);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The fades and the stylesheet read it from the root.
+  useLayoutEffect(() => setPageSpeed(document, pageSpeed), [pageSpeed]);
   const panelAnimationsSuppressed = usePanelNavigationSuppression(
     rendered.pathname,
     panelAnimationsActive,

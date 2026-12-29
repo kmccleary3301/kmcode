@@ -95,9 +95,18 @@
   }
 }
 
-/* A page over the app is read only once its own ground covers the text behind it. */
+/* A page over the app takes the time of one that replaces another. */
+:root[data-page-motion] :is([data-app-modal], [data-app-modal-backdrop]) {
+  transition-duration: calc(440ms * var(--page-length, 1));
+  &[data-ending-style] {
+    transition-duration: calc(300ms * var(--page-length, 1));
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+}
+/* It is read only once its own ground covers the text behind it. */
 :root[data-page-motion] [data-app-modal] > * {
-  transition: opacity 180ms var(--ease-arrive) 70ms;
+  transition: opacity calc(320ms * var(--page-length, 1)) var(--ease-arrive)
+    calc(90ms * var(--page-length, 1));
   @starting-style {
     opacity: 0;
   }

@@ -564,7 +564,8 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.mathRenderingEnabled !== DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled
       ? [gt`Render math`]
       : []),
-    ...(settings.pageTransitions !== DEFAULT_UNIFIED_SETTINGS.pageTransitions
+    ...(settings.pageTransitions !== DEFAULT_UNIFIED_SETTINGS.pageTransitions ||
+    settings.pageSpeed !== DEFAULT_UNIFIED_SETTINGS.pageSpeed
       ? [gt`Page transitions`]
       : []),
     ...(settings.panelGlideMs !== DEFAULT_UNIFIED_SETTINGS.panelGlideMs
@@ -809,6 +810,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
       glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
       pageTransitions: DEFAULT_UNIFIED_SETTINGS.pageTransitions,
+      pageSpeed: DEFAULT_UNIFIED_SETTINGS.pageSpeed,
       panelGlideMs: DEFAULT_UNIFIED_SETTINGS.panelGlideMs,
       shimmerFrameRate: DEFAULT_UNIFIED_SETTINGS.shimmerFrameRate,
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,

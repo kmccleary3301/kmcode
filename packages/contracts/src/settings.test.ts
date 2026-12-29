@@ -45,8 +45,11 @@ const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
 it("keeps other client preferences when the page motion setting is missing or unknown", () => {
   expect(decodeClientSettings({}).pageTransitions).toBe("smooth");
-  expect(decodeClientSettings({ pageTransitions: "unknown", panelGlideMs: 0 })).toMatchObject({
+  expect(
+    decodeClientSettings({ pageTransitions: "unknown", pageSpeed: 0, panelGlideMs: 0 }),
+  ).toMatchObject({
     pageTransitions: "smooth",
+    pageSpeed: 100,
     panelGlideMs: 0,
   });
   const instant = decodeClientSettings({ pageTransitions: "instant" });

@@ -1136,14 +1136,14 @@ index 0000000..1e68074
 +    }
 +}
 diff --git a/android/src/main/java/com/swmansion/rnscreens/legacy/stack/views/ScreensCoordinatorLayout.kt b/android/src/main/java/com/swmansion/rnscreens/legacy/stack/views/ScreensCoordinatorLayout.kt
-index d9fa2e9..80dcf80 100644
+index d9fa2e9..09134f8 100644
 --- a/android/src/main/java/com/swmansion/rnscreens/legacy/stack/views/ScreensCoordinatorLayout.kt
 +++ b/android/src/main/java/com/swmansion/rnscreens/legacy/stack/views/ScreensCoordinatorLayout.kt
 @@ -73,6 +73,7 @@ internal class ScreensCoordinatorLayout(
          // and also this is not necessary when going back since the lifecycle methods
          // are correctly dispatched then.
          // We also add fakeAnimation to the set of animations, which sends the progress of animation
-+        com.swmansion.rnscreens.react.module.PageMotion.track(animation)
++        com.swmansion.rnscreens.react.module.PageMotion.track(animation, this)
          val fakeAnimation = ScreensAnimation(fragment).apply { duration = animation.duration }
  
          if (fragment.isRemoving) {
@@ -1171,10 +1171,10 @@ index 104c871..0687427 100644
  
 diff --git b/android/src/main/java/com/swmansion/rnscreens/react/module/PageMotion.kt b/android/src/main/java/com/swmansion/rnscreens/react/module/PageMotion.kt
 new file mode 100644
-index 0000000..a833f96
+index 0000000..93b6b8f
 --- /dev/null
 +++ b/android/src/main/java/com/swmansion/rnscreens/react/module/PageMotion.kt
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,89 @@
 +package com.swmansion.rnscreens.react.module
 +
 +import android.animation.Animator
@@ -1182,7 +1182,10 @@ index 0000000..a833f96
 +import android.animation.ValueAnimator
 +import android.os.Build
 +import android.os.SystemClock
++import android.view.Choreographer
++import android.view.View
 +import android.view.animation.Animation
++import android.view.animation.AnimationUtils
 +import com.facebook.react.bridge.UiThreadUtil
 +import java.util.WeakHashMap
 +
@@ -1196,6 +1199,7 @@ index 0000000..a833f96
 +    /** False while Back has something to close on the page itself: a menu, a search, a selection. */
 +    @Volatile var backPops = true
 +        private set
++    private const val LONGEST_FRAME_MS = 34L
 +    private val sheets = WeakHashMap<Animator, Unit>()
 +    private val pages = WeakHashMap<Animation, Unit>()
 +
@@ -1228,8 +1232,23 @@ index 0000000..a833f96
 +        }
 +    }
 +
-+    fun track(page: Animation) {
++    fun track(page: Animation, view: View) {
 +        pages[page] = Unit
++        var last = AnimationUtils.currentAnimationTimeMillis()
++        // The first frame lays out the whole page and can take as long as the slide itself.
++        // Only the time the reader sees counts. A runnable of the view would not do: a page that is
++        // not attached yet holds it back, and the slide can be over by the time it runs.
++        val frames = Choreographer.getInstance()
++        frames.postFrameCallback(object : Choreographer.FrameCallback {
++            override fun doFrame(frameTimeNanos: Long) {
++                val motion = view.animation ?: return
++                val now = AnimationUtils.currentAnimationTimeMillis()
++                val lost = now - last - LONGEST_FRAME_MS
++                last = now
++                if (lost > 0 && motion.hasStarted()) motion.startTime += lost
++                if (!motion.hasEnded()) frames.postFrameCallback(this)
++            }
++        })
 +    }
 +
 +    fun track(sheet: Animator) {
@@ -1327,7 +1346,7 @@ index 0000000..ba5435b
 +    android:duration="220"
 +    />
 diff --git a/android/src/main/res/base/anim/rns_ios_from_left_background_close.xml b/android/src/main/res/base/anim/rns_ios_from_left_background_close.xml
-index 5d75e0b..af447aa 100644
+index 5d75e0b..c96bfe3 100644
 --- a/android/src/main/res/base/anim/rns_ios_from_left_background_close.xml
 +++ b/android/src/main/res/base/anim/rns_ios_from_left_background_close.xml
 @@ -1,5 +1,12 @@
@@ -1341,14 +1360,14 @@ index 5d75e0b..af447aa 100644
 +    <translate
 +        android:duration="220"
 +        android:interpolator="@interpolator/rns_page"
-+        android:fromXDelta="25%" android:toXDelta="0%" />
++        android:fromXDelta="25%p" android:toXDelta="0%p" />
 +    <alpha
 +        android:duration="220"
 +        android:interpolator="@interpolator/rns_page"
 +        android:fromAlpha="0.90" android:toAlpha="1" />
 +</set>
 diff --git a/android/src/main/res/base/anim/rns_ios_from_left_background_open.xml b/android/src/main/res/base/anim/rns_ios_from_left_background_open.xml
-index 11a8d45..c27aec8 100644
+index 11a8d45..8ce4e52 100644
 --- a/android/src/main/res/base/anim/rns_ios_from_left_background_open.xml
 +++ b/android/src/main/res/base/anim/rns_ios_from_left_background_open.xml
 @@ -1,5 +1,12 @@
@@ -1362,14 +1381,14 @@ index 11a8d45..c27aec8 100644
 +    <translate
 +        android:duration="280"
 +        android:interpolator="@interpolator/rns_page"
-+        android:fromXDelta="0%" android:toXDelta="25%" />
++        android:fromXDelta="0%p" android:toXDelta="25%p" />
 +    <alpha
 +        android:duration="280"
 +        android:interpolator="@interpolator/rns_page"
 +        android:fromAlpha="1" android:toAlpha="0.90" />
 +</set>
 diff --git a/android/src/main/res/base/anim/rns_ios_from_left_foreground_close.xml b/android/src/main/res/base/anim/rns_ios_from_left_foreground_close.xml
-index 2cb6237..4fb8aa7 100644
+index 2cb6237..299a0a3 100644
 --- a/android/src/main/res/base/anim/rns_ios_from_left_foreground_close.xml
 +++ b/android/src/main/res/base/anim/rns_ios_from_left_foreground_close.xml
 @@ -1,6 +1,8 @@
@@ -1384,10 +1403,10 @@ index 2cb6237..4fb8aa7 100644
 +    <translate
 +        android:duration="220"
 +        android:interpolator="@interpolator/rns_page"
-+        android:fromXDelta="0%" android:toXDelta="-100%" />
++        android:fromXDelta="0%p" android:toXDelta="-100%p" />
 +</set>
 diff --git a/android/src/main/res/base/anim/rns_ios_from_left_foreground_open.xml b/android/src/main/res/base/anim/rns_ios_from_left_foreground_open.xml
-index 394ac66..766b4d7 100644
+index 394ac66..da19bc8 100644
 --- a/android/src/main/res/base/anim/rns_ios_from_left_foreground_open.xml
 +++ b/android/src/main/res/base/anim/rns_ios_from_left_foreground_open.xml
 @@ -1,6 +1,8 @@
@@ -1402,10 +1421,10 @@ index 394ac66..766b4d7 100644
 +    <translate
 +        android:duration="280"
 +        android:interpolator="@interpolator/rns_page"
-+        android:fromXDelta="-100%" android:toXDelta="0%" />
++        android:fromXDelta="-100%p" android:toXDelta="0%p" />
 +</set>
 diff --git a/android/src/main/res/base/anim/rns_ios_from_right_background_close.xml b/android/src/main/res/base/anim/rns_ios_from_right_background_close.xml
-index 66a611f..f3f120c 100644
+index 66a611f..5282a21 100644
 --- a/android/src/main/res/base/anim/rns_ios_from_right_background_close.xml
 +++ b/android/src/main/res/base/anim/rns_ios_from_right_background_close.xml
 @@ -1,5 +1,12 @@
@@ -1419,14 +1438,14 @@ index 66a611f..f3f120c 100644
 +    <translate
 +        android:duration="220"
 +        android:interpolator="@interpolator/rns_page"
-+        android:fromXDelta="-25%" android:toXDelta="0%" />
++        android:fromXDelta="-25%p" android:toXDelta="0%p" />
 +    <alpha
 +        android:duration="220"
 +        android:interpolator="@interpolator/rns_page"
 +        android:fromAlpha="0.90" android:toAlpha="1" />
 +</set>
 diff --git a/android/src/main/res/base/anim/rns_ios_from_right_background_open.xml b/android/src/main/res/base/anim/rns_ios_from_right_background_open.xml
-index 1d92c95..fe49d33 100644
+index 1d92c95..31190c0 100644
 --- a/android/src/main/res/base/anim/rns_ios_from_right_background_open.xml
 +++ b/android/src/main/res/base/anim/rns_ios_from_right_background_open.xml
 @@ -1,5 +1,12 @@
@@ -1440,14 +1459,14 @@ index 1d92c95..fe49d33 100644
 +    <translate
 +        android:duration="280"
 +        android:interpolator="@interpolator/rns_page"
-+        android:fromXDelta="0%" android:toXDelta="-25%" />
++        android:fromXDelta="0%p" android:toXDelta="-25%p" />
 +    <alpha
 +        android:duration="280"
 +        android:interpolator="@interpolator/rns_page"
 +        android:fromAlpha="1" android:toAlpha="0.90" />
 +</set>
 diff --git a/android/src/main/res/base/anim/rns_ios_from_right_foreground_close.xml b/android/src/main/res/base/anim/rns_ios_from_right_foreground_close.xml
-index 1073ae6..2b6c82f 100644
+index 1073ae6..b23601b 100644
 --- a/android/src/main/res/base/anim/rns_ios_from_right_foreground_close.xml
 +++ b/android/src/main/res/base/anim/rns_ios_from_right_foreground_close.xml
 @@ -1,6 +1,8 @@
@@ -1462,10 +1481,10 @@ index 1073ae6..2b6c82f 100644
 +    <translate
 +        android:duration="220"
 +        android:interpolator="@interpolator/rns_page"
-+        android:fromXDelta="0%" android:toXDelta="100%" />
++        android:fromXDelta="0%p" android:toXDelta="100%p" />
 +</set>
 diff --git a/android/src/main/res/base/anim/rns_ios_from_right_foreground_open.xml b/android/src/main/res/base/anim/rns_ios_from_right_foreground_open.xml
-index e687584..2911a65 100644
+index e687584..0b02fc7 100644
 --- a/android/src/main/res/base/anim/rns_ios_from_right_foreground_open.xml
 +++ b/android/src/main/res/base/anim/rns_ios_from_right_foreground_open.xml
 @@ -1,6 +1,8 @@
@@ -1480,7 +1499,7 @@ index e687584..2911a65 100644
 +    <translate
 +        android:duration="280"
 +        android:interpolator="@interpolator/rns_page"
-+        android:fromXDelta="100%" android:toXDelta="0%" />
++        android:fromXDelta="100%p" android:toXDelta="0%p" />
 +</set>
 diff --git b/android/src/main/res/base/anim/rns_no_animation_50.xml b/android/src/main/res/base/anim/rns_no_animation_50.xml
 new file mode 100644

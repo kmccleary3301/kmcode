@@ -83,17 +83,20 @@ internal class SpaceEase(private val rows: Rows) {
     // padding changes scrollY but only the incoming reply changes that distance.
     val correction = reserve - previousReserve
     previousReserve = reserve
-    val movement = anchor + (if (edgeShift == null) rows.scrolled else rows.growth) - correction + strip
+    // What a row that opens by its own height has scrolled is a motion already.
+    val growth = rows.growth - rows.made
+    val scrolled = rows.scrolled - minOf(rows.made, maxOf(0, rows.scrolled))
+    val movement = anchor + (if (edgeShift == null) scrolled else growth) - correction + strip
     // The footer and the first reply can commit in different frames. If
     // space really disappeared, hold its pixels just as we do for growth.
     // Only the measured shrink can pull the content below its previous end.
-    val jump = maxOf(movement, minOf(0, rows.growth - correction + strip))
+    val jump = maxOf(movement, minOf(0, growth - correction + strip))
     if (movement < jump) offset = maxOf(0f, offset + movement - jump)
     // Only glide overlapping pages. Rows.pageReady owns the exchange
     // when a change leaves no common screen space. The list can reserve more
     // than a page for a new reply until it is measured, one commit later.
     val list = content.parent as? ScrollView
-    if (list != null && !rows.reservesEnd() &&
+    if (list != null && !rows.reservesRoom() &&
         abs(offset + jump) >= list.height - list.paddingBottom - list.paddingTop) {
       reset()
       content.translationY = edgeShift ?: 0f

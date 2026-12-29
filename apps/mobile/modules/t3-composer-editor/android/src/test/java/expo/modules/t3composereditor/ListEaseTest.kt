@@ -1005,6 +1005,27 @@ class ListEaseTest {
   }
 
   @Test
+  fun aReplyEstimatedAboveTheLastRowKeepsThePageStill() {
+    val list = ScrollView(context)
+    list.addView(content)
+    list.layout(0, 0, 300, 800)
+    content.layout(0, 0, 300, 1800)
+    area.layout(0, 0, 300, 1800)
+    containers.layout(0, 0, 300, 1800)
+    reply.layout(0, 100, 300, 1700)
+    val wait = View(context).also(containers::addView)
+    wait.layout(0, 1700, 300, 1800)
+    rows.note(content, 1000)
+    containers.addView(View(context).apply { layout(0, 1700, 300, 1750) })
+    wait.layout(0, 3700, 300, 3800)
+    containers.bottom += 2000
+    content.bottom += 2000
+    rows.note(content, 3000)
+    assertTrue(space.step(content, 2.625f))
+    assertEquals(1000f, rows.scroll - content.translationY)
+  }
+
+  @Test
   fun aRowThatRisesFurtherThanTheScrollIsPutBack() {
     prompt.layout(0, 0, 300, 5000)
     reply.layout(0, 5000, 300, 6000)

@@ -119,6 +119,16 @@ internal class Rows {
   var growth = 0
     private set
 
+  /** A row that opens by a height of its own, which is a motion already and no jump to ease. */
+  var unfolding: View? = null
+    private set
+  /** How far it opened that the list made room for in this frame, and how far it still has to. */
+  var made = 0
+    private set
+  var late = 0
+    private set
+  private var still = 0
+
   operator fun get(view: View): Row = byView.getValue(view)
 
   operator fun contains(view: View) = view in byView
@@ -177,6 +187,29 @@ internal class Rows {
       each.remove()
     }
     views.sortBy { this[it].top }
+    unfold()
+  }
+
+  private fun unfold() {
+    made = 0
+    val view = unfolding?.takeIf { it in this } ?: views.firstOrNull {
+      val row = this[it]
+      row.move != null && row.height > row.previousHeight && it.unfolds()
+    }
+    if (view !== unfolding) {
+      unfolding = view
+      late = 0
+      still = 0
+    }
+    val row = this[view ?: return]
+    val grown = if (row.move == null) 0 else row.height - row.previousHeight
+    late += grown
+    made = growth.coerceIn(minOf(0, late), maxOf(0, late))
+    late -= made
+    still = if (grown == 0 && made == 0) still + 1 else 0
+    if (still < LATE_FRAMES) return
+    unfolding = null
+    late = 0
   }
 
   /** A page that ends above [inset] is out of sight, and the list keeps the reader's place itself. */
@@ -256,11 +289,15 @@ internal class Rows {
     extend(end)
   }
 
-  /** The list keeps room at its end for a row it has not measured yet. */
-  fun reservesEnd(): Boolean {
-    val last = views.lastOrNull() ?: return false
-    val layer = last.parent as? ViewGroup ?: return false
-    return layer.height - last.bottom > AT_END_PX
+  /** The list keeps room for a row it has not measured yet, at its end or above the row that ends it. */
+  fun reservesRoom(): Boolean {
+    var end = (views.lastOrNull()?.parent as? ViewGroup ?: return false).height
+    for (view in views.asReversed()) {
+      if (end - view.bottom > AT_END_PX) return true
+      if (this[view].top <= scroll - scrolled) return false
+      end = view.top
+    }
+    return false
   }
 
   /** How far down the first row the reader saw a frame ago has moved on screen since. */
@@ -377,6 +414,9 @@ internal class Rows {
 
   fun rest() {
     frame = 0
+    unfolding = null
+    made = 0
+    late = 0
     for ((view, row) in byView) {
       if (row.pendingPair) view.transitionAlpha = 1f
       place(view, 0f)

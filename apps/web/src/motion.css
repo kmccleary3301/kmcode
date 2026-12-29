@@ -533,6 +533,20 @@
   transition: none;
 }
 
+/* A message that takes over the to-dos has room for them from the start. Once the bubble is in its
+ * place they unfold below it, from the one line the list above has just folded to. */
+[data-turn-todos]:not([data-terminal-todos]) {
+  clip-path: inset(0 round 14px);
+  transition:
+    clip-path var(--motion-duration) var(--ease-move),
+    opacity var(--motion-exit) var(--ease-disclosure);
+}
+[data-prompt-landing] [data-turn-todos]:not([data-terminal-todos]) {
+  clip-path: inset(0 0 max(0px, 100% - 2.25rem) round 14px);
+  opacity: 0;
+  transition: none;
+}
+
 /* A steer is usually read within a moment. Only a longer wait is worth words. */
 .steer-state {
   display: grid;

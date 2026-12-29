@@ -6,7 +6,7 @@ import {
   type PromptPlan,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
+import { type ComponentProps, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { type ColorValue, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -14,6 +14,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { useMobileMotion } from "../../components/ui/Motion";
 
 import { InkPressable, RowPressable } from "../../components/ui/RowPressable";
+import type { SendPresentation } from "./send-presentation";
 import { TranscriptBody, TranscriptCaret } from "./work-log-layout";
 
 export function useTodoProgress(tasks: readonly NativeTodoTask[]) {
@@ -144,7 +145,32 @@ export function TodoDetails({ plan, live }: PromptPlan) {
   );
 }
 
-export function ThreadTodoPanel({
+/** A list that joins a message sent from here opens under it once the bubble has landed. */
+export function SentTodos({
+  sends,
+  id,
+  ...panel
+}: ComponentProps<typeof ThreadTodoPanel> & { sends: SendPresentation; id: string }) {
+  const landed = useSyncExternalStore(
+    sends.subscribe,
+    () => (sends.get(id)?.phase ?? "open") === "open",
+  );
+  const [open, setOpen] = useState(() => !sends.get(id) || sends.todos.has(id));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The list opens from one closed commit, and only the first time it is seen.
+  useLayoutEffect(() => {
+    if (!landed) return;
+    sends.todos.add(id);
+    // oxlint-disable-next-line react/set-state-in-effect -- Start from the committed closed state.
+    setOpen(true);
+  }, [landed, sends, id]);
+  return (
+    <TranscriptBody open={open}>
+      <ThreadTodoPanel {...panel} />
+    </TranscriptBody>
+  );
+}
+
+function ThreadTodoPanel({
   plan,
   live,
   open,

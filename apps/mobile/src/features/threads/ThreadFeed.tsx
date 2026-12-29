@@ -15,7 +15,7 @@ import { FOLD_OPEN_MS, FOLD_CLOSE_MS, TranscriptCaret } from "./work-log-layout"
 import { InkPressable } from "../../components/ui/RowPressable";
 import { FoldedMessageCard } from "./FoldedMessageCard";
 import { ThreadTurnRecap } from "./ThreadTurnRecap";
-import { ThreadTodoPanel } from "./ThreadTodoPanel";
+import { SentTodos } from "./ThreadTodoPanel";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -3665,8 +3665,10 @@ function renderFeedEntry(
           {modelSwitchNote}
           {!minimal && bubbleBodyVisible ? receipt : null}
           {plan ? (
-            <ThreadTodoPanel
+            <SentTodos
               key={planId}
+              sends={props.sends}
+              id={message.id}
               ink={props.iconSubtleColor}
               {...plan}
               width={props.contentWidth}
@@ -5842,7 +5844,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             ? Math.min(Math.max(place, top - 8), top + height + 8 - room)
             : top - (room - height) * jumpPlacement.viewPosition;
         const offset = Math.max(0, Math.min(end, inside - anchorTopInset));
-        if (Math.abs(offset - scroll) <= 2) still++;
+        if (Math.abs(offset - scroll) <= 2) still += 1;
         else {
           still = 0;
           await list.scrollToOffset({ offset, animated: false });
@@ -5856,7 +5858,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       const { target, top, bottom } = at;
       const gone = target.bottom <= top || target.top >= bottom;
       if (aims < JUMP_AIMS && (aims > 0 ? gone : target.top < top || target.bottom > bottom)) {
-        aims++;
+        aims += 1;
         aiming = true;
         const done = () => {
           aiming = false;

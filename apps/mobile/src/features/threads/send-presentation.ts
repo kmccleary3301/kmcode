@@ -68,6 +68,8 @@ export function confirmedInput(
 
 // One owner per mounted thread. The outbox, the projection and stop controls never wait on it.
 export class SendPresentation {
+  /** Sent messages whose to-do list has already opened. */
+  readonly todos = new Set<string>();
   private listeners = new Set<() => void>();
   private attempts = new Map<string, Attempt>();
   private joining = new Set<string>();

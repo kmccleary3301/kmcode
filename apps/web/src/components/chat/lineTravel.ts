@@ -78,15 +78,16 @@ export function useLineTravel(open: boolean) {
     const across: KeyframeAnimationOptions = open
       ? { delay: CLEAR_MS, duration: OPEN_MS - CLEAR_MS, easing, fill: "both" }
       : { duration: CLOSE_MS / 2, easing, fill: "both" };
-    for (const [node, less] of [
-      [head, HOME],
-      [content, way],
+    for (const [node, words, less] of [
+      [head, head, HOME],
+      // What stands under the words keeps its column.
+      [content, content.firstElementChild ?? content, way],
     ] as const) {
       const y = (at: Point) => ({ translate: `0 ${at.y - less.y}px` });
       const x = (at: Point) => ({ transform: `translateX(${at.x - less.x}px)` });
       moves.current.push(
         node.animate([y(from), y(to)], down),
-        node.animate([x(from), x(to)], across),
+        words.animate([x(from), x(to)], across),
       );
     }
   }, [open]);

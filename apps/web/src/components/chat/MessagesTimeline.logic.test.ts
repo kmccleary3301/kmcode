@@ -385,6 +385,59 @@ describe("deriveMessagesTimelineRows", () => {
     expect(userRow?.revertTurnCount).toBe(0);
   });
 
+  it("keeps earlier agent updates folded when the reader opens the newest one", () => {
+    const shape = (
+      runs: string,
+      input: { open?: string; expandedWorkGroupIds?: ReadonlySet<string> } = {},
+    ) =>
+      deriveMessagesTimelineRows({
+        timelineEntries: Array.from(runs, (run, index) =>
+          (["user", "assistant"] as const).map((role, second) => {
+            const at = `2026-01-01T00:0${index}:0${second}Z`;
+            return {
+              id: `${role}-${run}`,
+              kind: "message" as const,
+              createdAt: at,
+              message: {
+                id: MessageId.make(`${role}-${run}`),
+                role,
+                text: `${role} ${run}`,
+                runId: RunId.make(run),
+                createdAt: at,
+                updatedAt: at,
+                streaming: false,
+                ...(role === "user" ? { createdBy: "agent" as const } : {}),
+              },
+            };
+          }),
+        ).flat(),
+        ...(input.open === undefined
+          ? {}
+          : { expandedRunIds: new Set(Array.from(input.open, (run) => RunId.make(run))) }),
+        ...(input.expandedWorkGroupIds === undefined
+          ? {}
+          : { expandedWorkGroupIds: input.expandedWorkGroupIds }),
+        isWorking: false,
+        activeTurnStartedAt: null,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      })
+        .filter((row) => row.kind === "message" || row.kind === "background-runs-fold")
+        .map((row) => (row.kind === "message" ? row.message.id : `${row.count} earlier`));
+
+    const folded = ["2 earlier", "user-c", "assistant-c"];
+    expect(shape("abc")).toEqual(folded);
+    expect(shape("abc", { open: "c" })).toEqual(folded);
+    expect(shape("abcd", { open: "c" })).toEqual([...folded, "user-d", "assistant-d"]);
+
+    const expandedWorkGroupIds = new Set(["work-group:background-runs:a"]);
+    const unfolded = shape("abc", { expandedWorkGroupIds });
+    expect(unfolded).toHaveLength(7);
+    for (const open of ["a", "b", "c"]) {
+      expect(shape("abc", { expandedWorkGroupIds, open })).toEqual(unfolded);
+    }
+  });
+
   it.each([1])("folds %i completed activities after the terminal response", (count) => {
     const runId = RunId.make("turn-1");
     const timelineEntries = [

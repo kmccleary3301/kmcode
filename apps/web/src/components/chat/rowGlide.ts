@@ -29,6 +29,8 @@ export const SEND_TIMING = { duration: 240, easing: MOVE_EASING };
 /** What changes size or color while a message is on its way. */
 export const SEND_ADJUST_MS = 150;
 export const SEND_SWAP_EASING = "cubic-bezier(0.23, 1, 0.32, 1)";
+/** With less than this of the way to go, what the list changes no longer fits into the rest of it. */
+const LATE_FROM = 0.85;
 export const FOLLOW_PROMPT = "follow-prompt";
 
 /** How much of a clock's eased way is still to go. */
@@ -171,13 +173,36 @@ export function holdPromptRows(
   viewport.dataset.promptScroll = id;
   seenPlaces.set(viewport, places);
   const owns = () => viewport.dataset.promptScroll === id;
+  // What the list changes late goes over all it holds, the message too, and may outlast the flight.
+  const late: { by: number; moves: Animation[] }[] = [];
+  const lateLeft = () =>
+    late.reduce(
+      (sum, { by, moves }) =>
+        sum + (moves[0]?.playState === "running" ? by * unfinished(moves[0]) : 0),
+      0,
+    );
+  const moveLate = (by: number) => {
+    const parts = new Set(cells().flatMap(({ cell }) => cell?.parentElement ?? []));
+    late.push({
+      by,
+      moves: Array.from(parts, (part) =>
+        part.animate([{ translate: `0px ${by}px` }, { translate: "0px 0px" }], {
+          duration: MOVE_MS,
+          easing: MOVE_EASING,
+          composite: "add",
+        }),
+      ),
+    });
+  };
   const track = (clock?: Animation) => {
     if (!owns()) return;
     const left = Math.max(0.01, unfinished(clock));
     const nextEnd = scrollEnd(viewport);
     if (follow && Math.abs(viewport.scrollTop - nextEnd) > 0.5) viewport.scrollTop = nextEnd;
     holdLeaving(viewport);
-    history?.go(nextEnd - end, clock);
+    const absorbed = late.reduce((sum, { by }) => sum + by, 0);
+    const lateBy = lateLeft() - absorbed;
+    history?.go(nextEnd - end - absorbed, clock);
     const placed = cells();
     const measured = placed.flatMap(({ cell, key }) => {
       if (!cell || key === id) return [];
@@ -188,17 +213,31 @@ export function holdPromptRows(
       const whole =
         before === undefined
           ? cut
-            ? nextEnd - end
+            ? nextEnd - end - absorbed
             : 0
-          : before - cell.getBoundingClientRect().top + held;
-      if (Math.abs(whole) >= visible) return [{ cell, whole: 0, distance: 0, old }];
-      // A late change bends what is left of the way. Only a row that was not here yet joins midway.
-      const distance =
-        before === undefined && !old
-          ? whole
-          : (old?.distance ?? 0) + (whole - (old?.whole ?? 0)) / left;
-      return [{ cell, whole, distance, old }];
+          : before - cell.getBoundingClientRect().top + held + lateBy;
+      if (Math.abs(whole) >= visible)
+        return [{ cell, whole: 0, distance: 0, old, change: undefined }];
+      // An early change bends what is left of the way. Only a row that was not here yet joins midway.
+      const change = before === undefined && !old ? undefined : whole - (old?.whole ?? 0);
+      const distance = change === undefined ? whole : (old?.distance ?? 0) + change / left;
+      return [{ cell, whole, distance, old, change }];
     });
+    const changes = measured.flatMap(({ change }) => change ?? []);
+    const by = changes[0] ?? 0;
+    if (
+      clock &&
+      left < LATE_FROM &&
+      Math.abs(by) >= 1 &&
+      changes.every((change) => Math.abs(change - by) < 1)
+    ) {
+      moveLate(by);
+      for (const row of measured) {
+        if (row.change === undefined && row.whole === 0) continue;
+        row.whole -= by;
+        row.distance = row.change === undefined ? row.whole : (row.old?.distance ?? 0);
+      }
+    }
     // A row over the message that was not there yet goes with its neighbor: the line a turn folds
     // to as the message leaves, or history that comes into view.
     if (!cut) {
@@ -221,7 +260,7 @@ export function holdPromptRows(
         const joined = measured.findIndex((row) => row.cell === cell);
         if (joined >= 0) measured.splice(joined, 1);
         const { whole, distance } = lead;
-        measured.push({ cell, whole, distance, old: effects.get(cell) });
+        measured.push({ cell, whole, distance, old: effects.get(cell), change: undefined });
       }
     }
     for (const { cell, whole, distance, old } of measured) {
@@ -258,7 +297,10 @@ export function holdPromptRows(
             first = box.top;
             anchor = effect;
           }
-          if (anchor) viewport.scrollTop -= anchor.distance * unfinished(anchor.animation);
+          const rest = lateLeft();
+          for (const { moves } of late) for (const move of moves) move.cancel();
+          viewport.scrollTop -=
+            rest + (anchor ? anchor.distance * unfinished(anchor.animation) : 0);
         }
         delete viewport.dataset.promptScroll;
       }
@@ -853,25 +895,31 @@ export function createRowGlide(
     height = nextHeight;
     scroll = nextScroll;
 
-    // A queued message can leave as the turn over it ends. Its steps fade where they stood, while
-    // the flight brings the rows above down over them.
+    // A queued message can leave as the turn over it ends, or as its steps fold to one line. They
+    // fade where they stood, while the flight brings the other rows over them.
     const list = rows[0]?.cell.parentElement;
-    if (
+    const folds =
       viewport.dataset.promptScroll !== undefined &&
-      list &&
-      gone.length &&
-      motionPreference(viewport) === "full" &&
-      rows.some(
-        ({ id, cell }) =>
-          !before.has(id) && cell.querySelector('[data-timeline-row-kind="turn-fold"]'),
-      )
-    ) {
+      gone.length > 0 &&
+      motionPreference(viewport) === "full"
+        ? rows.filter(
+            ({ id, cell }) =>
+              !before.has(id) &&
+              cell.querySelector(
+                ':is([data-timeline-row-kind="turn-fold"], [data-timeline-row-kind="work-toggle"])',
+              ),
+          )
+        : [];
+    if (list && folds.length > 0) {
+      const lines = folds.map(({ cell }) => cell.getBoundingClientRect().top);
       for (const { row, cell } of gone) {
         const id = row.dataset.timelineRowId;
         const seen = id === undefined ? undefined : seenPlaces.get(viewport)?.get(id);
         if (seen === undefined || tops.has(id!) || id === LIVE_ACTIVITY_ROW_ID) continue;
         // "Worked for" takes the place of "Working for". Both at once would only smear the line.
         if (row.dataset.timelineRowKind === "working") continue;
+        // The same goes for the step whose line the fold takes.
+        if (lines.some((top) => Math.abs(top - seen) < ROW_SEAM)) continue;
         putBack(list, { row, cell }, 0);
         stands.set(cell, seen);
         fadeOut(cell, FADE_OUT_MS, FADE_EASING);
@@ -1117,6 +1165,10 @@ export function createRowGlide(
     };
     /** Where a way ends: at the row's place, or where it leaves the view if that is screens away. */
     const landing = (by: number) => (Math.abs(by) <= viewHeight ? 0 : Math.min(0, by + reach));
+    // The list goes on measuring what opened. A row on its way out of view keeps that way, or it
+    // would come to rest short of the edge and vanish from there.
+    const leavesView = (cell: HTMLElement) =>
+      [...(glides.get(cell)?.values() ?? [])].some(({ to }) => to <= -1);
     lanes.forEach(({ row, own, by, start, end, covered, clear, edge }, index) => {
       // The replay can reach the next screen before the glide ends. Its rows must already
       // be travelling together or the incoming rows cover the ones still on screen.
@@ -1190,10 +1242,10 @@ export function createRowGlide(
         });
       }
       if (Math.abs(by) < 1) return;
-      const to = landing(by);
+      const to = toggled && leavesView(row.cell) ? by : landing(by);
       const frames = laid
         ? [{ top: `${by}px` }, { top: `${to}px` }]
-        : [{ translate: `0px ${by}px` }, { translate: "0px 0px" }];
+        : [{ translate: `0px ${by}px` }, { translate: `0px ${to}px` }];
       const glide = row.cell.animate(frames, {
         ...timing,
         id: GLIDE_ID,

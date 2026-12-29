@@ -76,7 +76,7 @@ it("opens a settled burst in order once, even if the run ended during flight", (
   ];
   const arrivals = project(rows, "one", false, true, "details");
   expect([...arrivals.values()]).toEqual(
-    [30, 60, 90, 90].map((delay) => ({ afterLanding: true, delay })),
+    [30, 75, 120, 120].map((delay) => ({ afterLanding: true, delay })),
   );
   expect(project(rows, "two", true, true, "details").size).toBe(0);
   expect(project(rows, "one", true, true, "details").size).toBe(0);

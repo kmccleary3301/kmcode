@@ -647,6 +647,10 @@
       "types": "./src/work-log/commandLabel.ts",
       "default": "./src/work-log/commandLabel.ts"
     },
+    "./work-log/approval-view": {
+      "types": "./src/work-log/approvalView.ts",
+      "default": "./src/work-log/approvalView.ts"
+    },
     "./work-log/embedded-scripts": {
       "types": "./src/work-log/embeddedScripts.ts",
       "default": "./src/work-log/embeddedScripts.ts"

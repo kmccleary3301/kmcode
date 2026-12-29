@@ -3,6 +3,7 @@ import { APP_BASE_NAME } from "~/branding";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
+import { ComposerBanner } from "./chat/ComposerBanner";
 import {
   draftRuntimeModeLimitsInstance,
   draftSupportedRuntimeModes,
@@ -4522,7 +4523,6 @@ export default function ChatView(props: ChatViewProps) {
                         : undefined
                     }
                   >
-                    <ChildThreadApprovals threadRef={activeThreadRef} />
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host
@@ -4530,6 +4530,13 @@ export default function ChatView(props: ChatViewProps) {
                           aria-busy={queuedRunEdit.isSaving}
                         >
                           <div className="relative z-10">
+                            {showProviderSubagentBar ? (
+                              <ComposerBanner.Dock>
+                                <ComposerBanner.Column>
+                                  <ChildThreadApprovals threadRef={activeThreadRef} />
+                                </ComposerBanner.Column>
+                              </ComposerBanner.Dock>
+                            ) : null}
                             {showProviderSubagentBar ? (
                               <ProviderSubagentBar
                                 provider={selectedProviderEntry ?? null}
@@ -4685,6 +4692,7 @@ export default function ChatView(props: ChatViewProps) {
                                 pullRequestRepository={
                                   supportsPullRequests ? activeProjectRepository : null
                                 }
+                                activeThreadRef={activeThreadRef}
                                 pullRequestChecksDock={
                                   isServerThread &&
                                   activeThreadRef !== null &&

@@ -1292,6 +1292,9 @@ describe("native provider presentation in the v2 timeline", () => {
     expect(idsAfter([step, waiting], [step, answered])).toEqual(["step"]);
     expect(idsAfter([answered], [answered, step])).toEqual(["step"]);
     expect(idsAfter([step], [step, other])).toEqual(["step", "other-approval"]);
+    // An agent that sends its tool's arguments asks for the same command.
+    const asJson = { ...answered, prompt: JSON.stringify({ command: "bun test" }, null, 2) };
+    expect(idsAfter([asJson], [asJson, step])).toEqual(["step"]);
   });
 
   it("excludes checkpoint-only work from the timeline", () => {

@@ -3708,6 +3708,15 @@
   "08a665e9d68c0120": "无法连接到实时转写。",
   "e5dd1bc7e06d05c5": "无法发送麦克风音频。",
   "2aa7bc5b038bc9b2": "无法完成实时转写。",
+  "441f63444a413e43": "运行命令",
+  "d366a58177edda24": "更改文件",
+  "9c4d031715e45d4d": "读取文件",
+  "4946f0b5b099a18b": "授予应用权限",
+  "bc19acf16bc1916c": "应用访问请求",
+  "06499c0973b6f2e6": ["运行 ", ["language"]],
+  "ea3b59cb49d5d053": "写入文件",
+  "ac241207e63320f4": "编辑文件",
+  "a37aa784e179f6e6": ["使用 ", ["tool"]],
   "35bce3e0c031e2f9": "上下文压缩失败",
   "e6f8df86f9a695b1": "上下文压缩已停止",
   "9993eae2878cea04": "正在压缩上下文",
@@ -9473,6 +9482,38 @@
     },
     " needs a newer KM Code to show here."
   ],
+  "c9abb1f1d73b02f5": "命令审批",
+  "7b3d8a0f4282aa0f": "命令",
+  "477d148a74f0ac47": "文件修改审批",
+  "869abeccaab20e89": "文件读取审批",
+  "4c02201b4a55b4e9": "要读取的文件",
+  "aeb4576691e3b4e5": "应用权限审批",
+  "77dfbefcf82a7a2e": "权限请求",
+  "d59f43c16eeb635a": "应用访问审批",
+  "5e2eb34bf839f05f": "运行位置",
+  "a1aa5adb2216d8b8": ["来自 ", ["title"], " 的审批"],
+  "0eff15cf2a20ad82": "智能体没有发送详细信息。",
+  "ad648f6162e768af": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["另有 ", ["omitted"], " 个字符未显示。"]
+      }
+    ]
+  ],
+  "91458fcd6bee4fe5": "提供商进程已不存在。请中断或重启子线程后再回复。",
+  "4ef72bb00af44e73": "Provider process is gone. Interrupt or restart the run to respond.",
+  "a1cfd61f9279bc94": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["显示全部 ", ["count"], " 行"]
+      }
+    ]
+  ],
+  "74f2a3cac928b01b": "全部显示",
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -9483,8 +9524,6 @@
     ],
     " 文本结尾为："
   ],
-  "011b1ef726fa9928": "滚动每个部分以阅读全部内容。",
-  "6c6e16b9488f8b91": "滚动以阅读全部内容。",
   "66d7c8b47243bc61": ["前往引用的回复：", ["label"]],
   "68022c0f55362724": ["前往所回复的那条回复：", ["label"]],
   "f0dee97ffafeeb7d": ["查看引用的助手回复：", ["label"]],
@@ -9658,16 +9697,8 @@
   "cf29d70fe35f9529": "同时还原仓库",
   "95021203628e2378": "同时还原文件",
   "c1c9ebabaa960f8c": "回退并保留更改",
-  "a1aa5adb2216d8b8": ["来自 ", ["title"], " 的审批"],
+  "2133a2fe84df0e25": "下一个批准请求",
   "a78c8455ab1af621": "无法提交审批决定。",
-  "3c3c80c2618f768d": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " 需要批准"
-  ],
-  "1b1131295f62c44c": "提供方进程已退出。请中断或重启子会话后再回应。",
   "9aea90dd2673afd1": "调整命令输出高度",
   "410ca2b79a82f31f": [
     "无法加载输出：",
@@ -9774,16 +9805,6 @@
   "bf587ec07350b1ba": "本次会话始终允许",
   "a33947f17a81a235": "批准",
   "a8175464e9a87042": "更多审批选项",
-  "d59f43c16eeb635a": "应用访问审批",
-  "c9abb1f1d73b02f5": "命令审批",
-  "869abeccaab20e89": "文件读取审批",
-  "aeb4576691e3b4e5": "应用权限审批",
-  "477d148a74f0ac47": "文件修改审批",
-  "bc19acf16bc1916c": "应用访问请求",
-  "23cc5aaa9124554a": "命令",
-  "4c02201b4a55b4e9": "要读取的文件",
-  "77dfbefcf82a7a2e": "权限请求",
-  "4ef72bb00af44e73": "Provider process is gone. Interrupt or restart the run to respond.",
   "6c11f1262e9345cf": "显示问题及其选项",
   "8d81f55316b149aa": "隐藏问题及其选项",
   "2b5e43938bc6c7cf": "不回答并关闭问题",
@@ -9902,6 +9923,7 @@
   "5c13a6473cc480c7": "Active to-dos",
   "e0ba9b3e62d674e1": ["Goal status: ", ["title"], ". ", ["objective"], ". Show controls"],
   "c900a4b6637e9fe6": "Goal details and controls",
+  "23cc5aaa9124554a": "命令",
   "3cbac41eddac50a5": "监测器",
   "fd0846abdd8a6241": "Background job",
   "ee267b92262e525f": [["count"], " tasks"],
@@ -11287,8 +11309,6 @@
   "570979af44ad1b2d": "用户消息",
   "f7e17fa98210e03d": "松开即可添加附件",
   "05d9e1b5134052c8": "滚动到底部",
-  "7b3d8a0f4282aa0f": "命令",
-  "b7419ed1c775db7e": "提供方进程已退出。请中断或重新开始这次运行后再回应。",
   "d7dd8bda8962c48f": "粘贴的文本",
   "799ec087e40f686e": "文件",
   "070389481f9e36c9": "正在发送附件",
@@ -13232,7 +13252,6 @@
     ]
   ],
   "c6cd4fa0f73cfbee": "任何人",
-  "74f2a3cac928b01b": "全部显示",
   "012b7628608bc604": "没有匹配的项目。",
   "af7eb4f9c7f0f575": "筛选条件",
   "08247dd39b0c85ff": "受理人",
@@ -16369,6 +16388,7 @@
   "d63c0bde4186681f": "设置面板展开与收起的速度。",
   "a7bf434e6b31c8fd": "面板动画时长",
   "2d88cd7fbd517a40": "重置面板动画为默认值",
+  "27cdcdd78ea99961": "速度",
   "8f0cde70c2e30cf8": "Each shimmer frame is a GPU redraw, and a busy view can have several labels shimmering at once. A lower rate uses less GPU and CPU; a higher one looks smoother. Only labels on screen in a visible window shimmer.",
   "23b9335e655cc1be": "取消归档",
   "da15b6249d6f5e8c": ["取消归档 ", ["title"]],
@@ -21730,7 +21750,7 @@
   "b5c67211f1634ede": "自定义 布局 侧边栏 线程 行 卡片 分支 工作树 环境 机器 项目 拉取请求 议题 终端 智能体 隐藏 移动",
   "a9c3ac6e1ee4a822": "推理强度 思考 条形 图表 文字 标签 级别 输入框",
   "d588ba32a73e7116": "latex tex katex 方程 公式 markdown",
-  "7da5e28c3b8d1af9": "页面 过渡 动画 平滑 即时 动态效果 会话 面板",
+  "72ca2bf20b80bac7": "页面 过渡 动画 淡入淡出 速度 平滑 即时 动效 线程 面板",
   "16d86fc26e2f27b8": "fps frames shine sweep animation gpu cpu battery performance smooth",
   "083607c9731cf2e5": "dev nightly latest 渠道 插图 胶囊 标签 隐藏 无",
   "d63f5cf5fed19b5b": "排版 字体 字号 系统 无衬线",

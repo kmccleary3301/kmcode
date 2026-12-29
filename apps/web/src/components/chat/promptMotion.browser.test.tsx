@@ -22,7 +22,7 @@ import {
   endDelivery,
   holdPromptResponse,
   usePresentedRows,
-  useReceipt,
+  useSentWait,
 } from "./timelineArrival";
 
 const PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
@@ -633,32 +633,34 @@ it("lands immediately under reduced motion", async () => {
   }
 });
 
-it("latches an early receipt and never repeats it on remount", async () => {
-  const row = {
-    kind: "message",
-    id: "received",
-    message: { role: "user", id: "received" },
-    projectedItem: {
-      item: {
-        type: "user_message",
-        messageId: "received",
-        status: "completed",
-        agentAcceptedAt: 1,
+it("mutes a sent message until it landed and its agent has it", async () => {
+  const row = (item?: object) =>
+    ({
+      kind: "message",
+      id: "sent",
+      message: { role: "user", id: "sent" },
+      projectedItem: {
+        item: { type: "user_message", messageId: "sent", status: "completed", ...item },
       },
-    },
-  } as unknown as Extract<MessagesTimelineRow, { kind: "message" }>;
-  function Receipt() {
-    const { bubble, shown } = useReceipt(row);
-    return <div ref={bubble}>{shown ? "received" : "pending"}</div>;
+    }) as unknown as Extract<MessagesTimelineRow, { kind: "message" }>;
+  function Sent({ item }: { item?: object }) {
+    return <div>{useSentWait(row(item), true) ?? "color"}</div>;
   }
-  beginDelivery(row.id, false);
-  const land = holdPromptResponse(row.id);
-  await using screen = await render(<Receipt />);
-  expect(screen.container.textContent).toBe("pending");
+  const has = { agentAcceptedAt: 1 };
+  beginDelivery("sent", false);
+  const land = holdPromptResponse("sent");
+  await using screen = await render(<Sent />);
+  expect(screen.container.textContent).toBe("waiting");
+  await screen.rerender(<Sent item={has} />);
+  expect(screen.container.textContent).toBe("waiting");
   land();
-  await vi.waitFor(() => expect(screen.container.textContent).toBe("received"));
-  await vi.waitFor(() => expect(screen.container.textContent).toBe("pending"), { timeout: 3000 });
-  await screen.rerender(<Receipt key="back" />);
-  expect(screen.container.textContent).toBe("pending");
-  endDelivery(row.id);
+  await vi.waitFor(() => expect(screen.container.textContent).toBe("clear"));
+  await vi.waitFor(() => expect(screen.container.textContent).toBe("color"), { timeout: 3000 });
+  await screen.rerender(<Sent key="back" item={has} />);
+  expect(screen.container.textContent).toBe("color");
+  endDelivery("sent");
+  await screen.rerender(<Sent key="steer" item={{ status: "pending" }} />);
+  expect(screen.container.textContent).toBe("waiting");
+  await screen.rerender(<Sent key="steer" item={{ status: "failed" }} />);
+  await vi.waitFor(() => expect(screen.container.textContent).toBe("color"), { timeout: 3000 });
 });

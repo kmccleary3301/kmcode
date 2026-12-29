@@ -30,6 +30,7 @@ import {
   mcpAppFromToolItem,
   sentMessageFromToolItem,
 } from "@t3tools/shared/toolOutput";
+import { approvalRow } from "@t3tools/client-runtime/work-log/approval-view";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import type { ApertureEmbedReference } from "@t3tools/shared/apertureEmbed";
@@ -592,8 +593,10 @@ function projectedWorkEntry(
     case "approval_request":
       return {
         ...common,
-        label: title ?? resolve(msg("Approval requested")),
-        detail: item.prompt ?? item.requestKind,
+        ...(approvalRow(item, resolve) ?? {
+          label: title ?? resolve(msg("Approval requested")),
+          detail: item.prompt ?? item.requestKind,
+        }),
         toolData: item,
       };
     case "user_input_request":

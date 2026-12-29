@@ -32,6 +32,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
 import { AgentElapsed } from "./AgentElapsed";
 import { RollingText } from "./RollingText";
+import { StatusTabContent } from "./StatusTab";
 import { useHeldSubagentActivity } from "./useHeldSubagentActivity";
 
 const EMPTY_SUBAGENTS: ReadonlyArray<OrchestrationV2Subagent> = [];
@@ -108,6 +109,14 @@ function ComposerWorkingHubPanel({
   if (subagents !== previousAgents) {
     setPreviousAgents(subagents);
     if (active) setLastLiveEntries(liveEntries);
+  }
+  // The tab stays through a thread switch, so it can ease to the next thread's work.
+  const [shownThreadId, setShownThreadId] = useState(threadId);
+  if (threadId !== shownThreadId) {
+    setShownThreadId(threadId);
+    setIsOpen(false);
+    setIsStoppingAll(false);
+    setStoppingAgentId(null);
   }
   if (!active && isOpen) setIsOpen(false);
   const turnItems = useThreadVisibleTurnItems(isOpen ? threadRef : null);
@@ -222,27 +231,31 @@ function ComposerWorkingHubPanel({
           />
         }
       >
-        <span aria-hidden className="flex shrink-0">
-          <AsciiLoader />
-        </span>
-        <span className="min-w-0 truncate" data-composer-working-label="true">
-          {workingSummary}
-        </span>
-        {oldest ? (
-          <span
-            data-composer-hub-elapsed="true"
-            className="shrink-0 text-muted-foreground tabular-nums"
-          >
-            <AgentElapsed
-              agent={{
-                status: "running",
-                startedAt: DateTime.formatIso(oldest),
-                completedAt: null,
-              }}
-              compact
-            />
+        <StatusTabContent>
+          <span aria-hidden className="flex shrink-0">
+            <AsciiLoader />
           </span>
-        ) : null}
+          <RollingText
+            className="min-w-0 truncate"
+            data-composer-working-label="true"
+            text={workingSummary}
+          />
+          {oldest ? (
+            <span
+              data-composer-hub-elapsed="true"
+              className="shrink-0 text-muted-foreground tabular-nums"
+            >
+              <AgentElapsed
+                agent={{
+                  status: "running",
+                  startedAt: DateTime.formatIso(oldest),
+                  completedAt: null,
+                }}
+                compact
+              />
+            </span>
+          ) : null}
+        </StatusTabContent>
       </PopoverTrigger>
       <PopoverPopup
         aria-label={gt`Active subagents`}

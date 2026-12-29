@@ -52,7 +52,9 @@ function WidgetDocument({ title, children }: WidgetFrameProps) {
         title={title}
         ref={frame}
         sandbox="allow-same-origin"
-        className="block w-full border-0"
+        // The browser paints an empty document white until its own theme is in.
+        className="block w-full border-0 transition-opacity duration-(--motion-arrive) ease-appear data-[ready=false]:opacity-0"
+        data-ready={body !== null}
         srcDoc={widgetDocument}
         onLoad={(event) => setBody(event.currentTarget.contentDocument?.body ?? null)}
       />

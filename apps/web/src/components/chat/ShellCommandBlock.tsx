@@ -32,9 +32,16 @@ function PlainWords({ code }: { code: string }) {
   );
 }
 
-function HighlightedCommand({ code, theme }: { code: string; theme: "light" | "dark" }) {
+function HighlightedCommand({
+  code,
+  theme,
+  language = commandHighlightLanguage(code),
+}: {
+  code: string;
+  theme: "light" | "dark";
+  language?: string | undefined;
+}) {
   const { embeddedScripts } = use(loadEmbeddedScripts());
-  const language = commandHighlightLanguage(code);
   const embedded = language === "shellscript" ? embeddedScripts(code) : [];
   return (
     <HighlightedTokens
@@ -47,7 +54,14 @@ function HighlightedCommand({ code, theme }: { code: string; theme: "light" | "d
   );
 }
 
-export function ShellCommandBlock({ command }: { command: string }) {
+export function ShellCommandBlock({
+  command,
+  language,
+}: {
+  command: string;
+  /** Set when the text is not a shell command. */
+  language?: string;
+}) {
   const resolvedTheme = useRenderedAppearance();
   const code = withVisibleControlCharacters(command.trim());
   if (!code) return null;
@@ -56,7 +70,7 @@ export function ShellCommandBlock({ command }: { command: string }) {
     <div className="text-foreground/85">
       <RenderErrorBoundary fallback={plain} resetKeys={[code]}>
         <Suspense fallback={plain}>
-          <HighlightedCommand code={code} theme={resolvedTheme} />
+          <HighlightedCommand code={code} theme={resolvedTheme} language={language} />
         </Suspense>
       </RenderErrorBoundary>
     </div>

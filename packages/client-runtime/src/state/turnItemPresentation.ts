@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 
 import * as DateTime from "effect/DateTime";
+import { requestedCommand } from "../work-log/approvalView.ts";
 import type { ThreadStructureTurnItem } from "./models.ts";
 
 /**
@@ -116,7 +117,7 @@ export function answeredApprovalIds(
   const nativeIds = new Set<string>();
   const nodeIds = new Set<OrchestrationV2ExecutionNode["id"]>();
   const runsByCommand = new Map<string, Set<OrchestrationV2Run["id"] | null>>(
-    settled.flatMap(({ prompt }) => (prompt ? [[prompt, new Set()]] : [])),
+    settled.flatMap(({ prompt }) => (prompt ? [[requestedCommand(prompt), new Set()]] : [])),
   );
   for (const { item } of rows) {
     if (item.type === "approval_request") continue;
@@ -129,7 +130,7 @@ export function answeredApprovalIds(
     if (
       (nativeItemRef?.nativeId && nativeIds.has(nativeItemRef.nativeId)) ||
       (stepNodeId !== undefined && nodeIds.has(stepNodeId)) ||
-      (prompt && runsByCommand.get(prompt)?.has(runId))
+      (prompt && runsByCommand.get(requestedCommand(prompt))?.has(runId))
     )
       answered.add(id);
   }

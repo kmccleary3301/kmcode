@@ -12,12 +12,23 @@
 /* A status glyph that just changed re-enters in place; keyed per status. */
 .motion-swap,
 .motion-swap-text {
-  animation: motion-swap-in var(--motion-duration) var(--ease-arrive);
+  animation: motion-swap-in var(--motion-swap-in) var(--ease-appear);
 }
 @keyframes motion-swap-in {
   from {
     opacity: 0;
-    filter: blur(2px);
+  }
+}
+@keyframes motion-swap-out {
+  to {
+    opacity: 0;
+  }
+}
+/* Gone halfway, and still there for what comes up in its place. */
+@keyframes motion-wait-out {
+  50%,
+  to {
+    opacity: 0;
   }
 }
 
@@ -33,15 +44,21 @@
   justify-content: center;
 }
 .glyph-swap-in {
-  animation: motion-swap-in var(--motion-duration) var(--ease-arrive);
+  animation: glyph-swap-in var(--motion-adjust) var(--ease-appear);
 }
 .glyph-swap-out {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  animation: motion-swap-out var(--motion-adjust) var(--ease-arrive) forwards;
+  animation: glyph-swap-out var(--motion-adjust) var(--ease-arrive) forwards;
 }
-@keyframes motion-swap-out {
+@keyframes glyph-swap-in {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+  }
+}
+@keyframes glyph-swap-out {
   to {
     opacity: 0;
     filter: blur(2px);
@@ -51,20 +68,19 @@
 /* Rows that mount while live rise into place instead of appearing. */
 .motion-enter,
 [data-motion-enter] {
-  animation: motion-enter var(--motion-arrive) var(--ease-arrive);
+  animation: motion-enter var(--motion-arrive) var(--ease-appear);
 }
 @keyframes motion-enter {
   from {
     opacity: 0;
-    transform: translateY(2px);
-    filter: blur(2px);
+    transform: translateY(5px);
   }
 }
 
 /* What stands in for something on its way ("Thinking" after a step, "Loading output…") waits a
  * moment itself, so steps that run back to back and output that is already here never flash it. */
 [data-waits] {
-  animation: motion-enter var(--motion-arrive) var(--ease-arrive) 240ms backwards;
+  animation: motion-enter var(--motion-arrive) var(--ease-appear) 240ms backwards;
 }
 /* A model takes longer than a query to answer. */
 [data-timeline-row-kind="thinking"][data-waits] {
@@ -99,28 +115,35 @@
   transition: none;
 }
 
-/* Comes up from the composer it sits on, and goes back down. */
+/* Comes up from the composer it sits on, and goes back down. Task tabs standing on the bare
+   input lift it clear of their row; on a banner the row already counts toward its place. */
+[data-chat-canvas]:has([data-composer-status-bump-visible="true"]):not(
+    :has([data-composer-banner-surface="attached"])
+  ) {
+  --scroll-pill-lift: -1.625rem;
+}
 .chat-scroll-to-bottom {
   transform-origin: bottom;
+  translate: 0 var(--scroll-pill-lift, 0px);
   transition:
     opacity var(--motion-duration) var(--ease-disclosure),
     translate var(--motion-duration) var(--ease-disclosure),
     scale var(--motion-duration) var(--ease-disclosure);
   &[data-shown="false"] {
     opacity: 0;
-    translate: 0 8px;
+    translate: 0 calc(8px + var(--scroll-pill-lift, 0px));
     scale: 0.96;
     transition-duration: var(--motion-exit);
   }
   @starting-style {
     opacity: 0;
-    translate: 0 8px;
+    translate: 0 calc(8px + var(--scroll-pill-lift, 0px));
     scale: 0.96;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .chat-scroll-to-bottom {
-    translate: none !important;
+    translate: 0 var(--scroll-pill-lift, 0px) !important;
     scale: none !important;
   }
 }
@@ -484,11 +507,7 @@
 
 /* The first paint and restored drafts have no starting style. A snapshot has its own source. */
 [data-composer-ready]
-  :is(
-    [data-slot="context-chip"],
-    [data-t3-surface="attachments"] > :not([data-snapshot-tile]),
-    [data-t3-part="stop-button"]
-  ) {
+  :is([data-slot="context-chip"], [data-t3-surface="attachments"] > :not([data-snapshot-tile])) {
   transition:
     opacity var(--motion-adjust) var(--ease-disclosure),
     scale var(--motion-adjust) var(--ease-disclosure);
@@ -497,6 +516,23 @@
     @media (prefers-reduced-motion: no-preference) {
       scale: 0.95;
     }
+  }
+}
+/* Send and Stop are one button to the eye: the fill goes from one to the other under the glyph. */
+[data-t3-part="stop-button"][data-from] {
+  animation: fill-from-send var(--motion-swap-in) var(--ease-appear);
+}
+[data-t3-part="send-button"][data-from="stop"] {
+  animation: fill-from-stop var(--motion-swap-in) var(--ease-appear);
+}
+@keyframes fill-from-send {
+  from {
+    background-color: color-mix(in srgb, var(--foreground) 12%, transparent);
+  }
+}
+@keyframes fill-from-stop {
+  from {
+    background-color: var(--destructive);
   }
 }
 [data-prompt-landing] {
@@ -545,6 +581,9 @@
   clip-path: inset(0 0 max(0px, 100% - 2.25rem) round 14px);
   opacity: 0;
   transition: none;
+}
+[data-turn-todos][data-entering]:not([data-terminal-todos]) {
+  animation: motion-fade var(--motion-arrive) var(--ease-appear);
 }
 /* Each task shows once the edge is past it, so the edge never cuts through its words. */
 [data-turn-todos]:not([data-terminal-todos]) .cursor-todo-rows > li {
@@ -660,12 +699,12 @@
 @keyframes response-enter {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(5px);
   }
 }
 @media (prefers-reduced-motion: no-preference) {
   .km-transcript .response-enter {
-    animation: response-enter var(--motion-adjust) var(--ease-disclosure) backwards;
+    animation: response-enter var(--motion-arrive) var(--ease-appear) backwards;
   }
 }
 
@@ -676,55 +715,96 @@
   background: var(--sidebar);
 }
 
-.prompt-flight-ink :is([data-prompt-image], img, [data-send-receipt]) {
+.prompt-flight-ink :is([data-prompt-image], img, [data-sent-smoke]) {
   visibility: hidden;
 }
 
-/* Beside the bubble's last line, so no message has to keep room for it. */
-[data-send-receipt] {
-  padding-bottom: inherit;
-  animation: send-receipt var(--receipt-ms) linear both;
+/* A sent message has no color until its agent has it: grey words on grey that drifts like smoke.
+ * The light patches clear first, so the grey breaks up as the color comes. */
+[data-sent] {
+  --ease-clear: cubic-bezier(0.3, 0.5, 0.3, 1);
+  /* Two octaves of seamless noise, drawn ahead: a filter would hold the first frames back. */
+  --smoke: url("./assets/sent-smoke.webp");
 }
-/* Light passes over the bubble once: the agent has it. */
-[data-send-glint] {
+[data-sent] :is([data-sent-ink], [data-sent-media] > *, [data-prompt-image] > *) {
+  transition:
+    opacity 420ms var(--ease-clear),
+    filter 420ms var(--ease-clear);
+}
+[data-sent="waiting"] {
+  & [data-sent-ink] {
+    opacity: 0.55;
+    filter: grayscale(1);
+  }
+  & [data-sent-media] > :not([data-prompt-image]),
+  & [data-prompt-image] > :not([data-sent-smoke]) {
+    filter: grayscale(1) brightness(0.72);
+  }
+}
+[data-user-message-bubble]:has(> [data-sent-smoke]) {
+  isolation: isolate;
+}
+[data-sent-smoke] {
+  --low: color-mix(in srgb, var(--message-surface) 60%, var(--background));
+  --high: color-mix(in srgb, var(--message-surface), var(--foreground) 7%);
   position: absolute;
   inset: 0;
+  z-index: -1;
   overflow: clip;
   border-radius: inherit;
+  background: var(--message-surface);
+  filter: grayscale(1);
   pointer-events: none;
-  &::before {
+  transition: opacity 420ms var(--ease-clear);
+  &::before,
+  &::after {
     content: "";
     position: absolute;
-    inset: 0;
-    background: linear-gradient(
-      105deg,
-      transparent 30%,
-      color-mix(in srgb, var(--message-foreground) 11%, transparent) 50%,
-      transparent 70%
-    );
-    animation: send-glint 700ms cubic-bezier(0.45, 0, 0.35, 1) both;
+    inset: 0 -360px 0 0;
+    background: var(--high);
+    mask: var(--smoke) 0 0 / 360px 360px;
+    animation: sent-smoke 11s linear 4;
+    transition: opacity 220ms var(--ease-clear);
+  }
+  &::before {
+    inset: 0 0 0 -520px;
+    background: var(--low);
+    mask-size: 520px 520px;
+    animation: sent-smoke-back 17s linear 3;
+    transition-duration: 320ms;
   }
 }
-@keyframes send-glint {
-  from {
-    transform: translateX(-70%);
+[data-prompt-image] > [data-sent-smoke] {
+  --low: rgb(0 0 0 / 0.42);
+  --high: rgb(255 255 255 / 0.16);
+  z-index: 1;
+  background: none;
+  filter: none;
+}
+[data-sent="clear"] [data-sent-smoke] {
+  &,
+  &::before,
+  &::after {
+    opacity: 0;
   }
+}
+/* The picture that travels is grey when it lands. The smoke comes over it there. */
+[data-prompt-landing] [data-prompt-image] > [data-sent-smoke] {
+  opacity: 0;
+}
+@keyframes sent-smoke {
   to {
-    transform: translateX(70%);
+    transform: translateX(-360px);
+  }
+}
+@keyframes sent-smoke-back {
+  to {
+    transform: translateX(520px);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-send-glint] {
-    display: none;
-  }
-}
-@keyframes send-receipt {
-  0%,
-  100% {
-    opacity: 0;
-  }
-  10%,
-  86% {
-    opacity: 1;
+  [data-sent-smoke]::before,
+  [data-sent-smoke]::after {
+    animation: none;
   }
 }

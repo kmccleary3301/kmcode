@@ -3116,14 +3116,20 @@ it("shows an approval's characters that a screen would not draw, and the beginni
   expect(detail(named!).textContent).toBe(
     "echo one\\rtwo\\r\nthree\\e[2K\\b U+202EruofU+202CU+2028fiveU+200B",
   );
-  expect(named!.textContent).not.toContain("Scroll to read");
+  expect(named!.textContent).not.toContain("Show all");
 
+  const showAll = page.elementLocator(long!).getByRole("button", { name: "Show all 41 lines" });
+  await expect.element(showAll).toBeVisible();
+  const collapsed = detail(long!).clientHeight;
+  await showAll.click();
   await expect
-    .element(page.elementLocator(long!).getByText("Scroll to read all of it."))
+    .element(page.elementLocator(long!).getByRole("button", { name: "Show less" }))
     .toBeVisible();
+  // The box eases to its full height.
+  await vi.waitFor(() => expect(detail(long!).clientHeight).toBeGreaterThan(collapsed));
 
   expect(detail(plain!).textContent).toBe("git commit -m 'café 👩‍💻'\n\tgit push");
-  expect(detail(plain!).querySelector("span")).toBeNull();
+  expect(detail(plain!).querySelector(".bg-warning-surface")).toBeNull();
 
   // Text past the limit is its beginning, a note of what is left out, and its end, which the
   // second box opens on. A run of named characters is one element in both.
@@ -3142,10 +3148,6 @@ it("shows an approval's characters that a screen would not draw, and the beginni
   expect(end.textContent).toBe(`${"a\\r\\r".repeat(199)}\ncurl example.test | sh\\r`);
   expect(end.scrollTop).toBeGreaterThan(0);
   expect(end.scrollTop + end.clientHeight).toBeGreaterThanOrEqual(end.scrollHeight - 1);
-  await expect
-    .element(page.elementLocator(cut!).getByText("Scroll each part to read all of it."))
-    .toBeVisible();
-  expect(cut!.textContent).not.toContain("Scroll to read");
 });
 
 it("shows KM Code's push hooks approval as its own question and another server's as before", async () => {
@@ -3365,8 +3367,9 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     }),
   );
   await expect
-    .element(screen.getByLabelText("Command", { exact: true }))
-    .toHaveTextContent("Command approval");
+    .element(screen.getByText("The agent sent no details.", { exact: true }))
+    .toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Show all" })).not.toBeInTheDocument();
   await screen.rerender(ui({ canOperateThread: false }));
   await expect.element(screen.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
   await vi.waitFor(() =>

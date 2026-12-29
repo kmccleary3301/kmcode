@@ -10,6 +10,8 @@ import {
   type TimelineLatestRun,
 } from "./MessagesTimeline.logic";
 
+const HEADER_DELAY_MS = 90;
+
 // The network and the projection keep advancing. Only the rendered suffix waits for its
 // own submission. Keys are client-generated message UUIDs, retained by the canonical echo.
 let flights = new Map<string, Wait>();
@@ -365,6 +367,9 @@ export function createTimelineArrivals() {
         else {
           const settled = steps.find((step) => standsFor(row, step));
           if (settled) next.set(row.id, { delay: 0, settled });
+          // "Working for" opens a place over the line that already waits, with no new entry to
+          // announce it. It shows once there is room.
+          else if (row.kind === "working") next.set(row.id, { delay: HEADER_DELAY_MS });
           else if (appended || working !== live) {
             const replacesWait =
               ((row.kind === "message" && row.message.role === "assistant") ||

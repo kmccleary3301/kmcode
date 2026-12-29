@@ -1103,7 +1103,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                     aria-hidden={!expanded}
                     className={cn(
                       "absolute inset-y-0 start-0 transition-opacity duration-(--motion-exit) ease-linear motion-reduce:transition-none",
-                      !expanded && "opacity-0",
+                      // The line it names has to be out of the way first.
+                      expanded ? "delay-100" : "opacity-0",
                     )}
                   >
                     {thoughtName}

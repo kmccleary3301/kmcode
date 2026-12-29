@@ -167,6 +167,7 @@ export function SubagentTaskRow(props: {
     persisted: props.liveContent,
   });
   const held = useHeldSubagentActivity({
+    subagentId: props.subagentId,
     status: props.status,
     liveContent,
     progress: props.progress,

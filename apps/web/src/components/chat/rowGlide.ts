@@ -4,6 +4,12 @@ import {
   ADJUST_MS,
   CLOSE_MS,
   DISCLOSURE_EASING,
+  FADES_IN,
+  FADES_OUT,
+  FADE_EASING,
+  FADE_IN_MS,
+  FADE_OUT_MS,
+  FADE_WAIT_MS,
   GLIDE_EASING,
   GLIDE_MS,
   OPEN_MS,
@@ -45,6 +51,18 @@ export function historyCut(distance: number, visible: number) {
   return distance > Math.min(240, Math.floor(visible / 2)) ? distance : 0;
 }
 
+/** Where the rows were seen in the last frame before a flight took them over. */
+const seenPlaces = new WeakMap<HTMLElement, ReadonlyMap<string, number>>();
+/** Where rows that leave during a flight were seen. They stay there, however the list scrolls. */
+const stands = new WeakMap<HTMLElement, number>();
+function holdLeaving(viewport: HTMLElement) {
+  for (const cell of viewport.querySelectorAll<HTMLElement>("[data-leaving]")) {
+    const seen = stands.get(cell);
+    const by = seen === undefined ? 0 : seen - cell.getBoundingClientRect().top;
+    if (Math.abs(by) >= 0.5) cell.style.top = `${Number.parseFloat(cell.style.top) + by}px`;
+  }
+}
+
 /** How far the viewport scrolls, without the padding the list adds for a frame to correct itself. */
 export function scrollEnd(viewport: HTMLElement) {
   const last = viewport.firstElementChild?.lastElementChild as HTMLElement | null | undefined;
@@ -72,23 +90,35 @@ export function carriedPlaces(viewport: HTMLElement) {
 }
 
 /**
- * The way down from history. The list takes it at once and may drop the rows that were in view, so
- * a copy of them leaves upwards while the end comes in below it. Further than a screen looks the
- * same as a screen.
+ * The way down from history. A screen of rows that races past would be all there is to see, and
+ * the message crosses it. A copy of what was in view fades out instead, as the end fades in under
+ * it, and both only go up by what the message needs, like any send from the end.
  */
-function leaveHistory(viewport: HTMLElement, visible: number, distance: number) {
+function leaveHistory(viewport: HTMLElement, visible: number) {
   const { left, top, width } = viewport.getBoundingClientRect();
   const cells = carriedCells(viewport).flatMap(({ cell }) => cell ?? []);
   const ghost = captureGhost(viewport, cells, "1", new DOMRect(left, top, width, visible));
   if (!ghost) return;
   ghost.node.style.maskImage = getComputedStyle(viewport).maskImage;
   ghost.cover(viewport);
+  const swap = [
+    ghost.node.animate(FADES_OUT, { duration: FADE_OUT_MS, easing: FADE_EASING, fill: "both" }),
+    // The rows and the queue under them.
+    ...[...new Set(cells.map((cell) => cell.parentElement!))].map((part) =>
+      part.animate(FADES_IN, {
+        duration: FADE_IN_MS,
+        delay: FADE_WAIT_MS,
+        easing: FADE_EASING,
+        fill: "both",
+      }),
+    ),
+  ];
+  for (const fade of swap) fade.pause();
   let leave: Animation | undefined;
   let from = 0;
   let to = 0;
   return {
-    way: Math.min(distance, visible),
-    /** Goes up by as much as the rows below it. A late change bends what is left of the way. */
+    /** Goes up by as much as the rows. A late change bends what is left of the way. */
     go(by: number, clock?: Animation) {
       if (leave && Math.abs(by + to) < 0.5) return;
       const left = Math.max(0.01, unfinished(leave));
@@ -102,8 +132,13 @@ function leaveHistory(viewport: HTMLElement, visible: number, distance: number) 
       if (clock) shareClock(leave, clock);
       else leave.pause();
     },
-    play: () => leave?.play(),
-    remove: () => ghost.node.remove(),
+    play() {
+      for (const move of [leave, ...swap]) move?.play();
+    },
+    remove() {
+      for (const fade of swap) fade.cancel();
+      ghost.node.remove();
+    },
   };
 }
 
@@ -124,10 +159,9 @@ export function holdPromptRows(
   const gap = Math.max(0, end - viewport.scrollTop);
   const visible = Math.max(0, edge - viewport.getBoundingClientRect().top);
   const cut = cuts ? historyCut(gap, visible) : 0;
-  const history = cut ? leaveHistory(viewport, visible, cut) : undefined;
-  const way = history?.way ?? 0;
+  const history = cut ? leaveHistory(viewport, visible) : undefined;
   const cells = () => carriedCells(viewport);
-  const from = new Map([...places].map(([key, top]) => [key, top - cut + way]));
+  const from = new Map([...places].map(([key, top]) => [key, top - cut]));
   const effects = new Map<HTMLElement, { animation: Animation; distance: number; whole: number }>();
   for (const { cell } of cells()) {
     for (const animation of cell?.getAnimations() ?? []) {
@@ -135,14 +169,17 @@ export function holdPromptRows(
     }
   }
   viewport.dataset.promptScroll = id;
+  seenPlaces.set(viewport, places);
   const owns = () => viewport.dataset.promptScroll === id;
   const track = (clock?: Animation) => {
     if (!owns()) return;
     const left = Math.max(0.01, unfinished(clock));
     const nextEnd = scrollEnd(viewport);
     if (follow && Math.abs(viewport.scrollTop - nextEnd) > 0.5) viewport.scrollTop = nextEnd;
-    history?.go(way + nextEnd - end, clock);
-    const measured = cells().flatMap(({ cell, key }) => {
+    holdLeaving(viewport);
+    history?.go(nextEnd - end, clock);
+    const placed = cells();
+    const measured = placed.flatMap(({ cell, key }) => {
       if (!cell || key === id) return [];
       const before = from.get(key);
       const old = effects.get(cell);
@@ -151,10 +188,10 @@ export function holdPromptRows(
       const whole =
         before === undefined
           ? cut
-            ? nextEnd - end + way
+            ? nextEnd - end
             : 0
           : before - cell.getBoundingClientRect().top + held;
-      if (!way && Math.abs(whole) >= visible) return [{ cell, whole: 0, distance: 0, old }];
+      if (Math.abs(whole) >= visible) return [{ cell, whole: 0, distance: 0, old }];
       // A late change bends what is left of the way. Only a row that was not here yet joins midway.
       const distance =
         before === undefined && !old
@@ -162,26 +199,39 @@ export function holdPromptRows(
           : (old?.distance ?? 0) + (whole - (old?.whole ?? 0)) / left;
       return [{ cell, whole, distance, old }];
     });
+    // A row over the message that was not there yet goes with its neighbor: the line a turn folds
+    // to as the message leaves, or history that comes into view.
+    if (!cut) {
+      const layoutTop = (cell: HTMLElement) => Number.parseFloat(cell.style.top);
+      const prompt = placed.find(({ key }) => key === id)?.cell;
+      const over = prompt
+        ? placed
+            .flatMap(({ cell, key }) =>
+              cell && layoutTop(cell) < layoutTop(prompt) ? [{ cell, seen: from.has(key) }] : [],
+            )
+            .sort((a, b) => layoutTop(a.cell) - layoutTop(b.cell))
+        : [];
+      for (const [index, { cell, seen }] of over.entries()) {
+        if (seen) continue;
+        const beside =
+          over.slice(0, index).findLast((row) => row.seen) ??
+          over.slice(index).find((row) => row.seen);
+        const lead = measured.find((row) => row.cell === beside?.cell);
+        if (!lead) continue;
+        const joined = measured.findIndex((row) => row.cell === cell);
+        if (joined >= 0) measured.splice(joined, 1);
+        const { whole, distance } = lead;
+        measured.push({ cell, whole, distance, old: effects.get(cell) });
+      }
+    }
     for (const { cell, whole, distance, old } of measured) {
       if (Math.abs(whole - (old?.whole ?? 0)) < 0.5) continue;
       old?.animation.cancel();
       effects.delete(cell);
       if (Math.abs(distance) < 0.5) continue;
-      // What ends above the view would come down over the rows that leave it.
-      const above = way
-        ? viewport.getBoundingClientRect().top - cell.getBoundingClientRect().top
-        : 0;
-      const clip = above > 0 ? { clipPath: `inset(${above}px -100vw -100vh)` } : {};
       const animation = cell.animate(
-        [
-          { translate: `0px ${distance}px`, ...clip },
-          { translate: "0px 0px", ...clip },
-        ],
-        {
-          ...SEND_TIMING,
-          id: GLIDE_ID,
-          fill: "both",
-        },
+        [{ translate: `0px ${distance}px` }, { translate: "0px 0px" }],
+        { ...SEND_TIMING, id: GLIDE_ID, fill: "both" },
       );
       if (!clock) animation.pause();
       else shareClock(animation, clock);
@@ -612,6 +662,32 @@ export function createRowGlide(
     });
   };
 
+  /** Puts back what the list took out, as it was drawn, to leave from `place`. */
+  const putBack = (list: Element, { row, cell }: (typeof left)[number], place: number) => {
+    delete row.dataset.timelineRowId;
+    cell.dataset.leaving = "";
+    cell.ariaHidden = "true";
+    cell.inert = true;
+    cell.style.top = `${place}px`;
+    // Reattaching cancels the word fades. Hold their last frame during the row's exit.
+    const now = view.performance.now();
+    for (const word of row.querySelectorAll<HTMLElement>("[data-revealing] .stream-word")) {
+      const age = now - (wordStarts.get(word) ?? now);
+      word.style.animationDelay = `-${Math.max(0, age)}ms`;
+    }
+    list.append(cell);
+    for (const box of cell.querySelectorAll("[data-bottom-stick-viewport]"))
+      box.scrollTop = innerScroll.get(box) ?? 0;
+  };
+  const fadeOut = (cell: HTMLElement, duration: number, easing: string) => {
+    const fade = cell.animate(FADES_OUT, {
+      duration,
+      easing,
+      fill: "forwards",
+    });
+    fade.onfinish = () => cell.remove();
+  };
+
   const settle = () => {
     startOver();
     const now = view.performance.now();
@@ -776,6 +852,32 @@ export function createRowGlide(
     tops = new Map(rows.map(({ id, top }) => [id, top]));
     height = nextHeight;
     scroll = nextScroll;
+
+    // A queued message can leave as the turn over it ends. Its steps fade where they stood, while
+    // the flight brings the rows above down over them.
+    const list = rows[0]?.cell.parentElement;
+    if (
+      viewport.dataset.promptScroll !== undefined &&
+      list &&
+      gone.length &&
+      motionPreference(viewport) === "full" &&
+      rows.some(
+        ({ id, cell }) =>
+          !before.has(id) && cell.querySelector('[data-timeline-row-kind="turn-fold"]'),
+      )
+    ) {
+      for (const { row, cell } of gone) {
+        const id = row.dataset.timelineRowId;
+        const seen = id === undefined ? undefined : seenPlaces.get(viewport)?.get(id);
+        if (seen === undefined || tops.has(id!) || id === LIVE_ACTIVITY_ROW_ID) continue;
+        // "Worked for" takes the place of "Working for". Both at once would only smear the line.
+        if (row.dataset.timelineRowKind === "working") continue;
+        putBack(list, { row, cell }, 0);
+        stands.set(cell, seen);
+        fadeOut(cell, FADE_OUT_MS, FADE_EASING);
+      }
+      holdLeaving(viewport);
+    }
 
     if (
       viewport.dataset.promptScroll !== undefined ||
@@ -1108,7 +1210,6 @@ export function createRowGlide(
 
     // What folds stays where it was while the rows below close over it. Steps that fold on their
     // own let go of the eye as well, before the reply takes their place.
-    const list = rows[0]?.cell.parentElement;
     if (!list) return;
     // Those still leaving keep their place when the list scrolls again.
     const shift = chasing ? follow : scrolled - held;
@@ -1159,19 +1260,7 @@ export function createRowGlide(
           : undefined;
       // A finish can bring the prompt and summary back over the last visible steps.
       if (!pushed && !riding && ((inWay && !closingTurn) || (toggled && !closes))) continue;
-      delete row.dataset.timelineRowId;
-      cell.dataset.leaving = "";
-      cell.ariaHidden = "true";
-      cell.inert = true;
-      cell.style.top = `${place}px`;
-      // Reattaching cancels the word fades. Hold their last frame during the row's exit.
-      for (const word of row.querySelectorAll<HTMLElement>("[data-revealing] .stream-word")) {
-        const age = now - (wordStarts.get(word) ?? now);
-        word.style.animationDelay = `-${Math.max(0, age)}ms`;
-      }
-      list.append(cell);
-      for (const box of cell.querySelectorAll("[data-bottom-stick-viewport]"))
-        box.scrollTop = innerScroll.get(box) ?? 0;
+      putBack(list, { row, cell }, place);
       if (riding) {
         for (const ride of glides.get(cell)!.keys())
           ride.addEventListener("finish", () => cell.remove());
@@ -1203,12 +1292,7 @@ export function createRowGlide(
           continue;
         }
       }
-      const fades = cell.animate([{ opacity: 1 }, { opacity: 0 }], {
-        duration: ADJUST_MS,
-        easing: ARRIVE_EASING,
-        fill: "forwards",
-      });
-      fades.onfinish = () => cell.remove();
+      fadeOut(cell, ADJUST_MS, ARRIVE_EASING);
     }
 
     // The compositor starts a glide a frame or more after the page starts a clip, and a row would

@@ -95,6 +95,14 @@
   }
 }
 
+/* A page over the app is read only once its own ground covers the text behind it. */
+:root[data-page-motion] [data-app-modal] > * {
+  transition: opacity 180ms var(--ease-arrive) 70ms;
+  @starting-style {
+    opacity: 0;
+  }
+}
+
 /* The viewport stays measurable while the list positions a restored anchor.
    A fresh LegendList also hides its own row plane through first measurement. */
 :is(

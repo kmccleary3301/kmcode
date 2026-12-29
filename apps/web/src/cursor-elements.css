@@ -821,19 +821,36 @@
   justify-content: space-between;
   margin-bottom: 0.25rem;
 }
+/* An agent that is done fades, and the card closes over its line. */
+.cursor-composer-hub-item {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows 180ms var(--ease-move),
+    opacity 100ms var(--ease-disclosure);
+  > div {
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+  &[data-exiting] {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
 .cursor-composer-hub-row {
   display: flex;
   min-width: 0;
   align-items: center;
   gap: 0.5rem;
-  overflow: hidden;
-  padding: 0.2rem 0;
+  padding: 0.325rem 0;
   font-size: 0.8125rem;
   line-height: 1.25rem;
   white-space: nowrap;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .cursor-composer-hub-item,
   .cursor-todo-header [data-chevron],
   .turn-recap-chevron {
     transition: none;

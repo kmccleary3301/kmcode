@@ -3098,8 +3098,15 @@ body[data-keyboard-action]
   .chat-markdown-table-container
   [data-slot="scroll-area-scrollbar"][data-orientation="horizontal"] {
   opacity: 1;
+  transition: opacity 150ms linear;
   --app-scrollbar-thumb: color-mix(in srgb, var(--muted-foreground) 60%, transparent);
   --app-scrollbar-thumb-hover: color-mix(in srgb, var(--muted-foreground) 80%, transparent);
+}
+
+.chat-markdown
+  .chat-markdown-table-container[data-growing]
+  [data-slot="scroll-area-scrollbar"][data-orientation="horizontal"] {
+  opacity: 0;
 }
 
 :root {

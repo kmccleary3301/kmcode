@@ -177,6 +177,7 @@ function TraceDialogContent({ titleId, ...props }: TraceDialogProps & { titleId:
   });
   const overviewRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
+  const rulerRef = useRef<HTMLDivElement>(null);
   const drag = useRef<TraceDrag | null>(null);
   const scrollSettled = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const hasPending =
@@ -483,7 +484,7 @@ function TraceDialogContent({ titleId, ...props }: TraceDialogProps & { titleId:
                 : gt`No timing data`
               : gt`Start ${{ timestamp: formatTraceTimestamp(axis.originMs) }}`}
           </div>
-          <div className="relative h-9 overflow-hidden border-l border-border/70">
+          <div ref={rulerRef} className="relative h-9 overflow-hidden border-l border-border/70">
             {ticks.map((tick) => (
               <span
                 key={tick.label}
@@ -753,7 +754,10 @@ function TraceDialogContent({ titleId, ...props }: TraceDialogProps & { titleId:
           </div>
         )}
       </div>
+      {/* The bars, the scale they are read by and the overview change as one. */}
       <CrossfadeMotion shows={source} target={rowsRef} />
+      <CrossfadeMotion shows={source} target={rulerRef} />
+      <CrossfadeMotion shows={source} target={overviewRef} />
     </>
   );
 }

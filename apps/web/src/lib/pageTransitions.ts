@@ -2,9 +2,12 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { isAppModalPage, isSidebarUtilityPage } from "../components/sidebar/mainAppLocation";
 import { subscribeThemeCss } from "../themeCss";
 import {
+  FADES_IN,
+  FADES_OUT,
   FADE_EASING,
   FADE_IN_MS,
   FADE_OUT_MS,
+  FADE_WAIT_MS,
   GLIDE_EASING,
   GLIDE_MS,
   motionPreference,
@@ -230,21 +233,24 @@ export function leavePage(
   };
 }
 
-function fadeOut({ node }: PageGhost, duration = FADE_OUT_MS) {
-  const fade = node.animate([{ opacity: 1 }, { opacity: 0 }], {
-    duration,
+function fadeOut({ node }: PageGhost) {
+  const fade = node.animate(FADES_OUT, {
+    duration: FADE_OUT_MS,
     easing: FADE_EASING,
     fill: "forwards",
   });
   fade.onfinish = fade.oncancel = () => node.remove();
 }
 
-export function fadeIn(node: HTMLElement) {
+/** `after` something that fades out in the same place. */
+export function fadeIn(node: HTMLElement, after = false) {
   for (const effect of node.getAnimations()) if (effect.id === EFFECT) effect.cancel();
-  node.animate([{ opacity: 0 }, { opacity: 1 }], {
+  node.animate(FADES_IN, {
     id: EFFECT,
     duration: FADE_IN_MS,
+    delay: after ? FADE_WAIT_MS : 0,
     easing: FADE_EASING,
+    fill: "backwards",
   });
 }
 
@@ -266,7 +272,7 @@ export function enterPage(
     if (!old || !neighbour || label?.textContent === old.node.textContent) continue;
     old.cover(neighbour);
     fadeOut(old);
-    if (label) fadeIn(label);
+    if (label) fadeIn(label, true);
   }
   const card = main?.querySelector<HTMLElement>(CARD);
   if (card && left?.card && card.textContent !== left.card.node.textContent) {
@@ -288,8 +294,6 @@ export function enterPage(
       });
   }
 
-  // The page before lies over the next one, which is whole from the start. Two half faded pages
-  // would both be dim in the middle.
   const place = left?.whole ? main : region;
   let covered = false;
   if (left?.ghost && place) {
@@ -303,7 +307,7 @@ export function enterPage(
       leave() {
         clearTimeout(timer);
         standing = null;
-        fadeOut(ghost, FADE_IN_MS);
+        fadeOut(ghost);
       },
     };
     // A list draws its own placeholder, so nobody waits for it.
@@ -314,8 +318,9 @@ export function enterPage(
     const body = readyBody(doc, pathname);
     if (!body) return false;
     trips.delete(doc);
-    if (standing) standing.leave();
-    else if (!covered) fadeIn(body);
+    const after = covered || standing !== null;
+    standing?.leave();
+    fadeIn(body, after);
     return true;
   };
   if (show()) return;

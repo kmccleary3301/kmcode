@@ -138,7 +138,9 @@ function PageTransitionsRow() {
       description={
         reduced
           ? gt`Reduced motion is on. Pages switch instantly.`
-          : gt`Smooth softens page changes and slides sheets into place.`
+          : pageTransitions === "instant"
+            ? gt`Pages and sheets switch at once.`
+            : gt`Smooth softens page changes and slides sheets into place.`
       }
       resetAction={
         pageTransitions !== DEFAULT_UNIFIED_SETTINGS.pageTransitions ? (

@@ -695,7 +695,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   };
   const isReasoning = workEntry.itemType === "reasoning";
   const thoughtHeld = useHeldOpen(isReasoning && expanded);
-  const thought = useLineTravel(expanded);
+  const { line: thoughtLine, body: thoughtBody } = useLineTravel(expanded);
   const questionHeading = workEntry.questionAnswer
     ? getQuestionTextPreview(workEntry.questionAnswer)
     : "";
@@ -1102,15 +1102,16 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   <span
                     aria-hidden={!expanded}
                     className={cn(
-                      "absolute inset-y-0 start-0 transition-opacity duration-(--motion-exit) ease-linear motion-reduce:transition-none",
-                      // The line it names has to be out of the way first.
-                      expanded ? "delay-100" : "opacity-0",
+                      "absolute inset-y-0 start-0 transition-opacity ease-linear motion-reduce:transition-none",
+                      // It shares its place with the line it names: in once that has left, out
+                      // before it is back.
+                      expanded ? "delay-100 duration-(--motion-exit)" : "opacity-0 duration-50",
                     )}
                   >
                     {thoughtName}
                   </span>
                   <span
-                    ref={thought.line}
+                    ref={thoughtLine}
                     data-thought-line
                     aria-hidden={expanded}
                     className={cn("min-w-0 truncate", expanded && "opacity-0")}
@@ -1226,7 +1227,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         />
       ) : null}
       {thoughtHeld ? (
-        <div ref={thought.body} inert={!expanded} className={cn(!expanded && "h-0 opacity-0")}>
+        <div ref={thoughtBody} inert={!expanded} className={cn(!expanded && "h-0 opacity-0")}>
           <ReasoningTraceContent entries={[workEntry]} />
         </div>
       ) : null}

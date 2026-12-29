@@ -308,6 +308,9 @@ export function enterPage(
         clearTimeout(timer);
         standing = null;
         fadeOut(ghost);
+        if (left.whole)
+          for (const part of place.children)
+            if (part !== ghost.node) fadeIn(part as HTMLElement, true);
       },
     };
     // A list draws its own placeholder, so nobody waits for it.
@@ -320,7 +323,8 @@ export function enterPage(
     trips.delete(doc);
     const after = covered || standing !== null;
     standing?.leave();
-    fadeIn(body, after);
+    // A whole page brings its body in with it.
+    if (!after || !left?.whole) fadeIn(body, after);
     return true;
   };
   if (show()) return;

@@ -57,9 +57,9 @@ export function FoldedMessageCard(props: {
     defaultOpen: false,
   });
   const revealRef = findRevealRef(() => disclosure.onOpenChange(true));
-  const travel = useLineTravel(disclosure.open);
+  const { line: travelLine, body: travelBody } = useLineTravel(disclosure.open);
   const body = (
-    <div ref={travel.body} className="folded-message-body">
+    <div ref={travelBody} className="folded-message-body">
       <div className="folded-message-text" data-thread-find-text="true">
         {props.children}
       </div>
@@ -96,7 +96,7 @@ export function FoldedMessageCard(props: {
           {props.label}
         </span>
         <span
-          ref={props.titled ? undefined : travel.line}
+          ref={props.titled ? undefined : travelLine}
           className="user-message-folded-summary"
           data-repeated={props.titled ? undefined : ""}
         >

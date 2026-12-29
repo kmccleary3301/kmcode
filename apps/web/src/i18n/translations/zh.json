@@ -9913,7 +9913,6 @@
   "b9a547b1936fb658": "强制停止",
   "814e279cb2aa2ff7": "To-dos",
   "07d9c8bd8ee015c0": "New goal",
-  "5fd3e9d8430ef53c": "Queued",
   "ccc24432aaa3dde6": [["name"], " running"],
   "60e26a9ce8164bae": [["count"], " agents running"],
   "98a35b2c8d1942a0": "Could not stop work",
@@ -10654,6 +10653,7 @@
   "d620ee3d0cd0801b": "Collapse checks",
   "8e4e0515a8514bca": "Expand checks",
   "8e9aeee24d96f240": "无法打开检查详情",
+  "5fd3e9d8430ef53c": "Queued",
   "bae50a65d0e54fe2": "Fix",
   "6b76aed521a09798": "Merge",
   "660cc8dae49b790d": "无法发送排队消息",
@@ -11306,8 +11306,8 @@
   "2f61fd8d7d7dc60d": "正在等待智能体读取。它会在步骤之间读取引导消息，也就是正在运行的命令结束之后。",
   "90005ecaf617a07c": "原本在排队，随后改为引导当前这一轮",
   "ad7ed8b0d622f0f2": "引导了当前这一轮",
-  "5661986afecc9e5e": "引导 · 等待读取",
   "7aed2deab99c1f43": "引导",
+  "5661986afecc9e5e": "引导 · 等待读取",
   "6e597eeb80483dda": "从这里编辑",
   "5b30ae788fdc4fd0": "正在发送…",
   "835b802a3c6cb7ef": [
@@ -12807,6 +12807,7 @@
   "2610f6db57c5e312": [["projectName"], " 文件"],
   "bb60a3700a8053c6": "还有更多匹配项，请缩小搜索范围。",
   "ffe1f2305d0a274d": "正在加载文件…",
+  "0320fb0db5c813e5": "未找到文件。",
   "723d88a5fa7e2fdd": "没有匹配的文件。",
   "4f35510f82831e79": "文件浏览器",
   "6e121d73fc197357": "调整文件浏览器宽度",
@@ -15671,18 +15672,20 @@
   "7115a96aee66077f": ["Expand ", ["span"], "; ", ["children"]],
   "9481a8afe9c42c41": ["Collapse ", ["span"], "; ", ["children"]],
   "3437b7ee03e3aceb": [["speed"], " compared with the ", ["duration"], " base-branch median"],
-  "6351dcda75e1599e": [
+  "fac35debc8069dd8": [
     "CI trace · ",
     {
       "i": 1,
       "v": "v"
     },
-    " · ",
+    " ·",
+    " ",
     {
       "i": 2,
       "v": "v"
     },
-    " spans"
+    " ",
+    "spans"
   ],
   "545eae96b33a3969": "Search and explore workflow, job, queue, and step timings for this pull request.",
   "5f5591b9522752ae": "No workflow runs or checks were found for this commit.",
@@ -16306,6 +16309,7 @@
   "355a2fee28a2a337": "条形",
   "236a3358c0e50ed0": "通用",
   "9a899f73528602e6": "已开启减少动态效果，页面将即时切换。",
+  "5beb431e45b90e34": "页面和面板即时切换。",
   "1e7e76977a5528a5": "平滑模式让页面切换更柔和，面板会滑入到位。",
   "4b8853eaf8d8d26a": "将页面过渡恢复为默认设置",
   "dfe5b8c0bbfbdb1d": "页面过渡",

@@ -546,31 +546,55 @@
   opacity: 0;
   transition: none;
 }
+/* Each task shows once the edge is past it, so the edge never cuts through its words. */
+[data-turn-todos]:not([data-terminal-todos]) .cursor-todo-rows > li {
+  transition: opacity 120ms var(--ease-arrive) 190ms;
+  &:nth-child(1) {
+    transition-delay: 70ms;
+  }
+  &:nth-child(2) {
+    transition-delay: 100ms;
+  }
+  &:nth-child(3) {
+    transition-delay: 130ms;
+  }
+  &:nth-child(4) {
+    transition-delay: 160ms;
+  }
+}
+[data-prompt-landing] [data-turn-todos]:not([data-terminal-todos]) .cursor-todo-rows > li {
+  opacity: 0;
+  transition: none;
+}
 
 /* A steer is usually read within a moment. Only a longer wait is worth words. */
 .steer-state {
   display: grid;
   justify-items: end;
+  /* One label is gone before the other shows: they start with the same word. */
   > span {
     grid-area: 1 / 1;
-    transition: opacity var(--motion-adjust) var(--ease-disclosure);
+    transition: opacity 180ms var(--ease-arrive) 80ms;
   }
   > :last-child {
     opacity: 0;
+    transition-duration: 120ms;
+    transition-delay: 0ms;
   }
 }
 [data-unread] > .steer-state {
-  > span {
-    transition-delay: 700ms;
-  }
   > :first-child {
     opacity: 0;
+    transition-duration: 120ms;
+    transition-delay: 700ms;
     @starting-style {
       opacity: 1;
     }
   }
   > :last-child {
     opacity: 1;
+    transition-duration: 180ms;
+    transition-delay: 780ms;
     @starting-style {
       opacity: 0;
     }

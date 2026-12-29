@@ -1,5 +1,5 @@
 import { keyboardPageChange } from "../../features/layout/workspace/page-input";
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, StyleSheet, View, type ViewProps } from "react-native";
 import Animated, {
   FadeIn,
@@ -383,6 +383,14 @@ export function MotionSwap<T extends ContentValue>({
   );
 }
 
+// What leaves keeps the words it had. Its row can already hold the next step's.
+const SwapContent = memo(
+  function SwapContent(props: { readonly current: boolean; readonly children: ReactNode }) {
+    return props.children;
+  },
+  (_, next) => !next.current,
+);
+
 function SwapLayer({
   id,
   current,
@@ -460,7 +468,7 @@ function SwapLayer({
         style,
       ]}
     >
-      {children}
+      <SwapContent current={current}>{children}</SwapContent>
     </Animated.View>
   );
 }

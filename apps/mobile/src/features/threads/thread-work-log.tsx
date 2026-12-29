@@ -122,6 +122,7 @@ import {
   resolveThreadWorkGroupInitialScroll,
   type ThreadWorkGroupScrollPosition,
 } from "./thread-feed-scroll-position";
+import type { TranscriptArrivals } from "./pending-thread-feed";
 import {
   resolveWorkEntryToolPresentation,
   toolGroupAction,
@@ -1632,14 +1633,20 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               )}
             </MotionSwap>
           ) : minimal && reasoning ? (
-            <MotionSwap value={expanded ? "open" : "closed"} style={labelSlot}>
+            <MotionSwap
+              from={
+                previousLabel === undefined || previousLabel === previewText ? undefined : "wait"
+              }
+              value={expanded ? "open" : "closed"}
+              style={labelSlot}
+            >
               {(state) => (
                 <Text
                   numberOfLines={large ? 2 : 1}
                   style={{ fontFamily: messageFontFamily, includeFontPadding: false }}
                   className="text-sm leading-[21px] text-step"
                 >
-                  {state === "open" ? openText : previewText}
+                  {state === "wait" ? previousLabel : state === "open" ? openText : previewText}
                 </Text>
               )}
             </MotionSwap>
@@ -1696,6 +1703,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
 
           {!minimal ||
           step?.outcome ||
+          (step && row.live) ||
           failed ||
           work ||
           fileChange ||
@@ -1709,21 +1717,40 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                   : cn("shrink-0 flex-row items-center gap-1", hugs && "grow")
               }
             >
-              {step?.outcome ? (
-                <Text
-                  numberOfLines={large ? 2 : 1}
-                  className={
-                    minimal ? "text-[13px] text-step-detail" : "text-xs text-foreground-muted"
-                  }
-                >
-                  · {step.outcome}
-                </Text>
-              ) : minimal && failed && !step ? (
-                <Text className="text-[13px] text-step-detail">
-                  · <T>Failed</T>
-                </Text>
-              ) : null}
-              {work ? <WorkElapsed work={work} environmentId={props.environmentId} /> : null}
+              {step ? (
+                step.outcome || work || row.live ? (
+                  <MotionSwap value={step.outcome ?? ""} end={stack}>
+                    {(outcome) => (
+                      <View className={stack ? "items-end gap-1" : "flex-row items-center gap-1"}>
+                        {outcome ? (
+                          <Text
+                            numberOfLines={large ? 2 : 1}
+                            className={
+                              minimal
+                                ? "text-[13px] text-step-detail"
+                                : "text-xs text-foreground-muted"
+                            }
+                          >
+                            · {outcome}
+                          </Text>
+                        ) : null}
+                        {work ? (
+                          <WorkElapsed work={work} environmentId={props.environmentId} />
+                        ) : null}
+                      </View>
+                    )}
+                  </MotionSwap>
+                ) : null
+              ) : (
+                <>
+                  {minimal && failed ? (
+                    <Text className="text-[13px] text-step-detail">
+                      · <T>Failed</T>
+                    </Text>
+                  ) : null}
+                  {work ? <WorkElapsed work={work} environmentId={props.environmentId} /> : null}
+                </>
+              )}
               {fileChange ? <DiffCounts {...threadFileChangeCounts(fileChange)} /> : null}
               {props.copied ? (
                 <Text className="pr-1 font-t3-medium text-3xs text-success">
@@ -2194,6 +2221,7 @@ export function ThreadThinkingRow(props: {
   /** The starting provider, whose logo replaces the thinking icon. */
   readonly providerStartingDriver?: string | undefined;
   readonly streamingSource?: ThreadFeedStreamingTextSource | undefined;
+  readonly arrivals?: TranscriptArrivals | undefined;
 }) {
   const gt = useGT();
   const liveText = useAtomValue(
@@ -2209,45 +2237,50 @@ export function ThreadThinkingRow(props: {
   const liveLabel = liveText !== null ? formatLiveThoughtPreview(liveText) || undefined : undefined;
   const label = props.providerStartingLabel ?? liveLabel ?? props.label ?? gt`Thinking`;
   const driver = props.providerStartingDriver;
+  const { arrivals } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a live thought changes without a feed commit, and its last words are what the next step fades from
+  useLayoutEffect(() => arrivals?.say(label), [arrivals, label]);
   const { reduced } = useMobileMotion();
   const { messageFontFamily } = useAppearancePreferences();
   if (props.rowSizing.minimal)
     return (
-      <MotionSwap
+      <View
         accessible
         accessibilityLabel={label}
-        // A live thought grows in place. Only the wait for the provider is a label of its own.
-        value={driver ? `${driver}\n${label}` : ""}
+        className="flex-row items-center gap-[8px]"
+        style={{ minHeight: props.rowSizing.estimatedRowHeight }}
       >
-        {(waiting) => {
-          const [provider, ...text] = waiting.split("\n");
-          return (
-            <View
-              className="flex-row items-center gap-[8px]"
-              style={{ minHeight: props.rowSizing.estimatedRowHeight }}
+        <MotionSwap icon value={driver ?? ""}>
+          {(provider) => (
+            <WorkLogIconSlot minimal>
+              {provider ? (
+                <ProviderIcon provider={provider} size={14} />
+              ) : (
+                <SymbolView
+                  name={reduced ? "brain" : "agent.working"}
+                  size={14}
+                  tintColorClassName="accent-primary-text"
+                />
+              )}
+            </WorkLogIconSlot>
+          )}
+        </MotionSwap>
+        <MotionSwap
+          className="min-w-0 flex-1"
+          // A live thought grows in place. Every other label is one of its own.
+          value={liveLabel === undefined || props.providerStartingLabel ? label : ""}
+        >
+          {(fixed) => (
+            <Text
+              numberOfLines={props.rowSizing.large ? 2 : 1}
+              className="text-sm leading-[21px] text-step"
+              style={{ fontFamily: messageFontFamily, includeFontPadding: false }}
             >
-              <WorkLogIconSlot minimal>
-                {provider ? (
-                  <ProviderIcon provider={provider} size={14} />
-                ) : (
-                  <SymbolView
-                    name={reduced ? "brain" : "agent.working"}
-                    size={14}
-                    tintColorClassName="accent-primary-text"
-                  />
-                )}
-              </WorkLogIconSlot>
-              <Text
-                numberOfLines={props.rowSizing.large ? 2 : 1}
-                className="min-w-0 flex-1 text-sm leading-[21px] text-step"
-                style={{ fontFamily: messageFontFamily, includeFontPadding: false }}
-              >
-                {provider ? text.join("\n") : label}
-              </Text>
-            </View>
-          );
-        }}
-      </MotionSwap>
+              {fixed || label}
+            </Text>
+          )}
+        </MotionSwap>
+      </View>
     );
   return (
     <View

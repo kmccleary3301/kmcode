@@ -7,6 +7,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useMobileMotion } from "../../components/ui/Motion";
 import { RowPressable } from "../../components/ui/RowPressable";
+import { MOBILE_MOTION } from "../../lib/designTokens";
 import { MOBILE_TRANSITION } from "../../lib/easing";
 import { TranscriptBody, TranscriptCaret } from "./work-log-layout";
 
@@ -60,7 +61,8 @@ export function FoldedMessageCard(props: {
             opacity: hide ? 0 : 1,
             transitionProperty: "opacity",
             transitionDuration: reduced ? 0 : hide ? 100 : 140,
-            transitionDelay: hide || reduced ? 0 : 40,
+            // The same words stand below while the card closes, so they leave there first.
+            transitionDelay: hide || reduced ? 0 : MOBILE_MOTION.adjust,
             transitionTimingFunction: MOBILE_TRANSITION.enter,
           }}
         >

@@ -147,6 +147,8 @@ export class TranscriptArrivals {
 
   private readonly known = new Set<string>();
   private readonly pending = new Map<string, { index: number; at: number }>();
+  /** What the live row last said. The step that takes its place fades from it. */
+  private words: string | undefined;
   private waiting: { index: number; row: WaitRow } | null = null;
   private successor: { id: string; wait: WaitRow; at: number } | null = null;
   private live = false;
@@ -162,6 +164,14 @@ export class TranscriptArrivals {
   private fresh(row: GroupedThreadFeedRow) {
     const ordinal = this.ordinal(row);
     return !this.known.has(row.id) && (ordinal === undefined || ordinal > this.lastOrdinal);
+  }
+
+  get said() {
+    return this.words;
+  }
+
+  say(words: string) {
+    this.words = words;
   }
 
   showWait(index: number, row: WaitRow) {

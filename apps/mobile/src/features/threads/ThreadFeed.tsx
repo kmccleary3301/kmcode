@@ -2909,6 +2909,7 @@ function renderFeedEntry(
           providerStartingLabel={entry.providerStartingLabel}
           providerStartingDriver={entry.providerStartingDriver}
           streamingSource={entry.streamingSource}
+          arrivals={props.arrivals}
         />
       </AfterSend>
     );
@@ -4217,13 +4218,13 @@ function DisclosureRow(props: {
 }) {
   const { row, layout, arrivals } = props;
   const itemKey = row.id;
-  const gt = useGT();
   const [burst] = useState(() => props.sends.entrance(props.rows, props.index));
   const [insertion] = useState(() =>
     burst !== null || props.kind === "other" || props.kind === "thinking"
       ? null
       : arrivals.index(props.rows, props.index),
   );
+  const [said] = useState(() => arrivals.said);
   // A reply mounted as history must not fade its first line in from a wait either.
   const [wait] = useState(() =>
     burst !== null || (EASES_ROWS && props.kind === "reply" && insertion === null)
@@ -4350,9 +4351,7 @@ function DisclosureRow(props: {
         ) : burst !== null && burst >= 0 && !props.reduced ? (
           <ResponseArrival index={burst}>{body}</ResponseArrival>
         ) : wait && keepsBrain ? (
-          <PreviousThinkingLabel value={wait.providerStartingLabel ?? wait.label ?? gt`Thinking`}>
-            {body}
-          </PreviousThinkingLabel>
+          <PreviousThinkingLabel value={said}>{body}</PreviousThinkingLabel>
         ) : wait ? (
           <MotionSwap
             from="wait"

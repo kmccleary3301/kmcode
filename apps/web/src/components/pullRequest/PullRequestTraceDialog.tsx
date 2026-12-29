@@ -178,6 +178,8 @@ function TraceDialogContent({ titleId, ...props }: TraceDialogProps & { titleId:
   const overviewRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
   const rulerRef = useRef<HTMLDivElement>(null);
+  const startRef = useRef<HTMLDivElement>(null);
+  const countRef = useRef<HTMLSpanElement>(null);
   const drag = useRef<TraceDrag | null>(null);
   const scrollSettled = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const hasPending =
@@ -362,7 +364,13 @@ function TraceDialogContent({ titleId, ...props }: TraceDialogProps & { titleId:
         <DialogHeader variant="compact">
           <DialogTitle id={titleId} variant="code">
             <T>
-              CI trace · <Var>{workflowName}</Var> · <Var>{spanCount}</Var> spans
+              CI trace · <Var>{workflowName}</Var> ·{" "}
+              <Var>
+                <span ref={countRef} className="inline-block">
+                  {spanCount}
+                </span>
+              </Var>{" "}
+              spans
             </T>
           </DialogTitle>
           <DialogDescription className="sr-only">
@@ -477,7 +485,7 @@ function TraceDialogContent({ titleId, ...props }: TraceDialogProps & { titleId:
           className="sticky top-0 z-20 grid border-b border-border bg-background text-xs text-muted-foreground"
           style={TIMELINE_COLUMN_STYLE}
         >
-          <div className="truncate px-5 py-2 font-mono tabular-nums">
+          <div ref={startRef} className="truncate px-5 py-2 font-mono tabular-nums">
             {axis === null
               ? loadingWithoutTrace
                 ? "\u00A0"
@@ -754,10 +762,12 @@ function TraceDialogContent({ titleId, ...props }: TraceDialogProps & { titleId:
           </div>
         )}
       </div>
-      {/* The bars, the scale they are read by and the overview change as one. */}
+      {/* The bars, the scale they are read by, the overview and the count change as one. */}
       <CrossfadeMotion shows={source} target={rowsRef} />
       <CrossfadeMotion shows={source} target={rulerRef} />
       <CrossfadeMotion shows={source} target={overviewRef} />
+      <CrossfadeMotion shows={source} target={startRef} />
+      <CrossfadeMotion shows={source} target={countRef} />
     </>
   );
 }

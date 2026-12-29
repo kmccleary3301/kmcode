@@ -15,8 +15,8 @@ type Move = readonly [to: Pose, moveMs: number, holdMs: number];
 const REST: Pose = { x: 0, y: 0, upper: 5, lower: 19 };
 /** Both lids on one line, so a closed eye keeps the weight of an open one. */
 const SHUT: Pose = { x: 0, y: 0, upper: 15, lower: 15 };
-const DOWN: Pose = { x: 0, y: 2, upper: 7, lower: 19 };
-const DOWN_RIGHT: Pose = { x: 3.2, y: 1.4, upper: 6.2, lower: 19 };
+const DOWN: Pose = { x: 0, y: 1.4, upper: 6.6, lower: 19 };
+const DOWN_RIGHT: Pose = { x: 3.2, y: 0.9, upper: 6, lower: 19 };
 const LEFT: Pose = { ...REST, x: -3.4 };
 const RIGHT: Pose = { ...REST, x: 3.4 };
 

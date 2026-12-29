@@ -23,17 +23,20 @@ export function WidgetFrame(props: WidgetFrameProps) {
   return useContext(InWidget) ? <>{props.children}</> : <WidgetDocument {...props} />;
 }
 
+// Out here so React Compiler keeps the component: it skips one that writes to a value from state.
+function paintTheme(body: HTMLElement, theme: ReturnType<typeof useHtmlRenderTheme>) {
+  const { style } = body.ownerDocument.documentElement;
+  style.colorScheme = theme.appearance;
+  for (const [key, value] of Object.entries(theme.variables)) style.setProperty(key, value);
+}
+
 function WidgetDocument({ title, children }: WidgetFrameProps) {
   const theme = useHtmlRenderTheme();
   const frame = useRef<HTMLIFrameElement>(null);
   const [body, setBody] = useState<HTMLElement | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the iframe document's color scheme and CSS variables aligned with the app theme.
   useLayoutEffect(() => {
-    if (!body) return;
-    const root = body.ownerDocument.documentElement;
-    // oxlint-disable-next-line react/immutability -- The iframe document is external DOM; apply the live theme by mutating its styles.
-    root.style.colorScheme = theme.appearance;
-    for (const [key, value] of Object.entries(theme.variables)) root.style.setProperty(key, value);
+    if (body) paintTheme(body, theme);
   }, [body, theme]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the iframe's fixed-height element in sync with its measured document body.
   useLayoutEffect(() => {

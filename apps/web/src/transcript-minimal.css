@@ -494,10 +494,20 @@
   ) {
     animation: motion-swap-out var(--motion-adjust) var(--ease-arrive) forwards;
   }
+  /* What takes the wait's place shows once its label has gone. This ends before the wait does. */
+  .timeline-reply-wait
+    ~ [data-t3-part="timeline-markdown"]:has(
+      :is([data-stream-mdx]:not(:empty), .chat-markdown:not([data-streaming]))
+    ) {
+    animation: motion-fade 90ms var(--ease-arrive) 70ms backwards;
+  }
   .step-row-enter:not(.after-wait),
   .step-row-enter.after-wait > [data-work-log-block],
   .motion-enter {
     animation: motion-enter var(--motion-arrive) var(--ease-arrive) backwards;
+  }
+  .step-row-enter.after-wait > [data-work-log-block] {
+    animation-delay: 70ms;
   }
   /* The rows of a new group come into focus as it opens, not under its closed edge. */
   .step-row-enter .minimal-agent-row {
@@ -573,8 +583,9 @@
   :is(.roll-word, .roll-suffix) {
     white-space: pre;
   }
-  .minimal-word-in {
-    animation: motion-swap-in var(--motion-duration) var(--ease-arrive);
+  /* The words that leave are gone first: both sets stand in the same place. */
+  :is(.minimal-word-in, .roll-out ~ * .motion-swap-text) {
+    animation: motion-swap-in var(--motion-duration) var(--ease-arrive) 70ms backwards;
   }
   .roll-out {
     position: absolute;

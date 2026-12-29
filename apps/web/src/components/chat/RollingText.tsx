@@ -65,15 +65,20 @@ export function splitRoll(previous: string, next: string): RollSplit {
   };
 }
 
+/** The words that leave are read until here. Mirrors .minimal-word-in in transcript-minimal.css. */
+const SWAP_WAIT_MS = 70;
+
 /**
  * Closes a gap by transform, added onto any glide in flight. Text that longer words push away is in
  * its new place at once, or the two would be read on top of each other.
  */
-function glide(element: Element, fromX: number) {
+function glide(element: Element, fromX: number, delay = 0) {
   if (fromX <= 0) return;
   element.animate([{ transform: `translateX(${fromX}px)` }, { transform: "translateX(0)" }], {
     duration: MOTION_MS,
+    delay,
     easing: ARRIVE_EASING,
+    fill: "backwards",
     composite: "add",
   });
 }
@@ -170,14 +175,15 @@ export function RollingText({
     if (!roll.split.numeric && Math.abs(widthDelta) >= 0.5) {
       // The right edge of a shorter verb travels with its object.
       const incoming = root.querySelector(".minimal-word-in");
-      if (incoming && root.hasAttribute("data-tool-verb")) glide(incoming, widthDelta);
-      if (suffixRef.current) glide(suffixRef.current, widthDelta);
+      if (incoming && root.hasAttribute("data-tool-verb"))
+        glide(incoming, widthDelta, SWAP_WAIT_MS);
+      if (suffixRef.current) glide(suffixRef.current, widthDelta, SWAP_WAIT_MS);
       // The rest of the line starts where the old words left it, wherever the
       // changed text is nested.
       const line = root.closest("[data-roll-line]") ?? root.parentElement;
       for (let node: Element | null = root; node && node !== line; node = node.parentElement) {
         for (let next = node.nextElementSibling; next; next = next.nextElementSibling) {
-          glide(next, widthDelta);
+          glide(next, widthDelta, SWAP_WAIT_MS);
         }
       }
     }

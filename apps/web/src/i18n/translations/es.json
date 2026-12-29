@@ -10741,7 +10741,6 @@
   "b9a547b1936fb658": "Forzar detención",
   "814e279cb2aa2ff7": "To-dos",
   "07d9c8bd8ee015c0": "New goal",
-  "5fd3e9d8430ef53c": "Queued",
   "ccc24432aaa3dde6": [["name"], " running"],
   "60e26a9ce8164bae": [["count"], " agents running"],
   "98a35b2c8d1942a0": "Could not stop work",
@@ -11495,6 +11494,7 @@
   "d620ee3d0cd0801b": "Collapse checks",
   "8e4e0515a8514bca": "Expand checks",
   "8e9aeee24d96f240": "No se pueden abrir los detalles de la comprobación",
+  "5fd3e9d8430ef53c": "Queued",
   "bae50a65d0e54fe2": "Fix",
   "6b76aed521a09798": "Merge",
   "660cc8dae49b790d": "No se pudo enviar el mensaje en cola",
@@ -12175,8 +12175,8 @@
   "2f61fd8d7d7dc60d": "Esperando a que el agente lea esto. Lee las redirecciones entre pasos, cuando termina un comando en ejecución.",
   "90005ecaf617a07c": "Se puso en cola y luego se promovió para redirigir el turno activo",
   "ad7ed8b0d622f0f2": "Redirigió el turno activo",
-  "5661986afecc9e5e": "Redirección · esperando a que se lea",
   "7aed2deab99c1f43": "Redirección",
+  "5661986afecc9e5e": "Redirección · esperando a que se lea",
   "6e597eeb80483dda": "Editar desde aquí",
   "5b30ae788fdc4fd0": "Enviando…",
   "835b802a3c6cb7ef": [
@@ -13773,6 +13773,7 @@
   "2610f6db57c5e312": ["Archivos de ", ["projectName"]],
   "bb60a3700a8053c6": "Hay más coincidencias. Afina la búsqueda.",
   "ffe1f2305d0a274d": "Cargando archivos…",
+  "0320fb0db5c813e5": "No se encontraron archivos.",
   "723d88a5fa7e2fdd": "No hay archivos que coincidan.",
   "4f35510f82831e79": "Explorador de archivos",
   "6e121d73fc197357": "Cambiar el tamaño del explorador de archivos",
@@ -16798,18 +16799,20 @@
   "7115a96aee66077f": ["Expand ", ["span"], "; ", ["children"]],
   "9481a8afe9c42c41": ["Collapse ", ["span"], "; ", ["children"]],
   "3437b7ee03e3aceb": [["speed"], " compared with the ", ["duration"], " base-branch median"],
-  "6351dcda75e1599e": [
+  "fac35debc8069dd8": [
     "CI trace · ",
     {
       "i": 1,
       "v": "v"
     },
-    " · ",
+    " ·",
+    " ",
     {
       "i": 2,
       "v": "v"
     },
-    " spans"
+    " ",
+    "spans"
   ],
   "545eae96b33a3969": "Search and explore workflow, job, queue, and step timings for this pull request.",
   "5f5591b9522752ae": "No workflow runs or checks were found for this commit.",
@@ -17488,6 +17491,7 @@
   "355a2fee28a2a337": "Barras",
   "236a3358c0e50ed0": "General",
   "9a899f73528602e6": "La reducción de movimiento está activada. Las páginas cambian al instante.",
+  "5beb431e45b90e34": "Las páginas y los paneles cambian al instante.",
   "1e7e76977a5528a5": "La opción Suave suaviza los cambios de página y desliza los paneles.",
   "4b8853eaf8d8d26a": "Restablecer las transiciones de página",
   "dfe5b8c0bbfbdb1d": "Transiciones de página",

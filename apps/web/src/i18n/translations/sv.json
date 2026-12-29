@@ -10689,7 +10689,6 @@
   "b9a547b1936fb658": "Tvångsstoppa",
   "814e279cb2aa2ff7": "To-dos",
   "07d9c8bd8ee015c0": "New goal",
-  "5fd3e9d8430ef53c": "Queued",
   "ccc24432aaa3dde6": [["name"], " running"],
   "60e26a9ce8164bae": [["count"], " agents running"],
   "98a35b2c8d1942a0": "Could not stop work",
@@ -11448,6 +11447,7 @@
   "d620ee3d0cd0801b": "Collapse checks",
   "8e4e0515a8514bca": "Expand checks",
   "8e9aeee24d96f240": "Det gick inte att öppna kontrolldetaljer",
+  "5fd3e9d8430ef53c": "Queued",
   "bae50a65d0e54fe2": "Fix",
   "6b76aed521a09798": "Merge",
   "660cc8dae49b790d": "Kunde inte skicka köat meddelande",
@@ -12136,8 +12136,8 @@
   "2f61fd8d7d7dc60d": "Väntar på att agenten ska läsa det här. Den läser omstyrningar mellan stegen, efter att ett körande kommando är klart.",
   "90005ecaf617a07c": "Köades först och flyttades sedan upp för att styra om den aktiva omgången",
   "ad7ed8b0d622f0f2": "Styrde om den aktiva omgången",
-  "5661986afecc9e5e": "Omstyrning · väntar på att läsas",
   "7aed2deab99c1f43": "Omstyrning",
+  "5661986afecc9e5e": "Omstyrning · väntar på att läsas",
   "6e597eeb80483dda": "Redigera härifrån",
   "5b30ae788fdc4fd0": "Skickar…",
   "835b802a3c6cb7ef": [
@@ -13711,6 +13711,7 @@
   "2610f6db57c5e312": ["Filer i ", ["projectName"]],
   "bb60a3700a8053c6": "Fler träffar finns. Förfina sökningen.",
   "ffe1f2305d0a274d": "Läser in filer…",
+  "0320fb0db5c813e5": "Inga filer hittades.",
   "723d88a5fa7e2fdd": "Inga matchande filer.",
   "4f35510f82831e79": "Filutforskare",
   "6e121d73fc197357": "Ändra storlek på filutforskaren",
@@ -16727,18 +16728,20 @@
   "7115a96aee66077f": ["Expand ", ["span"], "; ", ["children"]],
   "9481a8afe9c42c41": ["Collapse ", ["span"], "; ", ["children"]],
   "3437b7ee03e3aceb": [["speed"], " compared with the ", ["duration"], " base-branch median"],
-  "6351dcda75e1599e": [
+  "fac35debc8069dd8": [
     "CI trace · ",
     {
       "i": 1,
       "v": "v"
     },
-    " · ",
+    " ·",
+    " ",
     {
       "i": 2,
       "v": "v"
     },
-    " spans"
+    " ",
+    "spans"
   ],
   "545eae96b33a3969": "Search and explore workflow, job, queue, and step timings for this pull request.",
   "5f5591b9522752ae": "No workflow runs or checks were found for this commit.",
@@ -17405,6 +17408,7 @@
   "355a2fee28a2a337": "Staplar",
   "236a3358c0e50ed0": "Allmänt",
   "9a899f73528602e6": "Minskad rörelse är aktiverad. Sidor byts direkt.",
+  "5beb431e45b90e34": "Sidor och paneler byts direkt.",
   "1e7e76977a5528a5": "Mjuka övergångar tonar in nya sidor och låter paneler glida på plats.",
   "4b8853eaf8d8d26a": "Återställ sidövergångar till standard",
   "dfe5b8c0bbfbdb1d": "Sidövergångar",

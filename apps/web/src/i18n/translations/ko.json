@@ -10118,7 +10118,6 @@
   "b9a547b1936fb658": "강제 중지",
   "814e279cb2aa2ff7": "To-dos",
   "07d9c8bd8ee015c0": "New goal",
-  "5fd3e9d8430ef53c": "Queued",
   "ccc24432aaa3dde6": [["name"], " running"],
   "60e26a9ce8164bae": [["count"], " agents running"],
   "98a35b2c8d1942a0": "Could not stop work",
@@ -10854,6 +10853,7 @@
   "d620ee3d0cd0801b": "Collapse checks",
   "8e4e0515a8514bca": "Expand checks",
   "8e9aeee24d96f240": "검사 세부 정보를 열 수 없습니다",
+  "5fd3e9d8430ef53c": "Queued",
   "bae50a65d0e54fe2": "Fix",
   "6b76aed521a09798": "Merge",
   "660cc8dae49b790d": "대기 중인 메시지를 보낼 수 없습니다",
@@ -11508,8 +11508,8 @@
   "2f61fd8d7d7dc60d": "에이전트가 이 메시지를 읽기를 기다리는 중입니다. 에이전트는 실행 중인 명령이 끝난 후 단계 사이에 방향 조정 메시지를 읽습니다.",
   "90005ecaf617a07c": "원래 대기열에 있었지만 활성 턴의 방향 조정으로 승격됨",
   "ad7ed8b0d622f0f2": "활성 턴의 방향을 조정함",
-  "5661986afecc9e5e": "방향 조정 · 읽기 대기 중",
   "7aed2deab99c1f43": "방향 조정",
+  "5661986afecc9e5e": "방향 조정 · 읽기 대기 중",
   "6e597eeb80483dda": "여기서부터 편집",
   "5b30ae788fdc4fd0": "보내는 중…",
   "835b802a3c6cb7ef": [
@@ -13060,6 +13060,7 @@
   "2610f6db57c5e312": [["projectName"], " 파일"],
   "bb60a3700a8053c6": "일치하는 항목이 더 있습니다. 검색어를 구체화하세요.",
   "ffe1f2305d0a274d": "파일을 불러오는 중…",
+  "0320fb0db5c813e5": "파일을 찾을 수 없습니다.",
   "723d88a5fa7e2fdd": "일치하는 파일이 없습니다.",
   "4f35510f82831e79": "파일 탐색기",
   "6e121d73fc197357": "파일 탐색기 크기 조정",
@@ -15930,18 +15931,20 @@
   "7115a96aee66077f": ["Expand ", ["span"], "; ", ["children"]],
   "9481a8afe9c42c41": ["Collapse ", ["span"], "; ", ["children"]],
   "3437b7ee03e3aceb": [["speed"], " compared with the ", ["duration"], " base-branch median"],
-  "6351dcda75e1599e": [
+  "fac35debc8069dd8": [
     "CI trace · ",
     {
       "i": 1,
       "v": "v"
     },
-    " · ",
+    " ·",
+    " ",
     {
       "i": 2,
       "v": "v"
     },
-    " spans"
+    " ",
+    "spans"
   ],
   "545eae96b33a3969": "Search and explore workflow, job, queue, and step timings for this pull request.",
   "5f5591b9522752ae": "No workflow runs or checks were found for this commit.",
@@ -16574,6 +16577,7 @@
   "355a2fee28a2a337": "막대",
   "236a3358c0e50ed0": "일반",
   "9a899f73528602e6": "동작 줄이기가 켜져 있어 페이지가 즉시 전환됩니다.",
+  "5beb431e45b90e34": "페이지와 시트가 즉시 전환됩니다.",
   "1e7e76977a5528a5": "부드럽게를 선택하면 페이지가 부드럽게 전환되고 시트가 슬라이드됩니다.",
   "4b8853eaf8d8d26a": "페이지 전환을 기본값으로 재설정",
   "dfe5b8c0bbfbdb1d": "페이지 전환",

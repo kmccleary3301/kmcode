@@ -1,6 +1,8 @@
 import { View } from "react-native";
+import Animated from "react-native-reanimated";
 
 import type { useMediaActions } from "../state/mediaActions";
+import { SHORT_FADE_IN } from "./ui/Motion";
 import { PressScale } from "./ui/PressScale";
 import { SymbolView } from "./ui/AppSymbol";
 import { AppText } from "./ui/AppText";
@@ -17,9 +19,11 @@ export function MediaPreviewHeader(props: {
   return (
     <>
       <View className="min-h-14 flex-row items-center gap-3 pl-4 pr-2">
-        <AppText className="flex-1 font-t3-medium text-base text-white" numberOfLines={2}>
-          {props.title}
-        </AppText>
+        <Animated.View key={props.title} entering={SHORT_FADE_IN} className="flex-1">
+          <AppText className="font-t3-medium text-base text-white" numberOfLines={2}>
+            {props.title}
+          </AppText>
+        </Animated.View>
         <MediaActionsMenu media={props.media} inModal />
         <PressScale
           accessibilityRole="button"

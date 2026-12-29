@@ -624,12 +624,10 @@ export function HomeScreen(props: HomeScreenProps) {
     const position = state?.positionByKey(key);
     return state && position !== undefined ? position - state.scroll : undefined;
   };
-  const arrivals = useListArrivals(
-    homeListItems,
-    props.visible && tabActive && !hasSearchQuery,
-    homeItemKind,
-    placeOfRow,
-  );
+  const arrivals = useListArrivals(homeListItems, props.visible && tabActive && !hasSearchQuery, {
+    kindOf: homeItemKind,
+    placeOf: placeOfRow,
+  });
   const hasAnyThreads =
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||

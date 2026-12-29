@@ -181,6 +181,14 @@ class Arrivals {
     if (gone.length > 0) this.show([...this.leaving, ...gone]);
   }
 
+  leaveAll() {
+    this.leave(
+      new Map([...this.drawn].map(([key, last]) => [key, last.kind])),
+      new Map(),
+      undefined,
+    );
+  }
+
   /** Rows that had no cell, in a place the reader can see now. */
   returning(keys: Iterable<string>, placeOf: ((key: string) => number | undefined) | undefined) {
     const height = this.frame?.current?.getBoundingClientRect().height ?? 0;
@@ -229,15 +237,22 @@ class Arrivals {
   }
 }
 
-// Only a data commit can start a fade. Rows outside the rendered window get no cell in time,
-// so scrolling to an inserted item later cannot replay its arrival.
-// A row whose [kindOf] changes leaves one cell of the list and arrives in another, and so does one
-// whose [placeOf] below the list's top edge moves by more than the list shows.
+// Only a data commit can start a fade, so a row scrolled into view later cannot replay its own.
+// A row whose [kindOf] changes, or whose [placeOf] below the list's top edge moves by more than the
+// list shows, leaves one cell and arrives in another. The first rows of a list are there with it,
+// unless they [followLoader].
 export function useListArrivals<Item extends { readonly key: string }>(
   items: readonly Item[],
   enabled: boolean,
-  kindOf?: (item: Item) => string,
-  placeOf?: (key: string) => number | undefined,
+  {
+    kindOf,
+    placeOf,
+    followLoader = false,
+  }: {
+    readonly kindOf?: (item: Item) => string;
+    readonly placeOf?: (key: string) => number | undefined;
+    readonly followLoader?: boolean;
+  } = {},
 ) {
   const { reduced } = useMobileMotion();
   const [arrivals] = useState(() => new Arrivals());
@@ -247,7 +262,7 @@ export function useListArrivals<Item extends { readonly key: string }>(
     const before = previous.current;
     const kinds = new Map(items.map((item) => [item.key, kindOf?.(item) ?? ""]));
     previous.current = enabled ? kinds : null;
-    if (!enabled || !before?.size) return;
+    if (!enabled || !before || (before.size === 0 && !followLoader)) return;
     arrivals.leave(before, kinds, placeOf);
     const changed = new Set([...before.keys()].filter((key) => kinds.get(key) !== before.get(key)));
     const returning = new Set(arrivals.returning(before.keys(), placeOf));
@@ -256,8 +271,24 @@ export function useListArrivals<Item extends { readonly key: string }>(
       changed,
       reduced,
     );
-  }, [arrivals, items, enabled, kindOf, placeOf, reduced]);
+  }, [arrivals, items, enabled, kindOf, placeOf, followLoader, reduced]);
   return arrivals;
+}
+
+/**
+ * The rows for a list that can lose all of them at once. The list drops its cells in the commit
+ * that empties it, so that commit still draws the last rows, and they fade from where they stood.
+ */
+export function useEmptiedRows<Item>(items: readonly Item[], enabled: boolean, arrivals: Arrivals) {
+  const [rows, setRows] = useState(items);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the last rows once their places are read, before the frame is drawn
+  useLayoutEffect(() => {
+    if (rows === items) return;
+    if (enabled && items.length === 0) arrivals.leaveAll();
+    // oxlint-disable-next-line react/set-state-in-effect -- the list has to draw the last rows once more before their places can be read
+    setRows(items);
+  }, [arrivals, enabled, items, rows]);
+  return enabled && items.length === 0 ? rows : items;
 }
 
 export function ListCell({

@@ -10,7 +10,13 @@ import {
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { MotionStage } from "../../components/ui/Motion";
-import { useListMotion } from "../../components/ui/ListMotion";
+import {
+  ListCell,
+  ListDepartures,
+  useEmptiedRows,
+  useListArrivals,
+  useListMotion,
+} from "../../components/ui/ListMotion";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
@@ -295,16 +301,29 @@ export function PullRequestsScreen(
         labelColors,
       }),
   });
+  const placeOfRow = (key: string) => {
+    const state = listRef.current?.getState();
+    const position = state?.positionByKey(key);
+    return state && position !== undefined ? position - state.scroll : undefined;
+  };
+  const arrivals = useListArrivals(
+    entries.map((entry) => ({ key: pullRequestKey(entry) })),
+    tab.searchMode === "resting" && !result.continued,
+    { placeOf: placeOfRow, followLoader: true },
+  );
+  const rows = useEmptiedRows(entries, tab.searchMode === "resting", arrivals);
   const renderPullRequest = ({ item }: { readonly item: EnvironmentPullRequestListEntry }) => (
-    <PullRequestListRow
-      item={item}
-      onSelect={selectPullRequest}
-      getActions={actions}
-      onAction={select}
-      busy={busyKey === pullRequestKey(item)}
-      selected={selectedKey === pullRequestKey(item)}
-      sidebar={sidebar}
-    />
+    <ListCell arrivals={arrivals} id={pullRequestKey(item)}>
+      <PullRequestListRow
+        item={item}
+        onSelect={selectPullRequest}
+        getActions={actions}
+        onAction={select}
+        busy={busyKey === pullRequestKey(item)}
+        selected={selectedKey === pullRequestKey(item)}
+        sidebar={sidebar}
+      />
+    </ListCell>
   );
   const listMotion = useListMotion({
     hasRows: entries.length > 0,
@@ -327,7 +346,7 @@ export function PullRequestsScreen(
         itemLayoutAnimation={listMotion}
         fadingEdgeLength={SCROLL_EDGE_FADE}
         ref={listRef}
-        data={entries}
+        data={rows}
         extraData={`${selectedKey}:${busyKey}`}
         keyExtractor={pullRequestKey}
         itemsAreEqual={pullRequestListRowsAreEqual}
@@ -484,6 +503,7 @@ export function PullRequestsScreen(
           )
         }
       />
+      <ListDepartures arrivals={arrivals} />
     </MotionStage>
   );
   return props.renderFrame ? props.renderFrame(filters.headerMenu, list) : list;

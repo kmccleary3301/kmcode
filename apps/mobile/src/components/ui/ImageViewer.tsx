@@ -48,6 +48,8 @@ const TAP_ZOOM = 2.5;
 const SHARP_ZOOM = 1.4;
 const PAGE_GAP = 24;
 const PICTURE_RADIUS = 12;
+/** How far a picture has grown when the page behind it is out of sight. */
+const COVERED = 0.6;
 /** A picture that is not on the page and loads for longer than this lets the viewer open first. */
 const FLIGHT_WAIT_MS = 160;
 const LEAVE_DISTANCE = 110;
@@ -629,13 +631,15 @@ export function ImageViewer(props: ImageViewerProps) {
   const stripStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: motion.strip.get() }],
   }));
+  // Two headers stand in the same place, so the page is dark before the viewer's own shows.
   const groundStyle = useAnimatedStyle(() => ({
     opacity:
-      motion.progress.get() * (1 - Math.min(Math.abs(motion.dragY.get()) / (height * 0.7), 1)),
+      Math.min(motion.progress.get() / COVERED, 1) *
+      (1 - Math.min(Math.abs(motion.dragY.get()) / (height * 0.7), 1)),
   }));
   const chromeStyle = useAnimatedStyle(() => ({
     opacity:
-      motion.progress.get() *
+      Math.max((motion.progress.get() - COVERED) / (1 - COVERED), 0) *
       motion.chrome.get() *
       (1 - Math.min(Math.abs(motion.dragY.get()) / 80, 1)),
     // Hidden, it must not take the taps of the picture under it.

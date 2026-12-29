@@ -36,7 +36,9 @@ export function PageTransitionsSection() {
           ? gt`Reduced motion is on.`
           : motion === "immediate"
             ? gt`Motion is set to Immediate.`
-            : gt`Smooth slides pages and sheets into place. Shortcuts are always instant.`
+            : pageTransitions === "instant"
+              ? gt`Pages and sheets switch at once.`
+              : gt`Smooth slides pages and sheets into place. Shortcuts are always instant.`
       }
     >
       <View accessibilityRole="radiogroup">

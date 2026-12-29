@@ -1150,6 +1150,8 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                           ? tabContent.rows
                           : NO_TAB_ROWS),
                     ]}
+                    // Rows that did not change still fade with their tab.
+                    extraData={section === tab}
                     keyExtractor={(row) => row.key}
                     getItemType={(row) => (row.key === `${tab}:body` ? row.key : tab)}
                     // Overview owns its clipped markdown and scroll correction.

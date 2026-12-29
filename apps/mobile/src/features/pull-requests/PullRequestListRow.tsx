@@ -158,7 +158,8 @@ export const PullRequestListRow = memo(
               props.busy && "opacity-50",
             )}
           >
-            <View className="min-w-0 flex-1 gap-1.5">
+            {/* No flex-1: over a list it would lay this out as high as nothing while the row leaves. */}
+            <View className="min-w-0 gap-1.5">
               <View className="flex-row items-start gap-3">
                 <Text
                   className={cn("min-w-0 flex-1 text-base font-t3-medium", foreground)}

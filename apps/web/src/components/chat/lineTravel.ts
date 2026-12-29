@@ -72,14 +72,23 @@ export function useLineTravel(open: boolean) {
     const way = between(home, start);
     const from = underway ? between(home, seen) : open ? HOME : way;
     const to = open ? way : HOME;
-    const timing = { duration: open ? OPEN_MS : CLOSE_MS, easing: DISCLOSURE_EASING };
-    const place = (at: Point, less = HOME) => ({
-      translate: `${at.x - less.x}px ${at.y - less.y}px`,
-    });
-    moves.current.push(
-      head.animate([place(from), place(to)], timing),
-      content.animate([place(from, way), place(to, way)], timing),
-    );
+    const easing = DISCLOSURE_EASING;
+    const down = { duration: open ? OPEN_MS : CLOSE_MS, easing };
+    // What stands before the line in the header is on its way across, so it goes round.
+    const across: KeyframeAnimationOptions = open
+      ? { delay: CLEAR_MS, duration: OPEN_MS - CLEAR_MS, easing, fill: "both" }
+      : { duration: CLOSE_MS / 2, easing, fill: "both" };
+    for (const [node, less] of [
+      [head, HOME],
+      [content, way],
+    ] as const) {
+      const y = (at: Point) => ({ translate: `0 ${at.y - less.y}px` });
+      const x = (at: Point) => ({ transform: `translateX(${at.x - less.x}px)` });
+      moves.current.push(
+        node.animate([y(from), y(to)], down),
+        node.animate([x(from), x(to)], across),
+      );
+    }
   }, [open]);
   return { line, body };
 }

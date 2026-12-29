@@ -1747,6 +1747,8 @@ function timelineEntryResponseRunId(entry: TimelineEntry): RunId | null {
   return timelineEntryFoldRunId(entry, null);
 }
 
+const backgroundRunGroupId = (firstRunId: RunId) => `work-group:background-runs:${firstRunId}`;
+
 function deriveBackgroundRunFolds(input: {
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
   readonly terminalAssistantMessageIds: ReadonlySet<string>;
@@ -1863,7 +1865,7 @@ function deriveBackgroundRunFolds(input: {
       foldCandidates.length = 0;
       return;
     }
-    const groupId = `work-group:background-runs:${first.runId}`;
+    const groupId = backgroundRunGroupId(first.runId);
     const previews = collapsedRuns.map(({ group, representative }) => ({
       runId: group.runId,
       text: representative.message.text.trim(),
@@ -1901,7 +1903,6 @@ function deriveBackgroundRunFolds(input: {
       !group.hasAutomaticBoundary ||
       protectedRunIds.has(group.runId) ||
       group.hasStreamingMessage ||
-      input.expandedRunIds?.has(group.runId) === true ||
       terminalEntry?.kind !== "message" ||
       representative?.kind !== "message"
     ) {
@@ -1909,6 +1910,14 @@ function deriveBackgroundRunFolds(input: {
       continue;
     }
     foldCandidates.push({ group, representative });
+    // A run the reader opened stays in view when a newer one arrives, and the runs before it stay
+    // folded. In an open group it is in view already.
+    if (
+      input.expandedRunIds?.has(group.runId) === true &&
+      workGroupState(backgroundRunGroupId(foldCandidates[0]!.group.runId), [], input) === "closed"
+    ) {
+      flushCandidates();
+    }
   }
   flushCandidates();
 

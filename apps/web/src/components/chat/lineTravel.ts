@@ -18,7 +18,13 @@ const fade = (opacity: number, comes: boolean) =>
   comes
     ? [{ opacity }, { opacity: 1, offset: 0.6 }, { opacity: 1 }]
     : [{ opacity }, { opacity, offset: 0.4 }, { opacity: 0 }];
-const fadeTiming: KeyframeAnimationOptions = { duration: FEEDBACK_MS, fill: "forwards" };
+// The body's line runs on under the time in the header, where the header's own line stops short.
+// So the body shows once it is below the time, and is gone before it is back beside it.
+const CLEAR_MS = 60;
+const fadeTiming = (open: boolean): KeyframeAnimationOptions =>
+  open
+    ? { delay: CLEAR_MS, duration: FEEDBACK_MS, fill: "both" }
+    : { duration: CLEAR_MS, fill: "forwards" };
 
 /** Where the first line of text in `node` is drawn. */
 function firstLine(node: HTMLElement) {
@@ -56,9 +62,9 @@ export function useLineTravel(open: boolean) {
       underway ? Number(getComputedStyle(node).opacity) : whenDone ? 0 : 1;
     const [drawn, drawnHead] = [now(content, open), head ? now(head, !open) : 0];
     for (const move of moves.current) move.cancel();
-    moves.current = [content.animate(fade(drawn, open), fadeTiming)];
+    moves.current = [content.animate(fade(drawn, open), fadeTiming(open))];
     if (!head) return;
-    moves.current.push(head.animate(fade(drawnHead, !open), fadeTiming));
+    moves.current.push(head.animate(fade(drawnHead, !open), fadeTiming(open)));
     const home = firstLine(head);
     const start = firstLine(content);
     // A long body can be scrolled past its start.

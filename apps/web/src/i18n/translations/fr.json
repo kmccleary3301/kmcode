@@ -4273,6 +4273,15 @@
   "08a665e9d68c0120": "Impossible de se connecter à la transcription en direct.",
   "e5dd1bc7e06d05c5": "Impossible d’envoyer l’audio du microphone.",
   "2aa7bc5b038bc9b2": "Impossible de terminer la transcription en direct.",
+  "441f63444a413e43": "Exécuter une commande",
+  "d366a58177edda24": "Modifier un fichier",
+  "9c4d031715e45d4d": "Lire un fichier",
+  "4946f0b5b099a18b": "Accorder une autorisation à une app",
+  "bc19acf16bc1916c": "Demande d'accès d'une app",
+  "06499c0973b6f2e6": ["Exécuter ", ["language"]],
+  "ea3b59cb49d5d053": "Écrire un fichier",
+  "ac241207e63320f4": "Modifier un fichier",
+  "a37aa784e179f6e6": ["Utiliser ", ["tool"]],
   "35bce3e0c031e2f9": "Échec du compactage du contexte",
   "e6f8df86f9a695b1": "Compactage du contexte arrêté",
   "9993eae2878cea04": "Compactage du contexte",
@@ -10334,6 +10343,40 @@
     },
     " needs a newer KM Code to show here."
   ],
+  "c9abb1f1d73b02f5": "Approbation de commande",
+  "7b3d8a0f4282aa0f": "Commande",
+  "477d148a74f0ac47": "Approbation de modification de fichier",
+  "869abeccaab20e89": "Approbation de lecture de fichier",
+  "4c02201b4a55b4e9": "Fichier à lire",
+  "aeb4576691e3b4e5": "Approbation d’autorisation d’app",
+  "77dfbefcf82a7a2e": "Demande d’autorisation",
+  "d59f43c16eeb635a": "Approbation d’accès d’app",
+  "5e2eb34bf839f05f": "S'exécute dans",
+  "a1aa5adb2216d8b8": ["Approbation de ", ["title"]],
+  "0eff15cf2a20ad82": "L'agent n'a envoyé aucun détail.",
+  "ad648f6162e768af": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["omitted"], " caractère de plus n'est pas affiché."],
+        "other": [["omitted"], " caractères de plus ne sont pas affichés."]
+      }
+    ]
+  ],
+  "91458fcd6bee4fe5": "Le processus du fournisseur n'existe plus. Interrompez ou relancez le fil enfant pour répondre.",
+  "4ef72bb00af44e73": "Provider process is gone. Interrupt or restart the run to respond.",
+  "a1cfd61f9279bc94": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Afficher ", ["count"], " ligne"],
+        "other": ["Afficher les ", ["count"], " lignes"]
+      }
+    ]
+  ],
+  "74f2a3cac928b01b": "Tout afficher",
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -10345,8 +10388,6 @@
     ],
     " Le texte se termine par :"
   ],
-  "011b1ef726fa9928": "Faites défiler chaque partie pour la lire en entier.",
-  "6c6e16b9488f8b91": "Faites défiler pour tout lire.",
   "66d7c8b47243bc61": ["Aller à la réponse citée : ", ["label"]],
   "68022c0f55362724": ["Aller à la réponse à laquelle ceci répond : ", ["label"]],
   "f0dee97ffafeeb7d": ["Voir le texte cité de l’assistant : ", ["label"]],
@@ -10520,16 +10561,8 @@
   "cf29d70fe35f9529": "Annuler aussi les dépôts",
   "95021203628e2378": "Annuler aussi les fichiers",
   "c1c9ebabaa960f8c": "Revenir en arrière en gardant les modifications",
-  "a1aa5adb2216d8b8": ["Approbation de ", ["title"]],
+  "2133a2fe84df0e25": "Approbation suivante",
   "a78c8455ab1af621": "Échec de l’envoi de la décision d’approbation.",
-  "3c3c80c2618f768d": [
-    "Approbation requise par ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "1b1131295f62c44c": "Le processus du fournisseur n’existe plus. Interrompez ou redémarrez le fil enfant pour répondre.",
   "9aea90dd2673afd1": "Redimensionner la sortie de la commande",
   "410ca2b79a82f31f": [
     "Impossible de charger la sortie : ",
@@ -10637,16 +10670,6 @@
   "bf587ec07350b1ba": "Toujours autoriser pour cette session",
   "a33947f17a81a235": "Approuver",
   "a8175464e9a87042": "Plus d’options d’approbation",
-  "d59f43c16eeb635a": "Approbation d’accès d’app",
-  "c9abb1f1d73b02f5": "Approbation de commande",
-  "869abeccaab20e89": "Approbation de lecture de fichier",
-  "aeb4576691e3b4e5": "Approbation d’autorisation d’app",
-  "477d148a74f0ac47": "Approbation de modification de fichier",
-  "bc19acf16bc1916c": "Demande d’accès d’app",
-  "23cc5aaa9124554a": "Commande",
-  "4c02201b4a55b4e9": "Fichier à lire",
-  "77dfbefcf82a7a2e": "Demande d’autorisation",
-  "4ef72bb00af44e73": "Provider process is gone. Interrupt or restart the run to respond.",
   "6c11f1262e9345cf": "Afficher la question et ses options",
   "8d81f55316b149aa": "Masquer la question et ses options",
   "2b5e43938bc6c7cf": "Ignorer la question sans répondre",
@@ -10790,6 +10813,7 @@
   "5c13a6473cc480c7": "Active to-dos",
   "e0ba9b3e62d674e1": ["Goal status: ", ["title"], ". ", ["objective"], ". Show controls"],
   "c900a4b6637e9fe6": "Goal details and controls",
+  "23cc5aaa9124554a": "Commande",
   "3cbac41eddac50a5": "Moniteur",
   "fd0846abdd8a6241": "Background job",
   "ee267b92262e525f": [["count"], " tasks"],
@@ -12227,8 +12251,6 @@
   "570979af44ad1b2d": "Message de l’utilisateur",
   "f7e17fa98210e03d": "Déposez des fichiers pour les joindre",
   "05d9e1b5134052c8": "Faire défiler jusqu’à la fin",
-  "7b3d8a0f4282aa0f": "Commande",
-  "b7419ed1c775db7e": "Le processus du fournisseur n’existe plus. Interrompez ou redémarrez l’exécution pour répondre.",
   "d7dd8bda8962c48f": "Texte collé",
   "799ec087e40f686e": "Fichier",
   "070389481f9e36c9": "Envoi de la pièce jointe",
@@ -14276,7 +14298,6 @@
     ]
   ],
   "c6cd4fa0f73cfbee": "N’importe qui",
-  "74f2a3cac928b01b": "Tout afficher",
   "012b7628608bc604": "Aucun projet correspondant.",
   "af7eb4f9c7f0f575": "Filtres",
   "08247dd39b0c85ff": "Assigné",
@@ -17618,6 +17639,7 @@
   "d63c0bde4186681f": "Définissez la vitesse d’ouverture et de fermeture des panneaux.",
   "a7bf434e6b31c8fd": "Durée d’animation des panneaux",
   "2d88cd7fbd517a40": "Réinitialiser les animations des panneaux à la valeur par défaut",
+  "27cdcdd78ea99961": "Vitesse",
   "8f0cde70c2e30cf8": "Each shimmer frame is a GPU redraw, and a busy view can have several labels shimmering at once. A lower rate uses less GPU and CPU; a higher one looks smoother. Only labels on screen in a visible window shimmer.",
   "23b9335e655cc1be": "Désarchiver",
   "da15b6249d6f5e8c": ["Désarchiver ", ["title"]],
@@ -23251,7 +23273,7 @@
   "b5c67211f1634ede": "personnaliser disposition barre latérale fil ligne carte branche worktree environnement machine projet pull request tickets terminaux agents masquer déplacer",
   "a9c3ac6e1ee4a822": "effort de raisonnement réflexion barres graphique mot libellé niveau zone de saisie",
   "d588ba32a73e7116": "latex tex katex équations formules markdown",
-  "7da5e28c3b8d1af9": "page transition animation fluide instantané mouvement fils volets",
+  "72ca2bf20b80bac7": "page transition animation fondu vitesse fluide instantané mouvement fils panneaux",
   "16d86fc26e2f27b8": "fps frames shine sweep animation gpu cpu battery performance smooth",
   "083607c9731cf2e5": "dev nightly dernière canal illustration pastille libellé masquer aucun",
   "d63f5cf5fed19b5b": "typographie famille taille système sans",

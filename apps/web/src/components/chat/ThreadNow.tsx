@@ -5,6 +5,7 @@ import { observeResize } from "~/lib/observeResize";
 import { threadSyncLabel, type ThreadSyncPhase } from "../../threadSync";
 import { cn } from "~/lib/utils";
 import { useMessages } from "gt-react";
+import { StatusTabContent, usePresentValue } from "./StatusTab";
 
 /** Pending work can outlive a turn, including a subagent still running in the background. */
 export interface ComposerBackgroundWorkItem {
@@ -46,17 +47,8 @@ const lineClassName = cn(
   "transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none",
 );
 
-/** One line of thread state at the end of the timeline: icon, title, detail, then actions. */
-function ThreadNowLine({
-  item,
-  announce = false,
-  variant = "timeline",
-}: {
-  readonly item: ThreadNowItem;
-  /** Announces the line when it appears; only for something that needs the user. */
-  readonly announce?: boolean;
-  readonly variant?: "timeline" | "composer";
-}) {
+/** Icon, title, detail, then actions. */
+function ThreadNowText({ item }: { readonly item: ThreadNowItem }) {
   const textRef = useRef<HTMLSpanElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only layout knows whether the text fits, and new text can overflow without a resize; actions that only repeat the text show when it does not fit
   useLayoutEffect(() => {
@@ -67,16 +59,8 @@ function ThreadNowLine({
     measure();
     return observeResize(text, measure);
   });
-  const separator = item.id.indexOf(":");
   return (
-    <div
-      role={announce ? "alert" : undefined}
-      className={variant === "timeline" ? cn(lineClassName, "items-baseline") : undefined}
-      data-thread-now-line="true"
-      data-composer-status-bump={
-        variant === "composer" ? (separator < 0 ? item.id : item.id.slice(0, separator)) : undefined
-      }
-    >
+    <>
       <span aria-hidden className="flex size-3.5 shrink-0 self-center items-center justify-center">
         {item.icon}
       </span>
@@ -94,6 +78,43 @@ function ThreadNowLine({
       {item.actions ? (
         <span className="ms-1.5 flex shrink-0 items-baseline gap-2.5">{item.actions}</span>
       ) : null}
+    </>
+  );
+}
+
+function ThreadNowLine({
+  item,
+  announce = false,
+}: {
+  readonly item: ThreadNowItem;
+  /** Announces the line when it appears; only for something that needs the user. */
+  readonly announce?: boolean;
+}) {
+  return (
+    <div
+      role={announce ? "alert" : undefined}
+      className={cn(lineClassName, "items-baseline")}
+      data-thread-now-line="true"
+    >
+      <ThreadNowText item={item} />
+    </div>
+  );
+}
+
+function ThreadNowTab({ item }: { readonly item: ThreadNowItem | null }) {
+  const tab = usePresentValue(item);
+  if (tab === null) return null;
+  const { id } = tab.value;
+  const separator = id.indexOf(":");
+  return (
+    <div
+      data-thread-now-line="true"
+      data-composer-status-bump={separator < 0 ? id : id.slice(0, separator)}
+      data-composer-status-bump-visible={tab.shown}
+    >
+      <StatusTabContent>
+        <ThreadNowText item={tab.value} />
+      </StatusTabContent>
     </div>
   );
 }
@@ -129,19 +150,33 @@ export function ThreadNow({
   attention,
   work,
   goal,
-  variant = "timeline",
 }: {
   /** Something that needs you elsewhere, such as a subagent's question. */
   readonly attention: ThreadNowItem | null;
   readonly work: ThreadNowItem | null;
   readonly goal: ThreadNowItem | null;
-  readonly variant?: "timeline" | "composer";
 }): ReactNode {
   return (
     <>
-      {attention ? <ThreadNowLine item={attention} announce variant={variant} /> : null}
-      {work ? <ThreadNowLine item={work} variant={variant} /> : null}
-      {goal ? <ThreadNowLine item={goal} variant={variant} /> : null}
+      {attention ? <ThreadNowLine item={attention} announce /> : null}
+      {work ? <ThreadNowLine item={work} /> : null}
+      {goal ? <ThreadNowLine item={goal} /> : null}
+    </>
+  );
+}
+
+/** The same lines as tabs above the composer. */
+export function ThreadNowTabs({
+  work,
+  goal,
+}: {
+  readonly work: ThreadNowItem | null;
+  readonly goal: ThreadNowItem | null;
+}): ReactNode {
+  return (
+    <>
+      <ThreadNowTab item={work} />
+      <ThreadNowTab item={goal} />
     </>
   );
 }

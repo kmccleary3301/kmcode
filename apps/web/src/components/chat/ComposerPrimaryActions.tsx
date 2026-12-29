@@ -108,6 +108,57 @@ const preventPointerFocus: PointerEventHandler<HTMLElement> = (event) => {
 
 type StopPhase = "pending" | "timedOut" | "landed" | null;
 
+type PrimaryGlyph = "busy" | "resume" | "edit" | "goal" | "dispatch" | "send" | "stop";
+
+function PrimaryActionGlyph({
+  state,
+  enterFrom = null,
+  isQueuing = false,
+}: {
+  state: PrimaryGlyph;
+  enterFrom?: PrimaryGlyph | null;
+  isQueuing?: boolean;
+}) {
+  return (
+    <GlyphSwap
+      className="inline-flex items-center justify-center"
+      state={state}
+      enterFrom={enterFrom}
+      render={(shown) =>
+        shown === "stop" ? (
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+            <rect x="2" y="2" width="8" height="8" rx="1.5" />
+          </svg>
+        ) : shown === "busy" ? (
+          <Spinner size="sm" aria-hidden="true" />
+        ) : shown === "resume" ? (
+          <PlayIcon className="size-4 fill-current" aria-hidden="true" />
+        ) : shown === "edit" ? (
+          <CheckIcon className="size-4" aria-hidden="true" />
+        ) : shown === "goal" ? (
+          <TargetIcon className="size-4" aria-hidden="true" />
+        ) : shown === "dispatch" ? (
+          <MorphIcon
+            aria-hidden="true"
+            className="size-4"
+            icon={isQueuing ? ListPlus : CornerUpRight}
+          />
+        ) : (
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+            <path
+              d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        )
+      }
+    />
+  );
+}
+
 function useStopPhase(input: {
   runId: string | null;
   canInterrupt: boolean;
@@ -140,6 +191,7 @@ function useStopPhase(input: {
 }
 
 function StopGenerationButton({
+  from = null,
   stopPhase,
   canOperateThread,
   insidePendingAction,
@@ -148,6 +200,8 @@ function StopGenerationButton({
   onStopRequested,
   onInterrupt,
 }: {
+  /** What the button showed before it turned into Stop. */
+  from?: PrimaryGlyph | null;
   stopPhase: StopPhase;
   canOperateThread: boolean;
   insidePendingAction: boolean;
@@ -175,6 +229,7 @@ function StopGenerationButton({
             onInterrupt();
           }}
           data-t3-part="stop-button"
+          data-from={from ?? undefined}
           aria-label={stopPhase === "pending" ? gt`Stopping` : gt`Stop generation`}
         />
       }
@@ -186,9 +241,7 @@ function StopGenerationButton({
             : gt({ context: "verb, stops the running agent" })`Interrupt`
       }
     >
-      <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-        <rect x="2" y="2" width="8" height="8" rx="1.5" />
-      </svg>
+      <PrimaryActionGlyph state="stop" enterFrom={from} />
     </SharedTooltipTrigger>
   );
 }
@@ -302,9 +355,36 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
 
+  const showsStop =
+    (canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") &&
+    !hasSendableContent &&
+    !isEditingQueuedMessage &&
+    !isSendHeld;
+  const showResume = canResume && !hasSendableContent && !isEditingQueuedMessage;
+  const isBusyOrHeld = isSendBusy || isSendHeld;
+  const glyph: PrimaryGlyph = isBusyOrHeld
+    ? "busy"
+    : showResume
+      ? "resume"
+      : isEditingQueuedMessage
+        ? "edit"
+        : goalCommandLabel !== null
+          ? "goal"
+          : isRunning
+            ? "dispatch"
+            : "send";
+  // Send and Stop are two buttons in one place. Each comes in from what the other last showed.
+  const primary = pendingAction ? null : showsStop ? "stop" : glyph;
+  const [shown, setShown] = useState<{
+    readonly glyph: PrimaryGlyph | null;
+    readonly from: PrimaryGlyph | null;
+  }>({ glyph: primary, from: null });
+  if (shown.glyph !== primary) setShown({ glyph: primary, from: shown.glyph });
+
   const renderStopGenerationButton = (insidePendingAction: boolean) => (
     <StopGenerationButton
       key="interrupt"
+      from={showsStop ? shown.from : null}
       stopPhase={stopPhase}
       canOperateThread={canOperateThread}
       insidePendingAction={insidePendingAction}
@@ -388,12 +468,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     );
   }
 
-  if (
-    (canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") &&
-    !hasSendableContent &&
-    !isEditingQueuedMessage &&
-    !isSendHeld
-  ) {
+  if (showsStop) {
     return (
       <>
         {children}
@@ -401,8 +476,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       </>
     );
   }
-
-  const showResume = canResume && !hasSendableContent && !isEditingQueuedMessage;
 
   const compactTokens =
     compactBeforeSendTokens !== null && !showResume && !isEditingQueuedMessage
@@ -452,22 +525,12 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         ? dispatchTooltip
         : submitLabel);
 
-  const isBusyOrHeld = isSendBusy || isSendHeld;
-  const glyph = isBusyOrHeld
-    ? "busy"
-    : showResume
-      ? "resume"
-      : isEditingQueuedMessage
-        ? "edit"
-        : goalCommandLabel !== null
-          ? "goal"
-          : isRunning
-            ? "dispatch"
-            : "send";
+  const cameFrom = shown.from === "stop" ? "stop" : null;
   const sendButton = (
     <button
       type={showResume ? "button" : "submit"}
       data-t3-part="send-button"
+      data-from={cameFrom ?? undefined}
       className={cn(
         "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full shadow-xs motion-press enabled:cursor-pointer enabled:inset-shadow-control-highlight active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
         stageBackdropVariant
@@ -497,37 +560,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           <StageBackdropButtonArt variant={stageBackdropVariant} />
         </span>
       ) : null}
-      <GlyphSwap
-        className="inline-flex items-center justify-center"
-        state={glyph}
-        render={(state) =>
-          state === "busy" ? (
-            <Spinner size="sm" aria-hidden="true" />
-          ) : state === "resume" ? (
-            <PlayIcon className="size-4 fill-current" aria-hidden="true" />
-          ) : state === "edit" ? (
-            <CheckIcon className="size-4" aria-hidden="true" />
-          ) : state === "goal" ? (
-            <TargetIcon className="size-4" aria-hidden="true" />
-          ) : state === "dispatch" ? (
-            <MorphIcon
-              aria-hidden="true"
-              className="size-4"
-              icon={isQueuing ? ListPlus : CornerUpRight}
-            />
-          ) : (
-            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-              <path
-                d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          )
-        }
-      />
+      <PrimaryActionGlyph state={glyph} enterFrom={cameFrom} isQueuing={isQueuing} />
     </button>
   );
 

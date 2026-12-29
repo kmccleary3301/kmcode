@@ -5,8 +5,8 @@ import { observeResize } from "./observeResize";
  * Mirrors the motion tokens in index.css. New content resolves on the arrival curve, what the
  * reader opens or moves rides the house spring, and reflow eases both ways on the move curve.
  */
-export const ARRIVE_MS = 320;
-export const ROW_STAGGER_MS = 36;
+export const ARRIVE_MS = 280;
+export const ROW_STAGGER_MS = 45;
 export const MAX_ROW_DELAY_MS = ROW_STAGGER_MS * 4;
 export const ARRIVE_EASING = "cubic-bezier(0.33, 1, 0.68, 1)";
 /**
@@ -391,7 +391,7 @@ export function useChangedSinceMount<T>(value: T): boolean {
   return seen.changed;
 }
 
-/** Delays entrance by one frame and keeps an exiting element mounted through its glide. */
+/** Lets the closed state draw once before the entrance and keeps an exiting element mounted through its glide. */
 export function usePresence(open: boolean): { readonly mounted: boolean; readonly shown: boolean } {
   const [mounted, setMounted] = useState(open);
   const [shown, setShown] = useState(open);
@@ -400,7 +400,11 @@ export function usePresence(open: boolean): { readonly mounted: boolean; readonl
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Animation timing advances presence.
   useEffect(() => {
     if (open && !shown) {
-      const frame = requestAnimationFrame(() => setShown(true));
+      // A first callback can still run ahead of the frame that draws the closed state, and with
+      // nothing drawn to start from the element would arrive in place.
+      let frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => setShown(true));
+      });
       return () => cancelAnimationFrame(frame);
     }
     if (!open && mounted) {

@@ -259,6 +259,8 @@ export function createDockMotion(overlay: HTMLElement): DockMotion {
         inColumn(node) &&
         before.placed.has(node) &&
         node.querySelector("[data-chat-composer-top-drawer]") !== null &&
+        // Its request is opening or closing on a clock of its own.
+        node.querySelector("[data-dock-resizing]") === null &&
         Math.abs(before.placed.get(node)!.height - next.placed.get(node)!.height) >= 1,
     );
     if (arrived.length === 0 && left.length === 0 && !asked) return;

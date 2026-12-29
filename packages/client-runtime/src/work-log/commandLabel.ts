@@ -2148,6 +2148,137 @@ export function commandHeadline(command: string): CommandHeadline {
   };
 }
 
+export interface ScriptProgram {
+  /** The program, with the subcommand or host that says what it does: "git push", "ssh build-host". */
+  readonly name: string;
+  /** Deletes, stops, publishes or raises rights: worth a second look before it runs. */
+  readonly careful: boolean;
+}
+
+/** Shell words that direct a script or print; the rest of a script is what it runs. */
+const SHELL_ONLY_WORDS = new Set(
+  (
+    "cd pushd popd set setopt shopt export unset trap umask ulimit for case esac done fi in select " +
+    "function test true false echo printf read local declare typeset readonly return exit break " +
+    "continue shift wait let do then else"
+  ).split(" "),
+);
+const SHELL_LEAD_IN =
+  /^(?:(?:do|then|else|elif|if|while|until|!|\{)(?=\s)|[\w-]+\s*\(\)\s*\{?)\s*/u;
+const PROGRAM_WRAPPERS = new Set(["env", "nohup", "command", "exec", "nice", "time", "timeout"]);
+const PROGRAMS_WITH_SUBCOMMAND = new Set(
+  "git npm pnpm yarn bun cargo docker gh brew kubectl go systemctl launchctl".split(" "),
+);
+const CAREFUL_PROGRAMS = new Set(
+  (
+    "rm rmdir sudo dd kill killall pkill shutdown reboot truncate shred eval|git push|git reset|" +
+    "git clean|git checkout|git restore|npm publish|pnpm publish|systemctl stop|" +
+    "systemctl restart|launchctl kickstart|launchctl bootout"
+  )
+    .split("|")
+    .flatMap((group, index) => (index === 0 ? group.split(" ") : [group])),
+);
+/** Options whose value is the next word, so the word after them is not the subcommand or host. */
+const OPTIONS_WITH_VALUE: Readonly<Record<string, RegExp>> = {
+  git: /^-[Cc]$/u,
+  ssh: /^-[BbcDEeFIiJLlmOopQRSWw]$/u,
+};
+const PROGRAM_NAME = /^[A-Za-z_][\w.+-]*$/u;
+const MAX_SCRIPT_DEPTH = 4;
+const MAX_SCRIPT_STATEMENTS = 200;
+
+function firstArgument(program: string, tokens: ReadonlyArray<string>): number {
+  let index = 0;
+  while (tokens[index]?.startsWith("-")) {
+    index += OPTIONS_WITH_VALUE[program]?.test(tokens[index]!) ? 2 : 1;
+  }
+  return index;
+}
+
+/** The scripts inside `$(…)`, `<(…)` and backticks. */
+function substitutedScripts(statement: string): string[] {
+  const scripts = Array.from(statement.matchAll(/`([^`]+)`/gu), (match) => match[1]!);
+  for (const match of statement.matchAll(/[$<>]\((?!\()/gu)) {
+    const start = match.index + 2;
+    let depth = 1;
+    let end = start;
+    for (; end < statement.length && depth > 0; end += 1) {
+      if (statement[end] === "(") depth += 1;
+      else if (statement[end] === ")") depth -= 1;
+    }
+    scripts.push(statement.slice(start, depth === 0 ? end - 1 : end));
+  }
+  return scripts;
+}
+
+/**
+ * The programs a script starts, in the order they first appear. A summary to read beside the
+ * script: a program named by a variable or inside another language is not in it.
+ */
+export function scriptPrograms(command: string): ReadonlyArray<ScriptProgram> {
+  const found = new Set<string>();
+  let statements = 0;
+  const visit = (script: string, depth: number): void => {
+    if (depth > MAX_SCRIPT_DEPTH) return;
+    let rest = commandWithoutLeadingShellComments(script);
+    while (rest !== null && statements < MAX_SCRIPT_STATEMENTS) {
+      statements += 1;
+      const { firstCommand, remainingCommand } = splitFirstShellCommand(rest);
+      visitStatement(firstCommand, depth);
+      rest =
+        remainingCommand === null ? null : commandWithoutLeadingShellComments(remainingCommand);
+    }
+  };
+  const visitStatement = (text: string, depth: number): void => {
+    let statement = withoutShellLineContinuations(text).trim();
+    while (SHELL_LEAD_IN.test(statement)) statement = statement.replace(SHELL_LEAD_IN, "");
+    if (statement.startsWith("(")) return visit(statement.replace(/^\(|\)[^)]*$/gu, ""), depth + 1);
+    const tokens = tokenizeShellCommand(statement) ?? statement.split(/\s+/u);
+    visitProgram(tokens, depth);
+    for (const script of substitutedScripts(statement)) visit(script, depth + 1);
+  };
+  const visitProgram = (tokens: ReadonlyArray<string>, depth: number): void => {
+    let index = 0;
+    while (/^[A-Za-z_]\w*\+?=/u.test(tokens[index] ?? "")) index += 1;
+    const program = tokens[index]?.split("/").at(-1);
+    if (!program || !PROGRAM_NAME.test(program) || SHELL_ONLY_WORDS.has(program)) return;
+    const rest = tokens.slice(index + 1);
+    const argument = firstArgument(program, rest);
+    if (PROGRAM_WRAPPERS.has(program)) {
+      return visitProgram(
+        rest.slice(/^\d/u.test(rest[argument] ?? "") ? argument + 1 : argument),
+        depth,
+      );
+    }
+    const detail =
+      program === "ssh" || PROGRAMS_WITH_SUBCOMMAND.has(program) ? rest[argument] : undefined;
+    found.add(detail && /^[\w.@:-]+$/u.test(detail) ? `${program} ${detail}` : program);
+    if (program === "sudo") return visitProgram(rest.slice(argument), depth);
+    if (program === "xargs") {
+      return visitProgram(
+        rest.slice(
+          Math.max(
+            0,
+            rest.findIndex((word) => PROGRAM_NAME.test(word)),
+          ),
+        ),
+        depth,
+      );
+    }
+    if (program === "ssh") return visit(rest.slice(argument + 1).join(" "), depth + 1);
+    if (SHELL_PROGRAMS.has(program)) {
+      const script = rest[rest.findIndex((word) => /^-[a-z]*c$/u.test(word)) + 1];
+      if (script !== undefined && rest.some((word) => /^-[a-z]*c$/u.test(word)))
+        visit(script, depth + 1);
+    }
+  };
+  visit(withoutShellWrapper(command), 0);
+  return Array.from(found, (name) => ({
+    name,
+    careful: CAREFUL_PROGRAMS.has(name) || CAREFUL_PROGRAMS.has(name.split(" ")[0]!),
+  }));
+}
+
 export function withVisibleControlCharacters(text: string): string {
   return text.replace(CONTROL_CHARACTERS, (character) =>
     character === "\u007f" ? "␡" : String.fromCharCode(0x2400 + character.charCodeAt(0)),

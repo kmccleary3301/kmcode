@@ -5,6 +5,7 @@ import {
   carryTranscript,
   FOLLOW_PROMPT,
   holdPromptRows,
+  scrollEnd,
   SEND_ADJUST_MS,
   SEND_SWAP_EASING,
   SEND_TIMING,
@@ -18,7 +19,7 @@ import {
   movePromptImages,
   releasePromptImages,
 } from "./attachmentMotion";
-import { beginDelivery, endDelivery, holdPromptResponse } from "./timelineArrival";
+import { beginDelivery, endDelivery, holdPromptResponse, joinDrift } from "./timelineArrival";
 import { LIVE_ACTIVITY_ROW_ID } from "./MessagesTimeline.logic";
 import { observeResize } from "~/lib/observeResize";
 import { FOLDED_HEIGHT_REM } from "./useTallEnoughToFold";
@@ -153,6 +154,7 @@ const active = new Map<
 /** The composer's drawn edge on its way: how far above its place it set out, and on what clock. */
 const edges = new WeakMap<HTMLElement, { readonly clock: Animation; readonly by: number }>();
 const queuing = new Set<string>();
+const AT_END_PX = 2;
 
 /** The composer ref supplies the live editor. Its caller knows which destination owns the draft. */
 export function animateSubmission(id: string, queued: boolean, animate: () => void) {
@@ -226,9 +228,12 @@ function fly(
   );
   const landed =
     !queued && moving ? holdPromptResponse(id, working?.offsetHeight || undefined) : undefined;
+  // A queued card makes room under the last row, and who reads there stays at the end.
+  const follows =
+    !queued || (viewport !== null && scrollEnd(viewport) - viewport.scrollTop <= AT_END_PX);
   let rows =
     moving && viewport && !promote
-      ? holdPromptRows(viewport, edge, id, !queued, path === "send")
+      ? holdPromptRows(viewport, edge, id, follows, path === "send")
       : null;
   // Nothing is held while a queued card waits for the server: the reader can scroll, and a
   // refusal has nothing to put back. Its last frame says where everything was seen.
@@ -474,6 +479,7 @@ function fly(
     if (draft && text) {
       const flight = formBubble(draft, source, bubble, text, box);
       cut.append(flight.shell, flight.arriving);
+      joinDrift(flight.shell);
       open.append(flight.ink);
       travel = flight.travel;
     }
@@ -677,10 +683,18 @@ function formBubble(
   Object.assign(paint.style, {
     position: "absolute",
     inset: "0",
+    // The smoke lies behind its words, and must not fall behind the bubble as well.
+    isolation: "isolate",
     border: skin.border,
     borderRadius: skin.borderRadius,
     background: skin.backgroundColor,
   });
+  // Muted by the time it lands, if its agent does not have it by then.
+  const smoke = bubble.querySelector("[data-sent-smoke]")?.cloneNode() as HTMLElement | undefined;
+  if (smoke) {
+    paint.dataset.sent = "waiting";
+    paint.append(smoke);
+  }
   // Two animations on the same transform force an additive composition on the
   // main thread. Give the shell and words identical translation layers instead.
   const width = makeBox(doc);
@@ -746,6 +760,12 @@ function formBubble(
     });
     if (clip !== undefined) copy.style.clipPath = `path("${clip}")`;
     into.append(copy);
+    if (bubble.closest('[data-sent="waiting"]')) {
+      copy.dataset.sent = "waiting";
+      copy
+        .querySelector("[data-sent-ink]")
+        ?.animate([{ opacity: 1, filter: "grayscale(0)" }, {}], SEND_TIMING);
+    }
     if (straight && getComputedStyle(text).color !== draft.color) {
       const old = copy.cloneNode(true) as HTMLElement;
       old.querySelector<HTMLElement>(TEXT)?.style.setProperty("color", draft.color);

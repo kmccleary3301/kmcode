@@ -1,4 +1,4 @@
-import { createContext, use, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, use, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import type { TimelineEntry } from "../../session-logic";
 import { ARRIVE_MS, MAX_ROW_DELAY_MS, ROW_STAGGER_MS } from "~/lib/motion";
 import { useStreamingReveal } from "~/lib/useStreamingReveal";
@@ -10,14 +10,16 @@ import {
   type TimelineLatestRun,
 } from "./MessagesTimeline.logic";
 
-const HEADER_DELAY_MS = 90;
+const HEADER_DELAY_MS = 40;
+/** A message often lands just before its header is known. The wait under it lets that come first. */
+const LONE_WAIT_MS = 160;
 
 // The network and the projection keep advancing. Only the rendered suffix waits for its
 // own submission. Keys are client-generated message UUIDs, retained by the canonical echo.
 let flights = new Map<string, Wait>();
 const attempts = new Map<
   string,
-  { started: number; instant: boolean; consumed?: boolean; visit?: string }
+  { started: number; instant: boolean; received?: boolean; visit?: string }
 >();
 
 export function beginDelivery(id: string, instant: boolean) {
@@ -29,9 +31,6 @@ export function beginDelivery(id: string, instant: boolean) {
 export function endDelivery(id: string) {
   attempts.delete(id);
 }
-
-/** How long the sign that the agent has a message stays, its fades included. */
-export const RECEIPT_MS = 1_200;
 
 type Prompt = Extract<MessagesTimelineRow, { kind: "message" }>;
 
@@ -48,28 +47,42 @@ export function agentAccepted(prompt: Prompt) {
   );
 }
 
-export function useReceipt(prompt: Prompt) {
-  const id = prompt.message.id;
-  const accepted = agentAccepted(prompt);
-  const flying = useSyncExternalStore(subscribe, () => flights.has(id));
-  const bubble = useRef<HTMLDivElement>(null);
-  const [shown, setShown] = useState<string>();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Consume the local sign once, at the later of acceptance and handoff.
-  useLayoutEffect(() => {
-    const attempt = attempts.get(id);
-    if (!accepted || flying || !attempt || attempt.consumed) return;
-    attempt.consumed = true;
-    if (document.hidden) return;
-    const rect = bubble.current?.getBoundingClientRect();
-    const view = bubble.current?.closest(".messages-timeline-scroll")?.getBoundingClientRect();
-    if (!rect || rect.bottom < (view?.top ?? 0) || rect.top > (view?.bottom ?? window.innerHeight))
-      return;
-    setShown(id);
-    const timer = window.setTimeout(() => setShown(undefined), RECEIPT_MS);
-    return () => window.clearTimeout(timer);
-  }, [accepted, flying, id]);
-  return { bubble, accepted, shown: shown === id && accepted };
+/** Whether a message of the reader's own is still on its way to its agent. */
+function waits(prompt: Prompt) {
+  const status = prompt.projectedItem?.item.status;
+  if (status === "cancelled" || status === "failed") return false;
+  const attempt = attempts.get(prompt.message.id);
+  // It lands first, so the reader sees the color come.
+  if (attempt && flights.has(prompt.message.id)) return true;
+  if (attempt?.received || agentAccepted(prompt)) return false;
+  return status === "pending" || attempt !== undefined;
 }
+
+/** Longer than the color takes to come back in motion.css. */
+const CLEARED_MS = 560;
+
+/** A message of the reader's own is muted from its send until its agent has it. */
+export function useSentWait(prompt: Prompt, own: boolean) {
+  const waiting = useSyncExternalStore(subscribe, () => own && waits(prompt));
+  const [shown, setShown] = useState(waiting);
+  if (waiting && !shown) setShown(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The grey stays on the page until the color has come through it.
+  useLayoutEffect(() => {
+    if (waiting || !shown) return;
+    const timer = window.setTimeout(() => setShown(false), CLEARED_MS);
+    return () => window.clearTimeout(timer);
+  }, [waiting, shown]);
+  return waiting ? "waiting" : shown ? "clear" : undefined;
+}
+
+/** Puts every copy of the grey at the same point of its drift, so one can stand in for another. */
+export function joinDrift(smoke: Element | null) {
+  const now = Number(document.timeline.currentTime);
+  for (const drift of smoke?.getAnimations({ subtree: true }) ?? [])
+    if (drift instanceof CSSAnimation)
+      drift.startTime = now - (now % Number(drift.effect?.getTiming().duration));
+}
+
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -134,6 +147,24 @@ export function usePresentedRows(
     const committed = attempts.get(id);
     if (committed) attempts.set(id, { ...committed, visit: identity });
   }, [id, identity]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Not every agent says that it has a message. Work after it says the same.
+  useLayoutEffect(() => {
+    if (!attempts.size) return;
+    let answered = false;
+    let received = false;
+    for (const row of source.toReversed()) {
+      if (row.kind !== "message" || row.message.role !== "user") {
+        if (row.kind !== "working" && row.kind !== "thinking") answered = true;
+        continue;
+      }
+      const attempt = attempts.get(row.message.id);
+      // A turn goes on without a message sent into it, until it is read.
+      if (attempt && !attempt.received && answered && row.projectedItem?.item.status !== "pending")
+        attempt.received = received = true;
+      answered = false;
+    }
+    if (received) presentHeldRows();
+  }, [source]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Do not replay a sign after leaving the conversation.
   useLayoutEffect(
     () => () => {
@@ -359,7 +390,11 @@ export function createTimelineArrivals() {
         const pending = samePrompt ? arrivals.get(row.id) : undefined;
         if (instant || (row.kind === "thinking" && row.reserved)) continue;
         if (landed && samePrompt) {
-          next.set(row.id, { delay: 30 + Math.min(index++, 2) * 30, afterLanding: true });
+          const alone =
+            row.kind === "thinking" &&
+            !rows.some((other, at) => at > lastPrompt && other.kind === "working");
+          const delay = alone ? LONE_WAIT_MS : 30 + Math.min(index++, 2) * ROW_STAGGER_MS;
+          next.set(row.id, { delay, afterLanding: true });
         } else if (continues && row === nextWait)
           next.set(row.id, { delay: 0, continuingWait: true });
         else if (pending && !displayed.has(pending)) next.set(row.id, pending);

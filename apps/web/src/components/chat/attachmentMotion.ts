@@ -8,6 +8,8 @@ import {
 } from "~/lib/motion";
 
 const PART_MS = 90;
+/** A picture no agent has yet, as in motion.css. */
+const SENT_FILTER = "grayscale(1) brightness(0.72)";
 /** Pictures that change rows and columns at once fade over instead of crossing. */
 const REGROUP_MS = 160;
 
@@ -289,6 +291,11 @@ export function movePromptImages(
       maxHeight: "none",
     });
     layer.append(node);
+    if (slot.closest('[data-sent="waiting"]'))
+      node.animate([{ filter: "grayscale(0) brightness(1)" }, { filter: SENT_FILTER }], {
+        ...SEND_TIMING,
+        fill: "forwards",
+      });
     node.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], {
       ...SEND_TIMING,
       duration: straight ? SEND_TIMING.duration : SEND_ADJUST_MS,

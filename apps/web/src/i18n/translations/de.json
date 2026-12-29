@@ -4281,6 +4281,15 @@
   "08a665e9d68c0120": "Verbindung zur Live-Transkription fehlgeschlagen.",
   "e5dd1bc7e06d05c5": "Mikrofonaudio konnte nicht gesendet werden.",
   "2aa7bc5b038bc9b2": "Die Live-Transkription konnte nicht abgeschlossen werden.",
+  "441f63444a413e43": "Befehl ausführen",
+  "d366a58177edda24": "Datei ändern",
+  "9c4d031715e45d4d": "Datei lesen",
+  "4946f0b5b099a18b": "Einer App eine Berechtigung geben",
+  "bc19acf16bc1916c": "Zugriffsanfrage einer App",
+  "06499c0973b6f2e6": [["language"], " ausführen"],
+  "ea3b59cb49d5d053": "Datei schreiben",
+  "ac241207e63320f4": "Datei bearbeiten",
+  "a37aa784e179f6e6": [["tool"], " verwenden"],
   "35bce3e0c031e2f9": "Komprimieren des Kontexts fehlgeschlagen",
   "e6f8df86f9a695b1": "Komprimieren des Kontexts gestoppt",
   "9993eae2878cea04": "Kontext wird komprimiert",
@@ -10351,6 +10360,40 @@
     },
     " needs a newer KM Code to show here."
   ],
+  "c9abb1f1d73b02f5": "Befehlsgenehmigung",
+  "7b3d8a0f4282aa0f": "Befehl",
+  "477d148a74f0ac47": "Genehmigung der Dateiänderung",
+  "869abeccaab20e89": "Genehmigung zum Lesen der Datei",
+  "4c02201b4a55b4e9": "Zu lesende Datei",
+  "aeb4576691e3b4e5": "Genehmigung der App-Berechtigung",
+  "77dfbefcf82a7a2e": "Berechtigungsanfrage",
+  "d59f43c16eeb635a": "Genehmigung des App-Zugriffs",
+  "5e2eb34bf839f05f": "Läuft in",
+  "a1aa5adb2216d8b8": ["Genehmigung von ", ["title"]],
+  "0eff15cf2a20ad82": "Der Agent hat keine Details gesendet.",
+  "ad648f6162e768af": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["omitted"], " weiteres Zeichen wird nicht angezeigt."],
+        "other": [["omitted"], " weitere Zeichen werden nicht angezeigt."]
+      }
+    ]
+  ],
+  "91458fcd6bee4fe5": "Der Anbieterprozess läuft nicht mehr. Unterbrich den untergeordneten Thread oder starte ihn neu, um zu antworten.",
+  "4ef72bb00af44e73": "Provider process is gone. Interrupt or restart the run to respond.",
+  "a1cfd61f9279bc94": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Zeile anzeigen"],
+        "other": ["Alle ", ["count"], " Zeilen anzeigen"]
+      }
+    ]
+  ],
+  "74f2a3cac928b01b": "Alle anzeigen",
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -10362,8 +10405,6 @@
     ],
     " Der Text endet mit:"
   ],
-  "011b1ef726fa9928": "Scrolle in beiden Teilen, um alles zu lesen.",
-  "6c6e16b9488f8b91": "Scrolle, um alles zu lesen.",
   "66d7c8b47243bc61": ["Zur zitierten Antwort: ", ["label"]],
   "68022c0f55362724": ["Zur Antwort, auf die sich dies bezieht: ", ["label"]],
   "f0dee97ffafeeb7d": ["Zitierten Assistententext anzeigen: ", ["label"]],
@@ -10537,16 +10578,8 @@
   "cf29d70fe35f9529": "Auch Repositorys zurücksetzen",
   "95021203628e2378": "Auch Dateien zurücksetzen",
   "c1c9ebabaa960f8c": "Zurücksetzen und Änderungen behalten",
-  "a1aa5adb2216d8b8": ["Genehmigung von ", ["title"]],
+  "2133a2fe84df0e25": "Nächste Genehmigung",
   "a78c8455ab1af621": "Die Genehmigungsentscheidung konnte nicht übermittelt werden.",
-  "3c3c80c2618f768d": [
-    "Genehmigung nötig für ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "1b1131295f62c44c": "Der Anbieterprozess ist beendet. Unterbrich den untergeordneten Thread oder starte ihn neu, um zu antworten.",
   "9aea90dd2673afd1": "Höhe der Befehlsausgabe ändern",
   "410ca2b79a82f31f": [
     "Ausgabe konnte nicht geladen werden: ",
@@ -10654,16 +10687,6 @@
   "bf587ec07350b1ba": "In dieser Sitzung immer erlauben",
   "a33947f17a81a235": "Genehmigen",
   "a8175464e9a87042": "Weitere Genehmigungsoptionen",
-  "d59f43c16eeb635a": "Genehmigung des App-Zugriffs",
-  "c9abb1f1d73b02f5": "Befehlsgenehmigung",
-  "869abeccaab20e89": "Genehmigung zum Lesen der Datei",
-  "aeb4576691e3b4e5": "Genehmigung der App-Berechtigung",
-  "477d148a74f0ac47": "Genehmigung der Dateiänderung",
-  "bc19acf16bc1916c": "Anfrage für App-Zugriff",
-  "23cc5aaa9124554a": "Befehl",
-  "4c02201b4a55b4e9": "Zu lesende Datei",
-  "77dfbefcf82a7a2e": "Berechtigungsanfrage",
-  "4ef72bb00af44e73": "Provider process is gone. Interrupt or restart the run to respond.",
   "6c11f1262e9345cf": "Frage und Optionen anzeigen",
   "8d81f55316b149aa": "Frage und Optionen ausblenden",
   "2b5e43938bc6c7cf": "Frage ohne Antwort schließen",
@@ -10799,6 +10822,7 @@
   "5c13a6473cc480c7": "Active to-dos",
   "e0ba9b3e62d674e1": ["Goal status: ", ["title"], ". ", ["objective"], ". Show controls"],
   "c900a4b6637e9fe6": "Goal details and controls",
+  "23cc5aaa9124554a": "Befehl",
   "3cbac41eddac50a5": "Monitor",
   "fd0846abdd8a6241": "Background job",
   "ee267b92262e525f": [["count"], " tasks"],
@@ -12281,8 +12305,6 @@
   "570979af44ad1b2d": "Benutzernachricht",
   "f7e17fa98210e03d": "Dateien zum Anhängen ablegen",
   "05d9e1b5134052c8": "Zum Ende scrollen",
-  "7b3d8a0f4282aa0f": "Befehl",
-  "b7419ed1c775db7e": "Der Anbieterprozess ist beendet. Unterbrich den Lauf oder starte ihn neu, um zu antworten.",
   "d7dd8bda8962c48f": "Eingefügter Text",
   "799ec087e40f686e": "Datei",
   "070389481f9e36c9": "Anhang wird gesendet",
@@ -14327,7 +14349,6 @@
     ]
   ],
   "c6cd4fa0f73cfbee": "Beliebig",
-  "74f2a3cac928b01b": "Alle anzeigen",
   "012b7628608bc604": "Keine passenden Projekte.",
   "af7eb4f9c7f0f575": "Filter",
   "08247dd39b0c85ff": "Zugewiesene Person",
@@ -17609,6 +17630,7 @@
   "d63c0bde4186681f": "Lege fest, wie schnell Panels sich öffnen und schließen.",
   "a7bf434e6b31c8fd": "Dauer der Panel-Animation",
   "2d88cd7fbd517a40": "Panel-Animationen auf Standard zurücksetzen",
+  "27cdcdd78ea99961": "Geschwindigkeit",
   "8f0cde70c2e30cf8": "Each shimmer frame is a GPU redraw, and a busy view can have several labels shimmering at once. A lower rate uses less GPU and CPU; a higher one looks smoother. Only labels on screen in a visible window shimmer.",
   "23b9335e655cc1be": "Aus dem Archiv holen",
   "da15b6249d6f5e8c": [["title"], " aus dem Archiv holen"],
@@ -23210,7 +23232,7 @@
   "b5c67211f1634ede": "anpassen layout seitenleiste thread zeile karte branch worktree umgebung rechner projekt pull request issues terminals agenten ausblenden verschieben",
   "a9c3ac6e1ee4a822": "reasoning aufwand denken balken grafik wort bezeichnung stufe eingabefeld",
   "d588ba32a73e7116": "latex tex katex gleichungen formeln markdown",
-  "7da5e28c3b8d1af9": "Seite Übergang Animation sanft sofort Bewegung Threads Seitenleisten",
+  "72ca2bf20b80bac7": "Seite Übergang Animation Überblendung Geschwindigkeit sanft sofort Bewegung Threads Blätter",
   "16d86fc26e2f27b8": "fps frames shine sweep animation gpu cpu battery performance smooth",
   "083607c9731cf2e5": "dev nightly latest kanal artwork badge bezeichnung ausblenden keine",
   "d63f5cf5fed19b5b": "typografie schriftart größe system sans",

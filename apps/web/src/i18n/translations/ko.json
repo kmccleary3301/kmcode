@@ -3833,6 +3833,15 @@
   "08a665e9d68c0120": "실시간 받아쓰기에 연결할 수 없습니다.",
   "e5dd1bc7e06d05c5": "마이크 오디오를 보낼 수 없습니다.",
   "2aa7bc5b038bc9b2": "실시간 받아쓰기를 마칠 수 없습니다.",
+  "441f63444a413e43": "명령 실행",
+  "d366a58177edda24": "파일 변경",
+  "9c4d031715e45d4d": "파일 읽기",
+  "4946f0b5b099a18b": "앱에 권한 부여",
+  "bc19acf16bc1916c": "앱 접근 요청",
+  "06499c0973b6f2e6": [["language"], " 실행"],
+  "ea3b59cb49d5d053": "파일 쓰기",
+  "ac241207e63320f4": "파일 편집",
+  "a37aa784e179f6e6": [["tool"], " 사용"],
   "35bce3e0c031e2f9": "컨텍스트 압축 실패",
   "e6f8df86f9a695b1": "컨텍스트 압축 중지됨",
   "9993eae2878cea04": "컨텍스트 압축 중",
@@ -9670,6 +9679,38 @@
     },
     " needs a newer KM Code to show here."
   ],
+  "c9abb1f1d73b02f5": "명령 승인",
+  "7b3d8a0f4282aa0f": "명령",
+  "477d148a74f0ac47": "파일 변경 승인",
+  "869abeccaab20e89": "파일 읽기 승인",
+  "4c02201b4a55b4e9": "읽을 파일",
+  "aeb4576691e3b4e5": "앱 권한 승인",
+  "77dfbefcf82a7a2e": "권한 요청",
+  "d59f43c16eeb635a": "앱 액세스 승인",
+  "5e2eb34bf839f05f": "실행 위치",
+  "a1aa5adb2216d8b8": [["title"], "의 승인 요청"],
+  "0eff15cf2a20ad82": "에이전트가 세부 정보를 보내지 않았습니다.",
+  "ad648f6162e768af": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["omitted"], "자가 더 있지만 표시되지 않습니다."]
+      }
+    ]
+  ],
+  "91458fcd6bee4fe5": "제공자 프로세스가 종료되었습니다. 응답하려면 하위 스레드를 중단하거나 다시 시작하세요.",
+  "4ef72bb00af44e73": "Provider process is gone. Interrupt or restart the run to respond.",
+  "a1cfd61f9279bc94": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], "줄 모두 보기"]
+      }
+    ]
+  ],
+  "74f2a3cac928b01b": "모두 표시",
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -9680,8 +9721,6 @@
     ],
     " 텍스트의 끝부분:"
   ],
-  "011b1ef726fa9928": "각 부분을 스크롤하여 전체를 읽으세요.",
-  "6c6e16b9488f8b91": "스크롤하여 전체를 읽으세요.",
   "66d7c8b47243bc61": ["인용된 응답으로 이동: ", ["label"]],
   "68022c0f55362724": ["이 답장이 가리키는 응답으로 이동: ", ["label"]],
   "f0dee97ffafeeb7d": ["인용된 어시스턴트 텍스트 보기: ", ["label"]],
@@ -9851,16 +9890,8 @@
   "cf29d70fe35f9529": "저장소도 되돌리기",
   "95021203628e2378": "파일도 되돌리기",
   "c1c9ebabaa960f8c": "되돌리고 변경 사항 유지",
-  "a1aa5adb2216d8b8": [["title"], "의 승인 요청"],
+  "2133a2fe84df0e25": "다음 승인",
   "a78c8455ab1af621": "승인 결정을 제출하지 못했습니다.",
-  "3c3c80c2618f768d": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "에서 승인이 필요합니다"
-  ],
-  "1b1131295f62c44c": "제공자 프로세스가 종료되었습니다. 응답하려면 하위 스레드를 중단하거나 다시 시작하세요.",
   "9aea90dd2673afd1": "명령 출력 높이 조절",
   "410ca2b79a82f31f": [
     "출력을 불러올 수 없습니다: ",
@@ -9967,16 +9998,6 @@
   "bf587ec07350b1ba": "이 세션에서 항상 허용",
   "a33947f17a81a235": "승인",
   "a8175464e9a87042": "추가 승인 옵션",
-  "d59f43c16eeb635a": "앱 액세스 승인",
-  "c9abb1f1d73b02f5": "명령 승인",
-  "869abeccaab20e89": "파일 읽기 승인",
-  "aeb4576691e3b4e5": "앱 권한 승인",
-  "477d148a74f0ac47": "파일 변경 승인",
-  "bc19acf16bc1916c": "앱 액세스 요청",
-  "23cc5aaa9124554a": "명령",
-  "4c02201b4a55b4e9": "읽을 파일",
-  "77dfbefcf82a7a2e": "권한 요청",
-  "4ef72bb00af44e73": "Provider process is gone. Interrupt or restart the run to respond.",
   "6c11f1262e9345cf": "질문과 옵션 표시",
   "8d81f55316b149aa": "질문과 옵션 숨기기",
   "2b5e43938bc6c7cf": "답하지 않고 질문 닫기",
@@ -10107,6 +10128,7 @@
   "5c13a6473cc480c7": "Active to-dos",
   "e0ba9b3e62d674e1": ["Goal status: ", ["title"], ". ", ["objective"], ". Show controls"],
   "c900a4b6637e9fe6": "Goal details and controls",
+  "23cc5aaa9124554a": "명령",
   "3cbac41eddac50a5": "모니터",
   "fd0846abdd8a6241": "Background job",
   "ee267b92262e525f": [["count"], " tasks"],
@@ -11489,8 +11511,6 @@
   "570979af44ad1b2d": "사용자 메시지",
   "f7e17fa98210e03d": "첨부하려면 파일을 놓으세요",
   "05d9e1b5134052c8": "끝으로 스크롤",
-  "7b3d8a0f4282aa0f": "명령",
-  "b7419ed1c775db7e": "제공자 프로세스가 종료되었습니다. 응답하려면 실행을 중단하거나 다시 시작하세요.",
   "d7dd8bda8962c48f": "붙여 넣은 텍스트",
   "799ec087e40f686e": "파일",
   "070389481f9e36c9": "첨부 파일 보내는 중",
@@ -13485,7 +13505,6 @@
     ]
   ],
   "c6cd4fa0f73cfbee": "모든 사람",
-  "74f2a3cac928b01b": "모두 표시",
   "012b7628608bc604": "일치하는 프로젝트가 없습니다.",
   "af7eb4f9c7f0f575": "필터",
   "08247dd39b0c85ff": "담당자",
@@ -16637,6 +16656,7 @@
   "d63c0bde4186681f": "패널이 열리고 닫히는 속도를 설정합니다.",
   "a7bf434e6b31c8fd": "패널 애니메이션 지속 시간",
   "2d88cd7fbd517a40": "패널 애니메이션 기본값으로 재설정",
+  "27cdcdd78ea99961": "속도",
   "8f0cde70c2e30cf8": "Each shimmer frame is a GPU redraw, and a busy view can have several labels shimmering at once. A lower rate uses less GPU and CPU; a higher one looks smoother. Only labels on screen in a visible window shimmer.",
   "23b9335e655cc1be": "보관 해제",
   "da15b6249d6f5e8c": [["title"], " 보관 해제"],
@@ -22067,7 +22087,7 @@
   "b5c67211f1634ede": "사용자 지정 레이아웃 사이드바 스레드 행 카드 줄 브랜치 워크트리 환경 머신 프로젝트 풀 리퀘스트 이슈 터미널 에이전트 숨기기 이동",
   "a9c3ac6e1ee4a822": "추론 수준 생각 막대 그래프 단어 레이블 수준 입력창",
   "d588ba32a73e7116": "latex tex katex 수식 공식 마크다운",
-  "7da5e28c3b8d1af9": "페이지 전환 애니메이션 부드럽게 즉시 동작 스레드 시트",
+  "72ca2bf20b80bac7": "페이지 전환 애니메이션 페이드 속도 부드럽게 즉시 모션 스레드 시트",
   "16d86fc26e2f27b8": "fps frames shine sweep animation gpu cpu battery performance smooth",
   "083607c9731cf2e5": "dev nightly latest 채널 아트워크 알약 레이블 숨기기 없음",
   "d63f5cf5fed19b5b": "타이포그래피 글꼴 크기 시스템 산세리프",

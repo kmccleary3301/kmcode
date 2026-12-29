@@ -65,8 +65,8 @@ export function splitRoll(previous: string, next: string): RollSplit {
   };
 }
 
-/** The words that leave are read until here. Mirrors .minimal-word-in in transcript-minimal.css. */
-const SWAP_WAIT_MS = 70;
+/** The words that leave are read until here. Mirrors --motion-swap-lead. */
+const SWAP_WAIT_MS = 60;
 
 /**
  * Closes a gap by transform, added onto any glide in flight. Text that longer words push away is in

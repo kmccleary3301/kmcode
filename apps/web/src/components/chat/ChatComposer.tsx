@@ -282,7 +282,8 @@ import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerP
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
-import { ComposerPendingApprovalPanel } from "./ComposerPendingApprovalPanel";
+import { ApprovalRequest } from "./ApprovalRequest";
+import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { ContextWindowMeter, ContextWindowMeterPlaceholder } from "./ContextWindowMeter";
 import {
   hasAvailableCompactionProvider,
@@ -314,14 +315,7 @@ import { observeResize } from "~/lib/observeResize";
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
-import {
-  ArrowRightIcon,
-  BuildingIcon,
-  PlayIcon,
-  ReplyIcon,
-  ShieldIcon,
-  TargetIcon,
-} from "lucide-react";
+import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon, TargetIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { openAssistantCitation } from "../../lib/assistantCitationNavigation";
@@ -584,6 +578,8 @@ export interface ChatComposerProps {
   pullRequestRepository: string | null;
   threadPullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
   pullRequestChecksDock?: ReactNode;
+  /** Set once the thread exists on the server, which is when its agents can ask for approval. */
+  activeThreadRef: ScopedThreadRef | null;
   onComposerOverlayHeightChange: (height: number) => void;
   getTimelineScrollableNode: () => HTMLElement | null;
   isTimelineAtLogicalEnd: () => boolean;
@@ -4709,7 +4705,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerStatusDock
         bumps={
           <ComposerStatusBumps
-            key={`composer-status:${environmentId}:${activeThreadId ?? ""}`}
             canStartGoal={canOperateThread}
             environmentId={props.environmentId}
             forceStopBump={props.forceStopBump}
@@ -4728,40 +4723,33 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           <ComposerBannerStack items={shelfItems} />
           {props.pullRequestChecksDock}
           <ReadAloudBar />
+          <ChildThreadApprovals threadRef={props.activeThreadRef} />
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root
                 data-chat-composer-top-drawer="true"
-                variant={activePendingApproval ? "warning" : "info"}
+                variant="info"
                 density={activePendingApproval ? "spacious" : "default"}
               >
                 {activePendingApproval ? (
-                  <ComposerBanner.Row
-                    layout="approval"
-                    data-chat-composer-collapsed-controls="true"
-                  >
-                    <ComposerBanner.Icon>
-                      <ShieldIcon />
-                    </ComposerBanner.Icon>
-                    <ComposerBanner.Content>
-                      <ComposerPendingApprovalPanel
-                        approval={activePendingApproval}
-                        pendingCount={pendingApprovals.length}
-                      />
-                    </ComposerBanner.Content>
-                    <ComposerBanner.Actions>
-                      <ComposerPendingApprovalActions
-                        requestId={activePendingApproval.requestId}
-                        disabled={!canOperateThread}
-                        isResponding={respondingRequestIds.includes(
-                          activePendingApproval.requestId,
-                        )}
-                        options={activePendingApproval.options}
-                        canRespond={activePendingApproval.responseCapability === "live"}
-                        onRespondToApproval={onRespondToApproval}
-                      />
-                    </ComposerBanner.Actions>
-                  </ComposerBanner.Row>
+                  <div data-chat-composer-collapsed-controls="true">
+                    <ApprovalRequest
+                      approval={activePendingApproval}
+                      position={pendingApprovals.length > 1 ? `1/${pendingApprovals.length}` : null}
+                      actions={
+                        <ComposerPendingApprovalActions
+                          requestId={activePendingApproval.requestId}
+                          disabled={!canOperateThread}
+                          isResponding={respondingRequestIds.includes(
+                            activePendingApproval.requestId,
+                          )}
+                          options={activePendingApproval.options}
+                          canRespond={activePendingApproval.responseCapability === "live"}
+                          onRespondToApproval={onRespondToApproval}
+                        />
+                      }
+                    />
+                  </div>
                 ) : null}
                 {pendingUserInputs.length > 0 ? (
                   <ComposerPendingUserInputPanel

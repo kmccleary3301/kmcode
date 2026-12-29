@@ -144,6 +144,7 @@ import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineTex
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
 import type { AssistantCitationSpeechTarget } from "./chat/AssistantCitationCommentEditor";
 import { HiddenThreadContext } from "./chat/backgroundThread";
+import { RollingText } from "./chat/RollingText";
 import {
   restoreComposerDraftEditorState,
   saveComposerDraftEditorState,
@@ -2573,7 +2574,7 @@ function ComposerPromptEditorTiptapInner(
                   placeholderClassName,
                 )}
               >
-                {placeholder}
+                <RollingText text={placeholder} />
                 {placeholderSuffix}
               </div>
             ) : null}

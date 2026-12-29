@@ -492,26 +492,35 @@
     ~ [data-t3-part="timeline-markdown"]
       :is([data-stream-mdx]:not(:empty), .chat-markdown:not([data-streaming]))
   ) {
-    animation: motion-swap-out var(--motion-adjust) var(--ease-arrive) forwards;
+    animation: motion-wait-out calc(var(--motion-swap-lead) + var(--motion-swap-in))
+      var(--ease-arrive) forwards;
   }
-  /* What takes the wait's place shows once its label has gone. This ends before the wait does. */
+  /* What takes the wait's place shows as its label goes. The wait stays until this is over. */
   .timeline-reply-wait
     ~ [data-t3-part="timeline-markdown"]:has(
       :is([data-stream-mdx]:not(:empty), .chat-markdown:not([data-streaming]))
     ) {
-    animation: motion-fade 90ms var(--ease-arrive) 70ms backwards;
+    animation: motion-fade var(--motion-swap-in) var(--ease-appear) var(--motion-swap-lead)
+      backwards;
   }
   .step-row-enter:not(.after-wait),
   .step-row-enter.after-wait > [data-work-log-block],
   .motion-enter {
-    animation: motion-enter var(--motion-arrive) var(--ease-arrive) backwards;
+    animation: motion-enter var(--motion-arrive) var(--ease-appear) backwards;
   }
   .step-row-enter.after-wait > [data-work-log-block] {
-    animation-delay: 70ms;
+    animation-delay: var(--motion-swap-lead);
+  }
+  .step-row-enter.launching:not(.after-wait),
+  .step-row-enter.launching > .timeline-reply-wait {
+    animation-delay: var(--motion-arrive);
+  }
+  .step-row-enter.launching.after-wait > [data-work-log-block] {
+    animation-delay: calc(var(--motion-arrive) + var(--motion-swap-lead));
   }
   /* The rows of a new group come into focus as it opens, not under its closed edge. */
   .step-row-enter .minimal-agent-row {
-    animation: motion-enter var(--motion-arrive) var(--ease-arrive)
+    animation: motion-enter var(--motion-arrive) var(--ease-appear)
       min(calc(sibling-index() * var(--motion-row-stagger)), var(--motion-row-delay-limit))
       backwards;
   }
@@ -585,14 +594,15 @@
   }
   /* The words that leave are gone first: both sets stand in the same place. */
   :is(.minimal-word-in, .roll-out ~ * .motion-swap-text) {
-    animation: motion-swap-in var(--motion-duration) var(--ease-arrive) 70ms backwards;
+    animation: motion-swap-in var(--motion-swap-in) var(--ease-appear) var(--motion-swap-lead)
+      backwards;
   }
   .roll-out {
     position: absolute;
     inset-inline-start: 0;
     pointer-events: none;
     user-select: none;
-    animation: motion-swap-out var(--motion-adjust) var(--ease-arrive) forwards;
+    animation: motion-swap-out var(--motion-swap-out) var(--ease-arrive) forwards;
   }
   .roll-out::before {
     content: attr(data-from);

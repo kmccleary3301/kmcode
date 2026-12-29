@@ -59,6 +59,7 @@ import {
 } from "@t3tools/contracts";
 import type { TranscriptStyle } from "@t3tools/contracts/settings";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { delegatedAgentNames } from "@t3tools/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import { flushSync } from "react-dom";
@@ -2531,6 +2532,12 @@ const TimelineRowContent = memo(function TimelineRowContent({
       row.groupedEntries[0]?.itemType === "reasoning");
   const entering =
     first !== undefined && !first.afterLanding && !first.settled && !first.continuingWait && !prose;
+  // The agents it starts take its place, often at once. It would only flash up before them.
+  const launching =
+    entering &&
+    row.kind === "work" &&
+    row.groupedEntries.length === 1 &&
+    delegatedAgentNames(row.groupedEntries[0]!).length > 0;
   const delaysWait =
     row.kind === "thinking" && row.waits && !first?.afterLanding && !arrival?.continuingWait;
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
@@ -2572,6 +2579,7 @@ const TimelineRowContent = memo(function TimelineRowContent({
           first?.afterLanding && "response-enter",
           entering && "step-row-enter",
           entering && priorWait && "after-wait",
+          launching && "launching",
           replyStatus && "min-h-8 content-center",
           (row.kind === "message" && row.message.role === "assistant") ||
             row.kind === "assistant-meta"

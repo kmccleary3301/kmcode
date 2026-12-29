@@ -15,10 +15,9 @@ import { ComposerWorkingHub } from "./ComposerTasksBadge";
 import { nativeTodoPlanTasks, type NativeTodoPlan, type NativeTodoTask } from "./todoPlan";
 import { CursorTodoRows, useTodoProgress } from "./CursorTodoPanel";
 import { TodoLabel } from "./TodoLabel";
-import { ThreadNow, type ComposerBackgroundWork, type ThreadNowItem } from "./ThreadNow";
-import { usePresence } from "~/lib/motion";
-
-const NO_TASKS: ReadonlyArray<NativeTodoTask> = [];
+import { RollingText } from "./RollingText";
+import { StatusTabContent, usePresentValue } from "./StatusTab";
+import { ThreadNowTabs, type ComposerBackgroundWork, type ThreadNowItem } from "./ThreadNow";
 
 export interface ComposerForceStopStatus {
   readonly stopping: boolean;
@@ -38,8 +37,15 @@ export function ComposerStatusDock({ bumps, children }: { bumps: ReactNode; chil
   );
 }
 
-function ComposerForceStopBump({ status }: { readonly status: ComposerForceStopStatus }) {
+function ComposerForceStopBump({
+  status: current,
+}: {
+  readonly status: ComposerForceStopStatus | null;
+}) {
   const gt = useGT();
+  const tab = usePresentValue(current);
+  if (tab === null) return null;
+  const status = tab.value;
   return (
     <SharedTooltipTrigger
       label={gt`Stop was requested, but this background run did not stop.`}
@@ -48,40 +54,33 @@ function ComposerForceStopBump({ status }: { readonly status: ComposerForceStopS
           type="button"
           aria-label={gt`Force stop unresponsive background run`}
           data-composer-status-bump="force-stop"
+          data-composer-status-bump-visible={tab.shown}
           className="border-warning/30! bg-warning-surface! text-warning-foreground! hover:bg-warning/12! disabled:cursor-wait!"
           disabled={status.stopping}
           onClick={status.onForceStop}
         />
       }
     >
-      <TriangleAlertIcon aria-hidden className="size-3 shrink-0 text-warning" />
-      <span className="min-w-0 truncate">
-        <T>Stop unresponsive</T>
-      </span>
-      <span aria-hidden className="shrink-0 text-muted-foreground">
-        ·
-      </span>
-      <span className="shrink-0 font-medium">
-        {status.stopping ? <T>Force stopping...</T> : <T>Force stop</T>}
-      </span>
+      <StatusTabContent>
+        <TriangleAlertIcon aria-hidden className="size-3 shrink-0 text-warning" />
+        <span className="min-w-0 truncate">
+          <T>Stop unresponsive</T>
+        </span>
+        <span aria-hidden className="shrink-0 text-muted-foreground">
+          ·
+        </span>
+        <span className="shrink-0 font-medium">
+          {status.stopping ? <T>Force stopping...</T> : <T>Force stop</T>}
+        </span>
+      </StatusTabContent>
     </SharedTooltipTrigger>
   );
 }
 
 function ComposerTodoPresence({ plan }: { readonly plan: NativeTodoPlan | null }) {
-  const tasks = plan === null ? NO_TASKS : nativeTodoPlanTasks(plan);
-  const open = tasks.length > 0;
-  const presence = usePresence(open);
-  const [previousPlan, setPreviousPlan] = useState(plan);
-  const [shownTasks, setShownTasks] = useState(tasks);
-
-  if (plan !== previousPlan) {
-    setPreviousPlan(plan);
-    if (open) setShownTasks(tasks);
-  }
-
-  if (!presence.mounted) return null;
-  return <ComposerTodoBump tasks={open ? tasks : shownTasks} shown={presence.shown} />;
+  const tasks = plan === null ? null : nativeTodoPlanTasks(plan);
+  const tab = usePresentValue(tasks?.length ? plan : null);
+  return tab && <ComposerTodoBump tasks={nativeTodoPlanTasks(tab.value)} shown={tab.shown} />;
 }
 
 function ComposerTodoBump({
@@ -94,7 +93,6 @@ function ComposerTodoBump({
   const gt = useGT();
   const [mountedTaskCount] = useState(tasks.length);
   const { currentTask, progressLabel } = useTodoProgress(tasks);
-  if (tasks.length === 0) return null;
   const currentTaskLabel =
     currentTask === null ? gt`No active task` : gt`Current task: ${{ task: currentTask.content }}`;
   const ariaLabel = gt`To-dos: ${{ progress: progressLabel }}. ${{ current: currentTaskLabel }}. Show list`;
@@ -111,17 +109,23 @@ function ComposerTodoBump({
             aria-haspopup="dialog"
             aria-label={ariaLabel}
             data-composer-status-bump="todos"
-            data-composer-status-bump-visible={shown ? "true" : "false"}
+            data-composer-status-bump-visible={shown}
           />
         }
       >
-        <ListTodoIcon aria-hidden className="size-3.5 shrink-0" />
-        <span className="shrink-0">{progressLabel}</span>
-        {currentTask === null ? null : (
-          <span className="min-w-0 truncate text-muted-foreground" data-composer-todo-current>
-            <TodoLabel text={currentTask.content} />
-          </span>
-        )}
+        <StatusTabContent>
+          <ListTodoIcon aria-hidden className="size-3.5 shrink-0" />
+          <RollingText className="shrink-0" text={progressLabel} />
+          {currentTask === null ? null : (
+            <span
+              key={currentTask.content}
+              className="min-w-0 truncate text-muted-foreground"
+              data-composer-todo-current
+            >
+              <TodoLabel text={currentTask.content} />
+            </span>
+          )}
+        </StatusTabContent>
       </PopoverTrigger>
       <PopoverPopup
         aria-label={gt`Active to-dos`}
@@ -151,16 +155,18 @@ function ComposerTodoBump({
 
 function ComposerGoalBump({
   canStartGoal,
-  goal,
+  goal: current,
   onStartGoal,
 }: {
   readonly canStartGoal: boolean;
-  readonly goal: ThreadNowItem;
+  readonly goal: ThreadNowItem | null;
   readonly onStartGoal: () => void;
 }) {
   const gt = useGT();
-  const summary = goal.composerGoal;
-  if (!summary) return null;
+  const tab = usePresentValue(current);
+  const goal = tab?.value;
+  const summary = goal?.composerGoal;
+  if (!tab || !goal || !summary) return null;
   const ariaLabel = gt`Goal status: ${{ title: summary.title }}. ${{ objective: summary.objective }}. Show controls`;
 
   return (
@@ -175,11 +181,14 @@ function ComposerGoalBump({
             aria-haspopup="dialog"
             aria-label={ariaLabel}
             data-composer-status-bump="goal"
+            data-composer-status-bump-visible={tab.shown}
           />
         }
       >
-        <TargetIcon aria-hidden className="size-3.5 shrink-0" />
-        <span className="min-w-0 truncate">{summary.title}</span>
+        <StatusTabContent>
+          <TargetIcon aria-hidden className="size-3.5 shrink-0" />
+          <span className="min-w-0 truncate">{summary.title}</span>
+        </StatusTabContent>
       </PopoverTrigger>
       <PopoverPopup
         aria-label={gt`Goal details and controls`}
@@ -210,8 +219,15 @@ function ComposerGoalBump({
   );
 }
 
-function ComposerBackgroundWorkBump({ work }: { readonly work: ComposerBackgroundWork }) {
+function ComposerBackgroundWorkBump({
+  work: current,
+}: {
+  readonly work: ComposerBackgroundWork | null;
+}) {
   const gt = useGT();
+  const tab = usePresentValue(current?.items.length ? current : null);
+  if (tab === null) return null;
+  const work = tab.value;
   const { items } = work;
   const kindLabels = {
     subagent: gt`Subagent`,
@@ -228,7 +244,6 @@ function ComposerBackgroundWorkBump({ work }: { readonly work: ComposerBackgroun
       oldestStartedAt = startedAt;
     }
   }
-  if (items.length === 0) return null;
   const only = items.length === 1 ? items[0] : undefined;
   const heading = work.waiting ? gt`Monitoring` : gt`Running`;
   const summary = only?.label ?? gt`${{ count: items.length }} tasks`;
@@ -245,24 +260,27 @@ function ComposerBackgroundWorkBump({ work }: { readonly work: ComposerBackgroun
             aria-haspopup="dialog"
             aria-label={gt`${{ heading }}: ${{ summary }}. Show background work`}
             data-composer-status-bump="background-work"
+            data-composer-status-bump-visible={tab.shown}
           />
         }
       >
-        {work.waiting ? (
-          <MonitoringEye className="size-3.5" />
-        ) : (
-          <AsciiLoader tone="current" size="micro" />
-        )}
-        <span className="shrink-0">{heading}</span>
-        <span className="min-w-0 truncate text-muted-foreground">{summary}</span>
-        {oldestStartedAt ? (
-          <span className="shrink-0 text-muted-foreground tabular-nums">
-            <AgentElapsed
-              agent={{ status: "running", startedAt: oldestStartedAt, completedAt: null }}
-              compact
-            />
-          </span>
-        ) : null}
+        <StatusTabContent>
+          {work.waiting ? (
+            <MonitoringEye className="size-3.5" />
+          ) : (
+            <AsciiLoader tone="current" size="micro" />
+          )}
+          <RollingText className="shrink-0" text={heading} />
+          <RollingText className="min-w-0 truncate text-muted-foreground" text={summary} />
+          {oldestStartedAt ? (
+            <span className="shrink-0 text-muted-foreground tabular-nums">
+              <AgentElapsed
+                agent={{ status: "running", startedAt: oldestStartedAt, completedAt: null }}
+                compact
+              />
+            </span>
+          ) : null}
+        </StatusTabContent>
       </PopoverTrigger>
       <PopoverPopup
         aria-label={gt`Background work`}
@@ -338,16 +356,10 @@ export function ComposerStatusBumps({
     <>
       <ComposerTodoPresence plan={todoPlan} />
       <ComposerWorkingHub environmentId={environmentId} threadId={threadId} />
-      {forceStopBump === null ? null : <ComposerForceStopBump status={forceStopBump} />}
-      {backgroundWork === null ? null : <ComposerBackgroundWorkBump work={backgroundWork} />}
-      {composerGoal === null ? null : (
-        <ComposerGoalBump
-          canStartGoal={canStartGoal}
-          goal={composerGoal}
-          onStartGoal={onStartGoal}
-        />
-      )}
-      <ThreadNow attention={null} work={otherWork} goal={timelineGoal} variant="composer" />
+      <ComposerForceStopBump status={forceStopBump} />
+      <ComposerBackgroundWorkBump work={backgroundWork} />
+      <ComposerGoalBump canStartGoal={canStartGoal} goal={composerGoal} onStartGoal={onStartGoal} />
+      <ThreadNowTabs work={otherWork} goal={timelineGoal} />
     </>
   );
 }

@@ -4211,6 +4211,15 @@
   "08a665e9d68c0120": "Kunde inte ansluta till livetranskribering.",
   "e5dd1bc7e06d05c5": "Kunde inte skicka ljud från mikrofonen.",
   "2aa7bc5b038bc9b2": "Kunde inte slutföra livetranskriberingen.",
+  "441f63444a413e43": "Kör ett kommando",
+  "d366a58177edda24": "Ändra en fil",
+  "9c4d031715e45d4d": "Läs en fil",
+  "4946f0b5b099a18b": "Ge en app behörighet",
+  "bc19acf16bc1916c": "Åtkomstbegäran från en app",
+  "06499c0973b6f2e6": ["Kör ", ["language"]],
+  "ea3b59cb49d5d053": "Skriv en fil",
+  "ac241207e63320f4": "Redigera en fil",
+  "a37aa784e179f6e6": ["Använd ", ["tool"]],
   "35bce3e0c031e2f9": "Kontextkomprimeringen misslyckades",
   "e6f8df86f9a695b1": "Kontextkomprimeringen stoppades",
   "9993eae2878cea04": "Komprimerar kontext",
@@ -10230,6 +10239,40 @@
     },
     " needs a newer KM Code to show here."
   ],
+  "c9abb1f1d73b02f5": "Godkännande av kommando",
+  "7b3d8a0f4282aa0f": "Kommando",
+  "477d148a74f0ac47": "Godkännande av filändring",
+  "869abeccaab20e89": "Godkännande av filläsning",
+  "4c02201b4a55b4e9": "Fil att läsa",
+  "aeb4576691e3b4e5": "Godkännande av appbehörighet",
+  "77dfbefcf82a7a2e": "Behörighetsbegäran",
+  "d59f43c16eeb635a": "Godkännande av appåtkomst",
+  "5e2eb34bf839f05f": "Körs i",
+  "a1aa5adb2216d8b8": ["Godkännande från ", ["title"]],
+  "0eff15cf2a20ad82": "Agenten skickade inga detaljer.",
+  "ad648f6162e768af": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["omitted"], " tecken till visas inte."],
+        "other": [["omitted"], " tecken till visas inte."]
+      }
+    ]
+  ],
+  "91458fcd6bee4fe5": "Leverantörens process finns inte längre. Avbryt eller starta om den underordnade tråden för att svara.",
+  "4ef72bb00af44e73": "Provider process is gone. Interrupt or restart the run to respond.",
+  "a1cfd61f9279bc94": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Visa ", ["count"], " rad"],
+        "other": ["Visa alla ", ["count"], " rader"]
+      }
+    ]
+  ],
+  "74f2a3cac928b01b": "Visa alla",
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -10241,8 +10284,6 @@
     ],
     " Texten slutar med:"
   ],
-  "011b1ef726fa9928": "Scrolla i varje del för att läsa allt.",
-  "6c6e16b9488f8b91": "Scrolla för att läsa allt.",
   "66d7c8b47243bc61": ["Gå till citerat svar: ", ["label"]],
   "68022c0f55362724": ["Gå till svaret som detta besvarar: ", ["label"]],
   "f0dee97ffafeeb7d": ["Visa citerad assistenttext: ", ["label"]],
@@ -10416,16 +10457,8 @@
   "cf29d70fe35f9529": "Återställ även repon",
   "95021203628e2378": "Återställ även filer",
   "c1c9ebabaa960f8c": "Återställ och behåll ändringar",
-  "a1aa5adb2216d8b8": ["Godkännande från ", ["title"]],
+  "2133a2fe84df0e25": "Nästa godkännande",
   "a78c8455ab1af621": "Det gick inte att skicka godkännandebeslutet.",
-  "3c3c80c2618f768d": [
-    "Godkännande behövs från ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "1b1131295f62c44c": "Leverantörsprocessen finns inte längre. Avbryt eller starta om undertråden för att svara.",
   "9aea90dd2673afd1": "Ändra höjd på kommandots utdata",
   "410ca2b79a82f31f": [
     "Kunde inte läsa in utdata: ",
@@ -10533,16 +10566,6 @@
   "bf587ec07350b1ba": "Tillåt alltid under den här sessionen",
   "a33947f17a81a235": "Godkänn",
   "a8175464e9a87042": "Fler godkännandealternativ",
-  "d59f43c16eeb635a": "Godkännande av appåtkomst",
-  "c9abb1f1d73b02f5": "Godkännande av kommando",
-  "869abeccaab20e89": "Godkännande av filläsning",
-  "aeb4576691e3b4e5": "Godkännande av appbehörighet",
-  "477d148a74f0ac47": "Godkännande av filändring",
-  "bc19acf16bc1916c": "Begäran om appåtkomst",
-  "23cc5aaa9124554a": "Kommando",
-  "4c02201b4a55b4e9": "Fil att läsa",
-  "77dfbefcf82a7a2e": "Behörighetsbegäran",
-  "4ef72bb00af44e73": "Provider process is gone. Interrupt or restart the run to respond.",
   "6c11f1262e9345cf": "Visa frågan och dess alternativ",
   "8d81f55316b149aa": "Dölj frågan och dess alternativ",
   "2b5e43938bc6c7cf": "Stäng frågan utan att svara",
@@ -10678,6 +10701,7 @@
   "5c13a6473cc480c7": "Active to-dos",
   "e0ba9b3e62d674e1": ["Goal status: ", ["title"], ". ", ["objective"], ". Show controls"],
   "c900a4b6637e9fe6": "Goal details and controls",
+  "23cc5aaa9124554a": "Kommando",
   "3cbac41eddac50a5": "Övervakare",
   "fd0846abdd8a6241": "Background job",
   "ee267b92262e525f": [["count"], " tasks"],
@@ -12117,8 +12141,6 @@
   "570979af44ad1b2d": "Användarmeddelande",
   "f7e17fa98210e03d": "Släpp filer för att bifoga",
   "05d9e1b5134052c8": "Rulla till slutet",
-  "7b3d8a0f4282aa0f": "Kommando",
-  "b7419ed1c775db7e": "Leverantörsprocessen finns inte längre. Avbryt eller starta om körningen för att svara.",
   "d7dd8bda8962c48f": "Inklistrad text",
   "799ec087e40f686e": "Fil",
   "070389481f9e36c9": "Skickar bilaga",
@@ -14152,7 +14174,6 @@
     ]
   ],
   "c6cd4fa0f73cfbee": "Vem som helst",
-  "74f2a3cac928b01b": "Visa alla",
   "012b7628608bc604": "Inga matchande projekt.",
   "af7eb4f9c7f0f575": "Filter",
   "08247dd39b0c85ff": "Tilldelad",
@@ -17468,6 +17489,7 @@
   "d63c0bde4186681f": "Ange hur snabbt paneler öppnas och stängs.",
   "a7bf434e6b31c8fd": "Animationstid för paneler",
   "2d88cd7fbd517a40": "Återställ panelanimationer till standard",
+  "27cdcdd78ea99961": "Hastighet",
   "8f0cde70c2e30cf8": "Each shimmer frame is a GPU redraw, and a busy view can have several labels shimmering at once. A lower rate uses less GPU and CPU; a higher one looks smoother. Only labels on screen in a visible window shimmer.",
   "23b9335e655cc1be": "Avarkivera",
   "da15b6249d6f5e8c": ["Avarkivera ", ["title"]],
@@ -23027,7 +23049,7 @@
   "b5c67211f1634ede": "anpassa layout sidofält tråd rad kort gren worktree miljö dator projekt pull request ärenden terminaler agenter dölj flytta",
   "a9c3ac6e1ee4a822": "resonemang ansträngning tänkande staplar diagram ord etikett nivå inmatningsfält",
   "d588ba32a73e7116": "latex tex katex ekvationer formler markdown",
-  "7da5e28c3b8d1af9": "sida övergång animering mjuk direkt rörelse trådar paneler",
+  "72ca2bf20b80bac7": "sida övergång animation tona hastighet mjuk direkt rörelse trådar ark",
   "16d86fc26e2f27b8": "fps frames shine sweep animation gpu cpu battery performance smooth",
   "083607c9731cf2e5": "dev nightly latest kanal grafik pill etikett dölj ingen",
   "d63f5cf5fed19b5b": "typografi typsnitt familj storlek system sans",

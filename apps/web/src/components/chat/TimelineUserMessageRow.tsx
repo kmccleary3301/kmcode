@@ -1,5 +1,5 @@
 import { promptImageAspect } from "./attachmentMotion";
-import { RECEIPT_MS, useReceipt } from "./timelineArrival";
+import { agentAccepted, joinDrift, useSentWait } from "./timelineArrival";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
@@ -30,7 +30,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
-import { memo, use, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, use, useState, type ReactNode } from "react";
 import {
   createMessageAttachmentPreviewProjector,
   selectMessageImageResources,
@@ -202,8 +202,12 @@ function UserFileCard({
   );
 }
 
+/** The grey that drifts over a sent message until its agent has it. */
+function SentSmoke() {
+  return <span ref={joinDrift} data-sent-smoke="" aria-hidden />;
+}
+
 // Past this many, a message shows one fewer and folds the rest behind a toggle.
-const RECEIPT_STYLE = { "--receipt-ms": `${RECEIPT_MS}ms` } as CSSProperties;
 const USER_FILE_CARDS_FOLD_AT = 4;
 
 function UserFileCards({
@@ -380,6 +384,8 @@ function MessageTodoPlan({
   const ctx = use(TimelineRowCtx);
   const presence = usePresence(plan !== undefined);
   const [shownPlan, setShownPlan] = useState(plan);
+  // A plan can also come with the message, which then brings its card along.
+  const [joins] = useState(plan === undefined);
   if (plan !== undefined && shownPlan !== plan) setShownPlan(plan);
   if (!presence.mounted || shownPlan === undefined) return null;
   return (
@@ -391,6 +397,7 @@ function MessageTodoPlan({
       <CursorTodoPanel
         plan={shownPlan}
         live={live}
+        entering={joins}
         disclosureKey={`turn-todos:${messageRowId}`}
         disclosureCache={ctx.workGroupViewState.expandedEntries}
       />
@@ -610,9 +617,10 @@ function UserTimelineRow({
     (attachment) => !isImageAttachment(attachment) && !isFileAttachment(attachment),
   );
   const userMessage = resolveUserMessagePresentation(row.message);
-  const { bubble, shown: receiptShown, accepted } = useReceipt(row);
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
   const folded = userMessage.attribution === "agent";
+  const accepted = agentAccepted(row);
+  const sent = useSentWait(row, !folded && userMessage.attribution !== "guest");
   const terminal = use(TranscriptStyleCtx) === "terminal";
   const senderShell = useQuietThreadShell(folded ? senderRef : null);
   const senderTitle = senderShell?.title.trim() || row.message.linkedSender?.title.trim();
@@ -862,6 +870,7 @@ function UserTimelineRow({
   const mediaBlock =
     regularImages.length > 0 || userVideos.length > 0 ? (
       <div
+        data-sent-media={sent ? "" : undefined}
         className={cn(
           "grid",
           !standaloneMedia
@@ -976,6 +985,7 @@ function UserTimelineRow({
                 onCopySnapshot={() => copySnapshot(image.id)}
               />
             ) : null}
+            {sent ? <SentSmoke /> : null}
           </div>
         ))}
         {userVideos.map((file) => (
@@ -1169,7 +1179,13 @@ function UserTimelineRow({
       className="group @container flex flex-col items-end gap-1"
       data-terminal-user-block={terminal || undefined}
       data-user-message-attribution={folded ? "agent" : undefined}
+      data-sent={sent}
     >
+      {sent ? (
+        <span role="status" className="sr-only">
+          {sent === "clear" && accepted ? <T>Received by agent</T> : null}
+        </span>
+      ) : null}
       {userMessage.attribution === "t3code" ? (
         <p
           className="me-1 text-2xs text-muted-foreground/70"
@@ -1204,6 +1220,7 @@ function UserTimelineRow({
       {filesAboveText ? (
         <div
           className="flex max-w-[80%] flex-col items-end gap-1"
+          data-sent-ink={sent ? "" : undefined}
           onCopyCapture={onBodyCopyCapture}
         >
           {mediaAboveText ? null : (
@@ -1259,7 +1276,6 @@ function UserTimelineRow({
               : !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
             !mediaOnly && !fileCardsOnly && !audioOnly && "p-3",
           )}
-          ref={bubble}
           data-user-message-bubble=""
           data-send-slot={
             !terminal && userMessage.attribution !== "guest"
@@ -1278,34 +1294,13 @@ function UserTimelineRow({
                 : gt`${{ name: userMessage.guestName }} (guest)`}
             </MessageAuthorHeading>
           )}
-          <div dir={markdownProseDirection(resolvedContext.text)}>{messageContent}</div>
-          {receiptShown && !mediaOnly ? <span data-send-glint="" aria-hidden /> : null}
-          {receiptShown ? (
-            <span
-              role="status"
-              data-send-receipt=""
-              className="pointer-events-none absolute inset-y-0 end-full flex items-end pe-2 text-success"
-              style={RECEIPT_STYLE}
-            >
-              <svg
-                className="h-lh"
-                width="14"
-                height="14"
-                viewBox="0 0 14 14"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden
-              >
-                <path d="M2 7 5.2 10.2 12 3.6" />
-              </svg>
-              <span className="sr-only">
-                <T>Received by agent</T>
-              </span>
-            </span>
-          ) : null}
+          {sent && !terminal && !mediaOnly && !fileCardsOnly && !audioOnly ? <SentSmoke /> : null}
+          <div
+            dir={markdownProseDirection(resolvedContext.text)}
+            data-sent-ink={sent && !mediaOnly ? "" : undefined}
+          >
+            {messageContent}
+          </div>
         </div>
       )}
       {!folded ? (

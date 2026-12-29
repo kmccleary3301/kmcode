@@ -75,6 +75,8 @@ export function todoPageAround(tasks: readonly NativeTodoTask[]) {
 export function CursorTodoPanel(props: {
   readonly plan: OrchestrationV2ProjectedTurnItem;
   readonly live: boolean;
+  /** Comes in under a message that is already there. */
+  readonly entering: boolean;
   /** Each update is a new plan item; the message they sit under stays. */
   readonly disclosureKey: string;
   readonly disclosureCache: Set<string>;
@@ -102,6 +104,7 @@ export function CursorTodoPanel(props: {
       className="cursor-todo-panel"
       data-turn-todos
       data-draws-foot
+      data-entering={props.entering || undefined}
       data-terminal-todos={isTerminal ? "true" : undefined}
     >
       {isTerminal ? (

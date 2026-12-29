@@ -318,8 +318,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --default-transition-timing-function: var(--ease-glide);
   /* Keep in sync with lib/motion.ts. */
   --ease-arrive: cubic-bezier(0.33, 1, 0.68, 1);
-  --motion-arrive: 320ms;
-  --motion-row-stagger: 36ms;
+  /* Something new comes up evenly. A curve that starts fast shows it all but at once. */
+  --ease-appear: cubic-bezier(0.3, 0.3, 0.4, 1);
+  --motion-arrive: 280ms;
+  --motion-row-stagger: 45ms;
+  /* One text for another in place: the old one is all but gone before the new one shows. */
+  --motion-swap-out: 120ms;
+  --motion-swap-lead: 60ms;
+  --motion-swap-in: 180ms;
   --motion-row-delay-limit: calc(4 * var(--motion-row-stagger));
   --motion-duration: 280ms;
   /* What a press unfolds and folds: the panel, the rows around it and its chevron share a clock. */

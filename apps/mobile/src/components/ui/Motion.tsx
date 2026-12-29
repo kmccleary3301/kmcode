@@ -319,8 +319,8 @@ function contentKey(value: ContentValue): ContentKey {
   return typeof value === "object" ? `${value.ios}:${value.android}` : value;
 }
 
-// Only the outgoing label or icon is duplicated. Keeping both keys through a
-// reversal lets each layer head back from its current opacity without a third copy.
+// What leaves stays until its own fade is over, also when the next change lands meanwhile.
+// Keys last through a reversal, so each layer heads back from its current opacity.
 export function MotionSwap<T extends ContentValue>({
   value,
   from,
@@ -343,25 +343,31 @@ export function MotionSwap<T extends ContentValue>({
   readonly end?: boolean;
 }) {
   const [ready, setReady] = useState(!waitForLayout);
-  const [pair, setPair] = useState<{ current: T; previous?: T }>({ current: from ?? value });
-  if (contentKey(pair.current) !== contentKey(value))
-    setPair({ current: value, previous: pair.current });
-  const finish = useCallback((key: ContentKey) => {
-    setPair((shown) =>
-      shown.previous !== undefined && contentKey(shown.previous) === key
-        ? { current: shown.current }
-        : shown,
-    );
+  const [shown, setShown] = useState<{ readonly current: T; readonly leaving: readonly T[] }>({
+    current: from ?? value,
+    leaving: [],
+  });
+  if (contentKey(shown.current) !== contentKey(value))
+    setShown({
+      current: value,
+      leaving: [...shown.leaving, shown.current].filter(
+        (key) => contentKey(key) !== contentKey(value),
+      ),
+    });
+  const finish = useCallback((gone: ContentKey) => {
+    setShown((now) => ({
+      current: now.current,
+      leaving: now.leaving.filter((key) => contentKey(key) !== gone),
+    }));
   }, []);
-  const keys = pair.previous === undefined ? [value] : [pair.previous, value];
   return (
     <View {...props}>
-      {keys.map((key) => (
+      {[...shown.leaving, value].map((key) => (
         <SwapLayer
           key={contentKey(key)}
           id={contentKey(key)}
           current={contentKey(key) === contentKey(value)}
-          initial={pair.previous === undefined}
+          initial={shown.leaving.length === 0}
           fullWidth={waitForLayout}
           onLayout={
             !ready && contentKey(key) === contentKey(value)

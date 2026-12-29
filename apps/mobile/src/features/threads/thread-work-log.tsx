@@ -1458,6 +1458,25 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           : work
             ? workRowSymbolName(row.icon)
             : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
+  // One line of text changes as one, or a long result would push the old time over the old name.
+  const inline = Boolean(step) && hugs && !terminal && !commandNotice;
+  const outcome = (
+    <>
+      {step?.outcome ? (
+        <Text
+          numberOfLines={large ? 2 : 1}
+          className={minimal ? "text-[13px] text-step-detail" : "text-xs text-foreground-muted"}
+        >
+          · {step.outcome}
+        </Text>
+      ) : minimal && failed && !step ? (
+        <Text className="text-[13px] text-step-detail">
+          · <T>Failed</T>
+        </Text>
+      ) : null}
+      {work ? <WorkElapsed work={work} environmentId={props.environmentId} /> : null}
+    </>
+  );
 
   return (
     <LayoutAnimationConfig skipEntering>
@@ -1594,8 +1613,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               </Text>
             </View>
           ) : step && !terminal ? (
-            <MotionSwap value={step.verb} style={labelSlot}>
-              {(verb) => (
+            <MotionSwap
+              value={inline ? `${step.verb}\n${step.outcome ?? ""}` : step.verb}
+              style={labelSlot}
+            >
+              {(line) => (
                 <View
                   className={stack ? "min-w-0 gap-1" : "min-w-0 flex-row items-baseline gap-1.5"}
                 >
@@ -1610,7 +1632,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                       step.object ? (hugs ? "max-w-60" : "max-w-[65%]") : "shrink",
                     )}
                   >
-                    {verb}
+                    {line.split("\n")[0]}
                   </Text>
                   {step.object ? (
                     <Text
@@ -1629,6 +1651,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                       · {file?.folder || step.folder}
                     </Text>
                   ) : null}
+                  {inline ? outcome : null}
                 </View>
               )}
             </MotionSwap>
@@ -1702,10 +1725,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           )}
 
           {!minimal ||
-          step?.outcome ||
-          (step && row.live) ||
-          failed ||
-          work ||
+          (!inline && (step?.outcome || failed || work)) ||
           fileChange ||
           props.copied ||
           mcpSignInTarget !== null ||
@@ -1717,40 +1737,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                   : cn("shrink-0 flex-row items-center gap-1", hugs && "grow")
               }
             >
-              {step ? (
-                step.outcome || work || row.live ? (
-                  <MotionSwap value={step.outcome ?? ""} end={stack}>
-                    {(outcome) => (
-                      <View className={stack ? "items-end gap-1" : "flex-row items-center gap-1"}>
-                        {outcome ? (
-                          <Text
-                            numberOfLines={large ? 2 : 1}
-                            className={
-                              minimal
-                                ? "text-[13px] text-step-detail"
-                                : "text-xs text-foreground-muted"
-                            }
-                          >
-                            · {outcome}
-                          </Text>
-                        ) : null}
-                        {work ? (
-                          <WorkElapsed work={work} environmentId={props.environmentId} />
-                        ) : null}
-                      </View>
-                    )}
-                  </MotionSwap>
-                ) : null
-              ) : (
-                <>
-                  {minimal && failed ? (
-                    <Text className="text-[13px] text-step-detail">
-                      · <T>Failed</T>
-                    </Text>
-                  ) : null}
-                  {work ? <WorkElapsed work={work} environmentId={props.environmentId} /> : null}
-                </>
-              )}
+              {inline ? null : outcome}
               {fileChange ? <DiffCounts {...threadFileChangeCounts(fileChange)} /> : null}
               {props.copied ? (
                 <Text className="pr-1 font-t3-medium text-3xs text-success">

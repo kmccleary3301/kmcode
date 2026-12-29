@@ -272,6 +272,23 @@ it("keeps one accessible value when a late exit callback races a reversal", () =
   expect(container.textContent).toBe("A");
 });
 
+it("lets the words being read fade out though two changes land at once", () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  using _dispose = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  const show = (verb: string, object: string) =>
+    act(() => root.render(<MotionSwap value={verb}>{(word) => `${word} ${object}`}</MotionSwap>));
+  show("Waiting for", "background jobs");
+  show("Waited for", "pnpm test");
+  show("Waited for,", "pnpm test, done");
+  const layers = (hidden: boolean) =>
+    [...container.querySelectorAll(`[aria-hidden="${hidden}"]`)].map((node) => node.textContent);
+  expect(layers(true)[0]).toBe("Waiting for background jobs");
+  expect(layers(false)).toEqual(["Waited for, pnpm test, done"]);
+  act(() => motion.exits.forEach((exit) => exit()));
+  expect(container.textContent).toBe("Waited for, pnpm test, done");
+});
+
 it("keeps short fades in Immediate and system reduced motion", () => {
   const container = document.createElement("div");
   const root = createRoot(container);

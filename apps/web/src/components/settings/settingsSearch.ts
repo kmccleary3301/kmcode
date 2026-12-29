@@ -472,7 +472,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "page-transitions",
     title: msg("Page transitions"),
     to: "/settings/appearance",
-    searchTerms: [msg("page transition animation smooth instant motion threads sheets")],
+    searchTerms: [msg("page transition animation fade speed smooth instant motion threads sheets")],
   },
   {
     id: "panel-animations",

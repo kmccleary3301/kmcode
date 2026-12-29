@@ -13,10 +13,12 @@ import {
   MAX_LIVE_STEPS_KEPT_OPEN,
   MAX_APPEARANCE_CONTRAST,
   MAX_GLASS_OPACITY,
+  MAX_PAGE_SPEED,
   MAX_PANEL_ANIMATION_DURATION_MS,
   MIN_LIVE_STEPS_KEPT_OPEN,
   MIN_APPEARANCE_CONTRAST,
   MIN_GLASS_OPACITY,
+  MIN_PAGE_SPEED,
   MIN_PANEL_ANIMATION_DURATION_MS,
   SHIMMER_FRAME_RATES,
 } from "@t3tools/contracts/settings";
@@ -28,7 +30,8 @@ import {
 import { useCustomThemes } from "../../hooks/useCustomThemes";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { motionPreference } from "../../lib/motion";
-import { fadeIn } from "../../lib/pageTransitions";
+import { cn } from "../../lib/utils";
+import { swapPages } from "../../lib/pageTransitions";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
@@ -104,6 +107,12 @@ type SliderStyle = CSSProperties & {
   "--settings-slider-fill-offset": string;
 };
 
+/** `part` of the way from the lowest value to the highest. */
+const sliderStyle = (part: number): SliderStyle => ({
+  "--settings-slider-progress": `${part * 100}%`,
+  "--settings-slider-fill-offset": `${0.5 - part}rem`,
+});
+
 const CHAT_WIDTH_LABELS: Record<ChatWidth, string | Msg> = {
   comfortable: msg("Comfortable"),
   wide: msg("Wide"),
@@ -125,12 +134,20 @@ function PageTransitionsRow() {
   const gt = useGT();
   const id = useId();
   const searchableSetting = useSearchableSetting();
-  const { pageTransitions } = useScopedSettings();
+  const { pageTransitions, pageSpeed } = useScopedSettings();
   const update = useUpdateScopedSettings();
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [second, setSecond] = useState(false);
-  const body = useRef<HTMLDivElement>(null);
+  const preview = useRef<HTMLDivElement>(null);
+  const smooth = pageTransitions === "smooth";
   const pages = [gt`General`, gt`Appearance`];
+  const show = () => {
+    setSecond(!second);
+    const panes = preview.current?.children;
+    if (!smooth || !preview.current || motionPreference(preview.current) !== "full") return;
+    const [from, to] = [panes![Number(second)], panes![Number(!second)]] as HTMLElement[];
+    swapPages(from!, to!);
+  };
   return (
     <SettingsRow
       {...searchableSetting("page-transitions")}
@@ -143,10 +160,16 @@ function PageTransitionsRow() {
             : gt`Smooth softens page changes and slides sheets into place.`
       }
       resetAction={
-        pageTransitions !== DEFAULT_UNIFIED_SETTINGS.pageTransitions ? (
+        pageTransitions !== DEFAULT_UNIFIED_SETTINGS.pageTransitions ||
+        pageSpeed !== DEFAULT_UNIFIED_SETTINGS.pageSpeed ? (
           <SettingResetButton
             ariaLabel={gt`Reset page transitions to default`}
-            onClick={() => update({ pageTransitions: DEFAULT_UNIFIED_SETTINGS.pageTransitions })}
+            onClick={() =>
+              update({
+                pageTransitions: DEFAULT_UNIFIED_SETTINGS.pageTransitions,
+                pageSpeed: DEFAULT_UNIFIED_SETTINGS.pageSpeed,
+              })
+            }
           />
         ) : null
       }
@@ -177,57 +200,76 @@ function PageTransitionsRow() {
                 </label>
               ))}
             </div>
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => {
-                setSecond(!second);
-                if (
-                  pageTransitions === "smooth" &&
-                  body.current &&
-                  motionPreference(body.current) === "full"
-                ) {
-                  fadeIn(body.current);
-                }
-              }}
-            >
+            <Button size="xs" variant="outline" onClick={show}>
               <T>Preview</T>
             </Button>
           </div>
+          {smooth ? (
+            <label className="flex items-center gap-3 text-xs text-muted-foreground">
+              <T>Speed</T>
+              <input
+                className="settings-slider min-w-0 flex-1"
+                max={MAX_PAGE_SPEED}
+                min={MIN_PAGE_SPEED}
+                onChange={(event) => update({ pageSpeed: Number(event.currentTarget.value) })}
+                onKeyUp={(event) => {
+                  if (event.key.startsWith("Arrow")) show();
+                }}
+                onPointerUp={show}
+                step={10}
+                style={sliderStyle(
+                  (pageSpeed - MIN_PAGE_SPEED) / (MAX_PAGE_SPEED - MIN_PAGE_SPEED),
+                )}
+                type="range"
+                value={pageSpeed}
+                aria-valuetext={`${(pageSpeed / 100).toFixed(1)}×`}
+              />
+              <output className="w-7 text-end tabular-nums text-foreground">
+                {(pageSpeed / 100).toFixed(1)}×
+              </output>
+            </label>
+          ) : null}
           <div
             aria-hidden
             className="grid h-26 grid-cols-[42%_1fr] overflow-hidden rounded-lg border bg-background text-3xs"
           >
-            <div className="space-y-1 border-e bg-sidebar p-2 text-sidebar-foreground">
+            <div className="border-e bg-sidebar p-2 text-sidebar-foreground">
+              <div className="relative isolate">
+                <div
+                  className={cn(
+                    "absolute inset-x-0 top-0 -z-1 h-1/2 rounded bg-sidebar-row-active",
+                    smooth && "transition-[translate] duration-480 ease-disclosure",
+                    second && "translate-y-full",
+                  )}
+                />
+                {pages.map((page) => (
+                  <div key={page} className="truncate px-1.5 py-1">
+                    {page}
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div ref={preview} className="grid min-w-0">
               {pages.map((page, index) => (
                 <div
                   key={page}
-                  data-active={index === Number(second)}
-                  className="truncate rounded px-1.5 py-1 data-[active=true]:bg-sidebar-row-active"
+                  className={cn(
+                    "col-start-1 row-start-1 min-w-0",
+                    index !== Number(second) && "opacity-0",
+                  )}
                 >
-                  {page}
+                  <div className="truncate border-b px-3 py-2 font-medium">{page}</div>
+                  <div className="space-y-2 p-3">
+                    <div
+                      className={cn("h-1.5 rounded bg-foreground/40", index ? "w-2/3" : "w-4/5")}
+                    />
+                    <div className="h-1.5 rounded bg-foreground/15" />
+                    <div
+                      className={cn("h-1.5 rounded bg-foreground/15", index ? "w-4/5" : "w-1/2")}
+                    />
+                  </div>
                 </div>
               ))}
-            </div>
-            <div className="min-w-0">
-              <div className="truncate border-b px-3 py-2 font-medium">{pages[Number(second)]}</div>
-              <div ref={body} className="space-y-2 p-3">
-                <div
-                  className={
-                    second
-                      ? "h-1.5 w-2/3 rounded bg-foreground/40"
-                      : "h-1.5 w-4/5 rounded bg-foreground/40"
-                  }
-                />
-                <div className="h-1.5 rounded bg-foreground/15" />
-                <div
-                  className={
-                    second
-                      ? "h-1.5 w-4/5 rounded bg-foreground/15"
-                      : "h-1.5 w-1/2 rounded bg-foreground/15"
-                  }
-                />
-              </div>
             </div>
           </div>
         </div>
@@ -279,24 +321,15 @@ export function AppearanceSettingsPanel() {
       : gt`Show Dev or Nightly artwork in the sidebar header.`;
   const glassOpacityRatio =
     (settings.glassOpacity - MIN_GLASS_OPACITY) / (MAX_GLASS_OPACITY - MIN_GLASS_OPACITY);
-  const glassOpacitySliderStyle: SliderStyle = {
-    "--settings-slider-progress": `${glassOpacityRatio * 100}%`,
-    "--settings-slider-fill-offset": `${0.5 - glassOpacityRatio}rem`,
-  };
+  const glassOpacitySliderStyle = sliderStyle(glassOpacityRatio);
   const appearanceContrastRatio =
     (settings.appearanceContrast - MIN_APPEARANCE_CONTRAST) /
     (MAX_APPEARANCE_CONTRAST - MIN_APPEARANCE_CONTRAST);
-  const appearanceContrastSliderStyle: SliderStyle = {
-    "--settings-slider-progress": `${appearanceContrastRatio * 100}%`,
-    "--settings-slider-fill-offset": `${0.5 - appearanceContrastRatio}rem`,
-  };
+  const appearanceContrastSliderStyle = sliderStyle(appearanceContrastRatio);
   const panelAnimationDurationRatio =
     (settings.panelGlideMs - MIN_PANEL_ANIMATION_DURATION_MS) /
     (MAX_PANEL_ANIMATION_DURATION_MS - MIN_PANEL_ANIMATION_DURATION_MS);
-  const panelAnimationDurationSliderStyle: SliderStyle = {
-    "--settings-slider-progress": `${panelAnimationDurationRatio * 100}%`,
-    "--settings-slider-fill-offset": `${0.5 - panelAnimationDurationRatio}rem`,
-  };
+  const panelAnimationDurationSliderStyle = sliderStyle(panelAnimationDurationRatio);
 
   return (
     <SettingsPageContainer>

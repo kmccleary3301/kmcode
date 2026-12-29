@@ -2,12 +2,9 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { isAppModalPage, isSidebarUtilityPage } from "../components/sidebar/mainAppLocation";
 import { subscribeThemeCss } from "../themeCss";
 import {
+  ARRIVE_EASING,
   FADES_IN,
   FADES_OUT,
-  FADE_EASING,
-  FADE_IN_MS,
-  FADE_OUT_MS,
-  FADE_WAIT_MS,
   GLIDE_EASING,
   GLIDE_MS,
   motionPreference,
@@ -19,6 +16,22 @@ import "./pageTransitions.css";
 
 /** How long the page before stays while the next one loads. After that the reader sees it load. */
 const HOLD_MS = 600;
+/**
+ * One page for another in the same place, at normal speed. The old one is mostly gone before the
+ * new one can be read. The phone app has the same times.
+ */
+const LEAVE_MS = 220;
+const LEAVE_EASING = "cubic-bezier(0.4, 0, 0.2, 1)";
+const WAIT_MS = 80;
+const ENTER_MS = 360;
+const LENGTH = "--page-length";
+
+/** `speed` in percent of the normal one. The dialogs that are pages read it in the stylesheet. */
+export function setPageSpeed(doc: Document, speed: number) {
+  doc.documentElement.style.setProperty(LENGTH, String(100 / speed));
+}
+
+const lengthIn = (doc: Document) => Number(doc.documentElement.style.getPropertyValue(LENGTH)) || 1;
 
 const rowOf = (key: string) =>
   `[data-thread-item="${key}"] [data-sidebar-row], [data-thread-key="${key}"] [data-testid^="thread-row-"]`;
@@ -233,25 +246,36 @@ export function leavePage(
   };
 }
 
-function fadeOut({ node }: PageGhost) {
-  const fade = node.animate(FADES_OUT, {
-    duration: FADE_OUT_MS,
-    easing: FADE_EASING,
+const leave = (node: HTMLElement) =>
+  node.animate(FADES_OUT, {
+    id: EFFECT,
+    duration: LEAVE_MS * lengthIn(node.ownerDocument),
+    easing: LEAVE_EASING,
     fill: "forwards",
   });
+
+function fadeOut({ node }: PageGhost) {
+  const fade = leave(node);
   fade.onfinish = fade.oncancel = () => node.remove();
 }
 
 /** `after` something that fades out in the same place. */
-export function fadeIn(node: HTMLElement, after = false) {
+function fadeIn(node: HTMLElement, after = false) {
+  const length = lengthIn(node.ownerDocument);
   for (const effect of node.getAnimations()) if (effect.id === EFFECT) effect.cancel();
   node.animate(FADES_IN, {
     id: EFFECT,
-    duration: FADE_IN_MS,
-    delay: after ? FADE_WAIT_MS : 0,
-    easing: FADE_EASING,
+    duration: ENTER_MS * length,
+    delay: after ? WAIT_MS * length : 0,
+    easing: ARRIVE_EASING,
     fill: "backwards",
   });
+}
+
+/** One page for another where both are there: the small ones in settings. */
+export function swapPages(from: HTMLElement, to: HTMLElement) {
+  leave(from);
+  fadeIn(to, true);
 }
 
 /** Call after the next page is committed, before its first frame. */

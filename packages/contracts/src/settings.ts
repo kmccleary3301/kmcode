@@ -193,6 +193,14 @@ export const PanelAnimationDurationMs = Schema.Int.check(
 export type PanelAnimationDurationMs = typeof PanelAnimationDurationMs.Type;
 const DEFAULT_PANEL_ANIMATION_DURATION_MS: PanelAnimationDurationMs = 425;
 
+/** Percent of the normal speed at which one page fades into the next. */
+export const MIN_PAGE_SPEED = 50;
+export const MAX_PAGE_SPEED = 200;
+export const DEFAULT_PAGE_SPEED = 100;
+export const PageSpeed = Schema.Int.check(
+  Schema.isBetween({ minimum: MIN_PAGE_SPEED, maximum: MAX_PAGE_SPEED }),
+);
+
 /** Frames per second for live-label shimmer sweeps. */
 export const SHIMMER_FRAME_RATES = [12, 15, 24, 30, 60, 120] as const;
 export const ShimmerFrameRate = Schema.Literals(SHIMMER_FRAME_RATES);
@@ -527,6 +535,10 @@ export const ClientSettingsSchema = Schema.Struct({
   pageTransitions: Schema.Literals(["smooth", "instant"]).pipe(
     Schema.catchDecoding(() => Effect.succeedSome("smooth" as const)),
     Schema.withDecodingDefault(Effect.succeed("smooth" as const)),
+  ),
+  pageSpeed: PageSpeed.pipe(
+    Schema.catchDecoding(() => Effect.succeedSome(DEFAULT_PAGE_SPEED)),
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_PAGE_SPEED)),
   ),
   // An explicit zero keeps panel changes immediate. Stored `panelAnimationDurationMs` values
   // belong to an older, faster curve and are not carried over.

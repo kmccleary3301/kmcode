@@ -1,3 +1,105 @@
+diff --git a/android/src/main/java/com/swmansion/rnscreens/core/modals/sheet/coordinator/SheetBehaviorController.kt b/android/src/main/java/com/swmansion/rnscreens/core/modals/sheet/coordinator/SheetBehaviorController.kt
+index 3d8f782..11d22ca 100644
+--- a/android/src/main/java/com/swmansion/rnscreens/core/modals/sheet/coordinator/SheetBehaviorController.kt
++++ b/android/src/main/java/com/swmansion/rnscreens/core/modals/sheet/coordinator/SheetBehaviorController.kt
+@@ -4,6 +4,7 @@ import android.view.View
+ import android.widget.FrameLayout
+ import com.google.android.material.bottomsheet.BottomSheetBehavior
+ import com.swmansion.rnscreens.core.modals.sheet.model.SheetDetents
++import com.swmansion.rnscreens.core.utils.SHEET_HIDE_FRICTION
+ 
+ internal class SheetBehaviorController(
+     private val sheetView: FrameLayout,
+@@ -38,6 +39,7 @@ internal class SheetBehaviorController(
+ 
+     init {
+         behavior.isHideable = true
++        behavior.hideFriction = SHEET_HIDE_FRICTION
+         rememberStateIfStable(behavior.state)
+     }
+ 
+diff --git a/android/src/main/java/com/swmansion/rnscreens/core/modals/sheet/dialog/SheetContainer.kt b/android/src/main/java/com/swmansion/rnscreens/core/modals/sheet/dialog/SheetContainer.kt
+index 69090ed..7a8b1c6 100644
+--- a/android/src/main/java/com/swmansion/rnscreens/core/modals/sheet/dialog/SheetContainer.kt
++++ b/android/src/main/java/com/swmansion/rnscreens/core/modals/sheet/dialog/SheetContainer.kt
+@@ -2,10 +2,15 @@ package com.swmansion.rnscreens.core.modals.sheet.dialog
+ 
+ import android.annotation.SuppressLint
+ import android.content.Context
++import android.view.MotionEvent
+ import android.view.View
++import android.view.ViewConfiguration
+ import android.widget.LinearLayout
+ import androidx.coordinatorlayout.widget.CoordinatorLayout
+ import com.google.android.material.bottomsheet.BottomSheetDragHandleView
++import com.swmansion.rnscreens.core.utils.shortListAt
++import kotlin.math.abs
++import kotlin.math.roundToInt
+ 
+ @SuppressLint("ViewConstructor")
+ class SheetContainer(
+@@ -29,6 +34,14 @@ class SheetContainer(
+ 
+     private var startedOnScrolledTarget = false
+ 
++    // The list a drag started on, when it has nothing to scroll. The container then scrolls it in
++    // its place, and the sheet takes that as it does the scroll of a longer list.
++    private var shortList: View? = null
++    private var draggedX = 0f
++    private var draggedY = 0f
++    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
++    private val scrolled = IntArray(2)
++
+     init {
+         orientation = VERTICAL
+ 
+@@ -56,6 +69,46 @@ class SheetContainer(
+         return grabberView.measuredHeight
+     }
+ 
++    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
++        when (event.actionMasked) {
++            MotionEvent.ACTION_DOWN -> {
++                shortList = contentView.shortListAt(event.rawX, event.rawY)
++                draggedX = event.rawX
++                draggedY = event.rawY
++            }
++            MotionEvent.ACTION_MOVE -> {
++                val list = shortList ?: return false
++                val byX = abs(event.rawX - draggedX)
++                val byY = abs(event.rawY - draggedY)
++                if (byX <= touchSlop && byY <= touchSlop) return false
++                if (byX > byY || !onStartNestedScroll(contentView, list, SCROLL_AXIS_VERTICAL)) {
++                    shortList = null
++                    return false
++                }
++                onNestedScrollAccepted(contentView, list, SCROLL_AXIS_VERTICAL)
++                draggedY = event.rawY
++                return true
++            }
++            else -> shortList = null
++        }
++        return false
++    }
++
++    @SuppressLint("ClickableViewAccessibility")
++    override fun onTouchEvent(event: MotionEvent): Boolean {
++        val list = shortList ?: return super.onTouchEvent(event)
++        if (event.actionMasked == MotionEvent.ACTION_MOVE) {
++            val by = (draggedY - event.rawY).roundToInt()
++            draggedY -= by
++            scrolled.fill(0)
++            if (by != 0) onNestedPreScroll(list, 0, by, scrolled)
++        } else {
++            shortList = null
++            onStopNestedScroll(list)
++        }
++        return true
++    }
++
+     private fun shouldHoldBackFromSheet(
+         target: View,
+         dy: Int,
 diff --git a/android/src/main/java/com/swmansion/rnscreens/core/modals/sheet/presentation/SheetPresentationManager.kt b/android/src/main/java/com/swmansion/rnscreens/core/modals/sheet/presentation/SheetPresentationManager.kt
 index 5514b6b..52ee9b5 100644
 --- a/android/src/main/java/com/swmansion/rnscreens/core/modals/sheet/presentation/SheetPresentationManager.kt
@@ -70,6 +172,56 @@ index 5514b6b..52ee9b5 100644
                  start()
              }
      }
+diff --git b/android/src/main/java/com/swmansion/rnscreens/core/utils/ShortList.kt b/android/src/main/java/com/swmansion/rnscreens/core/utils/ShortList.kt
+new file mode 100644
+index 0000000..057481c
+--- /dev/null
++++ b/android/src/main/java/com/swmansion/rnscreens/core/utils/ShortList.kt
+@@ -0,0 +1,44 @@
++package com.swmansion.rnscreens.core.utils
++
++import android.view.View
++import android.view.ViewGroup
++
++/**
++ * How much of a release's speed counts towards closing a sheet. Material's 0.1 closes one only
++ * after a drag over about half its height, however fast the finger leaves it.
++ */
++internal const val SHEET_HIDE_FRICTION = 0.4f
++
++/**
++ * The list under a point on the screen, when nothing there can scroll.
++ *
++ * Such a list leaves a drag to nobody: `ScrollView` does not take one without a range to scroll, and
++ * `BottomSheetBehavior` does not take one that starts on a nested scrolling child.
++ */
++internal fun View.shortListAt(
++    x: Float,
++    y: Float,
++): View? {
++    var list: View? = null
++
++    fun scrolls(view: View): Boolean {
++        if (view.canScrollVertically(1) || view.canScrollVertically(-1)) return true
++        if (list == null && view.isNestedScrollingEnabled) list = view
++        if (view !is ViewGroup) return false
++        for (index in 0 until view.childCount) {
++            val child = view.getChildAt(index)
++            if (child.visibility == View.VISIBLE && child.isUnder(x, y) && scrolls(child)) return true
++        }
++        return false
++    }
++
++    return if (scrolls(this)) null else list
++}
++
++private fun View.isUnder(
++    x: Float,
++    y: Float,
++): Boolean {
++    val place = IntArray(2).also(::getLocationOnScreen)
++    return x >= place[0] && x < place[0] + width && y >= place[1] && y < place[1] + height
++}
 diff --git a/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenContainer.kt b/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenContainer.kt
 index ca6c40d..acff1de 100644
 --- a/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenContainer.kt
@@ -104,10 +256,10 @@ index ca6c40d..acff1de 100644
          performUpdatesNow()
      }
 diff --git a/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenStack.kt b/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenStack.kt
-index 52056ad..2bd6dbd 100644
+index 52056ad..4d1dbff 100644
 --- a/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenStack.kt
 +++ b/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenStack.kt
-@@ -3,7 +3,9 @@ package com.swmansion.rnscreens.legacy
+@@ -3,19 +3,25 @@ package com.swmansion.rnscreens.legacy
  import android.content.Context
  import android.graphics.Canvas
  import android.os.Build
@@ -116,8 +268,9 @@ index 52056ad..2bd6dbd 100644
 +import androidx.activity.ComponentActivity
  import com.facebook.react.bridge.ReactContext
  import com.facebook.react.uimanager.UIManagerHelper
++import com.swmansion.rnscreens.R
  import com.swmansion.rnscreens.core.containers.common.ContainerItem
-@@ -11,11 +13,14 @@ import com.swmansion.rnscreens.legacy.bottomsheet.requiresEnterTransitionPostpon
+ import com.swmansion.rnscreens.legacy.bottomsheet.requiresEnterTransitionPostponing
  import com.swmansion.rnscreens.legacy.bottomsheet.sheetShouldUseDimmingView
  import com.swmansion.rnscreens.legacy.bottomsheet.usesFormSheetPresentation
  import com.swmansion.rnscreens.legacy.events.StackFinishTransitioningEvent
@@ -132,7 +285,7 @@ index 52056ad..2bd6dbd 100644
  import kotlin.collections.ArrayList
  import kotlin.math.max
  
-@@ -53,6 +58,111 @@ class ScreenStack(
+@@ -53,6 +59,111 @@ class ScreenStack(
      override val topScreen: Screen?
          get() = topScreenWrapper?.screen
  
@@ -244,7 +397,7 @@ index 52056ad..2bd6dbd 100644
      val fragments: ArrayList<ScreenStackFragmentWrapper>
          get() = stack
  
-@@ -125,6 +235,14 @@ class ScreenStack(
+@@ -125,6 +236,14 @@ class ScreenStack(
              ?.dispatchEvent(StackFinishTransitioningEvent(surfaceId, id))
      }
  
@@ -259,7 +412,7 @@ index 52056ad..2bd6dbd 100644
      override fun removeScreenAt(index: Int) {
          dismissedWrappers.remove(getScreenFragmentWrapperAt(index))
          super.removeScreenAt(index)
-@@ -154,7 +272,25 @@ class ScreenStack(
+@@ -154,7 +273,25 @@ class ScreenStack(
      override fun hasScreen(screenFragmentWrapper: ScreenFragmentWrapper?): Boolean =
          super.hasScreen(screenFragmentWrapper) && !dismissedWrappers.contains(screenFragmentWrapper)
  
@@ -285,19 +438,31 @@ index 52056ad..2bd6dbd 100644
          // When going back from a nested stack with a single screen on it, we may hit an edge case
          // when all screens are dismissed and no screen is to be displayed on top. We need to gracefully
          // handle the case of newTop being NULL, which happens in several places below
-@@ -219,6 +355,11 @@ class ScreenStack(
+@@ -219,6 +356,11 @@ class ScreenStack(
              stackAnimation = topScreenWrapper?.screen?.stackAnimation
          }
  
-+        if (topScreenWillChange &&
-+            (!PageMotion.enabled || removalTransitionStarted || swiped == PageSwipe.Update.POPPED)
-+        ) {
++        val hasLeft = removalTransitionStarted || swiped == PageSwipe.Update.POPPED
++        val cuts = topScreenWillChange && !hasLeft && !PageMotion.enabled
++        if (cuts || topScreenWillChange && hasLeft) {
 +            stackAnimation = Screen.StackAnimation.NONE
 +        }
          goingForward = shouldUseOpenAnimation
  
          if (shouldUseOpenAnimation &&
-@@ -436,6 +577,7 @@ class ScreenStack(
+@@ -261,8 +403,10 @@ class ScreenStack(
+         createTransaction().let { transaction ->
+             if (stackAnimation != null) {
+                 transaction.setTweenAnimations(stackAnimation, shouldUseOpenAnimation)
+-                hidesDisappearingScreens = stackAnimation === Screen.StackAnimation.NONE
++                hidesDisappearingScreens = stackAnimation === Screen.StackAnimation.NONE && !cuts
+             }
++            // The new page takes a few frames to draw. Cutting to it before that shows an empty screen.
++            if (cuts) transaction.setCustomAnimations(R.anim.rns_no_animation_20, R.anim.rns_no_animation_50)
+ 
+             // Remove all screens that are currently on stack, but should be dismissed, because they're
+             // no longer rendered or were dismissed natively.
+@@ -436,6 +580,7 @@ class ScreenStack(
              return
          }
          super.drawChild(canvas, op.child, op.drawingTime)
@@ -305,7 +470,7 @@ index 52056ad..2bd6dbd 100644
      }
  
      // Can't use `drawingOpPool.removeLast` here due to issues with static name resolution in Android SDK 35+.
-@@ -482,6 +624,7 @@ class ScreenStack(
+@@ -482,6 +627,7 @@ class ScreenStack(
                  Build.VERSION.SDK_INT >= 33 ||
                      stackAnimation === Screen.StackAnimation.SLIDE_FROM_BOTTOM ||
                      stackAnimation === Screen.StackAnimation.FADE_FROM_BOTTOM ||
@@ -313,6 +478,68 @@ index 52056ad..2bd6dbd 100644
                      stackAnimation === Screen.StackAnimation.IOS_FROM_RIGHT ||
                      stackAnimation === Screen.StackAnimation.IOS_FROM_LEFT
              ) &&
+diff --git a/android/src/main/java/com/swmansion/rnscreens/legacy/bottomsheet/ScrollStopsAtTopBottomSheetBehavior.kt b/android/src/main/java/com/swmansion/rnscreens/legacy/bottomsheet/ScrollStopsAtTopBottomSheetBehavior.kt
+index b1d4d40..a2fc6ab 100644
+--- a/android/src/main/java/com/swmansion/rnscreens/legacy/bottomsheet/ScrollStopsAtTopBottomSheetBehavior.kt
++++ b/android/src/main/java/com/swmansion/rnscreens/legacy/bottomsheet/ScrollStopsAtTopBottomSheetBehavior.kt
+@@ -1,10 +1,15 @@
+ package com.swmansion.rnscreens.legacy.bottomsheet
+ 
++import android.view.MotionEvent
+ import android.view.View
++import android.view.ViewConfiguration
+ import androidx.coordinatorlayout.widget.CoordinatorLayout
+ import androidx.core.view.ViewCompat
+ import com.google.android.material.bottomsheet.BottomSheetBehavior
++import com.swmansion.rnscreens.core.utils.SHEET_HIDE_FRICTION
++import com.swmansion.rnscreens.core.utils.shortListAt
+ import com.swmansion.rnscreens.legacy.Screen
++import kotlin.math.abs
+ 
+ /**
+  * A drag that starts on a scrolled list scrolls the list and stops at its top.
+@@ -20,6 +25,41 @@ internal class ScrollStopsAtTopBottomSheetBehavior : BottomSheetBehavior<Screen>
+     // `CoordinatorLayout` dispatches the nested scroll callbacks of that type to this behavior only.
+     private var nestedScrollStartedScrolled = false
+ 
++    // A drag that starts on a list with nothing to scroll moves the sheet, like one on its bar.
++    private var onShortList = false
++    private var downX = 0f
++    private var downY = 0f
++
++    init {
++        hideFriction = SHEET_HIDE_FRICTION
++    }
++
++    override fun onInterceptTouchEvent(
++        parent: CoordinatorLayout,
++        child: Screen,
++        event: MotionEvent,
++    ): Boolean {
++        if (super.onInterceptTouchEvent(parent, child, event)) return true
++        when (event.actionMasked) {
++            MotionEvent.ACTION_DOWN -> {
++                onShortList = child.shortListAt(event.rawX, event.rawY) != null
++                downX = event.rawX
++                downY = event.rawY
++            }
++            MotionEvent.ACTION_MOVE -> {
++                if (!onShortList) return false
++                val byX = abs(event.rawX - downX)
++                val byY = abs(event.rawY - downY)
++                val slop = ViewConfiguration.get(parent.context).scaledTouchSlop
++                if (byX <= slop && byY <= slop) return false
++                onShortList = false
++                return byY >= byX
++            }
++            else -> onShortList = false
++        }
++        return false
++    }
++
+     override fun onStartNestedScroll(
+         coordinatorLayout: CoordinatorLayout,
+         child: Screen,
 diff --git a/android/src/main/java/com/swmansion/rnscreens/legacy/bottomsheet/SheetAnimationCoordinator.kt b/android/src/main/java/com/swmansion/rnscreens/legacy/bottomsheet/SheetAnimationCoordinator.kt
 index d1ffaca..fe8ad49 100644
 --- a/android/src/main/java/com/swmansion/rnscreens/legacy/bottomsheet/SheetAnimationCoordinator.kt
@@ -1052,19 +1279,21 @@ index 40cc6ea..2f17671 100644
    ${LIB_TARGET_NAME}
    SHARED
 diff --git a/android/src/main/res/base/anim/rns_fade_in.xml b/android/src/main/res/base/anim/rns_fade_in.xml
-index c78ea61..def5013 100644
+index c78ea61..6ff5751 100644
 --- a/android/src/main/res/base/anim/rns_fade_in.xml
 +++ b/android/src/main/res/base/anim/rns_fade_in.xml
-@@ -1,7 +1,8 @@
+@@ -1,7 +1,10 @@
  <?xml version="1.0" encoding="utf-8"?>
 -<!--Duration taken from debugging source code-->
-+<!--Over the page it replaces, which stays opaque (rns_fade_under), so nothing dips in between.-->
++<!--Over the page it replaces, which stays opaque (rns_fade_under). It starts two frames late, so the
++    app can clear the content of that page first and no two texts are read over each other.-->
  <alpha xmlns:android="http://schemas.android.com/apk/res/android"
 +    android:interpolator="@interpolator/rns_standard"
      android:fromAlpha="0.0"
      android:toAlpha="1.0"
 -    android:duration="150"
 -    />  <!--Remember to change duration in the corresponding xml when modifying it-->
++    android:startOffset="40"
 +    android:duration="180"
 +    />
 diff --git a/android/src/main/res/base/anim/rns_fade_out.xml b/android/src/main/res/base/anim/rns_fade_out.xml
@@ -1085,17 +1314,17 @@ index 334e63f..a1270d4 100644
 +    />
 diff --git b/android/src/main/res/base/anim/rns_fade_under.xml b/android/src/main/res/base/anim/rns_fade_under.xml
 new file mode 100644
-index 0000000..64604ef
+index 0000000..ba5435b
 --- /dev/null
 +++ b/android/src/main/res/base/anim/rns_fade_under.xml
 @@ -0,0 +1,8 @@
 +<?xml version="1.0" encoding="utf-8"?>
-+<!--The page below in a fade. As long as rns_fade_in, so it is there until the end.-->
++<!--The page below in a fade. As long as rns_fade_in with its wait, so it is there until the end.-->
 +<alpha xmlns:android="http://schemas.android.com/apk/res/android"
 +    android:interpolator="@interpolator/rns_standard"
 +    android:fromAlpha="1.0"
 +    android:toAlpha="1.0"
-+    android:duration="180"
++    android:duration="220"
 +    />
 diff --git a/android/src/main/res/base/anim/rns_ios_from_left_background_close.xml b/android/src/main/res/base/anim/rns_ios_from_left_background_close.xml
 index 5d75e0b..af447aa 100644
@@ -1253,6 +1482,18 @@ index e687584..2911a65 100644
 +        android:interpolator="@interpolator/rns_page"
 +        android:fromXDelta="100%" android:toXDelta="0%" />
 +</set>
+diff --git b/android/src/main/res/base/anim/rns_no_animation_50.xml b/android/src/main/res/base/anim/rns_no_animation_50.xml
+new file mode 100644
+index 0000000..f5b8c21
+--- /dev/null
++++ b/android/src/main/res/base/anim/rns_no_animation_50.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<alpha xmlns:android="http://schemas.android.com/apk/res/android"
++    android:fromAlpha="1.0"
++    android:toAlpha="1.0"
++    android:duration="50"
++    />
 diff --git b/android/src/main/res/base/interpolator/rns_page.xml b/android/src/main/res/base/interpolator/rns_page.xml
 new file mode 100644
 index 0000000..9238319

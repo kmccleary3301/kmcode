@@ -1,5 +1,5 @@
 import { LayoutAnimationConfig } from "react-native-reanimated";
-import { FADE_IN, fadeStyle } from "../../components/ui/Motion";
+import { FADE_IN, swapStyle } from "../../components/ui/Motion";
 import { SCROLL_EDGE_FADE } from "../../lib/designTokens";
 import { useDisclosureLayout, useListMotion } from "../../components/ui/ListMotion";
 import {
@@ -674,6 +674,14 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
       activity: listRef("activity"),
     };
   });
+  // Every tab has the header in its own list. A list scrolls some frames after it is told to, so
+  // the hidden ones follow while the header shows, and a tab opens with it in the same place.
+  const alignHeaders = () => {
+    const { tab: from, offset } = currentScrollOffset.current;
+    if (offset >= bodyY.current - contentTopInset) return;
+    for (const [tab, list] of Object.entries(scrollViews.current))
+      if (tab !== from) list?.scrollToOffset({ offset, animated: false });
+  };
   const selectSection = (next: typeof section) => {
     if (next === section) return;
     const from = shown(requestedSection.current);
@@ -1052,7 +1060,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                 <Animated.View
                   key={tab}
                   entering={section === tab ? FADE_IN : undefined}
-                  style={[StyleSheet.absoluteFill, fadeStyle(section === tab)]}
+                  style={StyleSheet.absoluteFill}
                   pointerEvents={section === tab ? "auto" : "none"}
                   accessibilityElementsHidden={section !== tab}
                   importantForAccessibility={section === tab ? "auto" : "no-hide-descendants"}
@@ -1076,6 +1084,8 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                       if (shown(requestedSection.current) === tab)
                         currentScrollOffset.current = { tab, offset };
                     }}
+                    onScrollEndDrag={alignHeaders}
+                    onMomentumScrollEnd={alignHeaders}
                     className="flex-1"
                     renderScrollComponent={Platform.OS === "ios" ? NativeScrollView : undefined}
                     contentInsetAdjustmentBehavior="never"
@@ -1155,14 +1165,17 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                     }}
                     renderItem={({ item }) => (
                       <PullRequestMediaVisibleContext value={section === tab}>
-                        {item.content}
+                        <Animated.View style={swapStyle(section === tab)}>
+                          {item.content}
+                        </Animated.View>
                       </PullRequestMediaVisibleContext>
                     )}
                     recycleItems={false}
                     estimatedItemSize={tab === "overview" ? 64 : 220}
                     maintainVisibleContentPosition={false}
+                    // The header changes over unseen, and only what is below it fades.
                     ListHeaderComponent={
-                      <>
+                      <View style={{ opacity: section === tab ? 1 : 0 }}>
                         <PullRequestReadStatus
                           pending={result.isPending && !identity}
                           error={result.error}
@@ -1215,9 +1228,15 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                             )}
                           </View>
                         ) : null}
-                      </>
+                      </View>
                     }
-                    ListFooterComponent={tab === "overview" ? filesContent.footer : null}
+                    ListFooterComponent={
+                      tab === "overview" && filesContent.footer ? (
+                        <Animated.View style={swapStyle(section === tab)}>
+                          {filesContent.footer}
+                        </Animated.View>
+                      ) : null
+                    }
                   />
                 </Animated.View>
               ))}

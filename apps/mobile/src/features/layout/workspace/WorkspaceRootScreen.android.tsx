@@ -1,6 +1,9 @@
 import { useGT } from "gt-react-native";
 import { AndroidHomeFabLayout } from "../../home/AndroidHomeFab";
-import { useAndroidFloatingTabs } from "../../settings/appearance/AppearancePreferencesProvider";
+import {
+  useAndroidFloatingTabs,
+  useMobilePresentation,
+} from "../../settings/appearance/AppearancePreferencesProvider";
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { useEnabledNavigationTabs } from "./navigation-tabs";
 import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
@@ -27,6 +30,7 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "./WorkspaceTabsContext";
+import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
 import { WorkspaceTabPanes } from "./WorkspaceTabPanes";
 import { WorkspaceAppBarScope } from "../../../components/ui/WorkspaceAppBar.android";
 import { usePaneRole } from "../../../components/ui/Pane";
@@ -51,6 +55,10 @@ function WorkspaceRoot() {
     (state) => state.tabs[state.selectedTab].searchMode === "resting",
   );
   const enabled = useEnabledNavigationTabs();
+  const settingsOpen = useAndroidWorkspaceRoot()?.settingsOpen === true;
+  const { animatePages } = useMobilePresentation();
+  // Without a fade the page stays until Settings lies over it, or the screen would be empty first.
+  const covered = settingsOpen && animatePages && !layout.usesSplitView;
   const safeArea = useSafeAreaInsets();
   const insets = use(WorkspaceWindowInsetsContext) ?? safeArea;
   const { fabClearance, fabSize } = useAndroidControlSizing();
@@ -129,7 +137,7 @@ function WorkspaceRoot() {
             {layout.usesSplitView ? <View className="flex-1 bg-screen" /> : <WorkspaceNoTabs />}
           </SafeAreaInsetsContext>
         ) : (
-          <WorkspaceAppBarScope enabled={!layout.usesSplitView}>
+          <WorkspaceAppBarScope enabled={!layout.usesSplitView} covered={covered}>
             <SafeAreaInsetsContext value={paneInsets}>
               <AndroidHomeFabLayout
                 disabled={layout.usesSplitView}
@@ -139,6 +147,7 @@ function WorkspaceRoot() {
                 <WorkspaceTabPanes
                   tabs={TABS}
                   selected={tab}
+                  covered={covered}
                   renderTab={renderPane}
                   prewarm={
                     !layout.usesSplitView && enabled.includes("pullRequests")

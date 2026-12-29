@@ -1,4 +1,4 @@
-import { use, useEffect, useRef, useState, type ReactNode } from "react";
+import { type ComponentProps, use, useEffect, useRef, useState, type ReactNode } from "react";
 import { useGT } from "gt-react-native";
 import { Pressable, Text, View, type ViewInstance } from "react-native";
 import Animated from "react-native-reanimated";
@@ -12,16 +12,33 @@ import {
 
 import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
 import { SymbolView } from "../components/ui/AppSymbol";
-import { fadeStyle, MotionSwap, useMobileMotion } from "../components/ui/Motion";
+import { MotionSwap, swapStyle, useMobileMotion } from "../components/ui/Motion";
 import { HoldListEndContext } from "../features/threads/holdListEndContext";
 import { MOBILE_TRANSITION } from "../lib/easing";
 
+const PREVIEW_MAX_HEIGHT = 560;
+// The ground between the code and the preview. It goes once the code has, and is back before it.
+const GROUND_WAIT = 100;
+const GROUND_IN = 80;
+
+/** A preview shown at its full height has nothing to scroll, so a drag over it scrolls the thread. */
+function PreviewWebView(props: ComponentProps<typeof WebView>) {
+  const [cut, setCut] = useState(false);
+  return (
+    <WebView
+      {...props}
+      nestedScrollEnabled={cut}
+      onLayout={(event) => setCut(event.nativeEvent.layout.height > PREVIEW_MAX_HEIGHT - 1)}
+    />
+  );
+}
+
 const PREVIEW_CONFIG: IsolatedPreviewConfig = {
   enabled: true,
-  WebViewComponent: WebView,
+  WebViewComponent: PreviewWebView,
   allowNetwork: false,
   allowStorage: false,
-  maxHeight: 560,
+  maxHeight: PREVIEW_MAX_HEIGHT,
   async compiler(input, context) {
     const { compileMobilePreview } = await import("@stream-mdx/react-native/compiler");
     return compileMobilePreview(input, context);
@@ -42,7 +59,7 @@ export function RunnablePreview({
   readonly children: ReactNode;
 }) {
   const gt = useGT();
-  const { reduced, enter } = useMobileMotion();
+  const { reduced, enter, exit } = useMobileMotion();
   const [stage, setStage] = useState<Stage>("code");
   const [codeHeight, setCodeHeight] = useState(0);
   const [previewHeight, setPreviewHeight] = useState(0);
@@ -116,9 +133,17 @@ export function RunnablePreview({
           onLayout={
             stage === "code" ? (event) => setCodeHeight(event.nativeEvent.layout.height) : undefined
           }
-          style={fadeStyle(!previewShown)}
+          style={{
+            opacity: previewShown ? 0 : 1,
+            transitionProperty: "opacity",
+            transitionDuration: previewShown ? exit : GROUND_IN,
+            transitionDelay: previewShown ? GROUND_WAIT : 0,
+            transitionTimingFunction: MOBILE_TRANSITION.enter,
+          }}
         >
-          {children}
+          <Animated.View needsOffscreenAlphaCompositing style={swapStyle(!previewShown)}>
+            {children}
+          </Animated.View>
         </Animated.View>
       </Animated.View>
       <Pressable

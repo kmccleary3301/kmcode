@@ -173,7 +173,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   // A new thread has no actions until the server knows it. Its title reads the same either way.
   const threadTitle = titleMenu ? (
     <>
-      <View className="flex-row items-center gap-1.5">
+      <View nativeID="session-page" className="flex-row items-center gap-1.5">
         {/* Threads are told apart by the end of their title, so a long one takes a second line
             where the bar has room for it. Naming a thread must not move the page under the bar. */}
         <AppText
@@ -196,6 +196,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       </View>
       {props.subtitle ? (
         <AppText
+          nativeID="session-page"
           textRole="label"
           ellipsizeMode={minimal ? "middle" : "tail"}
           style={

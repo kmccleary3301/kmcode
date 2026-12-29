@@ -51,6 +51,7 @@ import {
 } from "../../state/composer-attachment-uploads";
 import Animated, {
   type AnimatedRef,
+  LayoutAnimationConfig,
   type SharedValue,
   useAnimatedReaction,
 } from "react-native-reanimated";
@@ -1384,14 +1385,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   compactEditor.isExpanded ? { flex: 1, justifyContent: "flex-end" } : undefined
                 }
               >
-                <Animated.View
-                  key={compactEditor.isExpanded ? "expanded" : "compact"}
-                  className="min-w-0 shrink flex-row items-center"
-                  entering={compactEditor.toolbarControlsEntering}
-                >
-                  {compactControl}
-                  {modelControl}
-                </Animated.View>
+                <LayoutAnimationConfig skipEntering>
+                  <Animated.View
+                    key={compactEditor.isExpanded ? "expanded" : "compact"}
+                    className="min-w-0 shrink flex-row items-center"
+                    entering={compactEditor.toolbarControlsEntering}
+                    exiting={compactEditor.toolbarControlsExiting}
+                  >
+                    {compactControl}
+                    {modelControl}
+                  </Animated.View>
+                </LayoutAnimationConfig>
                 <ComposerDictationButton
                   size={usesLargeControls ? "large" : "regular"}
                   state={voiceInput.state}

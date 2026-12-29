@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { I18nManager, Platform, type ViewInstance, type ViewStyle } from "react-native";
 import Animated, {
   FadeIn,
+  FadeOut,
   type LayoutAnimationFunction,
   ReduceMotion,
   useAnimatedReaction,
@@ -175,11 +176,20 @@ export function useCompactComposerEditor(
     containerStyle,
     // The expanded toolbar takes the row the text is leaving; reveal it once the text has lifted.
     // An entering animation hides it from its first frame, which a shared-value opacity cannot.
-    toolbarControlsEntering:
-      animate && isExpanded
+    // The compact one stands where the expanded one had its label, and waits for that to go. A
+    // sent draft leaves no content, so this one does not depend on it.
+    toolbarControlsEntering: isExpanded
+      ? animate
         ? FadeIn.delay(COMPOSER_TRANSITION_DURATION_MS / 2)
             .duration(COMPOSER_TRANSITION_DURATION_MS / 2)
             .reduceMotion(ReduceMotion.System)
+        : undefined
+      : animateLayout && !reduced
+        ? FadeIn.delay(MOBILE_MOTION.press / 2).duration(MOBILE_MOTION.adjust)
+        : undefined,
+    toolbarControlsExiting:
+      isExpanded && animateLayout && !reduced
+        ? FadeOut.duration(MOBILE_MOTION.press).easing(MOBILE_EASING.enter)
         : undefined,
     editorStyle,
     rowRef,

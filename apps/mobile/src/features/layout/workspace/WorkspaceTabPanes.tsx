@@ -21,8 +21,10 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   readonly tabs: readonly Tab[];
   readonly selected: Tab;
   readonly prewarm?: Tab | undefined;
+  /** A page beside the tabs lies over them, so the shown one makes way as for another tab. */
+  readonly covered?: boolean;
   readonly renderTab: (tab: Tab) => ReactNode;
-  /** The page color. A pane covers the one under it, so it must be opaque. */
+  /** The page color, also of the ground the panes fade on. */
   readonly className?: string;
 }) {
   const [first] = useState(props.selected);
@@ -44,13 +46,14 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
   }
   return (
     // Its own view, or the pane in front would also cover the bar next to it.
-    <View className="flex-1" collapsable={false}>
+    <View className={cn("flex-1 bg-screen", props.className)} collapsable={false}>
       {props.tabs.map((tab) =>
         visited.includes(tab) ? (
           <WorkspaceTabPane
             key={tab}
             tab={tab}
             active={tab === props.selected}
+            covered={props.covered === true}
             initial={tab === first}
             className={props.className}
             renderTab={props.renderTab}
@@ -66,6 +69,7 @@ export function WorkspaceTabPanes<Tab extends string>(props: {
 function WorkspaceTabPane<Tab extends string>(props: {
   readonly tab: Tab;
   readonly active: boolean;
+  readonly covered: boolean;
   readonly initial: boolean;
   readonly className?: string;
   readonly renderTab: (tab: Tab) => ReactNode;
@@ -80,7 +84,7 @@ function WorkspaceTabPane<Tab extends string>(props: {
   return (
     <NativeWorkspaceTabActivityContext value={activity}>
       <FadePane
-        active={props.active}
+        active={props.active && !props.covered}
         initial={props.initial}
         className={cn("bg-screen", props.className)}
         pointerEvents={props.active ? "auto" : "none"}

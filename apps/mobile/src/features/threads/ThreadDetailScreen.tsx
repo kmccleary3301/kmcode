@@ -2072,6 +2072,7 @@ function ThreadDetailBody(
           submission. The draft hero covers the empty list until the outbox commits. */}
       {showContent && (Platform.OS === "android" || !props.draftMode) ? (
         <View
+          nativeID="session-page"
           style={{ flex: 1 }}
           onTouchStart={handleFeedTouchStart}
           onTouchMove={handleFeedTouchMove}
@@ -2121,7 +2122,12 @@ function ThreadDetailBody(
       )}
       {/* The heading stays until the sent message takes its place. */}
       {props.draftMode ? (
-        <Animated.View exiting={BAR_OUT} pointerEvents="box-none" className="absolute inset-0">
+        <Animated.View
+          nativeID="session-page"
+          exiting={BAR_OUT}
+          pointerEvents="box-none"
+          className="absolute inset-0"
+        >
           {props.draftMode.content(
             navigationHeaderHeight,
             liveKeyboardHeight + estimatedOverlayHeight + 24,

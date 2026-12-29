@@ -9,6 +9,7 @@ import {
 import { View } from "react-native";
 import Animated from "react-native-reanimated";
 
+import { BarArrivalContext } from "../../components/ui/BarArrivalContext";
 import { BAR_OUT } from "../../components/ui/Motion";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { ThreadDetailScreen, type ThreadDetailScreenProps } from "./ThreadDetailScreen";
@@ -116,10 +117,12 @@ const ThreadScreenContext = createContext<ReturnType<typeof createThreadScreenSt
 function ThreadScreenOutlet() {
   const store = useContext(ThreadScreenContext)!;
   const content = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  if (content === null) return null;
-  const screenProps = "props" in content ? content.props : null;
-  const fallback = "fallback" in content ? content.fallback : null;
+  const screenProps = content !== null && "props" in content ? content.props : null;
+  const fallback = content !== null && "fallback" in content ? content.fallback : null;
   const bar = screenProps === null ? "fallback" : screenProps.draftMode ? "draft" : "thread";
+  const [bars, setBars] = useState({ shown: bar, last: bar });
+  if (bars.shown !== bar) setBars({ shown: bar, last: bars.shown });
+  if (content === null) return null;
   return (
     <>
       <Animated.View
@@ -129,7 +132,10 @@ function ThreadScreenOutlet() {
         // The thread's own bar comes in under the one it replaces.
         style={{ zIndex: bar === "thread" ? 0 : 1 }}
       >
-        {content.header}
+        {/* A draft's bar has another title in the same place. A fallback has the thread's own. */}
+        <BarArrivalContext value={bar === "thread" && bars.last === "draft"}>
+          {content.header}
+        </BarArrivalContext>
       </Animated.View>
       <ScreenContent surface="canvas">
         {screenProps === null ? fallback : <ThreadDetailScreen {...screenProps} />}

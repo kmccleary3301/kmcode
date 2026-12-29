@@ -10,28 +10,44 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.view.PixelCopy
+import android.view.View
 import android.view.ViewGroup
+import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
 import com.facebook.react.bridge.UiThreadUtil
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 /**
  * Keeps the session the reader leaves on the screen, as a picture, until the next one has its page.
- * Then the one fades into the other, and no empty page or loading bars show in between.
+ * Then the old one fades out and the new one in, and no empty page or loading bars show in between.
+ * The title and the messages wait for the old ones to go, so no two texts are read over each other.
+ * What both sessions share stands still.
  */
 internal object SessionFade {
   /** After this the reader sees the next session load. */
   private const val HOLD_MS = 350L
-  private const val FADE_MS = 180L
+  private const val OUT_MS = 120f
+  private const val WAIT_MS = 40f
+  private const val IN_MS = 180f
   private const val COPY_LIMIT_MS = 60L
+  private const val PAGE = "session-page"
 
+  private val ease = PathInterpolator(0.23f, 1f, 0.32f, 1f)
   private val copier by lazy { Handler(HandlerThread("session-fade").apply { start() }.looper) }
   private var picture: Picture? = null
 
   private class Picture(val host: ViewGroup, val drawable: BitmapDrawable) {
     val letGo = Runnable { uncover() }
+    val arriving = mutableListOf<View>()
     var fade: ValueAnimator? = null
+
+    fun show(time: Float) {
+      drawable.alpha = 255 - (ease.getInterpolation((time / OUT_MS).coerceAtMost(1f)) * 255).roundToInt()
+      val shown = ease.getInterpolation(((time - WAIT_MS) / IN_MS).coerceIn(0f, 1f))
+      for (view in arriving) view.alpha = shown
+    }
   }
 
   /** Whether the last session still stands in for the next. */
@@ -72,10 +88,14 @@ internal object SessionFade {
     val leaving = picture ?: return
     if (leaving.fade != null) return
     leaving.host.removeCallbacks(leaving.letGo)
-    leaving.fade = ValueAnimator.ofInt(255, 0).apply {
-      duration = FADE_MS
-      interpolator = PathInterpolator(0.23f, 1f, 0.32f, 1f)
-      addUpdateListener { leaving.drawable.alpha = it.animatedValue as Int }
+    findPages(leaving.host, leaving.arriving)
+    // Without a layer of its own, a widget's page ignores the fade.
+    for (view in leaving.arriving) view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+    leaving.show(0f)
+    leaving.fade = ValueAnimator.ofFloat(0f, WAIT_MS + IN_MS).apply {
+      duration = (WAIT_MS + IN_MS).toLong()
+      interpolator = LinearInterpolator()
+      addUpdateListener { leaving.show(it.animatedValue as Float) }
       addListener(object : AnimatorListenerAdapter() {
         override fun onAnimationEnd(animation: Animator) {
           if (picture === leaving) remove()
@@ -85,11 +105,24 @@ internal object SessionFade {
     }
   }
 
+  private fun findPages(view: View, found: MutableList<View>) {
+    if (view.visibility != View.VISIBLE) return
+    if (view.getTag(com.facebook.react.R.id.view_tag_native_id) == PAGE) {
+      found.add(view)
+    } else if (view is ViewGroup) {
+      for (index in 0 until view.childCount) findPages(view.getChildAt(index), found)
+    }
+  }
+
   private fun remove() {
     val gone = picture ?: return
     picture = null
     gone.host.removeCallbacks(gone.letGo)
     gone.host.overlay.remove(gone.drawable)
     gone.fade?.cancel()
+    for (view in gone.arriving) {
+      view.alpha = 1f
+      view.setLayerType(View.LAYER_TYPE_NONE, null)
+    }
   }
 }

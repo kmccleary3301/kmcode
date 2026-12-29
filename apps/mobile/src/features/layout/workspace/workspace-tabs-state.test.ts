@@ -80,6 +80,7 @@ function flattenStyle(style: unknown): Record<string, unknown> {
 
 vi.mock("../../settings/appearance/AppearancePreferencesProvider", () => ({
   useAndroidFloatingTabs: () => mocks.floating,
+  useMobilePresentation: () => ({ animatePages: true }),
   useAppearancePreferences: () => ({
     appearance: { baseFontSize: 16 },
     fontId: "system",

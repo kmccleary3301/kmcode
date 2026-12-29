@@ -12,8 +12,7 @@ import {
   type ViewStyle,
 } from "react-native";
 
-import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
-import { FADE_IN, FADE_OUT, MotionSwap } from "./ui/Motion";
+import { MotionSwap } from "./ui/Motion";
 import { cn } from "../lib/cn";
 import { AppText as Text } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
@@ -48,14 +47,12 @@ export function ComposerInlineControl(props: {
 }) {
   const { scale, smallIconSize } = useAndroidControlSizing();
   const [pressed, setPressed] = useState(false);
-  // Keep the picker anchored to its parent while the editor changes height.
-  const animatesLabel = props.iconOnly !== undefined;
   const iconSize = props.size === "large" ? 20 : smallIconSize;
   return (
-    <Animated.View
+    <View
       style={{
         maxWidth: props.maxWidth ?? 190,
-        overflow: animatesLabel ? "hidden" : undefined,
+        overflow: props.iconOnly === undefined ? undefined : "hidden",
       }}
     >
       <PressScale
@@ -98,30 +95,23 @@ export function ComposerInlineControl(props: {
             type="monochrome"
           />
         ) : null}
-        <LayoutAnimationConfig skipEntering>
-          {props.iconOnly ? null : (
-            <Animated.View
-              className="shrink"
-              entering={animatesLabel ? FADE_IN : undefined}
-              exiting={animatesLabel ? FADE_OUT : undefined}
-            >
-              <Text
-                className={cn(
-                  props.size === "large" ? "text-base font-t3-medium" : "text-sm font-t3-medium",
-                  props.tone === "warning"
-                    ? "text-warning-foreground"
-                    : props.emphasized || props.selected
-                      ? "text-foreground"
-                      : "text-foreground-muted",
-                )}
-                numberOfLines={1}
-                ellipsizeMode={props.labelEllipsizeMode}
-              >
-                {props.label}
-              </Text>
-            </Animated.View>
-          )}
-        </LayoutAnimationConfig>
+        {props.iconOnly ? null : (
+          <Text
+            className={cn(
+              "shrink",
+              props.size === "large" ? "text-base font-t3-medium" : "text-sm font-t3-medium",
+              props.tone === "warning"
+                ? "text-warning-foreground"
+                : props.emphasized || props.selected
+                  ? "text-foreground"
+                  : "text-foreground-muted",
+            )}
+            numberOfLines={1}
+            ellipsizeMode={props.labelEllipsizeMode}
+          >
+            {props.label}
+          </Text>
+        )}
         {!props.iconOnly && props.suffix ? (
           <View
             className={cn("min-w-0", props.suffixWidth === undefined ? "shrink" : "shrink-0")}
@@ -141,7 +131,7 @@ export function ComposerInlineControl(props: {
           />
         )}
       </PressScale>
-    </Animated.View>
+    </View>
   );
 }
 

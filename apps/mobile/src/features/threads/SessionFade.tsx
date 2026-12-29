@@ -12,6 +12,16 @@ const native =
       }>("T3ListEase")
     : null;
 
+export const sessionKey = (environmentId: string, threadId: string) =>
+  `${environmentId}:${threadId}`;
+
+let sent: string | null = null;
+
+/** Tells the page which session its draft becomes. Its first message flies in, so nothing fades. */
+export function draftSentTo(session: string) {
+  sent = session;
+}
+
 interface SessionFadeProps {
   /** The session this page shows, or null for a draft. */
   readonly session: string | null;
@@ -27,8 +37,10 @@ export class SessionFade extends Component<SessionFadeProps> {
     return next.session !== this.props.session || next.enabled !== this.props.enabled;
   }
   override getSnapshotBeforeUpdate(previous: SessionFadeProps) {
-    // A draft becomes its session with the first message, which flies into the page by itself.
-    if (previous.session === null || previous.session === this.props.session) return false;
+    if (previous.session === this.props.session) return false;
+    const becomesSession = sent !== null && sent === this.props.session;
+    sent = null;
+    if (becomesSession) return false;
     return this.props.enabled && !keyboardPageChange() && native?.coverSession() === true;
   }
   override componentDidUpdate(_previous: SessionFadeProps, _state: unknown, covered: boolean) {

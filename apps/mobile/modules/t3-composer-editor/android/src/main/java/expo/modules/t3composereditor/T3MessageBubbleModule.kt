@@ -59,6 +59,10 @@ class T3MessageBubbleView(context: Context, appContext: AppContext) : ExpoView(c
   internal var nextOrdinal = 0
   internal var retained: PicturePixels? = null
 
+  /** A send is painting it on its way here. */
+  internal var carried = false
+    private set
+
   init {
     setWillNotDraw(false)
   }
@@ -100,6 +104,7 @@ class T3MessageBubbleView(context: Context, appContext: AppContext) : ExpoView(c
   }
 
   internal fun setCarried(carried: Boolean) {
+    this.carried = carried
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) transitionAlpha = if (carried) 0f else 1f
   }
 

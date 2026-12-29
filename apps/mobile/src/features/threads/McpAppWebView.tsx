@@ -638,7 +638,8 @@ export function ThreadMcpApp(props: {
           source={source}
           accessibilityLabel={gt`${{ server: app.server }} app`}
           style={{ flex: 1, backgroundColor: "transparent" }}
-          nestedScrollEnabled
+          // An app shown at its full height has nothing to scroll, so a drag over it scrolls the thread.
+          nestedScrollEnabled={fullscreen || height >= MCP_APP_INLINE_MAX_HEIGHT}
           decelerationRate={webViewDecelerationRate}
           originWhitelist={["*"]}
           // Android misreports nested frames as top-level; rely on iframe sandboxing there and gate navigation elsewhere.

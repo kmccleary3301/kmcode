@@ -110,7 +110,7 @@ import {
   stagePendingTerminalLaunch,
 } from "../terminal/terminalLaunchContext";
 import type { ThreadDetailScreenProps } from "./ThreadDetailScreen";
-import { SessionFade } from "./SessionFade";
+import { SessionFade, sessionKey } from "./SessionFade";
 import { ThreadScreenBinding, ThreadScreenFallback, ThreadScreenHost } from "./ThreadScreenHost";
 import { draftRouteIdentity } from "./thread-route-state";
 import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTaskDraftRouteScreen";
@@ -494,7 +494,9 @@ export function ThreadRouteScreen(props: ThreadRouteScreenProps) {
   return (
     <ThreadScreenHost>
       <SessionFade
-        session={environmentId && threadId ? `${environmentId}:${threadId}` : null}
+        session={
+          environmentId && threadId ? sessionKey(String(environmentId), String(threadId)) : null
+        }
         enabled={animatePages}
       />
       {props.route.params?.draft ? (

@@ -11,12 +11,15 @@ import Animated, {
   withTiming,
   type ExitAnimationsValues,
 } from "react-native-reanimated";
-import { scheduleOnRN } from "react-native-worklets";
+import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 
 import { useMobilePresentation } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import { MOBILE_MOTION } from "../../lib/designTokens";
 import { MOBILE_EASING, MOBILE_TRANSITION } from "../../lib/easing";
+
+const PAGE_OUT = 120;
+const PAGE_WAIT = 40;
 
 export function useMobileMotion() {
   const { duration } = useMobilePresentation();
@@ -63,6 +66,12 @@ export const FADE_OUT = FadeOut.duration(MOBILE_MOTION.exit)
 export const BAR_OUT = FadeOut.duration(MOBILE_MOTION.adjust)
   .delay(40)
   .easing(MOBILE_EASING.arrive)
+  .reduceMotion(ReduceMotion.Never);
+
+/** The title and the actions of the new bar, once those of the last one are all but gone. */
+export const BAR_IN = FadeIn.duration(MOBILE_MOTION.swap)
+  .delay(80)
+  .easing(MOBILE_EASING.enter)
   .reduceMotion(ReduceMotion.Never);
 
 /** A round control over the page: it comes up in place, and goes a little faster. */
@@ -173,6 +182,17 @@ export function fadeStyle(visible: boolean) {
   } as const;
 }
 
+/** One of several texts in the same place, with the times of `FadePane`: the last is gone first. */
+export function swapStyle(visible: boolean) {
+  return {
+    opacity: visible ? 1 : 0,
+    transitionProperty: "opacity",
+    transitionDuration: visible ? MOBILE_MOTION.swap : PAGE_OUT,
+    transitionDelay: visible ? PAGE_WAIT : 0,
+    transitionTimingFunction: MOBILE_TRANSITION.enter,
+  } as const;
+}
+
 export function DisclosureTurn({
   expanded,
   from = 0,
@@ -211,9 +231,34 @@ export function MotionStage({
   return <View {...props} />;
 }
 
+/** The title of a `FadePane`, in the one bar over all of them. */
+export function PageTitle({
+  active,
+  initial,
+  children,
+}: {
+  readonly active: boolean;
+  /** The title that was there first does not arrive. */
+  readonly initial: boolean;
+  readonly children: ReactNode;
+}) {
+  const fade = usePageFade(active, initial);
+  return (
+    <Animated.View
+      pointerEvents={active ? "auto" : "none"}
+      importantForAccessibility={active ? "auto" : "no-hide-descendants"}
+      accessibilityElementsHidden={!active}
+      style={[StyleSheet.absoluteFill, { justifyContent: "center" }, fade]}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
 /**
- * One of several pages in the same place. The next fades in over the last, which stays whole until
- * it is covered, so the ground never shows between them. Each page has to be opaque.
+ * One of several pages in the same place, on a ground of their color. The last is all but gone
+ * before the next one shows, so no two texts are read over each other. `SessionFade.kt` and
+ * `rns_fade_in.xml` have the same times.
  */
 export function FadePane({
   active,
@@ -227,19 +272,7 @@ export function FadePane({
   readonly initial: boolean;
   readonly preview?: boolean;
 }) {
-  const { animatePages } = useMobilePresentation();
-  const opacity = useSharedValue(initial ? 1 : 0);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fades on the UI thread, from wherever an earlier switch had got to
-  useLayoutEffect(() => {
-    const duration = animatePages && (preview || !keyboardPageChange()) ? MOBILE_MOTION.enter : 0;
-    const timing = { duration, easing: MOBILE_EASING.enter, reduceMotion: ReduceMotion.Never };
-    opacity.set(
-      active
-        ? withTiming(1, timing)
-        : withDelay(duration, withTiming(0, { ...timing, duration: 0 }), ReduceMotion.Never),
-    );
-  }, [active, animatePages, opacity, preview]);
-  const fade = useAnimatedStyle(() => ({ opacity: opacity.get() }));
+  const fade = usePageFade(active, initial, preview);
   return (
     <Animated.View
       {...props}
@@ -247,6 +280,35 @@ export function FadePane({
       style={[StyleSheet.absoluteFill, { zIndex: active ? 1 : 0 }, style, fade]}
     />
   );
+}
+
+function usePageFade(active: boolean, initial: boolean, preview = false) {
+  const { animatePages } = useMobilePresentation();
+  const opacity = useSharedValue(initial ? 1 : 0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fades on the UI thread, from wherever an earlier switch had got to
+  useLayoutEffect(() => {
+    const fades = animatePages && (preview || !keyboardPageChange());
+    if (!fades) {
+      opacity.set(active ? 1 : 0);
+      return;
+    }
+    const move = () => {
+      "worklet";
+      const to = withTiming(active ? 1 : 0, {
+        duration: active ? MOBILE_MOTION.swap : PAGE_OUT,
+        easing: MOBILE_EASING.enter,
+        reduceMotion: ReduceMotion.Never,
+      });
+      opacity.set(active ? withDelay(PAGE_WAIT, to, ReduceMotion.Never) : to);
+    };
+    // The next page is mounted in the frame after this commit, which can take a while. The one
+    // before it stays until then, or there would be an empty page in between.
+    scheduleOnUI(() => {
+      "worklet";
+      requestAnimationFrame(() => requestAnimationFrame(move));
+    });
+  }, [active, animatePages, opacity, preview]);
+  return useAnimatedStyle(() => ({ opacity: opacity.get() }));
 }
 
 type ContentKey = string | number;

@@ -74,15 +74,16 @@ vi.mock("react-native-reanimated", () => ({
   ReduceMotion: { Never: "never" },
   Easing: { bezier: () => null },
   cubicBezier: () => null,
+  linear: () => null,
   useReducedMotion: () => false,
 }));
 
 vi.mock("../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 vi.mock("../components/ui/Motion", () => ({
-  fadeStyle: () => null,
+  swapStyle: () => null,
   MotionSwap: (props: { value: string; children: (value: string) => React.ReactNode }) =>
     props.children(props.value),
-  useMobileMotion: () => ({ reduced: false, enter: 200 }),
+  useMobileMotion: () => ({ reduced: false, enter: 200, exit: 160 }),
 }));
 
 vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => ({

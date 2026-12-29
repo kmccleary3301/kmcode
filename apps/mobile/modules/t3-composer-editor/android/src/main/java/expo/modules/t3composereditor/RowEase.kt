@@ -29,8 +29,11 @@ private const val PENDING = 2
 private const val FEEDBACK = 4
 
 private fun View.paintIn(start: Int, end: Int): Int {
-  if (start >= end || height <= start || end <= 0 || width <= 0 || visibility != View.VISIBLE || alpha <= 0f ||
-      (Build.VERSION.SDK_INT >= 29 && transitionAlpha <= 0f)) return EMPTY
+  if (start >= end || height <= start || end <= 0 || width <= 0 || visibility != View.VISIBLE || alpha <= 0f) return EMPTY
+  // Pictures can fill the whole page with the sent message, and the send paints it over the list.
+  // The page before, held for it, would have the message in it a second time.
+  if (this is T3MessageBubbleView && carried) return INK
+  if (Build.VERSION.SDK_INT >= 29 && transitionAlpha <= 0f) return EMPTY
   val kind = getTag(com.facebook.react.R.id.view_tag_native_id)
   // The opaque cover and its label are siblings of the WebView. Do not
   // credit the renderer underneath it with any ink until the cover goes.

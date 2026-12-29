@@ -5,6 +5,7 @@ import type { MenuAction } from "@react-native-menu/menu";
 import {
   createContext,
   use,
+  useId,
   useLayoutEffect,
   useState,
   useSyncExternalStore,
@@ -18,7 +19,7 @@ import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { AndroidHeaderIconButton, AppBarEdgeFade } from "./AndroidScreenHeader.android";
 import { AppText } from "./AppText";
 import { NativeAppBar } from "./NativeAppBar.android";
-import { FADE_IN, FADE_OUT, MotionStage } from "./Motion";
+import { FADE_IN, FADE_OUT, MotionStage, PageTitle } from "./Motion";
 import { useToolbarLayout } from "./useToolbarLayout";
 
 // Material TopAppBar: 48dp icon buttons, the last one 4dp from the end.
@@ -46,9 +47,14 @@ export interface WorkspaceAppBarProps {
   };
 }
 
+/** The page the bar is showing, and what every page it has shown last put in it. */
+interface WorkspaceAppBarContent {
+  readonly page: string | null;
+  readonly pages: ReadonlyMap<string, WorkspaceAppBarProps>;
+}
+
 function createWorkspaceAppBarStore() {
-  let owner: object | null = null;
-  let content: WorkspaceAppBarProps | null = null;
+  let content: WorkspaceAppBarContent = { page: null, pages: new Map() };
   const listeners = new Set<() => void>();
   const emit = () => {
     for (const listener of listeners) listener();
@@ -61,15 +67,19 @@ function createWorkspaceAppBarStore() {
       };
     },
     get: () => content,
-    set: (nextOwner: object, next: WorkspaceAppBarProps) => {
-      owner = nextOwner;
-      content = next;
+    set: (page: string, next: WorkspaceAppBarProps) => {
+      content = { page, pages: new Map(content.pages).set(page, next) };
       emit();
     },
-    clear: (previousOwner: object) => {
-      if (owner !== previousOwner) return;
-      owner = null;
-      content = null;
+    hide: (page: string) => {
+      if (content.page !== page) return;
+      content = { page: null, pages: content.pages };
+      emit();
+    },
+    remove: (page: string) => {
+      const pages = new Map(content.pages);
+      if (!pages.delete(page)) return;
+      content = { page: content.page === page ? null : content.page, pages };
       emit();
     },
   };
@@ -87,21 +97,23 @@ export function WorkspaceAppBarScope(props: {
   readonly children: ReactNode;
   /** Off, panes draw their own bars; the children keep their place so toggling keeps their state. */
   readonly enabled?: boolean;
+  /** Settings lies over the tabs with a bar of its own, so the title here makes way for it. */
+  readonly covered?: boolean;
 }) {
   const [store] = useState(createWorkspaceAppBarStore);
   const enabled = props.enabled ?? true;
   return (
     <WorkspaceAppBarStoreContext value={enabled ? store : null}>
-      {enabled ? <WorkspaceAppBarHost /> : null}
+      {enabled ? <WorkspaceAppBarHost covered={props.covered === true} /> : null}
       {props.children}
     </WorkspaceAppBarStoreContext>
   );
 }
 
-function WorkspaceAppBarHost() {
+function WorkspaceAppBarHost(props: { readonly covered: boolean }) {
   const store = use(WorkspaceAppBarStoreContext)!;
   const content = useSyncExternalStore(store.subscribe, store.get, store.get);
-  return <WorkspaceAppBarView {...(content ?? { title: "" })} />;
+  return <WorkspaceAppBarView {...content} covered={props.covered} />;
 }
 
 export function useHasWorkspaceAppBar() {
@@ -111,19 +123,44 @@ export function useHasWorkspaceAppBar() {
 /** Shows a tab's header in the enclosing scope's bar, or inline outside one. */
 export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
   const store = use(WorkspaceAppBarStoreContext);
-  const [owner] = useState(() => ({}));
+  const page = useId();
   // A retained tab stays mounted while hidden and still re-renders, so only the shown tab writes.
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- projects this tab's header into the out-of-tree workspace bar after every commit
   useLayoutEffect(() => {
-    if (tabActive) store?.set(owner, props);
+    if (tabActive) store?.set(page, props);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the workspace bar when this tab hides or unmounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the workspace bar when this tab hides
   useLayoutEffect(
-    () => (store && tabActive ? () => store.clear(owner) : undefined),
-    [store, owner, tabActive],
+    () => (store && tabActive ? () => store.hide(page) : undefined),
+    [store, page, tabActive],
   );
-  return store ? null : <WorkspaceAppBarView {...props} />;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- takes this tab's title out of the workspace bar when it unmounts
+  useLayoutEffect(() => (store ? () => store.remove(page) : undefined), [store, page]);
+  return store ? null : <WorkspaceAppBarView page={page} pages={new Map([[page, props]])} />;
+}
+
+/** Every page keeps its title here, so a switch fades from one to the other along with the pages. */
+function PageTitles(props: WorkspaceAppBarContent & { readonly covered: boolean }) {
+  const [first, setFirst] = useState(props.page);
+  if (first === null && props.page !== null) setFirst(props.page);
+  return (
+    <View collapsable={false} style={{ height: ACTION_SIZE }}>
+      {Array.from(props.pages, ([page, { title, titleContent }]) => (
+        <PageTitle
+          key={page}
+          active={page === props.page && !props.covered}
+          initial={page === (first ?? props.page)}
+        >
+          {titleContent ?? (
+            <AppText textRole="title" numberOfLines={1} className="font-t3-bold text-foreground">
+              {title}
+            </AppText>
+          )}
+        </PageTitle>
+      ))}
+    </View>
+  );
 }
 
 /**
@@ -131,9 +168,9 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
  * and the title host keeps one height: React Native content hosted in Compose lags Compose's layout
  * by a frame whenever its size changes, which showed as the filter jumping between tabs.
  */
-function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
+function WorkspaceAppBarView(props: WorkspaceAppBarContent & { readonly covered?: boolean }) {
   const gt = useGT();
-  const { search, filter } = props;
+  const { search, filter } = (props.page === null ? undefined : props.pages.get(props.page)) ?? {};
   const searching = search?.active === true;
   const { height, paddingTop, paddingBottom } = useToolbarLayout();
   const filterMenu = filter ? (
@@ -178,22 +215,11 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
           <NativeAppBar
             title={
               <RNHostView matchContents={{ vertical: true }}>
-                <MotionStage
-                  phase={props.title}
-                  collapsable={false}
-                  className="justify-center"
-                  style={{ height: ACTION_SIZE }}
-                >
-                  {props.titleContent ?? (
-                    <AppText
-                      textRole="title"
-                      numberOfLines={1}
-                      className="font-t3-bold text-foreground"
-                    >
-                      {props.title}
-                    </AppText>
-                  )}
-                </MotionStage>
+                <PageTitles
+                  page={props.page}
+                  pages={props.pages}
+                  covered={props.covered === true}
+                />
               </RNHostView>
             }
             nativeActions={

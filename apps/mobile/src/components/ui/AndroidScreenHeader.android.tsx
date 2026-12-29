@@ -3,9 +3,12 @@ import { Column, Text as NativeText, RNHostView } from "@expo/ui/jetpack-compose
 import { useGT } from "gt-react-native";
 import { use, useState, type ReactNode } from "react";
 import { View } from "react-native";
+import Animated from "react-native-reanimated";
 
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
+import { BarArrivalContext } from "./BarArrivalContext";
 import { EdgeFade } from "./EdgeFade";
+import { BAR_IN } from "./Motion";
 import { NativeAppBar } from "./NativeAppBar.android";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
 import { PressScale } from "./PressScale";
@@ -100,6 +103,7 @@ export function AndroidScreenHeader(props: {
   const titleTypography = useNativeTextStyle("title", "bold");
   const subtitleTypography = useNativeTextStyle("label");
   const inFormSheet = use(RoutedFormSheetContext);
+  const entering = use(BarArrivalContext) ? BAR_IN : undefined;
   const { paddingTop, paddingBottom } = useToolbarLayout(props.embedded || inFormSheet);
   const [headerWidth, setHeaderWidth] = useState(0);
   const { visibleActions, overflowActions } = splitAndroidHeaderActions(
@@ -124,7 +128,7 @@ export function AndroidScreenHeader(props: {
     ) : undefined;
   const actions =
     visibleActions.length > 0 || overflowActions.length > 0 || props.trailing ? (
-      <View collapsable={false} className="flex-row items-center">
+      <Animated.View collapsable={false} entering={entering} className="flex-row items-center">
         {visibleActions.map((action) =>
           action.loading ? (
             <View
@@ -174,8 +178,13 @@ export function AndroidScreenHeader(props: {
           </AndroidAnchoredMenu>
         ) : null}
         {props.trailing}
-      </View>
+      </Animated.View>
     ) : undefined;
+  const titleContent = props.titleContent ? (
+    <Animated.View collapsable={false} entering={entering}>
+      {props.titleContent}
+    </Animated.View>
+  ) : null;
   if (props.minimal)
     return (
       <View
@@ -186,7 +195,7 @@ export function AndroidScreenHeader(props: {
         {/* Two lines of title and the line below them fit, so every thread has the same bar. */}
         <View className="min-h-[60px] flex-row items-center px-[8px]">
           {navigationIcon}
-          <View className="min-w-0 flex-1">{props.titleContent}</View>
+          <View className="min-w-0 flex-1">{titleContent}</View>
           {actions}
         </View>
       </View>
@@ -217,10 +226,8 @@ export function AndroidScreenHeader(props: {
       <NativeAppBar
         navigationIcon={navigationIcon}
         title={
-          props.titleContent ? (
-            <RNHostView matchContents={{ vertical: true }}>
-              <View collapsable={false}>{props.titleContent}</View>
-            </RNHostView>
+          titleContent ? (
+            <RNHostView matchContents={{ vertical: true }}>{titleContent}</RNHostView>
           ) : !props.subtitle ? (
             <NativeText
               color={colors["--color-foreground"]}

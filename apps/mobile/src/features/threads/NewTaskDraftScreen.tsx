@@ -5,6 +5,7 @@ import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMar
 import { DraftThreadHeader } from "./DraftThreadHeader";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
+import { draftSentTo, sessionKey } from "./SessionFade";
 import { submittedThreadParams } from "./thread-route-state";
 import type { ThreadDetailScreenProps } from "./ThreadDetailScreen";
 import { ThreadScreenBinding, ThreadScreenFallback } from "./ThreadScreenHost";
@@ -741,6 +742,7 @@ export function NewTaskDraftScreen(props: {
     }
     onWillEnqueue?.(false, message.messageId);
     promptInputRef.current?.blur();
+    draftSentTo(sessionKey(message.environmentId, message.threadId));
     navigation.dispatch(
       CommonActions.setParams(
         submittedThreadParams(String(message.environmentId), String(message.threadId)),

@@ -461,8 +461,8 @@ function useAtEnd() {
       clearTimeout(leaving.current);
       leaving.current = undefined;
       setAtEnd(true);
-    } else {
-      leaving.current ??= setTimeout(() => setAtEnd(false), LEFT_END_AFTER_MS);
+    } else if (leaving.current === undefined) {
+      leaving.current = setTimeout(() => setAtEnd(false), LEFT_END_AFTER_MS);
     }
   }, []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the pending report with the screen

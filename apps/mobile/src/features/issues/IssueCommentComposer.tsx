@@ -79,7 +79,13 @@ export function IssueCommentComposer(props: {
   const [focused, setFocused] = useState(false);
   // Animate only while typing, as the thread composer does; a restored draft lands in place.
   const slotRef = useRef<ViewInstance>(null);
-  const compactEditor = useCompactComposerEditor(bodyText, draft.length > 0, focused, slotRef);
+  // Apart from the rest, so React Compiler keeps this component; see ThreadComposer.
+  const { rowRef: compactRowRef, ...compactEditor } = useCompactComposerEditor(
+    bodyText,
+    draft.length > 0,
+    focused,
+    slotRef,
+  );
   const [contentHeight, setContentHeight] = useState(0);
   const twoLineEditorHeight = Math.max(
     bodyText.lineHeight * 2,
@@ -327,7 +333,7 @@ export function IssueCommentComposer(props: {
                   </View>
                 </View>
               ) : (
-                <View ref={compactEditor.rowRef} onLayout={compactEditor.onRowLayout}>
+                <View ref={compactRowRef} onLayout={compactEditor.onRowLayout}>
                   <View className="flex-row items-end">
                     <View style={{ width: EDITOR_LEADING_INSET - 8 }} />
                     <Animated.View

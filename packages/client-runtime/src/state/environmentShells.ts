@@ -34,6 +34,7 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
+import { yieldToHostTimer } from "../platform/hostYield.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import {
@@ -1299,6 +1300,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               defectRetries = 0;
             }),
           ),
+          // Lets the host in between two events, as in environmentThreads.
+          Effect.andThen(yieldToHostTimer),
         ),
       ),
     ),

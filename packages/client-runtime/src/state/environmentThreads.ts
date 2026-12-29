@@ -49,6 +49,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
+import { yieldToHostTimer } from "../platform/hostYield.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
@@ -1945,6 +1946,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               defectRetries = 0;
             }),
           ),
+          // A run opens with some twenty events in a second, and drawing each takes most of the
+          // time to the next. Between two, let the host in: a sent message that has landed, a touch.
+          Effect.andThen(yieldToHostTimer),
         ),
       ),
       // A defect while applying items ends the stream; resubscribe for a fresh snapshot.

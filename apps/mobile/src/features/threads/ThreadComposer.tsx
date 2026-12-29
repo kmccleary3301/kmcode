@@ -679,7 +679,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [compactRowWidth, setCompactRowWidth] = useState(0);
   const compactAttachmentLimit = compactRowWidth >= 500 ? 3 : 1;
   // Animate only while typing; a thread switch or restored draft lands in place.
-  const compactEditor = useCompactComposerEditor(
+  // The refs stand apart from the rest: React Compiler skips a component that reads anything else
+  // off an object it takes a ref from.
+  const {
+    rowRef: compactRowRef,
+    leadingRef,
+    ...compactEditor
+  } = useCompactComposerEditor(
     bodyText,
     draftMessage.length > 0 || offeredPromptSuggestion !== null,
     isFocused,
@@ -1142,18 +1148,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             </View>
           ) : null}
           <View
-            ref={compactEditor.rowRef}
+            ref={compactRowRef}
             onLayout={(event) => {
               compactEditor.onRowLayout(event);
               setCompactRowWidth(event.nativeEvent.layout.width);
             }}
           >
             <View className="flex-row items-end">
-              <View
-                ref={compactEditor.leadingRef}
-                onLayout={compactEditor.onLeadingLayout}
-                className="shrink-0"
-              >
+              <View ref={leadingRef} onLayout={compactEditor.onLeadingLayout} className="shrink-0">
                 <ComposerAttachmentButton
                   size={usesLargeControls ? "large" : "regular"}
                   disabled={isEditorLocked}

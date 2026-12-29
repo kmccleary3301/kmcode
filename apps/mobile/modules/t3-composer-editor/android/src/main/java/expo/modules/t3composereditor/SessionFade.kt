@@ -1,7 +1,5 @@
 package expo.modules.t3composereditor
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.graphics.Bitmap
@@ -12,7 +10,7 @@ import android.os.HandlerThread
 import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.LinearInterpolator
+import android.view.animation.AnimationUtils
 import android.view.animation.PathInterpolator
 import com.facebook.react.bridge.UiThreadUtil
 import java.util.concurrent.CountDownLatch
@@ -32,6 +30,8 @@ internal object SessionFade {
   private const val WAIT_MS = 40f
   private const val IN_MS = 180f
   private const val COPY_LIMIT_MS = 60L
+  private const val LONGEST_FRAME_MS = 34L
+  private const val SETTLE_LIMIT_MS = 200L
   private const val PAGE = "session-page"
 
   private val ease = PathInterpolator(0.23f, 1f, 0.32f, 1f)
@@ -41,9 +41,43 @@ internal object SessionFade {
   private class Picture(val host: ViewGroup, val drawable: BitmapDrawable) {
     val letGo = Runnable { uncover() }
     val arriving = mutableListOf<View>()
-    var fade: ValueAnimator? = null
+    var fading = false
+      private set
+    private var startedAt = 0L
+    private var drawnAt = 0L
+    private var time = 0f
 
-    fun show(time: Float) {
+    /**
+     * The frames that lay out the new page can take as long as the fade. It starts on the first
+     * quick one, and what a slow one takes later does not count.
+     */
+    private val step = object : Runnable {
+      override fun run() {
+        val now = AnimationUtils.currentAnimationTimeMillis()
+        val passed = now - drawnAt
+        drawnAt = now
+        val settling = time == 0f && passed > LONGEST_FRAME_MS && now - startedAt < SETTLE_LIMIT_MS
+        if (!settling) time += minOf(passed, LONGEST_FRAME_MS)
+        show(time)
+        if (time < WAIT_MS + IN_MS) host.postOnAnimation(this)
+        else if (picture === this@Picture) remove()
+      }
+    }
+
+    fun start() {
+      fading = true
+      startedAt = AnimationUtils.currentAnimationTimeMillis()
+      drawnAt = startedAt
+      show(0f)
+      host.postOnAnimation(step)
+    }
+
+    fun stop() {
+      host.removeCallbacks(letGo)
+      host.removeCallbacks(step)
+    }
+
+    private fun show(time: Float) {
       drawable.alpha = 255 - (ease.getInterpolation((time / OUT_MS).coerceAtMost(1f)) * 255).roundToInt()
       val shown = ease.getInterpolation(((time - WAIT_MS) / IN_MS).coerceIn(0f, 1f))
       for (view in arriving) view.alpha = shown
@@ -51,7 +85,7 @@ internal object SessionFade {
   }
 
   /** Whether the last session still stands in for the next. */
-  val covers get() = picture?.let { it.fade == null } == true
+  val covers get() = picture?.fading == false
 
   /** Called by JavaScript right before it changes the session, so it has to wait for the pixels. */
   fun cover(activity: Activity?): Boolean {
@@ -86,23 +120,12 @@ internal object SessionFade {
 
   fun uncover() {
     val leaving = picture ?: return
-    if (leaving.fade != null) return
+    if (leaving.fading) return
     leaving.host.removeCallbacks(leaving.letGo)
     findPages(leaving.host, leaving.arriving)
     // Without a layer of its own, a widget's page ignores the fade.
     for (view in leaving.arriving) view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-    leaving.show(0f)
-    leaving.fade = ValueAnimator.ofFloat(0f, WAIT_MS + IN_MS).apply {
-      duration = (WAIT_MS + IN_MS).toLong()
-      interpolator = LinearInterpolator()
-      addUpdateListener { leaving.show(it.animatedValue as Float) }
-      addListener(object : AnimatorListenerAdapter() {
-        override fun onAnimationEnd(animation: Animator) {
-          if (picture === leaving) remove()
-        }
-      })
-      start()
-    }
+    leaving.start()
   }
 
   private fun findPages(view: View, found: MutableList<View>) {
@@ -117,9 +140,8 @@ internal object SessionFade {
   private fun remove() {
     val gone = picture ?: return
     picture = null
-    gone.host.removeCallbacks(gone.letGo)
+    gone.stop()
     gone.host.overlay.remove(gone.drawable)
-    gone.fade?.cancel()
     for (view in gone.arriving) {
       view.alpha = 1f
       view.setLayerType(View.LAYER_TYPE_NONE, null)

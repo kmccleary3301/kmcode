@@ -1005,6 +1005,7 @@ function thoughtFitsRow(text: string, windowWidth: number, fontSize: number) {
   return /^[\x20-\u024f]+$/u.test(thought) && thought.length * fontSize * 0.48 <= room;
 }
 
+const DETAIL_EDGE_FADE = { start: 16, end: 28 } as const;
 const LABEL_FILLS = { flex: 1, minWidth: 0 } as const;
 const LABEL_HUGS = { flexShrink: 1, minWidth: 0 } as const;
 
@@ -1845,6 +1846,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                     nestedScrollEnabled
                     directionalLockEnabled
                     showsVerticalScrollIndicator
+                    // A line that goes on below the edge fades there instead of being cut through.
+                    fadingEdgeLength={DETAIL_EDGE_FADE}
                     className="max-h-60"
                     contentContainerStyle={{ paddingRight: 8 }}
                   >
@@ -2184,31 +2187,41 @@ export function ThreadThinkingRow(props: {
   const { messageFontFamily } = useAppearancePreferences();
   if (props.rowSizing.minimal)
     return (
-      <View
+      <MotionSwap
         accessible
         accessibilityLabel={label}
-        className="flex-row items-center gap-[8px]"
-        style={{ minHeight: props.rowSizing.estimatedRowHeight }}
+        // A live thought grows in place. Only the wait for the provider is a label of its own.
+        value={driver ? `${driver}\n${label}` : ""}
       >
-        <WorkLogIconSlot minimal>
-          {driver ? (
-            <ProviderIcon provider={driver} size={14} />
-          ) : (
-            <SymbolView
-              name={reduced ? "brain" : "agent.working"}
-              size={14}
-              tintColorClassName="accent-primary-text"
-            />
-          )}
-        </WorkLogIconSlot>
-        <Text
-          numberOfLines={props.rowSizing.large ? 2 : 1}
-          className="min-w-0 flex-1 text-sm leading-[21px] text-step"
-          style={{ fontFamily: messageFontFamily, includeFontPadding: false }}
-        >
-          {label}
-        </Text>
-      </View>
+        {(waiting) => {
+          const [provider, ...text] = waiting.split("\n");
+          return (
+            <View
+              className="flex-row items-center gap-[8px]"
+              style={{ minHeight: props.rowSizing.estimatedRowHeight }}
+            >
+              <WorkLogIconSlot minimal>
+                {provider ? (
+                  <ProviderIcon provider={provider} size={14} />
+                ) : (
+                  <SymbolView
+                    name={reduced ? "brain" : "agent.working"}
+                    size={14}
+                    tintColorClassName="accent-primary-text"
+                  />
+                )}
+              </WorkLogIconSlot>
+              <Text
+                numberOfLines={props.rowSizing.large ? 2 : 1}
+                className="min-w-0 flex-1 text-sm leading-[21px] text-step"
+                style={{ fontFamily: messageFontFamily, includeFontPadding: false }}
+              >
+                {provider ? text.join("\n") : label}
+              </Text>
+            </View>
+          );
+        }}
+      </MotionSwap>
     );
   return (
     <View

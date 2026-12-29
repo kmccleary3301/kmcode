@@ -30,6 +30,9 @@ export type LaunchSend = (
   animate: boolean,
 ) => Promise<boolean>;
 
+/** Brings the end up under the page the reader leaves. False when the end is near enough to scroll to. */
+export type LeaveForEnd = (composer: number) => Promise<boolean>;
+
 type Prompt = Extract<ThreadFeedEntry, { type: "message" }>;
 type Attempt = {
   id: string;

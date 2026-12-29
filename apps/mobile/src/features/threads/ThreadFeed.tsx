@@ -405,7 +405,7 @@ import {
 import { ThreadSubagentGroup } from "./thread-subagent-group";
 import { MarkdownReveal, MarkdownReveals } from "../../native/markdownReveal";
 import { AgentReceipt, ResponseArrival } from "./SendFeedback";
-import { type LaunchSend, type SendPresentation } from "./send-presentation";
+import { type LaunchSend, type LeaveForEnd, type SendPresentation } from "./send-presentation";
 import { AfterSend, SentReceipt } from "./AfterSend";
 import { ListEase } from "./ListEase";
 import { MessageBubble } from "./MessageBubble";
@@ -598,6 +598,7 @@ export interface ThreadFeedProps {
   readonly runlessWorkActive?: boolean;
   readonly feedEdge: number;
   readonly launchSend: RefObject<LaunchSend | null>;
+  readonly leaveForEnd: RefObject<LeaveForEnd | null>;
   readonly sends: SendPresentation;
   readonly listRef: RefObject<LegendListRef | null>;
   readonly freeze: SharedValue<boolean>;
@@ -2359,8 +2360,10 @@ function RunFoldButton({
   const anchorsKey = entry.deferredWorkItemIds?.join("\n") ?? "";
   const [failed, setFailed] = useState(false);
   const [opening, setOpening] = useState(false);
-  const [wasWorking] = useState(entry.workingSince);
-  const workingSince = entry.workingSince ?? (draining ? wasWorking : undefined);
+  // The server's start replaces the local one while the clock runs, which is no new label.
+  const [lastStart, setLastStart] = useState(entry.workingSince);
+  if (entry.workingSince && entry.workingSince !== lastStart) setLastStart(entry.workingSince);
+  const workingSince = entry.workingSince ?? (draining ? lastStart : undefined);
   const passive = !!workingSince && !entry.agents;
   const load = () => {
     if (!anchorsKey) return;
@@ -2463,9 +2466,9 @@ function RunFoldButton({
         }}
       >
         {/* A shorter past tense must not ellipsize the outgoing clock. */}
-        {wasWorking ? (
-          <MotionSwap value={workingSince ?? ""} style={{ minWidth: 0 }}>
-            {content}
+        {lastStart ? (
+          <MotionSwap value={workingSince ? "working" : "done"} style={{ minWidth: 0 }}>
+            {(state) => content(state === "working" ? (workingSince ?? lastStart) : undefined)}
           </MotionSwap>
         ) : (
           content(entry.workingSince)
@@ -7006,6 +7009,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             jumping={!!sourceId && openingIndex === null && jumpIndex !== null && jumpIndex >= 0}
             feedEdge={props.feedEdge}
             launchSend={props.launchSend}
+            leaveForEnd={props.leaveForEnd}
             topInset={anchorTopInset}
             barColor={presentedFeed.length ? theme["--color-foreground"] : null}
             pageColor={theme["--color-screen"]}

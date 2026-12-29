@@ -218,11 +218,11 @@ internal class T3SendFlight(
     .map { tile -> PicturePixels.capture(tile)?.let { Picture(tile.box(root), tile.cornerRadius, it) } }
     .toList()
   // What stays in the composer's stack, and where it stood: the other queued messages and the
-  // status strip above them.
+  // status strip above them. An empty strip stood nowhere, so what comes in it has nowhere to come from.
   private val survivors = T3MessageBubbleView.attached.filter {
     it.kind == "queue" && it !== card && it.inside(owner)
   }.mapNotNull { it.queueRow }.plus(
-    listOfNotNull(ReactFindViewUtil.findView(owner, "status-strip"))
+    listOfNotNull((ReactFindViewUtil.findView(owner, "status-strip") as? ViewGroup)?.takeIf { it.childCount > 0 })
   ).associateWith { it.positionIn(root)[1] }
   private val targets = mutableListOf<T3MessageBubbleView>()
   private var lift: Long? = null

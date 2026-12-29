@@ -97,6 +97,9 @@ class T3ListEaseModule : Module() {
       AsyncFunction("launchSend") { view: T3ListEaseView, id: String, kind: String, composer: Int, animate: Boolean, promise: Promise ->
         view.launchSend(id, kind, composer, animate, promise)
       }
+      AsyncFunction("leaveForEnd") { view: T3ListEaseView, composer: Int, promise: Promise ->
+        view.leaveForEnd(composer) { promise.resolve(it) }
+      }
       AsyncFunction("holdEnd") { view: T3ListEaseView, block: Int, duration: Int ->
         view.holdEnd(block, duration)
       }
@@ -177,6 +180,10 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   private var left = 0f
   private var waitsSince = 0L
 
+  /** The reader asked for the end from far up, and the page there follows the one they leave. */
+  private var leavingForEnd = false
+  private var leftAt = 0L
+
   /** When the first page took over from the bars, and where those ended. */
   private var arrivedAt = 0L
   private var barsEnd = 0
@@ -187,13 +194,15 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       canvas.drawBitmap(page, 0f, 0f, null)
       return
     }
+    // The bars are gone before there is text to read through them.
+    val age = SystemClock.uptimeMillis() - arrivedAt
     val shown = if (arrivedAt == 0L) 1f else
-      settle(((SystemClock.uptimeMillis() - arrivedAt) * SETTLE_MS / ARRIVE_MS))
+      settle(maxOf(0L, age - BARS_WAIT_MS) * SETTLE_MS / ARRIVE_MS)
     if (shown < 1f) {
       val layer = canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (255 * shown).roundToInt())
       super.dispatchDraw(canvas)
       canvas.restoreToCount(layer)
-      drawBars(canvas, barsEnd, 1f - shown)
+      drawBars(canvas, barsEnd, 1f - settle(age * SETTLE_MS / BARS_OUT_MS))
       postInvalidateOnAnimation()
       return
     }
@@ -273,10 +282,10 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   }
 
   // The rows of the page the reader leaves are recycled for the end at once.
-  private fun copyLeavingPage(surface: View, composer: View) {
-    val window = appContext.currentActivity?.window ?: return
+  private fun copyLeavingPage(surface: View, composer: View, done: (LeavingPage?) -> Unit) {
+    val window = appContext.currentActivity?.window
     val end = minOf(height, composer.positionIn(this)[1].roundToInt())
-    if (pageBounds.isEmpty || copyingLeave || end <= 0) return
+    if (window == null || pageBounds.isEmpty || copyingLeave || end <= 0) return done(null)
     left = 0f
     waitsSince = 0L
     val page = LeavingPage(Bitmap.createBitmap(width, end, Bitmap.Config.ARGB_8888))
@@ -289,11 +298,12 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     try {
       PixelCopy.request(window, Rect(origin[0], origin[1], origin[0] + width, origin[1] + end), page.pixels, { status ->
         copyingLeave = false
-        if (status == PixelCopy.SUCCESS && destination?.remote == true) leaving = page
+        done(page.takeIf { status == PixelCopy.SUCCESS })
         invalidate()
       }, handler)
     } catch (_: IllegalArgumentException) {
       copyingLeave = false
+      done(null)
     }
   }
 
@@ -434,23 +444,17 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     }
     promotion = null
     val glide = animate && glides()
-    if (!glide) endFlights()
-    if (!queue) {
-      // A touch fling runs in OverScroller, separately from JS scroll animations.
-      (list as? ReactScrollView)?.abortAnimation()
-      (list as? HasFlingAnimator)?.getFlingAnimator()?.cancel()
-      cancelDisclosure()
-      changingScale = false
-      reading = false
-      dragging = false
-    }
+    if (!glide || leavingForEnd) endFlights()
+    if (!queue) settleForEnd(list)
     if (flights.isEmpty() || !queue) {
       val distance = maxOf(0, list.fromEnd() ?: 0)
       val cut = historyCut(distance, list.height - list.paddingBottom - list.paddingTop, resources.displayMetrics.density)
       destination = if (queue && (reading || !following)) null else SendDestination(
         list, content, composer, edge(), rows, distance, cut
       )
-      if (glide && destination?.remote == true) copyLeavingPage(surface, composer)
+      if (glide && destination?.remote == true) copyLeavingPage(surface, composer) {
+        if (it != null && destination?.remote == true) leaving = it
+      }
     }
     spaceEase.reset()
     held?.release()
@@ -461,9 +465,66 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     postInvalidateOnAnimation()
   }
 
+  private fun settleForEnd(list: ScrollView) {
+    // A touch fling runs in OverScroller, separately from JS scroll animations.
+    (list as? ReactScrollView)?.abortAnimation()
+    (list as? HasFlingAnimator)?.getFlingAnimator()?.cancel()
+    cancelDisclosure()
+    changingScale = false
+    reading = false
+    dragging = false
+  }
+
+  /** Scrolling to an end pages away measures every row it passes. From there the page at the
+   * end follows the one on screen instead, as it does for a message. False when it is near. */
+  fun leaveForEnd(tag: Int, started: (Boolean) -> Unit) {
+    val list = list
+    val composer = appContext.findView<View>(tag)
+    val surface = if (composer == null) null else generateSequence<View>(this) { it.parent as? View }
+      .filterIsInstance<ViewGroup>().firstOrNull { composer.inside(it) }
+    if (list == null || composer == null || surface == null || flights.isNotEmpty() || leavingForEnd || !glides() ||
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+        (list.fromEnd() ?: 0) <= list.height - list.paddingBottom) return started(false)
+    copyLeavingPage(surface, composer) { page ->
+      leavingForEnd = page != null && list === this.list && flights.isEmpty() && !dragging
+      if (leavingForEnd) {
+        settleForEnd(list)
+        spaceEase.reset()
+        held?.release()
+        held = null
+        watchedUntil = 0L
+        leftAt = 0L
+        leaving = page
+      }
+      started(leavingForEnd)
+    }
+  }
+
+  private fun stepLeaving(list: ScrollView, content: ViewGroup, now: Long) {
+    val inset = (topInset * resources.displayMetrics.density).roundToInt()
+    val page = (leaving?.pixels?.height ?: 0) - inset
+    list.toEnd()
+    rows.note(content, list.scrollY)
+    if (leftAt == 0L) {
+      if (waitsSince == 0L) waitsSince = now
+      content.translationY = 0f
+      if (now - waitsSince >= LEAVE_WAIT_MS || rows.pageReady(content, pageEnd(list), inset)) leftAt = now
+    }
+    val gone = if (leftAt == 0L) 0f else travel(now - leftAt)
+    left = page * gone
+    content.translationY = page - left
+    if (gone == 1f) {
+      leaving = null
+      leavingForEnd = false
+      aligning = true
+    }
+    postInvalidateOnAnimation()
+  }
+
   private fun endFlights(takeOver: Boolean = false) {
     leaving = null
-    if (flights.isEmpty() || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    if ((flights.isEmpty() && !leavingForEnd) || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    leavingForEnd = false
     list?.let { scroll ->
       val content = scroll.getChildAt(0)
       if (content != null) {
@@ -662,6 +723,10 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       stepFlights(list, content, now)
       return
     }
+    if (leavingForEnd) {
+      stepLeaving(list, content, now)
+      return
+    }
     // A jump or a read-aloud scroll is also a request to leave the end.
     // Preserve its position after JS clears the target.
     if (!following || (list as? HasFlingAnimator)?.getFlingAnimator()?.isRunning == true) reading = true
@@ -685,6 +750,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
         if (spaceEase.step(content, resources.displayMetrics.density, edgeShift = edgeShift, strip = strip)) {
           postInvalidateOnAnimation()
         }
+        content.translationY -= list.owed()
       } else {
         spaceEase.reset()
         content.translationY = edgeShift
@@ -755,15 +821,16 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     val density = resources.displayMetrics.density
     val folding = revealing && glides()
     val viewport = if (folding) list.height - list.paddingBottom else list.height
-    val body = if (folding) fold?.body else null
+    val body = if (folding) fold?.body else if (glide) rows.unfolding else null
     if (rowEase.step(viewport, density, now, watching && fold == null, anchor,
         folding, (topInset * density).roundToInt(), revealing && fold?.returning == true,
         fold?.pace ?: 1f, body)) moving = true
-    if (body != null) content.translationY = -(fold?.ahead ?: 0).toFloat()
+    if (folding && body != null) content.translationY = -(fold?.ahead ?: 0).toFloat()
     if (anchor != null) {
       val reserve = if (card == null) 0 else {
         val measured = rows.measuredAfter(card)
-        val actual = content.height - rows[card].top - card.height
+        val unfolded = if (card === rows.unfolding) rows.late else 0
+        val actual = content.height - rows[card].top - card.height + unfolded
         val correction = promoted.correction(actual, measured)
         // The wait, footer and actions can all unmount on separate commits.
         // Hand back only once the real rows occupy the reserved space.
@@ -774,6 +841,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
         } else correction
       }
       if (spaceEase.step(content, density, anchor, reserve = reserve)) moving = true
+      content.translationY -= list.owed()
     } else if (held == null) {
       spaceEase.reset()
       if (!revealing) content.translationY = 0f
@@ -785,6 +853,9 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
 
   /** The first message stays at the top until the reply has filled the screen below it. */
   private fun ScrollView.heldAtTop() = pinned && (getChildAt(0)?.height ?: 0) <= height
+
+  /** How far the list has yet to scroll for a row that opens. */
+  private fun ScrollView.owed() = ((fromEnd() ?: 0) + rows.late).coerceIn(0, maxOf(0, rows.late))
 
   /** Without a cue the transcript is settling, or the reader wants no motion. */
   private fun glides() = cue != null && ValueAnimator.areAnimatorsEnabled()
@@ -814,7 +885,9 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     const val JUMP_WAIT_MS = 600L
     /** Longer than any gap a complete page follows, and short enough not to seem stuck. */
     const val HOLD_LIMIT_MS = 600L
-    const val ARRIVE_MS = 260L
+    const val ARRIVE_MS = 220L
+    const val BARS_OUT_MS = 140L
+    const val BARS_WAIT_MS = 50L
     /** The rows at the end mount within a few frames. The message must not seem stuck. */
     const val LEAVE_WAIT_MS = 250L
     /** Between the feed's end and the first control over the composer. */
@@ -1021,13 +1094,18 @@ internal class Disclosure(
 }
 
 /** Whether something in this row opens and closes by its own animated height. */
-private fun View.eases() = descendants().any {
+private fun View.eases() = foldBodies().any()
+
+/** Whether it is doing so now. An open body is as high as what is in it. */
+internal fun View.unfolds() = foldBodies().any { it.height != it.getChildAt(0)?.height }
+
+private fun View.foldBodies() = descendants().filterIsInstance<ViewGroup>().filter {
   it.getTag(com.facebook.react.R.id.view_tag_native_id) == "fold-body"
 }
 
 internal const val FOLD_CLOSE_PACE = 4f / 3f
 private const val FOLD_LIMIT_MS = 1200L
-private const val LATE_FRAMES = 5
+internal const val LATE_FRAMES = 5
 private const val LEAD = 24
 
 /** A second press counts for 500 ms. The rest is the way from the touch to here. */

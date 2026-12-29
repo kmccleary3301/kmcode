@@ -1,5 +1,10 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
-import { SendPresentation, type LaunchSend, type SendKind } from "./send-presentation";
+import {
+  SendPresentation,
+  type LaunchSend,
+  type LeaveForEnd,
+  type SendKind,
+} from "./send-presentation";
 import { InlineQueue, QueueHandoff } from "./ThreadQueueControl";
 import { ComposerSlot } from "./ComposerSlot";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -800,6 +805,7 @@ function ThreadDetailBody(
   }, [editingRunId, composerEditorRef]);
   const listRef = useRef<LegendListRef>(null);
   const launchSend = useRef<LaunchSend>(null);
+  const leaveForEnd = useRef<LeaveForEnd>(null);
   const [feedEdge, setFeedEdge] = useState(-1);
   const bindFeedEdge = useCallback((view: ViewInstance | null) => {
     setFeedEdge(findNodeHandle(view) ?? -1);
@@ -1906,9 +1912,15 @@ function ThreadDetailBody(
 
   const handleScrollToEnd = () => {
     void Haptics.selectionAsync();
-    void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => {
-      freeze.set(false);
-    });
+    const scroll = (carried: boolean) => {
+      void scrollMessageToEnd({ animated: !carried && !reduceMotion, closeKeyboard: false }).catch(
+        () => freeze.set(false),
+      );
+    };
+    const edge = findNodeHandle(composerEdge.current);
+    const leaving = reduceMotion ? undefined : leaveForEnd.current?.(edge ?? -1);
+    if (leaving) void leaving.then(scroll, () => scroll(false));
+    else scroll(false);
   };
 
   const isDarkMode = themeAppearance === "dark";
@@ -2026,6 +2038,7 @@ function ThreadDetailBody(
     listRef,
     feedEdge,
     launchSend,
+    leaveForEnd,
     sends,
     freeze,
     anchorMessageId,

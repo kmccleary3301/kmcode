@@ -22,7 +22,7 @@ import { withUniwind } from "uniwind";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { useDisclosureLayout } from "../../components/ui/ListMotion";
+import { useListMotion } from "../../components/ui/ListMotion";
 import {
   CONTROL_ENTERING,
   CONTROL_EXITING,
@@ -203,7 +203,8 @@ function WorkingControl(props: FloatingWorkingControlProps) {
     width: capsuleWidth.value ?? 0,
   }));
 
-  const capsuleLayout = useDisclosureLayout();
+  // It is measured twice before its label has a width. That must not slide it in from the side.
+  const capsuleLayout = useListMotion({ hasRows: hasCapsule, horizontal: true });
 
   // Pressing "Scroll to end" hides it, so it must act on release, not press-in: React Native's
   // responder stays on a view removed mid-touch, and the next tap (often Send) is lost.

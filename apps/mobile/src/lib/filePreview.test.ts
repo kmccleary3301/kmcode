@@ -672,6 +672,7 @@ describe("ThreadFeed previews", () => {
             feedEdge: -1,
             sends: new SendPresentation(),
             launchSend: { current: null },
+            leaveForEnd: { current: null },
             environmentId: EnvironmentId.make("environment-1"),
             threadId,
             detailRef: null,

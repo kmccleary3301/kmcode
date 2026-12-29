@@ -1,4 +1,4 @@
-import type { LaunchSend } from "./send-presentation";
+import type { LaunchSend, LeaveForEnd } from "./send-presentation";
 import type { ReactNode, Ref } from "react";
 
 export interface ListEaseProps {
@@ -24,6 +24,7 @@ export interface ListEaseProps {
   readonly pageColor: string;
   readonly placedScale: number;
   readonly launchSend: Ref<LaunchSend>;
+  readonly leaveForEnd: Ref<LeaveForEnd>;
   readonly children: ReactNode;
 }
 

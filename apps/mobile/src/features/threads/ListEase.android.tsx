@@ -8,12 +8,13 @@ import {
   type ViewStyle,
 } from "react-native";
 
-import type { LaunchSend } from "./send-presentation";
+import type { LaunchSend, LeaveForEnd } from "./send-presentation";
 import { HoldListEndContext } from "./holdListEndContext";
 import type { ListEaseProps } from "./ListEase";
 
 interface NativeListEaseRef {
   readonly launchSend: LaunchSend;
+  readonly leaveForEnd: LeaveForEnd;
   readonly holdEnd: (block: number, duration: number) => Promise<void>;
 }
 
@@ -44,6 +45,12 @@ export function ListEase(props: ListEaseProps) {
     (): LaunchSend =>
       (...args) =>
         native.current?.launchSend(...args) ?? Promise.resolve(false),
+    [],
+  );
+  useImperativeHandle(
+    props.leaveForEnd,
+    (): LeaveForEnd => (composer) =>
+      native.current?.leaveForEnd(composer) ?? Promise.resolve(false),
     [],
   );
   const holdEnd = useCallback((block: ViewInstance | null, duration: number) => {

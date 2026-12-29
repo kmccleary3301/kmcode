@@ -9,10 +9,16 @@ export const ARRIVE_MS = 320;
 export const ROW_STAGGER_MS = 36;
 export const MAX_ROW_DELAY_MS = ROW_STAGGER_MS * 4;
 export const ARRIVE_EASING = "cubic-bezier(0.33, 1, 0.68, 1)";
-/** One view for another in the same place: the old one fades out as the new one fades in. */
+/**
+ * One view for another in the same place. The old one is all but gone before the new one shows, so
+ * no two texts are read over each other.
+ */
 export const FADE_EASING = "cubic-bezier(0.23, 1, 0.32, 1)";
 export const FADE_IN_MS = 180;
 export const FADE_OUT_MS = 120;
+export const FADE_WAIT_MS = 40;
+export const FADES_IN = [{ opacity: 0 }, { opacity: 1 }];
+export const FADES_OUT = [{ opacity: 1 }, { opacity: 0 }];
 export const MOTION_MS = 280;
 /** What a press unfolds and folds: the panel, the rows around it and its chevron share a clock. */
 export const OPEN_MS = 400;

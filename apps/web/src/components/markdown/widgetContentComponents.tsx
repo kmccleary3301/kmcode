@@ -42,6 +42,14 @@ const meter = S.Struct({
   max,
   segments: S.optionalKey(S.Int.check(S.isBetween({ minimum: 1, maximum: 20 }))),
 });
+const metric = S.Struct({
+  label: text,
+  value,
+  max,
+  delta: S.optionalKey(value),
+  tone,
+  trend: S.optionalKey(series),
+});
 const chart = S.Struct({
   title,
   unit: S.optionalKey(text),
@@ -101,18 +109,22 @@ export const WIDGET_CONTENT_COMPONENTS = {
     "Grid",
     (p) => <UI.Grid {...p} />,
   ),
-  MetricGroup: register(container, "Metrics", ({ children }) => (
-    <UI.MetricGroup>{children}</UI.MetricGroup>
-  )),
-  Metric: register(
+  MetricGroup: register(
     S.Struct({
-      label: text,
-      value,
-      max,
-      delta: S.optionalKey(value),
-      tone,
-      trend: S.optionalKey(series),
+      items: S.optionalKey(S.mutable(S.Array(metric)).check(S.isBetweenLength(1, 50))),
     }),
+    "Metrics",
+    ({ items, children }) => (
+      <UI.MetricGroup>
+        {items?.map((item) => (
+          <UI.Metric key={item.label} {...item} />
+        ))}
+        {children}
+      </UI.MetricGroup>
+    ),
+  ),
+  Metric: register(
+    metric,
     (p) => p.label,
     (p) => <UI.Metric {...p} />,
   ),

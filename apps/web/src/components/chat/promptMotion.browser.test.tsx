@@ -481,7 +481,9 @@ function Dock() {
         <div
           data-composer-status-bumps=""
           style={{ position: "absolute", bottom: "100%", height: 26, width: 300 }}
-        />
+        >
+          <div data-composer-status-bump="" style={{ width: 80, height: 26 }} />
+        </div>
         <div data-slot="composer-host" style={{ height: 200 }}>
           <div ref={ref} data-chat-composer-surface="">
             <div
@@ -523,11 +525,19 @@ it("cuts what leaves at the task tab, also when the field closes in two steps", 
   for (let time = 0; time < 240; time += 20) {
     for (const clock of clocks) clock.currentTime = time;
     const top = tabs.getBoundingClientRect().top;
-    const below = parseFloat(shell!.style.clipPath.replace("inset(", "").split(" ")[2]!);
-    expect(shell!.getBoundingClientRect().bottom - below, `${time} ms`).toBeCloseTo(top, 0);
-    // The line over the tabs in the way out of the field.
-    const line = parseFloat(open!.style.clipPath.split(",")[2]!.trim().split(" ")[1]!);
-    expect(open!.getBoundingClientRect().top + line, `${time} ms`).toBeCloseTo(top, 0);
+    const reach = tabs.firstElementChild!.getBoundingClientRect().right;
+    for (const pane of [shell!, open!]) {
+      const corners = pane.style.clipPath
+        .slice("polygon(".length, -1)
+        .split(",")
+        .map((corner) => corner.trim().split(" ").map(parseFloat) as [number, number]);
+      const from = pane.getBoundingClientRect().top;
+      // Over the tab it ends at the top of the tab, and beside it at the glass.
+      const [glass, lid] = corners.slice(-3) as [[number, number], [number, number]];
+      expect(lid[0]).toBeCloseTo(reach, 0);
+      expect(from + lid[1], `${time} ms`).toBeCloseTo(top, 0);
+      expect(from + glass[1], `${time} ms`).toBeCloseTo(top + 26, 0);
+    }
     // Only the cut moves. What it lets through is on its own way.
     for (const node of held) expect(node.getBoundingClientRect().top).toBeCloseTo(0, 0);
   }

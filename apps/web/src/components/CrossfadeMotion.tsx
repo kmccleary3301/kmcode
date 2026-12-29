@@ -1,5 +1,13 @@
 import { Component, type RefObject } from "react";
-import { ARRIVE_EASING, CLOSE_MS, FEEDBACK_MS, motionPreference } from "~/lib/motion";
+import {
+  FADES_IN,
+  FADES_OUT,
+  FADE_EASING,
+  FADE_IN_MS,
+  FADE_OUT_MS,
+  FADE_WAIT_MS,
+  motionPreference,
+} from "~/lib/motion";
 import { captureGhost, type PageGhost } from "~/lib/pageGhost";
 
 interface CrossfadeMotionProps {
@@ -31,16 +39,16 @@ export class CrossfadeMotion extends Component<CrossfadeMotionProps> {
     if (!left?.home.isConnected) return;
     const { node, cover } = left.ghost;
     cover(left.home);
-    const leave = node.animate([{ opacity: 1 }, { opacity: 0 }], {
-      duration: FEEDBACK_MS,
-      easing: "linear",
+    const leave = node.animate(FADES_OUT, {
+      duration: FADE_OUT_MS,
+      easing: FADE_EASING,
       fill: "forwards",
     });
     leave.onfinish = leave.oncancel = () => node.remove();
-    this.props.target.current?.animate([{ opacity: 0 }, { opacity: 1 }], {
-      duration: CLOSE_MS,
-      delay: FEEDBACK_MS / 2,
-      easing: ARRIVE_EASING,
+    this.props.target.current?.animate(FADES_IN, {
+      duration: FADE_IN_MS,
+      delay: FADE_WAIT_MS,
+      easing: FADE_EASING,
       fill: "backwards",
     });
   }

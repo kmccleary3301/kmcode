@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { useAtomValue } from "@effect/atom-react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { T, useGT } from "gt-react";
 import {
   CheckIcon,
   CircleDashedIcon,
@@ -22,7 +22,7 @@ import { useState } from "react";
 
 import { AsciiLoader } from "~/components/ui/ascii-loader";
 import { LiveViewPausedNote, useSubagentLiveContent } from "../../hooks/useSubagentLiveContent";
-import { usePresence } from "~/lib/motion";
+import { usePresence, usePresentList } from "~/lib/motion";
 import { useChildThreadLiveStep } from "./childThreadSteps";
 import { useThreadVisibleTurnItems } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -32,7 +32,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
 import { AgentElapsed } from "./AgentElapsed";
 import { RollingText } from "./RollingText";
-import type { MessageResolver } from "~/i18n/messages";
+import { useHeldSubagentActivity } from "./useHeldSubagentActivity";
 
 const EMPTY_SUBAGENTS: ReadonlyArray<OrchestrationV2Subagent> = [];
 
@@ -65,6 +65,8 @@ function canStopAppOwnedSubagent(
   return agent.origin === "app_owned" && agent.childThreadId !== null;
 }
 
+const subagentId = (agent: OrchestrationV2Subagent) => agent.id;
+
 function subagentName(agent: OrchestrationV2Subagent) {
   return (
     subagentDisplayName({
@@ -73,32 +75,6 @@ function subagentName(agent: OrchestrationV2Subagent) {
       title: agent.title,
     }) || agent.model
   );
-}
-
-function compactActivity(value: string | undefined): string | null {
-  const text = value?.replace(/\s+/gu, " ").trim();
-  if (!text) return null;
-  return text.length > 160 ? `${text.slice(0, 157)}…` : text;
-}
-
-function statusLabel(status: OrchestrationV2Subagent["status"], resolve: MessageResolver): string {
-  switch (status) {
-    case "pending":
-      return resolve(msg("Queued"));
-    case "running":
-      return resolve(msg("Working"));
-    case "waiting":
-      return resolve(msg("Waiting"));
-    case "completed":
-      return resolve(msg("Done"));
-    case "failed":
-      return resolve(msg("Failed"));
-    case "cancelled":
-    case "interrupted":
-      return resolve(msg("Stopped"));
-    case "idle":
-      return resolve(msg("Idle"));
-  }
 }
 
 function ComposerWorkingHubPanel({
@@ -135,8 +111,9 @@ function ComposerWorkingHubPanel({
   }
   if (!active && isOpen) setIsOpen(false);
   const turnItems = useThreadVisibleTurnItems(isOpen ? threadRef : null);
-  if (!hub.mounted) return null;
   const entries = active ? liveEntries : lastLiveEntries;
+  const rows = usePresentList(entries, subagentId, isOpen);
+  if (!hub.mounted) return null;
   const liveContentBySubagent = new Map<
     OrchestrationV2Subagent["id"],
     OrchestrationV2SubagentLiveContent
@@ -299,10 +276,11 @@ function ComposerWorkingHubPanel({
               </button>
             ) : null}
           </div>
-          <ul className="flex flex-col gap-1">
-            {entries.map((agent) => (
+          <ul>
+            {rows.map(({ item: agent, key, exiting }) => (
               <ComposerWorkingHubRow
-                key={agent.id}
+                key={key}
+                exiting={exiting}
                 environmentId={environmentId}
                 agent={agent}
                 liveContent={liveContentBySubagent.get(agent.id) ?? null}
@@ -325,6 +303,7 @@ function ComposerWorkingHubRow({
   environmentId,
   agent,
   liveContent: persisted,
+  exiting,
   stopping,
   canStop,
   onStop,
@@ -332,12 +311,12 @@ function ComposerWorkingHubRow({
   readonly environmentId: EnvironmentId;
   readonly agent: OrchestrationV2Subagent;
   readonly liveContent: OrchestrationV2SubagentLiveContent | null;
+  readonly exiting: boolean;
   readonly stopping: boolean;
   readonly canStop: boolean;
   readonly onStop: () => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const status = orchestrationV2SubagentDisplayStatus(agent);
   const name = subagentName(agent) || gt`Subagent`;
   const { liveContent, rateLimited } = useSubagentLiveContent(
@@ -349,70 +328,75 @@ function ComposerWorkingHubRow({
     },
   );
   const liveStep = useChildThreadLiveStep(environmentId, agent.childThreadId);
-  const activity = compactActivity(
-    liveStep ?? (liveContent?.kind === "assistant" ? liveContent.text : agent.progress),
-  );
+  const activity = useHeldSubagentActivity({
+    subagentId: agent.id,
+    status,
+    liveContent,
+    // An agent that runs in its own thread can report nothing here. Its last call says it.
+    progress: agent.progress ?? liveStep,
+    task: agent.prompt,
+  });
   return (
-    <li className="cursor-composer-hub-row">
-      <span className="flex size-3.5 shrink-0 items-center justify-center" aria-hidden="true">
-        {isOrchestrationV2WorkActive(status) ? (
-          <AsciiLoader />
-        ) : status === "completed" ? (
-          <CheckIcon className="size-3.5 text-muted-foreground" />
-        ) : status === "failed" ? (
-          <CircleXIcon className="size-3.5 text-destructive" />
-        ) : status === "cancelled" || status === "interrupted" ? (
-          <CircleXIcon className="size-3.5 text-muted-foreground" />
-        ) : (
-          <CircleDashedIcon className="size-3.5 text-muted-foreground" />
-        )}
-      </span>
-      <span className="max-w-[40%] min-w-0 shrink-0 truncate font-medium text-xs text-foreground">
-        {name}
-      </span>
-      <span aria-hidden="true" className="shrink-0 text-muted-foreground/60">
-        ·
-      </span>
-      <span
-        className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
-        data-composer-hub-activity="true"
-      >
-        {rateLimited ? (
-          <LiveViewPausedNote />
-        ) : (
-          <RollingText text={activity ?? statusLabel(status, m)} />
-        )}
-      </span>
-      {agent.startedAt ? (
-        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-          <span aria-hidden className="me-1.5 text-muted-foreground/60">
+    <li className="cursor-composer-hub-item" data-exiting={exiting || undefined} inert={exiting}>
+      <div>
+        <div className="cursor-composer-hub-row">
+          <span className="flex size-3.5 shrink-0 items-center justify-center" aria-hidden="true">
+            {isOrchestrationV2WorkActive(status) ? (
+              <AsciiLoader />
+            ) : status === "completed" ? (
+              <CheckIcon className="size-3.5 text-muted-foreground" />
+            ) : status === "failed" ? (
+              <CircleXIcon className="size-3.5 text-destructive" />
+            ) : status === "cancelled" || status === "interrupted" ? (
+              <CircleXIcon className="size-3.5 text-muted-foreground" />
+            ) : (
+              <CircleDashedIcon className="size-3.5 text-muted-foreground" />
+            )}
+          </span>
+          <span className="max-w-[40%] min-w-0 shrink-0 truncate font-medium text-xs text-foreground">
+            {name}
+          </span>
+          <span aria-hidden="true" className="shrink-0 text-muted-foreground/60">
             ·
           </span>
-          <AgentElapsed
-            agent={{
-              status,
-              startedAt: DateTime.formatIso(agent.startedAt),
-              completedAt: agent.completedAt ? DateTime.formatIso(agent.completedAt) : null,
-            }}
-            compact
-          />
-        </span>
-      ) : null}
-      {canStop ? (
-        <button
-          type="button"
-          aria-label={gt`Stop ${{ name }}`}
-          disabled={stopping}
-          onClick={onStop}
-          className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:text-destructive disabled:pointer-events-none disabled:opacity-50"
-        >
-          {stopping ? (
-            <LoaderCircleIcon aria-hidden className="size-3 animate-spin" />
-          ) : (
-            <SquareIcon aria-hidden className="size-3 fill-current" />
-          )}
-        </button>
-      ) : null}
+          <span
+            className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
+            data-composer-hub-activity="true"
+          >
+            {rateLimited ? <LiveViewPausedNote /> : <RollingText text={activity} />}
+          </span>
+          {agent.startedAt ? (
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+              <span aria-hidden className="me-1.5 text-muted-foreground/60">
+                ·
+              </span>
+              <AgentElapsed
+                agent={{
+                  status,
+                  startedAt: DateTime.formatIso(agent.startedAt),
+                  completedAt: agent.completedAt ? DateTime.formatIso(agent.completedAt) : null,
+                }}
+                compact
+              />
+            </span>
+          ) : null}
+          {canStop ? (
+            <button
+              type="button"
+              aria-label={gt`Stop ${{ name }}`}
+              disabled={stopping}
+              onClick={onStop}
+              className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:text-destructive disabled:pointer-events-none disabled:opacity-50"
+            >
+              {stopping ? (
+                <LoaderCircleIcon aria-hidden className="size-3 animate-spin" />
+              ) : (
+                <SquareIcon aria-hidden className="size-3 fill-current" />
+              )}
+            </button>
+          ) : null}
+        </div>
+      </div>
     </li>
   );
 }

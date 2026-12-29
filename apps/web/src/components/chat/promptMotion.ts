@@ -367,20 +367,28 @@ function fly(
   };
   // Only ink and the selected photos can leave through the draft well. The shell and
   // the queue controls are always cut at the upper edge of the glass.
-  // What stands on the glass, the task tabs above all, covers what passes behind it as well.
-  const dockHeight = (top: number) => {
+  // What stands on the glass covers what passes behind it as well. The task tabs only do as far
+  // as they reach: a message goes up beside them in full view.
+  const dockOf = (top: number) => {
     const shell = host.closest<HTMLElement>('[data-slot="composer-shell"]') ?? host;
-    const tabs = shell.querySelector<HTMLElement>("[data-composer-status-bumps]");
-    return (
-      top -
-      shell.getBoundingClientRect().top +
-      (tabs && getComputedStyle(tabs).position === "absolute" ? tabs.offsetHeight : 0)
-    );
+    const banner = top - shell.getBoundingClientRect().top;
+    const strip = shell.querySelector<HTMLElement>("[data-composer-status-bumps]");
+    if (!strip || getComputedStyle(strip).position !== "absolute")
+      return { banner, tabs: 0, reach: 0 };
+    const last = [...strip.querySelectorAll("[data-composer-status-bump]")].at(-1);
+    return {
+      banner,
+      tabs: strip.offsetHeight,
+      reach: Math.min(
+        strip.getBoundingClientRect().right,
+        last?.getBoundingClientRect().right ?? 0,
+      ),
+    };
   };
   const clip = () => {
     if (!layer || !well) return;
     const r = host.getBoundingClientRect();
-    const dock = dockHeight(r.top);
+    const dock = dockOf(r.top);
     const base = viewport?.getBoundingClientRect();
     const top = Math.max(0, base?.top ?? 0);
     const left = base?.left ?? r.left;
@@ -392,11 +400,15 @@ function fly(
     const by = moves?.by ?? 0;
     const room = Math.abs(by);
     const y = r.top;
-    const edge = y - dock;
+    const edge = y - dock.banner;
+    const over = edge - dock.tabs;
+    const beside = Math.min(right, Math.max(left, dock.reach));
     const bottom = room + Math.max(y, source.bottom, ...photos.map((photo) => photo.source.bottom));
-    const mask = `inset(${-room}px 0 ${view.innerHeight - edge}px)`;
+    const above = `${left}px ${-room}px,${right}px ${-room}px,${right}px ${edge}px`;
+    const tabs = `${beside}px ${edge}px,${beside}px ${over}px,${left}px ${over}px`;
+    const mask = `polygon(${above},${tabs})`;
     // The field and what is above its dock, joined by a line with no width.
-    const opening = `polygon(${left}px ${-room}px,${right}px ${-room}px,${right}px ${edge}px,${r.right}px ${edge}px,${r.right}px ${bottom}px,${r.left}px ${bottom}px,${r.left}px ${y}px,${r.right}px ${y}px,${r.right}px ${edge}px,${left}px ${edge}px)`;
+    const opening = `polygon(${above},${r.right}px ${edge}px,${r.right}px ${bottom}px,${r.left}px ${bottom}px,${r.left}px ${y}px,${r.right}px ${y}px,${r.right}px ${edge}px,${tabs})`;
     for (const node of [layer, well])
       node.style.clipPath = `inset(${top}px ${view.innerWidth - right}px 0 ${left}px)`;
     // The field is only open while nothing new stands in it.

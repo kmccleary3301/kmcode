@@ -181,8 +181,18 @@ function MarkdownTable({
   );
 
   return (
-    <div ref={containerRef} className="chat-markdown-table-container group/table relative">
-      <ScrollArea radius="none" chainVerticalScroll scrollFade className="w-full max-w-full">
+    <div
+      ref={containerRef}
+      data-growing={!finalized || undefined}
+      className="chat-markdown-table-container group/table relative"
+    >
+      {/* A column that slides to its new place reads as overflow. The edge waits for the last row. */}
+      <ScrollArea
+        radius="none"
+        chainVerticalScroll
+        scrollFade={finalized}
+        className="w-full max-w-full"
+      >
         {children}
       </ScrollArea>
       {/* Over the heading row, like a code block's actions, so the table takes only its own room. */}

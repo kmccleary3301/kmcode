@@ -109,13 +109,17 @@ export type GroupedThreadFeedRow = ThreadFeedRow & {
   readonly interruptsReply: boolean;
 };
 
+/** Whether this row is words from the agent. */
+export const isReply = (
+  row: ThreadFeedRow | undefined,
+): row is Extract<ThreadFeedRow, { type: "message" }> =>
+  row?.type === "message" && row.message.role === "assistant";
+
 export function adjacentAssistantReply(rows: readonly ThreadFeedRow[], index: number) {
   const row = rows[index];
-  if (row?.type !== "message" || row.message.role !== "assistant") return false;
+  if (!isReply(row)) return false;
   const sameRun = (other: ThreadFeedRow | undefined) =>
-    other?.type === "message" &&
-    other.message.role === "assistant" &&
-    other.message.runId === row.message.runId;
+    isReply(other) && other.message.runId === row.message.runId;
   return sameRun(rows[index - 1]) || sameRun(rows[index + 1]);
 }
 
@@ -138,6 +142,10 @@ export function waitingRows(rows: readonly ThreadFeedRow[]) {
 }
 
 type WaitRow = Extract<GroupedThreadFeedRow, { type: "thinking" }>;
+type LaunchStep = Extract<GroupedThreadFeedRow, { type: "activity-group" }>["activities"][number];
+
+/** Words up for less than this were not read. What follows fades from the ones before them. */
+const READ_MS = 120;
 
 // LegendList can mount an inserted cell either in the data commit or just after it.
 // A cell consumes its arrival once. Scrolling, a fold reopening or a thread switch
@@ -147,10 +155,16 @@ export class TranscriptArrivals {
 
   private readonly known = new Set<string>();
   private readonly pending = new Map<string, { index: number; at: number }>();
-  /** What the live row last said. The step that takes its place fades from it. */
-  private words: string | undefined;
-  private waiting: { index: number; row: WaitRow } | null = null;
-  private successor: { id: string; wait: WaitRow; at: number } | null = null;
+  /** What the live row says, and what it said before that. */
+  private words: { now: string; before: string; since: number; grows: boolean } | undefined;
+  private waiting: { index: number; row: WaitRow; since: number } | null = null;
+  /** The slot a wait gave up in the last commit. The steps below it come in after its own. */
+  private handed: { index: number; at: number } | null = null;
+  private launch: { id: string; step: LaunchStep; level: number; at: number } | null = null;
+  /** The newest tool step, to tell how far it had faded in. */
+  private tool: { id: string; at: number } | null = null;
+  private rows: readonly GroupedThreadFeedRow[] = [];
+  private successor: { id: string; wait: WaitRow; at: number; since: number } | null = null;
   private live = false;
   private initialized = false;
   private lastOrdinal = -1;
@@ -166,16 +180,64 @@ export class TranscriptArrivals {
     return !this.known.has(row.id) && (ordinal === undefined || ordinal > this.lastOrdinal);
   }
 
+  /** The words the reader last saw in the live row. The step that takes its place fades from them. */
   get said() {
-    return this.words;
+    const { words } = this;
+    return words && performance.now() - words.since < READ_MS ? words.before : words?.now;
   }
 
-  say(words: string) {
-    this.words = words;
+  /** A thought that [grows] stays the same line, however fast its words come. */
+  say(now: string, grows = false) {
+    if (now === this.words?.now) return;
+    if (grows && this.words?.grows) this.words.now = now;
+    else this.words = { now, before: this.said ?? now, since: performance.now(), grows };
   }
 
   showWait(index: number, row: WaitRow) {
-    this.waiting = { index, row };
+    this.waiting = { index, row, since: this.waiting?.since ?? performance.now() };
+  }
+
+  /** How far the wait had faded in when its step came. */
+  get waited() {
+    const since = this.waiting?.since ?? this.successor?.since;
+    return since === undefined ? 1 : Math.min(1, (performance.now() - since) / MOBILE_MOTION.enter);
+  }
+
+  followsWait(index: number) {
+    if (this.waiting) return this.live && index > this.waiting.index;
+    return (
+      this.handed !== null &&
+      index > this.handed.index &&
+      performance.now() - this.handed.at <= MOBILE_MOTION.enter
+    );
+  }
+
+  /** The step that started a group of agents and stood where the group stands now. */
+  launching(rows: readonly GroupedThreadFeedRow[], index: number) {
+    const { launch } = this;
+    if (launch?.id === rows[index]?.id && launch)
+      return performance.now() - launch.at <= MOBILE_MOTION.enter ? launch : null;
+    return this.live ? this.launcher(rows, index) : null;
+  }
+
+  private launcher(rows: readonly GroupedThreadFeedRow[], index: number) {
+    const row = rows[index];
+    const before = this.rows[index];
+    return row?.type === "activity-group" &&
+      row.activities[0]?.projectedItem.item.type === "subagent" &&
+      this.fresh(row) &&
+      before?.type === "activity-group" &&
+      before.activities.length === 1 &&
+      before.activities[0]!.projectedItem.item.type === "dynamic_tool" &&
+      !rows.some(({ id }) => id === before.id)
+      ? {
+          step: before.activities[0]!,
+          level:
+            this.tool?.id === before.id
+              ? Math.min(1, (performance.now() - this.tool.at) / MOBILE_MOTION.appear)
+              : 1,
+        }
+      : null;
   }
 
   // The replacement can mount either before or after the list commits the new data.
@@ -188,12 +250,7 @@ export class TranscriptArrivals {
       return this.successor.wait;
     const wait = this.waiting;
     if (!this.live || !wait || index !== wait.index) return null;
-    if (
-      row.type !== "activity-group" &&
-      row.type !== "work-toggle" &&
-      !(row.type === "message" && row.message.role === "assistant")
-    )
-      return null;
+    if (row.type !== "activity-group" && row.type !== "work-toggle" && !isReply(row)) return null;
     const runId = row.type === "message" ? row.message.runId : row.runId;
     return (wait.row.runId === null || wait.row.runId === runId) &&
       (!this.known.has(row.id) || row.id === wait.row.id || row.id === LIVE_ACTIVITY_ROW_ID)
@@ -208,16 +265,27 @@ export class TranscriptArrivals {
       const next = rows[slot];
       if (next?.type !== "thinking") {
         const wait = next && this.replacesWait(next, slot);
-        if (wait) this.successor = { id: next.id, wait, at: now };
+        if (wait) {
+          this.successor = { id: next.id, wait, at: now, since: this.waiting.since };
+          this.handed = { index: slot, at: now };
+        }
         this.waiting = null;
       }
     }
+    if (live || this.live) {
+      for (let place = 0; place < rows.length; place++) {
+        const launch = this.launcher(rows, place);
+        if (launch) this.launch = { id: rows[place]!.id, ...launch, at: now };
+      }
+    }
+    this.rows = rows;
     if (!live && !this.live) this.successor = null;
     let index = 0;
     let lastOrdinal = this.lastOrdinal;
     for (const row of rows) {
       if (this.initialized && (this.live || live) && this.fresh(row)) {
         this.pending.set(row.id, { index: index++, at: now });
+        if (row.type === "activity-group") this.tool = { id: row.id, at: now };
       }
       this.known.add(row.id);
       lastOrdinal = Math.max(lastOrdinal, this.ordinal(row) ?? -1);
@@ -290,8 +358,7 @@ export function createThreadFeedGrouping() {
               index - 1 === options.setupAnchorIndex ? undefined : groupingMessage(index - 1),
               index === options.setupAnchorIndex ? undefined : groupingMessage(index + 1),
             );
-      const assistant =
-        entry.type === "message" && entry.message.role === "assistant" ? entry.message : null;
+      const assistant = isReply(entry) ? entry.message : null;
       const terminalAssistant = assistant !== null && terminalAnswers.has(assistant.id);
       const failedRun =
         terminalAssistant &&

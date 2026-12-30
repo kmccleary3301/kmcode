@@ -256,6 +256,24 @@ class ListEaseTest {
     assertFalse(rows.pageReady(content, 600))
   }
 
+  /** A long reply leaves the screen by the space under its last line. */
+  @Test
+  fun theEndOfAReplyInViewIsNotAReplyYetToCome() {
+    containers.removeAllViews()
+    val reply = FrameLayout(context)
+    reply.setTag(com.facebook.react.R.id.view_tag_native_id, "thread-markdown")
+    containers.addView(reply)
+    reply.layout(0, 0, 300, 680)
+    val text = line(0, 640)
+    containers.removeView(text)
+    reply.addView(text)
+    line(680, 1200)
+    rows.note(content, 650)
+    assertTrue(rows.pageReady(content, 400))
+    reply.removeView(text)
+    assertFalse(rows.pageReady(content, 400))
+  }
+
   @Test
   fun aMeasuredTableWaitsForItsVisibleSegmentsEvenBesideAnotherMessage() {
     containers.removeAllViews()
@@ -454,6 +472,67 @@ class ListEaseTest {
     }
   }
 
+  /** The inset under the list can follow the card some frames later. */
+  @Test
+  fun thePageFollowsACardOverTheComposer() {
+    for (card in listOf(500, -500)) for (late in listOf(0, 3)) {
+      space.reset()
+      content.bottom = 1000
+      content.translationY = 0f
+      rows.note(content, 1000)
+      rows.note(content, 1000)
+      var scroll = 1000
+      var shown = 0f
+      for (index in 0..40) {
+        ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+        if (index == late) scroll += card
+        val edge = if (index < late) -card.toFloat() else if (late > 0 && index == late) 0f else null
+        rows.note(content, scroll)
+        space.step(content, 2.625f, anchor = 0, edgeShift = edge, card = if (index == 0) card else 0)
+        val next = content.translationY - (scroll - 1000)
+        if (index == 0) assertEquals("$card $late", 0f, next, 1f)
+        assertTrue("$card $late: $shown to $next", kotlin.math.abs(next - shown) <= 80f)
+        shown = next
+      }
+      assertEquals("$card $late", -card.toFloat(), shown, 0.6f)
+    }
+  }
+
+  /** "Thinking" goes as an approval arrives, a frame or more behind it. */
+  @Test
+  fun aRowThatGoesWithACardDoesNotSendThePagePastItsEnd() {
+    val lift = CardLift()
+    lift.start(600)
+    var shown = lift.step()
+    var taken = 0f
+    for (index in 1..24) {
+      ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+      if (index == 4) {
+        lift.step()
+        assertTrue(lift.take(-90f))
+        taken = 90f
+      }
+      val next = lift.step() + taken
+      assertTrue("$index: $shown to $next", next <= shown + 0.5f && next >= taken - 0.5f)
+      shown = next
+    }
+    assertEquals(taken, shown, 0.5f)
+    assertFalse(lift.take(50f))
+  }
+
+  @Test
+  fun aPageStillMovesWhenACardOverTheKeyboardLeavesOnlyAStrip() {
+    val list = ScrollView(context)
+    list.addView(content)
+    list.layout(0, 0, 300, 2000)
+    list.setPadding(0, 0, 0, 1900)
+    rows.note(content, 0)
+    rows.note(content, 0)
+    space.hold(300f)
+    space.step(content, 1f, anchor = 0, edgeShift = 800f)
+    assertEquals(1100f, content.translationY, 1f)
+  }
+
   @Test
   fun sendFollowsThePresentedEdgeAcrossKeyboardAndQueueChanges() {
     val activity = Robolectric.buildActivity(Activity::class.java).setup()
@@ -606,7 +685,7 @@ class ListEaseTest {
   }
 
   @Test
-  fun aBurstThatOutrunsTheViewportDropsTheRemainingGlide() {
+  fun aBurstThatOutrunsTheViewportMovesInOneStepUntilItIsScreensAway() {
     val list = ScrollView(context)
     list.addView(content)
     list.layout(0, 0, 300, 800)
@@ -615,6 +694,18 @@ class ListEaseTest {
     rows.note(content, 450)
     assertTrue(space.step(content, 1f))
     rows.note(content, 900)
+    assertTrue(space.step(content, 1f))
+    assertEquals(900f, content.translationY, 1f)
+    var shown = content.translationY
+    repeat(26) {
+      ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+      rows.note(content, 900)
+      space.step(content, 1f)
+      assertTrue("$shown to ${content.translationY}", content.translationY in 0f..shown)
+      shown = content.translationY
+    }
+    assertEquals(0f, shown)
+    rows.note(content, 3300)
     assertFalse(space.step(content, 1f))
     assertEquals(0f, content.translationY)
   }

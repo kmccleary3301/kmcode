@@ -6,7 +6,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { T, useGT, Var } from "gt-react-native";
+import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { useEnvironmentScope } from "../../state/session";
 import { ScrollView, View } from "react-native";
@@ -21,10 +21,14 @@ function ChildApproval({
   entry,
   index,
   total,
+  onNext,
+  maxHeight,
 }: {
   readonly entry: ChildThreadApproval;
   readonly index: number;
   readonly total: number;
+  readonly onNext: () => void;
+  readonly maxHeight: DerivedValue<number>;
 }) {
   const gt = useGT();
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
@@ -33,17 +37,15 @@ function ChildApproval({
   const [error, setError] = useState<string | null>(null);
   return (
     <View className="mx-3.5 my-2 gap-2">
-      <AppText className="font-t3-medium text-sm text-foreground">
-        <T>
-          Approval from <Var>{entry.title}</Var>
-        </T>
-      </AppText>
       <PendingApprovalCard
         environmentId={entry.thread.environmentId}
         threadId={entry.thread.threadId}
+        from={entry.title}
         approvalPosition={{ index, total }}
+        onNext={onNext}
         canOperateThread={canRespond}
         approval={entry.approval}
+        maxHeight={maxHeight}
         respondingApprovalId={responding ? entry.approval.requestId : null}
         onRespond={async (requestId, decision) => {
           if (!canRespond || responding) return;
@@ -76,6 +78,10 @@ function ChildApproval({
   );
 }
 
+const approvalKey = (entry: ChildThreadApproval) =>
+  JSON.stringify([entry.thread.environmentId, entry.thread.threadId, entry.approval.requestId]);
+
+/** What this thread's agents wait on, one at a time so the answers stay on screen. */
 export function ChildThreadApprovals({
   threadRef,
   maxHeight,
@@ -84,8 +90,14 @@ export function ChildThreadApprovals({
   maxHeight: DerivedValue<number>;
 }) {
   const approvals = useAtomValue(childThreadApprovalsAtom(threadRef));
-  const heightStyle = useAnimatedStyle(() => ({ maxHeight: Math.min(320, maxHeight.value / 2) }));
-  if (approvals.length === 0) return null;
+  const [pickedKey, setPickedKey] = useState<string | null>(null);
+  const heightStyle = useAnimatedStyle(() => ({ maxHeight: maxHeight.value }));
+  const index = Math.max(
+    0,
+    approvals.findIndex((entry) => approvalKey(entry) === pickedKey),
+  );
+  const entry = approvals[index];
+  if (!entry) return null;
   return (
     <Animated.View
       entering={FADE_IN}
@@ -94,18 +106,14 @@ export function ChildThreadApprovals({
       className="overflow-hidden"
     >
       <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ flexShrink: 1 }}>
-        {approvals.map((entry, index) => (
-          <ChildApproval
-            key={JSON.stringify([
-              entry.thread.environmentId,
-              entry.thread.threadId,
-              entry.approval.requestId,
-            ])}
-            entry={entry}
-            index={index}
-            total={approvals.length}
-          />
-        ))}
+        <ChildApproval
+          key={approvalKey(entry)}
+          entry={entry}
+          maxHeight={maxHeight}
+          index={index}
+          total={approvals.length}
+          onNext={() => setPickedKey(approvalKey(approvals[(index + 1) % approvals.length]!))}
+        />
       </ScrollView>
     </Animated.View>
   );

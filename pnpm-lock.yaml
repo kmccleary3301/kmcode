@@ -14296,7 +14296,7 @@ packages:
       react-native: '*'
 
   react-native-screens@file:apps/mobile/deps/react-native-screens-5.0.0-t3.63-km3.tgz:
-    resolution: {integrity: sha512-q6apaoL/Z4yf4QY++TG3ckUdW3PGBic2LR7ZGM1X3V+bxzOwi2RB8jAxRwuJoyNHHdU49zfYlT4FBb1FddLrVQ==, tarball: file:apps/mobile/deps/react-native-screens-5.0.0-t3.63-km3.tgz}
+    resolution: {integrity: sha512-sK17hlT0FIWp6aNj6NMFKHwsLS9+EUoEco8BZG2mejMLMzNMzJSU4uNnLm1IoJ5di7RqkNHRcCLUXiLaW6YIdw==, tarball: file:apps/mobile/deps/react-native-screens-5.0.0-t3.63-km3.tgz}
     version: 5.0.0-t3.63
     peerDependencies:
       react: '*'

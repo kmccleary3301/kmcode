@@ -376,10 +376,10 @@ function ZipTreeRowView(props: {
       <View className="w-5 items-center">
         <PierreEntryIcon path={node.path} kind={entry ? "file" : "directory"} size={17} />
       </View>
-      <Text className="min-w-0 flex-1 text-[15px] text-foreground" numberOfLines={1}>
+      <Text className="min-w-0 flex-1 text-sm text-foreground" numberOfLines={1}>
         {folder ? (
           <>
-            <Text className="text-[15px] text-foreground-muted">{folder.prefix}</Text>
+            <Text className="text-sm text-foreground-muted">{folder.prefix}</Text>
             {folder.name}
           </>
         ) : (
@@ -571,7 +571,7 @@ function ZipArchiveList(props: {
                 )}`}
                 placeholderTextColorClassName="accent-placeholder"
                 cursorColorClassName="accent-focus"
-                className="min-w-0 flex-1 font-sans text-[15px] text-foreground"
+                className="min-w-0 flex-1 font-sans text-sm text-foreground"
                 value={query}
                 onChangeText={setQuery}
               />

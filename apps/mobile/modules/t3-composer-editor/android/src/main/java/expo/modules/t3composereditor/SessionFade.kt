@@ -24,21 +24,28 @@ import kotlin.math.roundToInt
  * What both sessions share stands still.
  */
 internal object SessionFade {
-  /** After this the reader sees the next session load. */
+  /** This long after the next session is up without its page, the reader sees it load. */
   private const val HOLD_MS = 350L
-  private const val OUT_MS = 120f
-  private const val WAIT_MS = 60f
-  private const val IN_MS = 180f
+  /** Until it is up, the last session is what the window shows behind the picture as well. */
+  private const val MOUNT_LIMIT_MS = 2000L
+  // `PAGE_FADE` in page-transitions.ts, at normal speed.
+  private const val OUT_MS = 220f
+  private const val WAIT_MS = 80f
+  private const val IN_MS = 360f
   private const val COPY_LIMIT_MS = 60L
   private const val LONGEST_FRAME_MS = 34L
   private const val SETTLE_LIMIT_MS = 200L
   private const val PAGE = "session-page"
 
-  private val ease = PathInterpolator(0.23f, 1f, 0.32f, 1f)
+  private val leave = PathInterpolator(0.4f, 0f, 0.2f, 1f)
+  private val arrive = PathInterpolator(0.33f, 1f, 0.68f, 1f)
   private val copier by lazy { Handler(HandlerThread("session-fade").apply { start() }.looper) }
   private var picture: Picture? = null
 
-  private class Picture(val host: ViewGroup, val drawable: BitmapDrawable) {
+  private class Picture(val host: ViewGroup, val drawable: BitmapDrawable, length: Float) {
+    private val out = OUT_MS * length
+    private val wait = WAIT_MS * length
+    private val into = IN_MS * length
     val letGo = Runnable { uncover() }
     val arriving = mutableListOf<View>()
     var fading = false
@@ -59,7 +66,7 @@ internal object SessionFade {
         val settling = time == 0f && passed > LONGEST_FRAME_MS && now - startedAt < SETTLE_LIMIT_MS
         if (!settling) time += minOf(passed, LONGEST_FRAME_MS)
         show(time)
-        if (time < WAIT_MS + IN_MS) host.postOnAnimation(this)
+        if (time < wait + into) host.postOnAnimation(this)
         else if (picture === this@Picture) remove()
       }
     }
@@ -78,8 +85,8 @@ internal object SessionFade {
     }
 
     private fun show(time: Float) {
-      drawable.alpha = 255 - (ease.getInterpolation((time / OUT_MS).coerceAtMost(1f)) * 255).roundToInt()
-      val shown = ease.getInterpolation(((time - WAIT_MS) / IN_MS).coerceIn(0f, 1f))
+      drawable.alpha = 255 - (leave.getInterpolation((time / out).coerceAtMost(1f)) * 255).roundToInt()
+      val shown = arrive.getInterpolation(((time - wait) / into).coerceIn(0f, 1f))
       for (view in arriving) view.alpha = shown
     }
   }
@@ -88,7 +95,7 @@ internal object SessionFade {
   val covers get() = picture?.fading == false
 
   /** Called by JavaScript right before it changes the session, so it has to wait for the pixels. */
-  fun cover(activity: Activity?): Boolean {
+  fun cover(activity: Activity?, length: Float): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !ValueAnimator.areAnimatorsEnabled()) return false
     val window = activity?.window ?: return false
     val host = window.decorView as? ViewGroup ?: return false
@@ -110,12 +117,20 @@ internal object SessionFade {
       remove()
       val drawable = BitmapDrawable(host.resources, bitmap)
       drawable.setBounds(0, 0, bitmap.width, bitmap.height)
-      picture = Picture(host, drawable).also {
+      picture = Picture(host, drawable, length).also {
         host.overlay.add(drawable)
-        host.postDelayed(it.letGo, HOLD_MS)
+        host.postDelayed(it.letGo, MOUNT_LIMIT_MS)
       }
     }
     return true
+  }
+
+  /** The next session has replaced the last one behind the picture. */
+  fun mounted() {
+    val leaving = picture ?: return
+    if (leaving.fading) return
+    leaving.host.removeCallbacks(leaving.letGo)
+    leaving.host.postDelayed(leaving.letGo, HOLD_MS)
   }
 
   fun uncover() {

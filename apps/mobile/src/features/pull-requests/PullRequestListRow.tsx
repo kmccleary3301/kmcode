@@ -162,7 +162,7 @@ export const PullRequestListRow = memo(
             <View className="min-w-0 gap-1.5">
               <View className="flex-row items-start gap-3">
                 <Text
-                  className={cn("min-w-0 flex-1 text-base font-t3-medium", foreground)}
+                  className={cn("min-w-0 flex-1 text-base", foreground)}
                   numberOfLines={2}
                   ellipsizeMode="tail"
                 >

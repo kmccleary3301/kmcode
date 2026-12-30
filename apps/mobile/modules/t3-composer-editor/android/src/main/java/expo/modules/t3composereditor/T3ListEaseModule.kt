@@ -77,7 +77,11 @@ class T3ListEaseModule : Module() {
       })
     }.runOnQueue(Queues.MAIN)
 
-    Function("coverSession") { SessionFade.cover(appContext.currentActivity) }
+    Function("coverSession") { length: Double ->
+      SessionFade.cover(appContext.currentActivity, length.toFloat())
+    }
+
+    AsyncFunction("sessionMounted") { SessionFade.mounted() }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("uncoverSession") { SessionFade.uncover() }.runOnQueue(Queues.MAIN)
 
@@ -134,6 +138,10 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   var edgeTag = -1
   private var destination: SendDestination? = null
   private var aligning = false
+  /** The cards over the composer follow the edge marker in ThreadDetailScreen. */
+  private fun View.cardsHeight() =
+    (parent as? ViewGroup)?.let { it.getChildAt(it.indexOfChild(this) + 1)?.height }
+
   private fun edge() = if (edgeTag < 0) null else appContext.findView<View>(edgeTag)
   private var dragging = false
   private var reading = false
@@ -173,6 +181,8 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     }
   private var steppedAt = 0L
   private var edgeTop: Int? = null
+  private var cardsHeight: Int? = null
+  private var cardsGrow = false
 
   /** The page a send leaves from further up, how far it has gone, and since when it waits to. */
   private var leaving: LeavingPage? = null
@@ -346,7 +356,9 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     if (dragging || placedScale == scale || (expired && placedScale != 0f)) changingScale = false
     val inset = (topInset * scale).roundToInt()
     val returning = disclosure?.returning == true
-    val ready = content != null && rows.pageReady(content, end, inset) && !changingScale && !jumping &&
+    // A card over the keyboard leaves a line of the page, too little to tell a whole one by.
+    val strip = end - inset < height / STRIP_PART
+    val ready = content != null && (strip || rows.pageReady(content, end, inset)) && !changingScale && !jumping &&
       !(returning && !rows.endIsMeasured())
     if (ready) {
       if (heldSince != 0L) removeCallbacks(letGo)
@@ -510,7 +522,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       content.translationY = 0f
       if (now - waitsSince >= LEAVE_WAIT_MS || rows.pageReady(content, pageEnd(list), inset)) leftAt = now
     }
-    val gone = if (leftAt == 0L) 0f else travel(now - leftAt)
+    val gone = if (leftAt == 0L) 0f else travel(now - leftAt, if (leavingForEnd) TO_END_MS else SEND_MS)
     left = page * gone
     content.translationY = page - left
     if (gone == 1f) {
@@ -684,6 +696,12 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     val top = edge()?.top
     val strip = (edgeTop ?: top ?: 0) - (top ?: 0)
     edgeTop = top
+    // A card that opens further grows in every frame, and the page stays on it.
+    val cards = edge()?.cardsHeight()
+    val grew = (cards ?: 0) - (cardsHeight ?: cards ?: 0)
+    val lifted = if (cardsGrow || kotlin.math.abs(grew) < CARD_DP * resources.displayMetrics.density) 0 else grew
+    cardsHeight = cards
+    cardsGrow = grew != 0
     // Fabric already laid out the visible cells. Until the list has their sizes
     // and the keyboard scroller has its inset, use those same views at the measured edge.
     // The jump promise clears the JS target in the same commit that ends
@@ -739,7 +757,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     if (!aligning && !reading && !dragging && !pinned && disclosure == null && held == null) {
       val atEnd = kotlin.math.abs(list.fromEnd() ?: Int.MAX_VALUE) <= AT_END_PX
       aligning = (keyboard.running && (following || atEnd)) ||
-        ((atEnd || (strip != 0 && following)) && glides() && edge().endCorrection(list, content) != 0f)
+        ((atEnd || ((strip != 0 || lifted != 0) && following)) && glides() && edge().endCorrection(list, content) != 0f)
     }
     if (aligning && !dragging && !reading && !list.heldAtTop()) {
       list.toEnd()
@@ -747,7 +765,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       val edgeShift = edge().endCorrection(list, content, keyboard.running)
       aligning = keyboard.running || edgeShift != 0f
       if (glides()) {
-        if (spaceEase.step(content, resources.displayMetrics.density, edgeShift = edgeShift, strip = strip)) {
+        if (spaceEase.step(content, resources.displayMetrics.density, edgeShift = edgeShift, strip = strip, card = lifted)) {
           postInvalidateOnAnimation()
         }
         content.translationY -= list.owed()
@@ -805,7 +823,8 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       list.scrollBy(0, rows.slip(list.height))
       rows.exchanged(list.scrollY - before)
     }
-    val glide = glides() && follow && held == null && !keyboard.running && !watching
+    // A card that comes or goes opens the watch too, and its own motion still has to finish.
+    val glide = glides() && follow && held == null && !keyboard.running && (!watching || spaceEase.moving)
     if (!glide) promotion = null
     // Anchor to the promoted card. A folded tool above it can disappear
     // on the same frame that the reply slot changes height.
@@ -840,7 +859,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
           0
         } else correction
       }
-      if (spaceEase.step(content, density, anchor, reserve = reserve)) moving = true
+      if (spaceEase.step(content, density, anchor, reserve = reserve, card = lifted)) moving = true
       content.translationY -= list.owed()
     } else if (held == null) {
       spaceEase.reset()
@@ -885,13 +904,18 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     const val JUMP_WAIT_MS = 600L
     /** Longer than any gap a complete page follows, and short enough not to seem stuck. */
     const val HOLD_LIMIT_MS = 600L
+    const val STRIP_PART = 8
     const val ARRIVE_MS = 220L
     const val BARS_OUT_MS = 140L
     const val BARS_WAIT_MS = 50L
     /** The rows at the end mount within a few frames. The message must not seem stuck. */
     const val LEAVE_WAIT_MS = 250L
+    /** A page passes on the way to the end. A message that brings it along keeps its own time. */
+    const val TO_END_MS = 400L
     /** Between the feed's end and the first control over the composer. */
     const val VEIL_DP = 8f
+    /** The least that arrives or leaves as a card. */
+    const val CARD_DP = 24f
     /** More than the plain gap under a feed: something stands over the composer. */
     const val STATUS_DP = 24f
   }

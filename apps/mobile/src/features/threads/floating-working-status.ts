@@ -33,7 +33,6 @@ export type FloatingWorkingStatus =
       readonly actions: ReadonlyArray<FloatingStatusAction>;
     }
   | { readonly kind: "extension"; readonly label: string; readonly onPress: () => void }
-  | { readonly kind: "preparing"; readonly label: string }
   | {
       readonly kind: "connection";
       readonly label: string;

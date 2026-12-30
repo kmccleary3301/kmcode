@@ -73,8 +73,8 @@ function TodoRows({ tasks, live }: { tasks: readonly NativeTodoTask[]; live: boo
                 accessibilityLabel={statuses[task.status] + ", " + task.content}
                 className={
                   task.status === "current"
-                    ? "text-[13px] leading-[20px] text-foreground"
-                    : "text-[13px] leading-[20px] text-foreground-muted"
+                    ? "text-xs text-foreground"
+                    : "text-xs text-foreground-muted"
                 }
                 style={
                   task.status === "completed" ? { textDecorationLine: "line-through" } : undefined
@@ -216,10 +216,10 @@ function ThreadTodoPanel({
             ) : null}
           </Svg>
         )}
-        <Text className="shrink font-t3-medium text-[13px] tabular-nums text-foreground-secondary">
+        <Text className="shrink font-t3-medium text-xs tabular-nums text-foreground-secondary">
           {label}
         </Text>
-        <Text numberOfLines={1} className="min-w-0 flex-1 text-[13px] text-foreground-muted">
+        <Text numberOfLines={1} className="min-w-0 flex-1 text-xs text-foreground-muted">
           {open ? null : current?.content}
         </Text>
         <TranscriptCaret expanded={open} />

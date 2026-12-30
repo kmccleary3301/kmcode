@@ -4,7 +4,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import * as DateTime from "effect/DateTime";
 import { part, plural, useGT, useMessages } from "gt-react-native";
-import { useState, type ComponentProps } from "react";
+import { createContext, useContext, useLayoutEffect, useState, type ComponentProps } from "react";
 import { Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -18,15 +18,29 @@ import Animated, {
   FadeIn,
   FadeOut,
   LayoutAnimationConfig,
+  useAnimatedStyle,
+  useSharedValue,
   withDelay,
   withTiming,
   type LayoutAnimationFunction,
 } from "react-native-reanimated";
 import { MOBILE_MOTION } from "../../lib/designTokens";
 import { MOBILE_EASING } from "../../lib/easing";
-import { FADE_IN, MotionSwap, SHORT_FADE_IN, useMobileMotion } from "../../components/ui/Motion";
+import { MINIMAL_WORK_ROW_HEIGHT } from "../../lib/layout";
+import {
+  CLOCK_IN,
+  FADE_IN,
+  MotionSwap,
+  SHORT_FADE_IN,
+  STEP_SLIDE,
+  useMobileMotion,
+} from "../../components/ui/Motion";
 import { AppText as Text } from "../../components/ui/AppText";
-import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
+import {
+  workEntryStep,
+  type ThreadFeedActivity,
+  type ThreadFeedEntry,
+} from "@t3tools/client-runtime/work-log/thread-feed";
 import { environmentThreadDetails } from "../../state/threads";
 import { subagentCardElapsed } from "./subagent-card-presentation";
 import {
@@ -105,6 +119,22 @@ function AgentElapsed({ agent }: { agent: SubagentItem }) {
       {elapsed}
     </Text>
   ) : null;
+}
+
+/** The step that started these agents and how far it had faded in, for a group in its place. */
+export const LaunchedFrom = createContext<{
+  readonly step: ThreadFeedActivity;
+  readonly level: number;
+} | null>(null);
+
+/** The heading is taller than a step, so its words set off from where the step had them. */
+function useDownFromStep(from: boolean) {
+  const y = useSharedValue(from ? (MINIMAL_WORK_ROW_HEIGHT - 44) / 2 : 0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an entering animation would hide the heading until it is over
+  useLayoutEffect(() => {
+    y.set(withTiming(0, { duration: MOBILE_MOTION.enter, easing: MOBILE_EASING.move }));
+  }, [y]);
+  return useAnimatedStyle(() => ({ transform: [{ translateY: y.get() }] }));
 }
 
 type GroupProps = {
@@ -346,49 +376,117 @@ function Launch({
   const more = entry.agentPreviewExpanded ?? toggle?.expanded;
   const wide = contentWidth >= 350;
   const alert = counts.alerts;
+  const { reduced } = useMobileMotion();
+  const launch = useContext(LaunchedFrom);
+  const [step] = useState(() => launch && workEntryStep(launch.step.workEntry, messages));
+  const down = useDownFromStep(!!step && !reduced);
+  const ids = members.map(({ agent }) => agent.subagentId);
+  const known = ids.join();
+  const [roster, setRoster] = useState({ known, ids, fresh: launch ? ids : [] });
+  if (roster.known !== known)
+    setRoster({ known, ids, fresh: ids.filter((id) => !roster.ids.includes(id)) });
+  // The card brings its first agent. Any that join it open their own place, one after the other.
+  const arrives = (id: (typeof ids)[number]) => {
+    const place = roster.fresh.indexOf(id);
+    return place < 0 || (place === 0 && roster.fresh.length === ids.length) ? undefined : place;
+  };
+  const glyph = open ? "group" : counts.working ? "working" : "agents";
   return (
     <View className="pb-1.5">
-      <InkPressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
-        accessibilityLabel={[verb, label, counts.accessibilityLabel].filter(Boolean).join(", ")}
-        onPress={() => toggleRow(groupKey)}
-        contentClassName="min-h-[44px] flex-row items-center gap-2"
-      >
-        <View className="size-[16px] items-center justify-center" aria-hidden>
-          {open ? (
-            <SymbolView name="person.2" size={16} tintColorClassName="accent-icon-muted" />
-          ) : counts.working ? (
-            <AgentGlyph state="working" />
-          ) : (
-            <SymbolView name="robot" size={15} tintColorClassName="accent-icon-muted" />
-          )}
-        </View>
-        <View className="min-w-0 shrink flex-row items-center gap-1.5">
-          <View className="min-w-0 shrink flex-row flex-wrap items-center gap-x-1.5">
-            <Text className="text-[14px] leading-[20px] text-step">{verb}</Text>
-            <View className="flex-row items-center gap-1.5">
-              {!mixed ? (
-                <SubagentProviderMarkWithLookup agent={first} environmentId={environmentId} />
-              ) : null}
-              <Text className="text-[14px] leading-[20px] text-step-detail">{label}</Text>
-            </View>
-            {alert ? (
-              <Text
-                className={
-                  counts.failed
-                    ? "text-[13px] leading-[18px] text-danger-foreground"
-                    : "text-[13px] leading-[18px] text-warning-foreground"
-                }
+      <Animated.View style={down}>
+        <InkPressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open }}
+          accessibilityLabel={[verb, label, counts.accessibilityLabel].filter(Boolean).join(", ")}
+          onPress={() => toggleRow(groupKey)}
+          contentClassName="min-h-[44px] flex-row items-center gap-2"
+        >
+          <MotionSwap
+            icon
+            value={glyph}
+            from={step && !reduced ? "launch" : undefined}
+            fromLevel={launch?.level}
+            className="size-[16px] items-center justify-center"
+            aria-hidden
+          >
+            {(shown) =>
+              shown === "launch" ? (
+                <SymbolView
+                  name="agent.working"
+                  size={16}
+                  tintColorClassName="accent-primary-text"
+                />
+              ) : shown === "group" ? (
+                <SymbolView name="person.2" size={16} tintColorClassName="accent-icon-muted" />
+              ) : shown === "working" ? (
+                <AgentGlyph state="working" />
+              ) : (
+                <SymbolView name="robot" size={15} tintColorClassName="accent-icon-muted" />
+              )
+            }
+          </MotionSwap>
+          <View className="min-w-0 shrink flex-row items-center gap-1.5">
+            <View className="min-w-0 shrink flex-row flex-wrap items-center gap-x-1.5">
+              <MotionSwap
+                blend={live}
+                value={verb}
+                from={step && !reduced ? "launch" : undefined}
+                fromLevel={launch?.level}
               >
-                {alert}
-              </Text>
-            ) : null}
+                {(words) =>
+                  words === "launch" ? (
+                    <Text className="text-sm text-foreground">{step?.verb}</Text>
+                  ) : (
+                    <Text className="text-sm text-step">{words}</Text>
+                  )
+                }
+              </MotionSwap>
+              <Animated.View layout={reduced ? undefined : STEP_SLIDE}>
+                <MotionSwap
+                  value="agents"
+                  from={step && !reduced ? "launch" : undefined}
+                  fromLevel={launch?.level}
+                >
+                  {(shown) =>
+                    shown === "launch" ? (
+                      <Text numberOfLines={1} className="text-sm text-step-detail">
+                        {step?.object}
+                      </Text>
+                    ) : (
+                      <View className="flex-row items-center gap-1.5">
+                        {!mixed ? (
+                          <SubagentProviderMarkWithLookup
+                            agent={first}
+                            environmentId={environmentId}
+                          />
+                        ) : null}
+                        <MotionSwap blend value={label}>
+                          {(words) => <Text className="text-sm text-step-detail">{words}</Text>}
+                        </MotionSwap>
+                      </View>
+                    )
+                  }
+                </MotionSwap>
+              </Animated.View>
+              {alert ? (
+                <Animated.View entering={reduced ? undefined : CLOCK_IN}>
+                  <Text
+                    className={
+                      counts.failed
+                        ? "text-xs text-danger-foreground"
+                        : "text-xs text-warning-foreground"
+                    }
+                  >
+                    {alert}
+                  </Text>
+                </Animated.View>
+              ) : null}
+            </View>
+            <AgentCaret open={open} side />
           </View>
-          <AgentCaret open={open} side />
-        </View>
-      </InkPressable>
-      <TranscriptBody open={open}>
+        </InkPressable>
+      </Animated.View>
+      <TranscriptBody open={open} arrives={launch ? 0 : undefined}>
         <View
           className="overflow-hidden rounded-[12px] border border-raised-border"
           style={{ marginStart: wide && fontScale < 1.3 ? 18 : 0 }}
@@ -397,7 +495,11 @@ function Launch({
             const key = `agent-detail:${agent.subagentId}`;
             const shown = more || visible[index];
             return (
-              <TranscriptBody key={agent.subagentId} open={!!shown}>
+              <TranscriptBody
+                key={agent.subagentId}
+                open={!!shown}
+                arrives={arrives(agent.subagentId)}
+              >
                 <View
                   className="border-border-subtle"
                   style={{ borderTopWidth: index ? StyleSheet.hairlineWidth : 0 }}
@@ -432,7 +534,7 @@ function Launch({
               className="min-h-[44px] flex-row items-center gap-1.5 border-border-subtle"
               style={{ paddingStart: mixed ? 55 : 35, borderTopWidth: StyleSheet.hairlineWidth }}
             >
-              <Text className="shrink text-[13px] leading-[18px] text-foreground-secondary">
+              <Text className="shrink text-xs text-foreground-secondary">
                 {toggle.expanded
                   ? gt`Show less`
                   : gt`${plural({ count: remaining }, { one: part`Show ${{ count: remaining }} more`, other: part`Show ${{ count: remaining }} more` })}`}

@@ -265,7 +265,14 @@ function SendActionButton(props: {
     <ComposerActionButton
       accessibilityLabel={props.accessibilityLabel}
       size={props.size}
-      icon={props.stopping ? "stop.fill" : presentation.icon}
+      icon={
+        props.stopping
+          ? "stop.fill"
+          : // How the next message would go matters once there is one. Until then the glyph holds still.
+            props.disabled && presentation.icon !== "checkmark"
+            ? "arrow.up"
+            : presentation.icon
+      }
       variant={props.stopping ? "danger" : "primary"}
       disabled={props.disabled}
       onPress={() => (props.stopping ? props.onStop?.() : props.onSend())}

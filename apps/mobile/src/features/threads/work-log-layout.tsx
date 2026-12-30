@@ -2,6 +2,7 @@ import Animated, {
   cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
   withSpring,
   withTiming,
 } from "react-native-reanimated";
@@ -158,6 +159,10 @@ const styles = StyleSheet.create({
 
 export const FOLD_OPEN_MS = 480;
 export const FOLD_CLOSE_MS = 360;
+// The clip has cut a line off at its edge until about then, which only shows if the line does.
+const INK_WAIT_MS = 80;
+const INK_IN_MS = 240;
+const INK_OUT_MS = 130;
 
 export function TranscriptCaret({
   expanded,
@@ -190,21 +195,31 @@ export function TranscriptCaret({
 // The inner view lays out at its final width. Reversing a transition keeps both
 // the current clip and ink, including while the initial layout is pending.
 export function TranscriptBody({
-  open,
-  children,
   enabled = true,
+  ...props
 }: {
   open: boolean;
   children: ReactNode;
   enabled?: boolean;
+  /** Its place among the bodies that came just now. One that was there before opens at once. */
+  arrives?: number | undefined;
 }) {
-  if (!enabled) return open ? children : null;
-  return <MeasuredBody open={open}>{children}</MeasuredBody>;
+  if (!enabled) return props.open ? props.children : null;
+  return <MeasuredBody {...props} />;
 }
 
-function MeasuredBody({ open, children }: { open: boolean; children: ReactNode }) {
+function MeasuredBody({
+  open,
+  arrives,
+  children,
+}: {
+  open: boolean;
+  arrives?: number | undefined;
+  children: ReactNode;
+}) {
   const { reduced } = useMobileMotion();
-  const [restored, setRestored] = useState(open);
+  const [restored, setRestored] = useState(open && arrives === undefined);
+  const [delay] = useState(arrives === undefined ? 0 : arrives * MOBILE_MOTION.stagger);
   const [content, setContent] = useState(open ? children : null);
   if (!open && restored) setRestored(false);
   if (open && content !== children) setContent(() => children);
@@ -212,7 +227,7 @@ function MeasuredBody({ open, children }: { open: boolean; children: ReactNode }
   if (reduced) return open ? children : null;
   if (!open && content == null) return null;
   return (
-    <BodyClip open={open} restored={restored} release={() => setContent(null)}>
+    <BodyClip open={open} restored={restored} delay={delay} release={() => setContent(null)}>
       {open ? children : content}
     </BodyClip>
   );
@@ -221,11 +236,13 @@ function MeasuredBody({ open, children }: { open: boolean; children: ReactNode }
 function BodyClip({
   open,
   restored,
+  delay,
   release,
   children,
 }: {
   open: boolean;
   restored: boolean;
+  delay: number;
   release: () => void;
   children: ReactNode;
 }) {
@@ -233,6 +250,7 @@ function BodyClip({
   const progress = useSharedValue(restored ? 1 : 0);
   const ink = useSharedValue(restored ? 1 : 0);
   const height = useSharedValue(0);
+  const wait = useRef(delay);
   const finish = useStableCallback(() => {
     if (!open) release();
   });
@@ -240,17 +258,24 @@ function BodyClip({
   useLayoutEffect(() => {
     const measured = body.current?.getBoundingClientRect().height;
     if (measured) height.set(measured);
-    progress.set(
-      withSpring(open ? 1 : 0, open ? MOBILE_SPRING.open : MOBILE_SPRING.close, (done) => {
+    const first = wait.current;
+    wait.current = 0;
+    const move = withSpring(
+      open ? 1 : 0,
+      open ? MOBILE_SPRING.open : MOBILE_SPRING.close,
+      (done) => {
         if (done && !open) scheduleOnRN(finish);
-      }),
+      },
     );
+    progress.set(first > 0 ? withDelay(first, move) : move);
     cancelAnimation(ink);
     ink.set(
-      withTiming(open ? 1 : 0, {
-        duration: open ? MOBILE_MOTION.enter : MOBILE_MOTION.swap,
-        easing: MOBILE_EASING.arrive,
-      }),
+      open
+        ? withDelay(
+            first + INK_WAIT_MS,
+            withTiming(1, { duration: INK_IN_MS, easing: MOBILE_EASING.appear }),
+          )
+        : withTiming(0, { duration: INK_OUT_MS, easing: MOBILE_EASING.arrive }),
     );
   }, [open, progress, ink, height, finish]);
   const clip = useAnimatedStyle(() => ({

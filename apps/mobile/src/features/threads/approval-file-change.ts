@@ -49,27 +49,30 @@ export function useApprovalFileChange(
   };
 }
 
-const CHANGE_WAIT_LIMIT_MS = 400;
+const DETAILS_WAIT_LIMIT_MS = 700;
 
 /**
- * Holds an approval back until its edit has loaded, so its card arrives at full height instead of
- * growing after it lands. A card that follows another one shows at once.
+ * Holds an approval back until what it asks about has loaded, so its card arrives at full height
+ * instead of growing after it lands. A card that follows another one shows at once.
  */
-export function useApprovalWithFileChange(
+export function useApprovalWithDetails(
   threadRef: ScopedThreadRef,
   approval: PendingApproval | null,
 ): PendingApproval | null {
   const [shown, setShown] = useState(false);
   const change = useApprovalFileChange(threadRef, approval);
-  // The request arrives a moment before the edit it asks about.
-  const loading = change.isPending || change.item === undefined;
-  const waiting = approval?.requestKind === "file-change" && !shown && loading;
+  // The request arrives a moment before its text, and before the edit it asks about.
+  const loading =
+    approval !== null &&
+    ((approval.detail === undefined && approval.title === undefined) ||
+      (approval.requestKind === "file-change" && (change.isPending || change.item === undefined)));
+  const waiting = loading && !shown;
   const visible = approval !== null && !waiting;
   if (shown !== visible) setShown(visible);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The delayed reveal keeps an arriving approval card at full height.
   useEffect(() => {
     if (!waiting) return;
-    const limit = setTimeout(() => setShown(true), CHANGE_WAIT_LIMIT_MS);
+    const limit = setTimeout(() => setShown(true), DETAILS_WAIT_LIMIT_MS);
     return () => clearTimeout(limit);
   }, [waiting]);
   return visible ? approval : null;

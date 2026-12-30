@@ -27,6 +27,7 @@ private const val EMPTY = 0
 private const val INK = 1
 private const val PENDING = 2
 private const val FEEDBACK = 4
+private const val BLOCK_GAP_DP = 40
 
 private fun View.paintIn(start: Int, end: Int): Int {
   if (start >= end || height <= start || end <= 0 || width <= 0 || visibility != View.VISIBLE || alpha <= 0f) return EMPTY
@@ -59,7 +60,13 @@ private fun View.paintIn(start: Int, end: Int): Int {
     is ViewGroup -> childPaint(start, end)
     else -> EMPTY
   }
-  return if (markdown && paint == EMPTY) PENDING else paint
+  return if (markdown && paint == EMPTY && !isGap(minOf(end, height) - maxOf(start, 0))) PENDING else paint
+}
+
+/** The space below the last line, or between two blocks, is as empty as text yet to come. */
+private fun View.isGap(shown: Int): Boolean {
+  if (shown > BLOCK_GAP_DP * resources.displayMetrics.density) return false
+  return if (this is ViewGroup) childPaint(0, height) and INK != 0 else this is TextView && text.isNotEmpty()
 }
 
 private fun ViewGroup.childPaint(start: Int, end: Int): Int {
@@ -90,6 +97,9 @@ internal class Row {
   var frame = 0
   var pendingPair = false
   var page = false
+
+  /** Came in behind a row that still has to make way, and shows as its first line comes clear. */
+  var veiled = false
 
   /** Where it still is, compared to its place, and since when. */
   var held = 0f
@@ -182,7 +192,7 @@ internal class Rows {
           this[next].pace = row.pace
         }
       }
-      if (row.pendingPair) view.transitionAlpha = 1f
+      if (row.pendingPair || row.veiled) view.transitionAlpha = 1f
       place(view, 0f)
       each.remove()
     }
@@ -418,7 +428,7 @@ internal class Rows {
     made = 0
     late = 0
     for ((view, row) in byView) {
-      if (row.pendingPair) view.transitionAlpha = 1f
+      if (row.pendingPair || row.veiled) view.transitionAlpha = 1f
       place(view, 0f)
     }
     byView.clear()
@@ -468,7 +478,7 @@ internal class RowEase(private val rows: Rows) {
       order.clear()
       order.addAll(rows.views)
       // A reply can grow a line some frames before the list makes room for it.
-      cover()
+      cover(density)
       return false
     }
     if (anchor == null) keepOrder() else {
@@ -485,7 +495,7 @@ internal class RowEase(private val rows: Rows) {
       }
       place(view, left + row.lag)
     }
-    if (moving || body != null) cover()
+    if (moving || body != null) cover(density)
     return moving
   }
 
@@ -614,6 +624,8 @@ internal class RowEase(private val rows: Rows) {
       row.held = guide.held
       row.since = guide.since
       row.pace = guide.pace
+      // Under a held page this runs again each frame. Only [cover] knows when the row is clear.
+      if (Build.VERSION.SDK_INT >= 29 && row.held != 0f && !row.pendingPair) row.veiled = true
     }
   }
 
@@ -629,7 +641,7 @@ internal class RowEase(private val rows: Rows) {
   }
 
   /** Cuts a row off where the next one is, for as long as the space between them changes. */
-  private fun cover() {
+  private fun cover(density: Float) {
     var limit = Float.MAX_VALUE
     for (view in order.asReversed()) {
       val row = rows[view]
@@ -640,6 +652,13 @@ internal class RowEase(private val rows: Rows) {
         view.clipBounds = clip
       } else {
         view.clipBounds = null
+      }
+      if (row.veiled) {
+        val lines = minOf(row.height.toFloat(), FIRST_LINES_DP * density)
+        val clear = (((limit - top) / lines - 0.3f) / 0.7f).coerceIn(0f, 1f)
+        row.veiled = clear < 1f
+        // Never quite clear: a row without ink would hold the page before it on screen.
+        view.transitionAlpha = maxOf(0.01f, clear * clear * (3f - 2f * clear))
       }
       // A fully clipped step cannot make room behind the reply covering it.
       limit = minOf(limit, top)
@@ -657,6 +676,9 @@ internal class RowEase(private val rows: Rows) {
      * later. The rows wait for that, so that none sets off in the wrong direction.
      */
     const val HOLD_MS = 32L
+
+    /** An opening edge would slice through lines that are already bright. */
+    const val FIRST_LINES_DP = 100f
 
     /** Leaves what a row draws past its other edges alone. */
     const val OUTSIDE_PX = 10_000

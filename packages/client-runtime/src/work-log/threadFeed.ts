@@ -44,6 +44,7 @@ export {
 } from "./todoPlan.ts";
 import { workEntryStep } from "./toolStep.ts";
 export { workEntryStep } from "./toolStep.ts";
+import { approvalRow } from "./approvalView.ts";
 import { commandHeadline, commandProgramName } from "./commandLabel.ts";
 import {
   commandlessCommandLabel,
@@ -845,6 +846,8 @@ function itemSummary(
       : undefined) ?? item.title?.trim();
   if (item.type === "subagent")
     return formatSubagentDisplayTitle(title || resolve(msg("Subagent")));
+  const request = item.type === "approval_request" ? approvalRow(item, resolve) : null;
+  if (request) return request.label;
   if (title) return toolPresentation?.displayName ?? capitalizePhrase(title);
   switch (item.type) {
     case "reasoning":
@@ -935,7 +938,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M, locale?: string)
     case "web_search":
       return item.patterns?.join(", ") ?? null;
     case "approval_request":
-      return item.prompt ?? null;
+      return (approvalRow(item, resolve) ?? { detail: item.prompt }).detail ?? null;
     case "user_input_request":
       return item.questions.map((question) => question.question).join(" · ") || null;
     case "checkpoint": {
@@ -1052,7 +1055,7 @@ function toWorkLogEntry(
     case "approval_request":
       return {
         ...common,
-        ...(item.prompt ? { detail: item.prompt } : {}),
+        ...(detail ? { detail } : {}),
         requestKind: item.requestKind,
         toolData: item,
       };

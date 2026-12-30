@@ -256,10 +256,10 @@ index ca6c40d..acff1de 100644
          performUpdatesNow()
      }
 diff --git a/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenStack.kt b/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenStack.kt
-index 52056ad..4d1dbff 100644
+index 52056ad..88361f6 100644
 --- a/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenStack.kt
 +++ b/android/src/main/java/com/swmansion/rnscreens/legacy/ScreenStack.kt
-@@ -3,19 +3,25 @@ package com.swmansion.rnscreens.legacy
+@@ -3,19 +3,24 @@ package com.swmansion.rnscreens.legacy
  import android.content.Context
  import android.graphics.Canvas
  import android.os.Build
@@ -276,7 +276,6 @@ index 52056ad..4d1dbff 100644
  import com.swmansion.rnscreens.legacy.events.StackFinishTransitioningEvent
 +import com.swmansion.rnscreens.legacy.stack.PageSwipe
  import com.swmansion.rnscreens.legacy.stack.views.ChildrenDrawingOrderStrategy
-+import com.swmansion.rnscreens.legacy.stack.views.PageEdge
  import com.swmansion.rnscreens.legacy.stack.views.ReverseFromIndex
  import com.swmansion.rnscreens.legacy.stack.views.ReverseOrder
  import com.swmansion.rnscreens.legacy.stack.views.ScreensCoordinatorLayout
@@ -285,14 +284,18 @@ index 52056ad..4d1dbff 100644
  import kotlin.collections.ArrayList
  import kotlin.math.max
  
-@@ -53,6 +59,111 @@ class ScreenStack(
+@@ -53,6 +58,115 @@ class ScreenStack(
      override val topScreen: Screen?
          get() = topScreenWrapper?.screen
  
 +    // region Pages that leave with the finger
 +
 +    private val pageSwipe by lazy { PageSwipe(this) }
-+    private val pageEdge by lazy { PageEdge(resources.displayMetrics.density) }
++
++    init {
++        // A page draws its edge just outside itself.
++        clipChildren = false
++    }
 +
 +    private val activity: ComponentActivity?
 +        get() = (context as? ReactContext)?.currentActivity as? ComponentActivity
@@ -397,7 +400,7 @@ index 52056ad..4d1dbff 100644
      val fragments: ArrayList<ScreenStackFragmentWrapper>
          get() = stack
  
-@@ -125,6 +236,14 @@ class ScreenStack(
+@@ -125,6 +239,14 @@ class ScreenStack(
              ?.dispatchEvent(StackFinishTransitioningEvent(surfaceId, id))
      }
  
@@ -412,7 +415,7 @@ index 52056ad..4d1dbff 100644
      override fun removeScreenAt(index: Int) {
          dismissedWrappers.remove(getScreenFragmentWrapperAt(index))
          super.removeScreenAt(index)
-@@ -154,7 +273,25 @@ class ScreenStack(
+@@ -154,7 +276,25 @@ class ScreenStack(
      override fun hasScreen(screenFragmentWrapper: ScreenFragmentWrapper?): Boolean =
          super.hasScreen(screenFragmentWrapper) && !dismissedWrappers.contains(screenFragmentWrapper)
  
@@ -438,7 +441,7 @@ index 52056ad..4d1dbff 100644
          // When going back from a nested stack with a single screen on it, we may hit an edge case
          // when all screens are dismissed and no screen is to be displayed on top. We need to gracefully
          // handle the case of newTop being NULL, which happens in several places below
-@@ -219,6 +356,11 @@ class ScreenStack(
+@@ -219,6 +359,11 @@ class ScreenStack(
              stackAnimation = topScreenWrapper?.screen?.stackAnimation
          }
  
@@ -450,7 +453,7 @@ index 52056ad..4d1dbff 100644
          goingForward = shouldUseOpenAnimation
  
          if (shouldUseOpenAnimation &&
-@@ -261,8 +403,10 @@ class ScreenStack(
+@@ -261,8 +406,10 @@ class ScreenStack(
          createTransaction().let { transaction ->
              if (stackAnimation != null) {
                  transaction.setTweenAnimations(stackAnimation, shouldUseOpenAnimation)
@@ -462,15 +465,18 @@ index 52056ad..4d1dbff 100644
  
              // Remove all screens that are currently on stack, but should be dismissed, because they're
              // no longer rendered or were dismissed natively.
-@@ -436,6 +580,7 @@ class ScreenStack(
-             return
-         }
-         super.drawChild(canvas, op.child, op.drawingTime)
-+        op.child?.let { pageEdge.draw(canvas, it, op.drawingTime) }
+@@ -405,7 +552,10 @@ class ScreenStack(
+ 
+         childrenDrawingOrderStrategy?.apply(drawingOps)
+ 
++        canvas.save()
++        canvas.clipRect(0, 0, width, height)
+         drawAndRelease()
++        canvas.restore()
      }
  
-     // Can't use `drawingOpPool.removeLast` here due to issues with static name resolution in Android SDK 35+.
-@@ -482,6 +627,7 @@ class ScreenStack(
+     override fun drawChild(
+@@ -482,6 +632,7 @@ class ScreenStack(
                  Build.VERSION.SDK_INT >= 33 ||
                      stackAnimation === Screen.StackAnimation.SLIDE_FROM_BOTTOM ||
                      stackAnimation === Screen.StackAnimation.FADE_FROM_BOTTOM ||
@@ -541,10 +547,16 @@ index b1d4d40..a2fc6ab 100644
          coordinatorLayout: CoordinatorLayout,
          child: Screen,
 diff --git a/android/src/main/java/com/swmansion/rnscreens/legacy/bottomsheet/SheetAnimationCoordinator.kt b/android/src/main/java/com/swmansion/rnscreens/legacy/bottomsheet/SheetAnimationCoordinator.kt
-index d1ffaca..fe8ad49 100644
+index d1ffaca..c56abfa 100644
 --- a/android/src/main/java/com/swmansion/rnscreens/legacy/bottomsheet/SheetAnimationCoordinator.kt
 +++ b/android/src/main/java/com/swmansion/rnscreens/legacy/bottomsheet/SheetAnimationCoordinator.kt
-@@ -9,6 +9,7 @@ import androidx.coordinatorlayout.widget.CoordinatorLayout
+@@ -5,10 +5,13 @@ import android.animation.AnimatorListenerAdapter
+ import android.animation.AnimatorSet
+ import android.animation.ValueAnimator
+ import android.graphics.Rect
++import android.view.Choreographer
++import android.view.animation.PathInterpolator
+ import androidx.coordinatorlayout.widget.CoordinatorLayout
  import androidx.core.view.WindowInsetsCompat
  import com.google.android.material.bottomsheet.BottomSheetBehavior
  import com.swmansion.rnscreens.legacy.Screen
@@ -552,7 +564,7 @@ index d1ffaca..fe8ad49 100644
  import com.swmansion.rnscreens.legacy.ScreenStackFragment
  import com.swmansion.rnscreens.legacy.events.ScreenAnimationDelegate
  import com.swmansion.rnscreens.legacy.events.ScreenEventEmitter
-@@ -112,7 +113,7 @@ internal class SheetAnimationCoordinator(
+@@ -112,7 +115,7 @@ internal class SheetAnimationCoordinator(
          // translationY writes. Then when the content size is changing, we silently
          // update behavior metrics and re-layout so the ongoing slide animation
          // lands at the correct final geometry, without firing a competing animation.
@@ -561,7 +573,7 @@ index d1ffaca..fe8ad49 100644
              behavior.updateMetrics(clampedNewHeight)
              screen.layoutBottomSheetAtHeight(clampedNewHeight)
              screen.finalizeBottomSheetLayoutUpdates()
-@@ -328,12 +329,13 @@ internal class SheetAnimationCoordinator(
+@@ -328,12 +331,13 @@ internal class SheetAnimationCoordinator(
      }
  
      private fun createSheetSlideOutAnimator(coordinatorLayout: CoordinatorLayout): ValueAnimator {
@@ -581,21 +593,73 @@ index d1ffaca..fe8ad49 100644
          }
      }
  
-@@ -376,6 +378,8 @@ internal class SheetAnimationCoordinator(
+@@ -371,11 +375,38 @@ internal class SheetAnimationCoordinator(
+         onSheetYTranslationChanged()
+     }
+ 
++    /** The sheet mounts its rows in its first frames. They would use up most of the slide. */
++    private fun holdUntilDrawn(slide: Animator) {
++        fun hide() = updateSheetTranslationY(maxOf(screen.height, screen.resources.displayMetrics.heightPixels).toFloat())
++        val frames = Choreographer.getInstance()
++        var last = 0L
++        var onTime = 0
++        var left = HOLD_FRAMES
++        hide()
++        slide.pause()
++        frames.postFrameCallback(
++            object : Choreographer.FrameCallback {
++                override fun doFrame(frameTimeNanos: Long) {
++                    if (screenRef.get() == null || !slide.isStarted) return
++                    onTime = if (last != 0L && frameTimeNanos - last <= ON_TIME_NANOS) onTime + 1 else 0
++                    last = frameTimeNanos
++                    left -= 1
++                    if (onTime >= 2 || left <= 0) return slide.resume()
++                    hide()
++                    frames.postFrameCallback(this)
++                }
++            },
++        )
++    }
++
+     private fun attachCommonListeners(
+         animatorSet: AnimatorSet,
          isEnter: Boolean,
          screenStackFragment: ScreenStackFragment,
      ) {
-+        animatorSet.duration = 300L
++        animatorSet.duration = if (isEnter) ENTER_MS else EXIT_MS
++        animatorSet.interpolator = if (isEnter) enterCurve else exitCurve
 +        PageMotion.track(animatorSet)
          animatorSet.addListener(
              ScreenAnimationDelegate(
                  screenStackFragment,
+@@ -393,6 +424,7 @@ internal class SheetAnimationCoordinator(
+                 override fun onAnimationStart(animation: Animator) {
+                     isSheetAnimationInProgress = true
+                     updateScreenContainerBottomOffset()
++                    if (isEnter && PageMotion.enabled) holdUntilDrawn(animation)
+                 }
+ 
+                 override fun onAnimationCancel(animation: Animator) {
+@@ -407,4 +439,13 @@ internal class SheetAnimationCoordinator(
+             },
+         )
+     }
++
++    private companion object {
++        const val ENTER_MS = 360L
++        const val EXIT_MS = 260L
++        const val HOLD_FRAMES = 18
++        const val ON_TIME_NANOS = 28_000_000L
++        val enterCurve = PathInterpolator(.32f, .72f, 0f, 1f)
++        val exitCurve = PathInterpolator(.36f, .2f, .5f, 1f)
++    }
+ }
 diff --git b/android/src/main/java/com/swmansion/rnscreens/legacy/stack/PageSwipe.kt b/android/src/main/java/com/swmansion/rnscreens/legacy/stack/PageSwipe.kt
 new file mode 100644
-index 0000000..317862c
+index 0000000..a722ddf
 --- /dev/null
 +++ b/android/src/main/java/com/swmansion/rnscreens/legacy/stack/PageSwipe.kt
-@@ -0,0 +1,462 @@
+@@ -0,0 +1,460 @@
 +package com.swmansion.rnscreens.legacy.stack
 +
 +import android.annotation.SuppressLint
@@ -696,8 +760,6 @@ index 0000000..317862c
 +            it.translationX = way * -UNDER_TRAVEL * width * (1f - part)
 +            it.alpha = UNDER_ALPHA + (1f - UNDER_ALPHA) * part
 +        }
-+        // The stack draws the page's edge.
-+        stack.invalidate()
 +    }
 +
 +    private fun release(leaves: Boolean) {
@@ -1060,86 +1122,93 @@ index 0000000..317862c
 +}
 diff --git b/android/src/main/java/com/swmansion/rnscreens/legacy/stack/views/PageEdge.kt b/android/src/main/java/com/swmansion/rnscreens/legacy/stack/views/PageEdge.kt
 new file mode 100644
-index 0000000..1e68074
+index 0000000..25b8287
 --- /dev/null
 +++ b/android/src/main/java/com/swmansion/rnscreens/legacy/stack/views/PageEdge.kt
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,46 @@
 +package com.swmansion.rnscreens.legacy.stack.views
 +
 +import android.graphics.Canvas
 +import android.graphics.Color
-+import android.graphics.Matrix
 +import android.graphics.Paint
 +import android.graphics.drawable.GradientDrawable
 +import android.view.View
-+import android.view.animation.Transformation
-+import com.swmansion.rnscreens.legacy.Screen
-+import kotlin.math.abs
 +import kotlin.math.ceil
-+import kotlin.math.min
 +
 +/**
-+ * The edge of a page that slides over another one: a soft shadow on the page below and a hairline on
-+ * the page itself, so two pages of the same colour do not run into each other.
++ * The edge of a page that slides over another one: a hairline and a soft shadow, so two pages of the
++ * same colour do not run into each other. The page draws them just outside itself. There they move
++ * with it exactly, and a page that covers its stack shows none of it.
 + */
 +internal class PageEdge(
 +    density: Float,
 +) {
 +    private val reach = ceil(24f * density).toInt()
-+    private val line = ceil(density * 0.5f)
++    private val line = ceil(density * 0.5f).toInt()
 +    private val shadow =
 +        GradientDrawable(
 +            GradientDrawable.Orientation.LEFT_RIGHT,
 +            intArrayOf(0x00000000, 0x0A000000, 0x20000000, 0x4D000000),
 +        )
 +    private val hairline = Paint().apply { color = Color.argb(26, 255, 255, 255) }
-+    private val transformation = Transformation()
-+    private val values = FloatArray(9)
 +
 +    fun draw(
 +        canvas: Canvas,
 +        page: View,
-+        time: Long,
 +    ) {
-+        val fromLeft =
-+            when ((page as? ScreensCoordinatorLayout)?.fragment?.screen?.stackAnimation) {
-+                Screen.StackAnimation.IOS_FROM_RIGHT -> false
-+                Screen.StackAnimation.IOS_FROM_LEFT -> true
-+                else -> return
-+            }
-+        val shift = page.translationX + tweenShift(page, time)
-+        val covers = if (fromLeft) shift < -0.5f else shift > 0.5f
-+        val part = abs(shift) / page.width
-+        if (!covers || part >= 1f) return
-+        val strength = min(1f, (1f - part) * 4f)
++        drawLeft(canvas, page.height)
 +        canvas.save()
-+        if (fromLeft) canvas.scale(-1f, 1f, canvas.width / 2f, 0f)
-+        canvas.translate(if (fromLeft) canvas.width - page.width - shift else shift, 0f)
-+        shadow.alpha = (255 * strength).toInt()
-+        shadow.setBounds(-reach, 0, 0, page.height)
-+        shadow.draw(canvas)
-+        hairline.alpha = (26 * strength).toInt()
-+        canvas.drawRect(0f, 0f, line, page.height.toFloat(), hairline)
++        canvas.scale(-1f, 1f, page.width / 2f, 0f)
++        drawLeft(canvas, page.height)
 +        canvas.restore()
 +    }
 +
-+    private fun tweenShift(
-+        page: View,
-+        time: Long,
-+    ): Float {
-+        val tween = page.animation ?: return 0f
-+        if (!tween.hasStarted() || tween.hasEnded()) return 0f
-+        transformation.clear()
-+        tween.getTransformation(time, transformation)
-+        transformation.matrix.getValues(values)
-+        return values[Matrix.MTRANS_X]
++    private fun drawLeft(
++        canvas: Canvas,
++        height: Int,
++    ) {
++        shadow.setBounds(-line - reach, 0, -line, height)
++        shadow.draw(canvas)
++        canvas.drawRect(-line.toFloat(), 0f, 0f, height.toFloat(), hairline)
 +    }
 +}
 diff --git a/android/src/main/java/com/swmansion/rnscreens/legacy/stack/views/ScreensCoordinatorLayout.kt b/android/src/main/java/com/swmansion/rnscreens/legacy/stack/views/ScreensCoordinatorLayout.kt
-index d9fa2e9..09134f8 100644
+index d9fa2e9..17242b8 100644
 --- a/android/src/main/java/com/swmansion/rnscreens/legacy/stack/views/ScreensCoordinatorLayout.kt
 +++ b/android/src/main/java/com/swmansion/rnscreens/legacy/stack/views/ScreensCoordinatorLayout.kt
-@@ -73,6 +73,7 @@ internal class ScreensCoordinatorLayout(
+@@ -1,6 +1,7 @@
+ package com.swmansion.rnscreens.legacy.stack.views
+ 
+ import android.content.Context
++import android.graphics.Canvas
+ import android.view.Gravity
+ import android.view.WindowInsets
+ import android.view.animation.Animation
+@@ -10,6 +11,7 @@ import com.facebook.react.uimanager.ReactPointerEventsView
+ import com.swmansion.rnscreens.core.modals.sheet.FormSheetPlacement
+ import com.swmansion.rnscreens.core.modals.sheet.FormSheetPostureObserver
+ import com.swmansion.rnscreens.legacy.PointerEventsBoxNoneImpl
++import com.swmansion.rnscreens.legacy.Screen
+ import com.swmansion.rnscreens.legacy.ScreenStackFragment
+ import com.swmansion.rnscreens.legacy.bottomsheet.usesFormSheetPresentation
+ import com.swmansion.rnscreens.legacy.stack.anim.ScreensAnimation
+@@ -27,6 +29,15 @@ internal class ScreensCoordinatorLayout(
+     )
+ 
+     private var lastSheetWidth = 0
++    private val edge by lazy { PageEdge(resources.displayMetrics.density) }
++
++    override fun dispatchDraw(canvas: Canvas) {
++        val animation = fragment.screen.stackAnimation
++        if (animation == Screen.StackAnimation.IOS_FROM_RIGHT || animation == Screen.StackAnimation.IOS_FROM_LEFT) {
++            edge.draw(canvas, this)
++        }
++        super.dispatchDraw(canvas)
++    }
+ 
+     private val posture = FormSheetPostureObserver({ fragment.screen.reactContext.currentActivity }) { requestLayout() }
+ 
+@@ -73,6 +84,7 @@ internal class ScreensCoordinatorLayout(
          // and also this is not necessary when going back since the lifecycle methods
          // are correctly dispatched then.
          // We also add fakeAnimation to the set of animations, which sends the progress of animation
@@ -1171,10 +1240,10 @@ index 104c871..0687427 100644
  
 diff --git b/android/src/main/java/com/swmansion/rnscreens/react/module/PageMotion.kt b/android/src/main/java/com/swmansion/rnscreens/react/module/PageMotion.kt
 new file mode 100644
-index 0000000..93b6b8f
+index 0000000..070ba78
 --- /dev/null
 +++ b/android/src/main/java/com/swmansion/rnscreens/react/module/PageMotion.kt
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,96 @@
 +package com.swmansion.rnscreens.react.module
 +
 +import android.animation.Animator
@@ -1199,6 +1268,8 @@ index 0000000..93b6b8f
 +    /** False while Back has something to close on the page itself: a menu, a search, a selection. */
 +    @Volatile var backPops = true
 +        private set
++    /** How long a page change takes against the times in its resources. The reader sets the speed. */
++    @Volatile private var length = 1f
 +    private const val LONGEST_FRAME_MS = 34L
 +    private val sheets = WeakHashMap<Animator, Unit>()
 +    private val pages = WeakHashMap<Animation, Unit>()
@@ -1208,6 +1279,10 @@ index 0000000..93b6b8f
 +            (Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled())
 +
 +    fun update(event: String) {
++        if (event.startsWith("length:")) {
++            length = event.substringAfter(':').toFloatOrNull()?.coerceIn(0.25f, 4f) ?: 1f
++            return
++        }
 +        when (event) {
 +            "hold" -> {
 +                backPops = false
@@ -1234,6 +1309,7 @@ index 0000000..93b6b8f
 +
 +    fun track(page: Animation, view: View) {
 +        pages[page] = Unit
++        if (length != 1f) page.scaleCurrentDuration(length)
 +        var last = AnimationUtils.currentAnimationTimeMillis()
 +        // The first frame lays out the whole page and can take as long as the slide itself.
 +        // Only the time the reader sees counts. A runnable of the view would not do: a page that is
@@ -1298,25 +1374,25 @@ index 40cc6ea..2f17671 100644
    ${LIB_TARGET_NAME}
    SHARED
 diff --git a/android/src/main/res/base/anim/rns_fade_in.xml b/android/src/main/res/base/anim/rns_fade_in.xml
-index c78ea61..6ff5751 100644
+index c78ea61..9648037 100644
 --- a/android/src/main/res/base/anim/rns_fade_in.xml
 +++ b/android/src/main/res/base/anim/rns_fade_in.xml
 @@ -1,7 +1,10 @@
  <?xml version="1.0" encoding="utf-8"?>
 -<!--Duration taken from debugging source code-->
-+<!--Over the page it replaces, which stays opaque (rns_fade_under). It starts two frames late, so the
-+    app can clear the content of that page first and no two texts are read over each other.-->
++<!--Over the page it replaces, which stays opaque (rns_fade_under). It starts late, so the app can
++    clear the content of that page first and no two texts are read over each other.-->
  <alpha xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:interpolator="@interpolator/rns_standard"
++    android:interpolator="@interpolator/rns_fade_arrive"
      android:fromAlpha="0.0"
      android:toAlpha="1.0"
 -    android:duration="150"
 -    />  <!--Remember to change duration in the corresponding xml when modifying it-->
-+    android:startOffset="40"
-+    android:duration="180"
++    android:startOffset="80"
++    android:duration="360"
 +    />
 diff --git a/android/src/main/res/base/anim/rns_fade_out.xml b/android/src/main/res/base/anim/rns_fade_out.xml
-index 334e63f..a1270d4 100644
+index 334e63f..19c06aa 100644
 --- a/android/src/main/res/base/anim/rns_fade_out.xml
 +++ b/android/src/main/res/base/anim/rns_fade_out.xml
 @@ -1,7 +1,8 @@
@@ -1324,16 +1400,16 @@ index 334e63f..a1270d4 100644
 -<!--Duration taken from debugging source code-->
 +<!--Off the page it uncovers, which is opaque from the start (rns_fade_under).-->
  <alpha xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:interpolator="@interpolator/rns_standard"
++    android:interpolator="@interpolator/rns_fade_leave"
      android:fromAlpha="1.0"
      android:toAlpha="0.0"
 -    android:duration="150"
 -    />  <!--Remember to change duration in the corresponding xml when modifying it-->
-+    android:duration="120"
++    android:duration="280"
 +    />
 diff --git b/android/src/main/res/base/anim/rns_fade_under.xml b/android/src/main/res/base/anim/rns_fade_under.xml
 new file mode 100644
-index 0000000..ba5435b
+index 0000000..665e4de
 --- /dev/null
 +++ b/android/src/main/res/base/anim/rns_fade_under.xml
 @@ -0,0 +1,8 @@
@@ -1343,10 +1419,10 @@ index 0000000..ba5435b
 +    android:interpolator="@interpolator/rns_standard"
 +    android:fromAlpha="1.0"
 +    android:toAlpha="1.0"
-+    android:duration="220"
++    android:duration="440"
 +    />
 diff --git a/android/src/main/res/base/anim/rns_ios_from_left_background_close.xml b/android/src/main/res/base/anim/rns_ios_from_left_background_close.xml
-index 5d75e0b..c96bfe3 100644
+index 5d75e0b..1c25829 100644
 --- a/android/src/main/res/base/anim/rns_ios_from_left_background_close.xml
 +++ b/android/src/main/res/base/anim/rns_ios_from_left_background_close.xml
 @@ -1,5 +1,12 @@
@@ -1358,16 +1434,16 @@ index 5d75e0b..c96bfe3 100644
 +<set xmlns:android="http://schemas.android.com/apk/res/android"
 +    android:shareInterpolator="false">
 +    <translate
-+        android:duration="220"
++        android:duration="280"
 +        android:interpolator="@interpolator/rns_page"
 +        android:fromXDelta="25%p" android:toXDelta="0%p" />
 +    <alpha
-+        android:duration="220"
++        android:duration="280"
 +        android:interpolator="@interpolator/rns_page"
 +        android:fromAlpha="0.90" android:toAlpha="1" />
 +</set>
 diff --git a/android/src/main/res/base/anim/rns_ios_from_left_background_open.xml b/android/src/main/res/base/anim/rns_ios_from_left_background_open.xml
-index 11a8d45..8ce4e52 100644
+index 11a8d45..fa73bd6 100644
 --- a/android/src/main/res/base/anim/rns_ios_from_left_background_open.xml
 +++ b/android/src/main/res/base/anim/rns_ios_from_left_background_open.xml
 @@ -1,5 +1,12 @@
@@ -1379,16 +1455,16 @@ index 11a8d45..8ce4e52 100644
 +<set xmlns:android="http://schemas.android.com/apk/res/android"
 +    android:shareInterpolator="false">
 +    <translate
-+        android:duration="280"
++        android:duration="340"
 +        android:interpolator="@interpolator/rns_page"
 +        android:fromXDelta="0%p" android:toXDelta="25%p" />
 +    <alpha
-+        android:duration="280"
++        android:duration="340"
 +        android:interpolator="@interpolator/rns_page"
 +        android:fromAlpha="1" android:toAlpha="0.90" />
 +</set>
 diff --git a/android/src/main/res/base/anim/rns_ios_from_left_foreground_close.xml b/android/src/main/res/base/anim/rns_ios_from_left_foreground_close.xml
-index 2cb6237..299a0a3 100644
+index 2cb6237..18a95cf 100644
 --- a/android/src/main/res/base/anim/rns_ios_from_left_foreground_close.xml
 +++ b/android/src/main/res/base/anim/rns_ios_from_left_foreground_close.xml
 @@ -1,6 +1,8 @@
@@ -1401,12 +1477,12 @@ index 2cb6237..299a0a3 100644
 +<set xmlns:android="http://schemas.android.com/apk/res/android"
 +    android:shareInterpolator="false">
 +    <translate
-+        android:duration="220"
++        android:duration="280"
 +        android:interpolator="@interpolator/rns_page"
 +        android:fromXDelta="0%p" android:toXDelta="-100%p" />
 +</set>
 diff --git a/android/src/main/res/base/anim/rns_ios_from_left_foreground_open.xml b/android/src/main/res/base/anim/rns_ios_from_left_foreground_open.xml
-index 394ac66..da19bc8 100644
+index 394ac66..12b2916 100644
 --- a/android/src/main/res/base/anim/rns_ios_from_left_foreground_open.xml
 +++ b/android/src/main/res/base/anim/rns_ios_from_left_foreground_open.xml
 @@ -1,6 +1,8 @@
@@ -1419,12 +1495,12 @@ index 394ac66..da19bc8 100644
 +<set xmlns:android="http://schemas.android.com/apk/res/android"
 +    android:shareInterpolator="false">
 +    <translate
-+        android:duration="280"
++        android:duration="340"
 +        android:interpolator="@interpolator/rns_page"
 +        android:fromXDelta="-100%p" android:toXDelta="0%p" />
 +</set>
 diff --git a/android/src/main/res/base/anim/rns_ios_from_right_background_close.xml b/android/src/main/res/base/anim/rns_ios_from_right_background_close.xml
-index 66a611f..5282a21 100644
+index 66a611f..efcb457 100644
 --- a/android/src/main/res/base/anim/rns_ios_from_right_background_close.xml
 +++ b/android/src/main/res/base/anim/rns_ios_from_right_background_close.xml
 @@ -1,5 +1,12 @@
@@ -1436,16 +1512,16 @@ index 66a611f..5282a21 100644
 +<set xmlns:android="http://schemas.android.com/apk/res/android"
 +    android:shareInterpolator="false">
 +    <translate
-+        android:duration="220"
++        android:duration="280"
 +        android:interpolator="@interpolator/rns_page"
 +        android:fromXDelta="-25%p" android:toXDelta="0%p" />
 +    <alpha
-+        android:duration="220"
++        android:duration="280"
 +        android:interpolator="@interpolator/rns_page"
 +        android:fromAlpha="0.90" android:toAlpha="1" />
 +</set>
 diff --git a/android/src/main/res/base/anim/rns_ios_from_right_background_open.xml b/android/src/main/res/base/anim/rns_ios_from_right_background_open.xml
-index 1d92c95..31190c0 100644
+index 1d92c95..4c9ac40 100644
 --- a/android/src/main/res/base/anim/rns_ios_from_right_background_open.xml
 +++ b/android/src/main/res/base/anim/rns_ios_from_right_background_open.xml
 @@ -1,5 +1,12 @@
@@ -1457,16 +1533,16 @@ index 1d92c95..31190c0 100644
 +<set xmlns:android="http://schemas.android.com/apk/res/android"
 +    android:shareInterpolator="false">
 +    <translate
-+        android:duration="280"
++        android:duration="340"
 +        android:interpolator="@interpolator/rns_page"
 +        android:fromXDelta="0%p" android:toXDelta="-25%p" />
 +    <alpha
-+        android:duration="280"
++        android:duration="340"
 +        android:interpolator="@interpolator/rns_page"
 +        android:fromAlpha="1" android:toAlpha="0.90" />
 +</set>
 diff --git a/android/src/main/res/base/anim/rns_ios_from_right_foreground_close.xml b/android/src/main/res/base/anim/rns_ios_from_right_foreground_close.xml
-index 1073ae6..b23601b 100644
+index 1073ae6..61c48b6 100644
 --- a/android/src/main/res/base/anim/rns_ios_from_right_foreground_close.xml
 +++ b/android/src/main/res/base/anim/rns_ios_from_right_foreground_close.xml
 @@ -1,6 +1,8 @@
@@ -1479,12 +1555,12 @@ index 1073ae6..b23601b 100644
 +<set xmlns:android="http://schemas.android.com/apk/res/android"
 +    android:shareInterpolator="false">
 +    <translate
-+        android:duration="220"
++        android:duration="280"
 +        android:interpolator="@interpolator/rns_page"
 +        android:fromXDelta="0%p" android:toXDelta="100%p" />
 +</set>
 diff --git a/android/src/main/res/base/anim/rns_ios_from_right_foreground_open.xml b/android/src/main/res/base/anim/rns_ios_from_right_foreground_open.xml
-index e687584..0b02fc7 100644
+index e687584..6f9fd09 100644
 --- a/android/src/main/res/base/anim/rns_ios_from_right_foreground_open.xml
 +++ b/android/src/main/res/base/anim/rns_ios_from_right_foreground_open.xml
 @@ -1,6 +1,8 @@
@@ -1497,7 +1573,7 @@ index e687584..0b02fc7 100644
 +<set xmlns:android="http://schemas.android.com/apk/res/android"
 +    android:shareInterpolator="false">
 +    <translate
-+        android:duration="280"
++        android:duration="340"
 +        android:interpolator="@interpolator/rns_page"
 +        android:fromXDelta="100%p" android:toXDelta="0%p" />
 +</set>
@@ -1513,6 +1589,26 @@ index 0000000..f5b8c21
 +    android:toAlpha="1.0"
 +    android:duration="50"
 +    />
+diff --git b/android/src/main/res/base/interpolator/rns_fade_arrive.xml b/android/src/main/res/base/interpolator/rns_fade_arrive.xml
+new file mode 100644
+index 0000000..37a4994
+--- /dev/null
++++ b/android/src/main/res/base/interpolator/rns_fade_arrive.xml
+@@ -0,0 +1,4 @@
++<?xml version="1.0" encoding="utf-8"?>
++<pathInterpolator xmlns:android="http://schemas.android.com/apk/res/android"
++    android:controlX1="0.33" android:controlY1="1"
++    android:controlX2="0.68" android:controlY2="1" />
+diff --git b/android/src/main/res/base/interpolator/rns_fade_leave.xml b/android/src/main/res/base/interpolator/rns_fade_leave.xml
+new file mode 100644
+index 0000000..11265ea
+--- /dev/null
++++ b/android/src/main/res/base/interpolator/rns_fade_leave.xml
+@@ -0,0 +1,4 @@
++<?xml version="1.0" encoding="utf-8"?>
++<pathInterpolator xmlns:android="http://schemas.android.com/apk/res/android"
++    android:controlX1="0.4" android:controlY1="0"
++    android:controlX2="0.2" android:controlY2="1" />
 diff --git b/android/src/main/res/base/interpolator/rns_page.xml b/android/src/main/res/base/interpolator/rns_page.xml
 new file mode 100644
 index 0000000..9238319

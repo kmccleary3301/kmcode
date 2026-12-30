@@ -213,6 +213,7 @@ internal class T3SendFlight(
     }
   }
   private val cardColor = card?.bubbleColor ?: 0
+  private val painter = SentWaitPainter(density)
   private val pictures = (card ?: composer).descendants().filterIsInstance<T3MessageBubbleView>()
     .filter { it.kind == if (promote) "tile" else "draft" }
     .map { tile -> PicturePixels.capture(tile)?.let { Picture(tile.box(root), tile.cornerRadius, it) } }
@@ -339,8 +340,12 @@ internal class T3SendFlight(
     promise.resolve(landed && elapsed >= SEND_MS)
   }
 
+  /** Muted by the time it lands, if its agent does not have it by then. */
+  private fun mutedInk(wait: SentWait) = wait.part * ink(elapsed, SEND_MS)
+
   override fun draw(canvas: Canvas) {
     if (!canvas.isHardwareAccelerated || finished) return
+    val wait = SentWait.of(id)
     val column = content.parent as? View ?: return
     val area = column.box(root)
     val save = canvas.save()
@@ -374,11 +379,14 @@ internal class T3SendFlight(
       outline.rewind()
       outline.addRoundRect(rect, radius, radius, Path.Direction.CW)
       canvas.clipPath(outline)
-      if (picture != null) picture.pixels.draw(canvas, rect)
-      else {
-        canvas.translate(rect.left, rect.top)
-        tile.drawContent(canvas)
+      val draw = {
+        if (picture != null) picture.pixels.draw(canvas, rect)
+        else {
+          canvas.translate(rect.left, rect.top)
+          tile.drawContent(canvas)
+        }
       }
+      if (wait != null) painter.pictures(canvas, rect, wait, mutedInk(wait), draw) else draw()
       canvas.restoreToCount(clip)
     }
     canvas.restoreToCount(save)
@@ -396,8 +404,11 @@ internal class T3SendFlight(
     val from = text?.source() ?: start ?: end
     val rect = between(from, end, horizontal, progress)
     val radius = minOf(target.cornerRadius, rect.height() / 2)
+    val wait = SentWait.of(id)
     if (shell) {
-      if (!queue) {
+      if (wait != null) {
+        painter.bubble(canvas, rect, radius, target.bubbleColor, wait, mutedInk(wait), ink(elapsed))
+      } else if (!queue) {
         fill.color = target.bubbleColor
         fill.alpha = (fill.alpha * ink(elapsed)).toInt()
         canvas.drawRoundRect(rect, radius, radius, fill)
@@ -416,7 +427,9 @@ internal class T3SendFlight(
       outline.addRoundRect(rect, radius, radius, Path.Direction.CW)
       canvas.clipPath(outline)
     }
-    text?.draw(canvas, rect, elapsed, horizontal, progress, promote || queue)
+    val draw = { text?.draw(canvas, rect, elapsed, horizontal, progress, promote || queue) ?: Unit }
+    // The words can still be outside the bubble's box while they leave the field.
+    if (wait != null) painter.words(canvas, null, mutedInk(wait), draw) else draw()
     canvas.restoreToCount(save)
   }
 

@@ -1,4 +1,5 @@
 import {
+  readPageSpeed,
   readPageTransitions,
   type PageTransitions,
 } from "../features/layout/workspace/page-transitions";
@@ -170,6 +171,7 @@ export interface Preferences {
   readonly density?: Density;
   readonly motion?: InterfaceMotion;
   readonly pageTransitions?: PageTransitions;
+  readonly pageSpeed?: number;
   readonly savedLooks?: readonly SavedLook[];
   readonly previousLook?: Look | null;
   readonly monoFontId?: MobileMonoFontId;
@@ -312,6 +314,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     density?: Density;
     motion?: InterfaceMotion;
     pageTransitions?: PageTransitions;
+    pageSpeed?: number;
     savedLooks?: readonly SavedLook[];
     previousLook?: Look | null;
     monoFontId?: MobileMonoFontId;
@@ -454,6 +457,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (parsed.pageTransitions !== undefined) {
     preferences.pageTransitions = readPageTransitions(parsed.pageTransitions);
   }
+  if (parsed.pageSpeed !== undefined) preferences.pageSpeed = readPageSpeed(parsed.pageSpeed);
   if (Array.isArray(parsed.savedLooks)) {
     preferences.savedLooks = parsed.savedLooks.flatMap((item) => {
       const decoded = decodeSavedLook(item);

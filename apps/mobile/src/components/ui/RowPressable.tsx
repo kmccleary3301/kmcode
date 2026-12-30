@@ -30,6 +30,11 @@ type RowPressableProps = Omit<ComponentProps<typeof Pressable>, "children"> & {
   readonly interactionOpacity?: number;
 };
 
+const PRESS = {
+  duration: 70,
+  easing: MOBILE_EASING.enter,
+  reduceMotion: ReduceMotion.Never,
+} as const;
 const RELEASE = {
   duration: MOBILE_MOTION.exit,
   easing: MOBILE_EASING.enter,
@@ -56,7 +61,7 @@ function PressTintRow({
       unstable_pressDelay={PRESS_DELAY}
       {...props}
       onPressIn={(event: GestureResponderEvent) => {
-        pressed.set(1);
+        pressed.set(withTiming(1, PRESS));
         onPressIn?.(event);
       }}
       onPressOut={(event: GestureResponderEvent) => {
@@ -112,7 +117,7 @@ export function InkPressable({
       unstable_pressDelay={PRESS_DELAY}
       {...props}
       onPressIn={(event: GestureResponderEvent) => {
-        pressed.set(1);
+        pressed.set(withTiming(1, PRESS));
         onPressIn?.(event);
       }}
       onPressOut={(event: GestureResponderEvent) => {

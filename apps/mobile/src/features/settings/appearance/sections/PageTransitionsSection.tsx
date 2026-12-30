@@ -9,23 +9,34 @@ import { FadePane } from "../../../../components/ui/Motion";
 import { useReduceMotionEnabled } from "../../../../lib/appState";
 import { saveMobilePreferences } from "../../../../state/preferences";
 import { useAtomCommand } from "../../../../state/use-atom-command";
-import type { PageTransitions } from "../../../layout/workspace/page-transitions";
+import { SliderRow } from "../../../../components/ui/SliderRow";
+import { PAGE_SPEED, type PageTransitions } from "../../../layout/workspace/page-transitions";
 import { SettingsSection } from "../../components/SettingsSection";
 import { useAppearancePreferences } from "../AppearancePreferencesProvider";
 
 export function PageTransitionsSection() {
   const gt = useGT();
-  const { isReady, motion, pageTransitions } = useAppearancePreferences();
+  const { isReady, motion, pageSpeed, pageTransitions } = useAppearancePreferences();
   const reduced = useReduceMotionEnabled();
   const save = useAtomCommand(saveMobilePreferences);
   const revision = useRef(0);
   const [failed, setFailed] = useState(false);
-  const select = async (value: PageTransitions) => {
-    if (value === pageTransitions && !failed) return;
+  const [draggedSpeed, setDraggedSpeed] = useState<number | null>(null);
+  const [second, setSecond] = useState(false);
+  const showPreview = () => setSecond((value) => !value);
+  const store = async (change: Parameters<typeof save>[0]) => {
     const request = ++revision.current;
     setFailed(false);
-    const result = await save({ pageTransitions: value });
+    const result = await save(change);
     if (request === revision.current) setFailed(AsyncResult.isFailure(result));
+  };
+  const select = (value: PageTransitions) => {
+    if (value !== pageTransitions || failed) void store({ pageTransitions: value });
+  };
+  const changeSpeed = async (value: number) => {
+    await store({ pageSpeed: value });
+    setDraggedSpeed(null);
+    showPreview();
   };
   const smooth = gt`Smooth slides pages and sheets into place. Shortcuts are always instant.`;
   return (
@@ -48,24 +59,43 @@ export function PageTransitionsSection() {
           label={gt`Smooth`}
           selected={pageTransitions === "smooth"}
           disabled={!isReady}
-          onPress={() => void select("smooth")}
+          onPress={() => select("smooth")}
         />
         <ListChoiceRow
           label={gt`Instant`}
           selected={pageTransitions === "instant"}
           disabled={!isReady}
-          onPress={() => void select("instant")}
+          onPress={() => select("instant")}
           separated
         />
       </View>
-      <PagePreview />
+      {pageTransitions === "smooth" ? (
+        <SliderRow
+          disabled={!isReady}
+          icon="timer"
+          label={gt`Speed`}
+          valueLabel={`${((draggedSpeed ?? pageSpeed) / 100).toFixed(1)}×`}
+          min={PAGE_SPEED.min}
+          max={PAGE_SPEED.max}
+          step={PAGE_SPEED.step}
+          value={pageSpeed}
+          onPreview={setDraggedSpeed}
+          onChange={(value) => void changeSpeed(value)}
+        />
+      ) : null}
+      <PagePreview second={second} onShow={showPreview} />
     </SettingsSection>
   );
 }
 
-function PagePreview() {
+function PagePreview({
+  second,
+  onShow,
+}: {
+  readonly second: boolean;
+  readonly onShow: () => void;
+}) {
   const gt = useGT();
-  const [second, setSecond] = useState(false);
   return (
     <View className="items-center gap-2 px-4 pb-4 pt-2">
       <View
@@ -76,12 +106,13 @@ function PagePreview() {
       >
         <View className="w-2/5 justify-center gap-1 bg-header px-1.5">
           {[gt`Text`, gt`Code`].map((label, index) => (
-            <View
-              key={label}
-              className={
-                index === Number(second) ? "rounded-lg bg-primary/15 px-2 py-1.5" : "px-2 py-1.5"
-              }
-            >
+            <View key={label} className="px-2 py-1.5">
+              <FadePane
+                active={index === Number(second)}
+                initial={index === 0}
+                preview
+                className="rounded-lg bg-primary/15"
+              />
               <AppText numberOfLines={1} className="text-xs font-t3-medium text-foreground">
                 {label}
               </AppText>
@@ -115,7 +146,7 @@ function PagePreview() {
         </View>
       </View>
       <View>
-        <Button size="compact" label={gt`Preview`} onPress={() => setSecond((value) => !value)} />
+        <Button size="compact" label={gt`Preview`} onPress={onShow} />
       </View>
     </View>
   );

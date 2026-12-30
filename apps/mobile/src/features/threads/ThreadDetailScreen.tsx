@@ -81,6 +81,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   isProviderNativeSubagentThread,
   type OrchestrationV2ProviderSession,
+  type OrchestrationV2TurnItemStatus,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderRequestKind } from "@t3tools/contracts/providerPolicy";
 import type { UsageLimitsReport } from "@t3tools/contracts/providerUsageLimits";
@@ -243,7 +244,7 @@ import {
   appendAcceptedThreadMessages,
   selectPendingAcknowledgedMessages,
 } from "./pending-thread-feed";
-import { useApprovalWithFileChange } from "./approval-file-change";
+import { useApprovalWithDetails } from "./approval-file-change";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
@@ -517,6 +518,12 @@ const ANDROID_LONG_PRESS_MS = 400;
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("mobile-thread-run-stop:empty"),
 );
+// An answer that has not settled yet is neither pending nor completed, and leaves nothing behind.
+const REFUSED: ReadonlySet<OrchestrationV2TurnItemStatus> = new Set([
+  "failed",
+  "cancelled",
+  "interrupted",
+]);
 // Allowing one of these starts a command or file step with its own row.
 const APPROVALS_WITH_OWN_ROW: ReadonlySet<ProviderRequestKind> = new Set([
   "command",
@@ -566,7 +573,7 @@ function ThreadTimelineFeed(
   const timelineVisibleTurnItems = useMemo(() => {
     const hidden = ({ item }: (typeof allVisibleTurnItems)[number]) =>
       item.type === "approval_request"
-        ? (item.status === "completed" && APPROVALS_WITH_OWN_ROW.has(item.requestKind)) ||
+        ? (!REFUSED.has(item.status) && APPROVALS_WITH_OWN_ROW.has(item.requestKind)) ||
           pendingApprovals.some((approval) => approval.requestId === item.requestId)
         : item.type === "user_input_request" && item.requestId === pendingInputId;
     // Most threads hide nothing, and keeping the array lets the feed skip its work.
@@ -633,7 +640,7 @@ export function ThreadDetailScreen(props: ThreadDetailScreenProps) {
   const [statusRequests, setStatusRequests] = useState<
     Record<string, BackgroundWorkStopRequest | undefined>
   >({});
-  const activePendingApproval = useApprovalWithFileChange(
+  const activePendingApproval = useApprovalWithDetails(
     { environmentId: props.environmentId, threadId: props.selectedThread.id },
     props.activePendingApproval,
   );
@@ -811,8 +818,7 @@ function ThreadDetailBody(
     setFeedEdge(findNodeHandle(view) ?? -1);
   }, []);
   const composerEdge = useRef<ViewInstance>(null);
-  const composerTop = useStableCallback(() => composerEdge.current?.getBoundingClientRect().top);
-  const [sends] = useState(() => new SendPresentation(composerTop));
+  const [sends] = useState(() => new SendPresentation());
   const presentation = useSyncExternalStore(sends.subscribe, sends.snapshot);
   const queuedCount = queuedMessageIds.filter((id) => !presentation.ids.has(id)).length;
   const feedTouchStartRef = useRef<{ pageX: number; pageY: number; timestamp: number } | null>(
@@ -1179,14 +1185,8 @@ function ThreadDetailBody(
     if (props.activePendingApproval !== null || props.activePendingUserInput !== null) {
       return null;
     }
-    if (props.creationState?.kind === "preparing") {
-      // The feed shows worktree setup in place, so only a plain start needs the pill.
-      if (props.worktreeSetup || props.creationState.preparingWorktree) return null;
-      return { kind: "preparing", label: gt`Starting…` };
-    }
-    if (props.creationState?.kind === "failed") {
-      return null;
-    }
+    // The feed shows how the start is going, under the message itself.
+    if (props.creationState !== null) return null;
     const childInput = childThreadInputs[0];
     if (childInput && contentPresentationKind === "ready") {
       return {
@@ -1478,13 +1478,16 @@ function ThreadDetailBody(
     flexGrow: 0,
   }));
   // Questions overlay the composer on iOS; an approval sits above it, so it gives up its height.
-  const approvalHeightStyle = useAnimatedStyle(() => ({
-    maxHeight: derivePendingUserInputMaxHeight({
+  const approvalMaxHeight = useDerivedValue(() =>
+    derivePendingUserInputMaxHeight({
       windowHeight: screenAreaHeight,
       keyboardHeight: keyboardStickyEnabled ? -keyboardTranslation.value : 0,
       navigationHeaderHeight,
       composerOverlapHeight,
     }),
+  );
+  const approvalHeightStyle = useAnimatedStyle(() => ({
+    maxHeight: approvalMaxHeight.get(),
     flexGrow: 0,
   }));
   // The usage panel stacks with the composer and any approval card, so it gets
@@ -2460,6 +2463,7 @@ function ThreadDetailBody(
                               environmentId={props.environmentId}
                               canOperateThread={props.canOperateThread}
                               approval={props.activePendingApproval}
+                              maxHeight={approvalMaxHeight}
                               respondingApprovalId={props.respondingApprovalId}
                               onRespond={props.onRespondToApproval}
                             />

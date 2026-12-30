@@ -1,7 +1,12 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useMinimalTranscript } from "./SubagentRow";
-import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
+import Animated, {
+  LayoutAnimationConfig,
+  type SharedValue,
+  useAnimatedStyle,
+  useSharedValue,
+} from "react-native-reanimated";
 import { FADE_IN, FADE_OUT, MotionStage, MotionSwap } from "../../components/ui/Motion";
 import { Button, type ButtonProps } from "../../components/ui/Button";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
@@ -11,26 +16,24 @@ import type {
   ProviderApprovalOption,
 } from "@t3tools/contracts/providerPolicy";
 import {
-  type ApprovalTextPart,
-  approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   PROJECT_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
 } from "@t3tools/client-runtime/state/thread-requests";
+import { approvalView } from "@t3tools/client-runtime/work-log/approval-view";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
-import { T, msg, useGT, useMessages, plural, part as gtPart } from "gt-react-native";
+import { T, msg, useGT, useMessages } from "gt-react-native";
 import * as Haptics from "expo-haptics";
-import { type ComponentRef, useRef, useState } from "react";
-import { ScrollView, View, useWindowDimensions } from "react-native";
+import { useState } from "react";
+import { type LayoutChangeEvent, View, useWindowDimensions } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { EdgeFadeScroll } from "../../components/ui/EdgeFadeScroll";
 import { PressScale } from "../../components/ui/PressScale";
 import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { cn } from "../../lib/cn";
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useSelectedThreadPendingRequests } from "../../state/use-thread-detail";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
@@ -40,7 +43,7 @@ import {
   threadFileChangeCounts,
 } from "./thread-file-change-diff-model";
 import { useApprovalFileChange } from "./approval-file-change";
-import { CommandCodeText } from "./thread-work-log";
+import { ApprovalRequestBody } from "./ApprovalRequestBody";
 import { approvalQuestionTitle } from "./pendingRequestPresentation";
 import type { PendingApproval } from "@t3tools/client-runtime/work-log/thread-feed";
 import { useEnvironmentScope } from "../../state/session";
@@ -53,13 +56,22 @@ const approvalTitles = {
   permission: msg`Permissions`,
 };
 
+/** What the card and the space around it add to the question, the request and the answers. */
+const CARD_CHROME = 72;
+const BODY_LEAST = 96;
+
 export interface PendingApprovalCardProps {
   readonly environmentId: EnvironmentId;
   readonly canOperateThread: boolean;
   readonly approval: PendingApproval;
+  /** The room for the card. A long request scrolls between the question and its answers. */
+  readonly maxHeight: Pick<SharedValue<number>, "get">;
   readonly respondingApprovalId: RuntimeRequestId | null;
   readonly threadId?: ThreadId;
+  /** The thread that asks, when it is not the one on screen. */
+  readonly from?: string;
   readonly approvalPosition?: { readonly index: number; readonly total: number };
+  readonly onNext?: () => void;
   readonly onRespond: (
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
@@ -70,7 +82,6 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const gt = useGT();
   const m = useMessages();
   const canRememberApproval = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
-  const locale = useFormattingLocale();
   const minimal = useMinimalTranscript();
   const { fontScale, width } = useWindowDimensions();
   const selection = useThreadSelection();
@@ -98,10 +109,14 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const [explanationOpen, setExplanationOpen] = useState(false);
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = props.approval;
-  const detail =
-    !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
-  const isCommand = props.approval.requestKind === "command";
-  const question = approvalQuestionTitle(props.approval.requestKind);
+  const view = approvalView(props.approval, m);
+  // A tool's own arguments carry the change; other agents send only the path.
+  const laidOut = view.kind === "edit" || view.kind === "write";
+  // An older server calls every request from omp a command.
+  const requestKind = laidOut ? "file-change" : props.approval.requestKind;
+  // A tool the agent names says more than "Run this command?".
+  const question =
+    view.kind === "code" || view.kind === "tool" ? view.title : approvalQuestionTitle(requestKind);
   const pendingApprovalIndex =
     pendingRequests?.approvals.findIndex(
       (approval) => approval.requestId === props.approval.requestId,
@@ -118,8 +133,8 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       ? gt`${{ current: position.index + 1 }} of ${{ total: position.total }}`
       : null;
   const isFile =
-    props.approval.requestKind === "file-change" || props.approval.requestKind === "file-read";
-  const detailPath = isFile ? (props.approval.detail?.trim() ?? "") : "";
+    view.kind !== "tool" && (requestKind === "file-change" || requestKind === "file-read");
+  const detailPath = isFile ? (view.path ?? (laidOut ? "" : view.body.trim())) : "";
   const { item: fileChange, isPending: fileChangePending } = useApprovalFileChange(
     threadRef,
     props.approval,
@@ -191,7 +206,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         ) : (
           <Text
             className={cn(
-              "text-center font-t3-medium text-[14px] leading-[20px]",
+              "text-center font-t3-medium text-sm",
               tone === "primary"
                 ? "text-primary-foreground"
                 : tone === "secondary"
@@ -214,6 +229,20 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         fullWidth
       />
     );
+  const { maxHeight } = props;
+  const questionHeight = useSharedValue(24);
+  const answersHeight = useSharedValue(104);
+  // Each size here moves the other rows, and rounding to whole pixels would send that in circles.
+  const measure = (height: SharedValue<number>) => (event: LayoutChangeEvent) => {
+    const next = event.nativeEvent.layout.height;
+    if (Math.abs(next - height.get()) >= 1) height.set(next);
+  };
+  const bodyStyle = useAnimatedStyle(() => ({
+    maxHeight: Math.max(
+      BODY_LEAST,
+      maxHeight.get() - questionHeight.get() - answersHeight.get() - CARD_CHROME,
+    ),
+  }));
   return (
     <LayoutAnimationConfig skipEntering>
       <MotionStage phase={props.approval.requestId}>
@@ -222,7 +251,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           className={minimal ? "gap-2.5 rounded-2xl p-3.5" : "gap-3 px-5 pb-3 pt-5"}
           style={minimal ? { boxShadow: "none", borderWidth: 1 } : undefined}
         >
-          <View className="flex-row items-baseline gap-3">
+          <View className="flex-row items-baseline gap-3" onLayout={measure(questionHeight)}>
             {minimal ? (
               <SymbolView
                 name="exclamationmark.shield"
@@ -233,7 +262,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
             <Text
               className={
                 minimal
-                  ? "min-w-0 flex-1 font-t3-medium text-[16px] leading-[22px]"
+                  ? "min-w-0 flex-1 font-t3-medium text-base"
                   : "min-w-0 flex-1 font-t3-medium text-lg text-foreground"
               }
             >
@@ -244,120 +273,142 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
                   : m(question)}
             </Text>
             {positionLabel !== null ? (
-              <MotionSwap value={positionLabel}>
-                {(label) => (
-                  <Text className="shrink-0 font-sans text-xs text-foreground-muted tabular-nums">
-                    {label}
-                  </Text>
-                )}
-              </MotionSwap>
+              <PressScale
+                accessibilityRole="button"
+                accessibilityLabel={gt`Next approval`}
+                disabled={props.onNext === undefined}
+                hitSlop={14}
+                onPress={props.onNext}
+              >
+                <MotionSwap value={positionLabel} blend>
+                  {(label) => (
+                    <Text className="shrink-0 font-sans text-xs text-foreground-muted tabular-nums">
+                      {label}
+                    </Text>
+                  )}
+                </MotionSwap>
+              </PressScale>
             ) : null}
           </View>
-          {props.approval.appName && question !== null ? (
-            <Text className="font-sans text-sm text-foreground-secondary">
-              {props.approval.appName}
-            </Text>
-          ) : null}
-          {isFile ? (
-            <View className="gap-2.5">
-              <View className="gap-0.5">
-                <View className="flex-row items-baseline gap-2">
-                  <Text selectable className="shrink font-t3-medium text-base text-foreground">
-                    {fileName}
-                  </Text>
-                  {fileChange ? <DiffCounts {...threadFileChangeCounts(fileChange)} /> : null}
-                </View>
-                {folder ? (
-                  <Text selectable className="font-mono text-xs leading-5 text-foreground-muted">
-                    {folder}
-                  </Text>
-                ) : null}
-              </View>
-              {hasChangePreview && fileChange !== undefined ? (
-                <ThreadFileChangeDiff
-                  item={fileChange}
-                  accessibilityLabel={gt`Changes to ${{ fileName }}`}
-                />
-              ) : props.approval.requestKind === "file-change" && !fileChangePending ? (
-                <Text className="text-sm text-foreground-muted">
-                  <T>The agent sent no preview of this edit.</T>
+          <Animated.View style={bodyStyle}>
+            <EdgeFadeScroll
+              className="grow-0"
+              contentContainerClassName={minimal ? "gap-2.5" : "gap-3"}
+              keyboardShouldPersistTaps="handled"
+              alwaysBounceVertical={false}
+            >
+              {props.from ? (
+                <Text className="font-sans text-sm text-foreground-muted" numberOfLines={1}>
+                  {props.from}
                 </Text>
               ) : null}
-            </View>
-          ) : null}
-          {pushHooks ? (
-            <View className="gap-1.5">
-              {pushHooksApprovalRows(pushHooks, m).map((row, index) => (
-                // oxlint-disable-next-line react/no-array-index-key -- rows never reorder and two hooks may read alike
-                <View key={index} className="gap-0.5">
-                  <Text className="font-sans text-xs text-foreground-muted">{row.label}</Text>
-                  <Text selectable className="font-sans text-sm leading-normal text-foreground">
-                    {row.name ? `${row.name}  ` : null}
-                    <Text className="font-mono text-sm text-foreground">{row.code}</Text>
-                  </Text>
-                </View>
-              ))}
-            </View>
-          ) : detail && detailPath === "" ? (
-            <>
-              <ApprovalTextScroll parts={detail.parts} mono={isCommand} />
-              {detail.hiddenLength > 0 ? (
-                <>
-                  <Text className="font-sans text-xs leading-normal text-warning-foreground">
-                    {gt`${plural(
-                      { count: detail.hiddenLength },
-                      {
-                        one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString(locale) }} character in the middle is not shown.`,
-                        other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString(locale) }} characters in the middle are not shown.`,
-                      },
-                    )} The text ends with:`}
-                  </Text>
-                  <ApprovalTextScroll parts={detail.tail} mono={isCommand} fromEnd />
-                </>
+              {view.purpose ? (
+                <Text className="font-sans text-sm text-foreground-secondary" numberOfLines={3}>
+                  {view.purpose}
+                </Text>
               ) : null}
-            </>
-          ) : null}
-          {props.approval.reason ? (
-            <Text className="font-sans text-sm text-foreground-secondary">
-              {props.approval.reason}
-            </Text>
-          ) : null}
-          {props.approval.fullAccessOverride ? (
-            <PressScale
-              accessibilityRole="button"
-              accessibilityState={{ expanded: explanationOpen }}
-              className="min-h-12 justify-center"
-              hitSlop={4}
-              onPress={() => setExplanationOpen((open) => !open)}
-            >
-              <Text className="font-t3-medium text-xs text-foreground-secondary underline">
-                {m(FULL_ACCESS_OVERRIDE_QUESTION)}
-              </Text>
-              {explanationOpen ? (
+              {props.approval.appName && question !== null ? (
+                <Text className="font-sans text-sm text-foreground-secondary">
+                  {props.approval.appName}
+                </Text>
+              ) : null}
+              {isFile ? (
+                <View className="gap-2.5">
+                  <View className="gap-0.5">
+                    <View className="flex-row items-baseline gap-2">
+                      <Text selectable className="shrink font-t3-medium text-base text-foreground">
+                        {fileName}
+                      </Text>
+                      {fileChange ? <DiffCounts {...threadFileChangeCounts(fileChange)} /> : null}
+                    </View>
+                    {folder ? (
+                      <Text
+                        selectable
+                        className="font-mono text-xs leading-5 text-foreground-muted"
+                      >
+                        {folder}
+                      </Text>
+                    ) : null}
+                  </View>
+                  {hasChangePreview && fileChange !== undefined ? (
+                    <ThreadFileChangeDiff
+                      item={fileChange}
+                      accessibilityLabel={gt`Changes to ${{ fileName }}`}
+                    />
+                  ) : props.approval.requestKind === "file-change" &&
+                    !laidOut &&
+                    !fileChangePending ? (
+                    <Text className="text-sm text-foreground-muted">
+                      <T>The agent sent no preview of this edit.</T>
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
+              {pushHooks ? (
+                <View className="gap-1.5">
+                  {pushHooksApprovalRows(pushHooks, m).map((row, index) => (
+                    // oxlint-disable-next-line react/no-array-index-key -- rows never reorder and two hooks may read alike
+                    <View key={index} className="gap-0.5">
+                      <Text className="font-sans text-xs text-foreground-muted">{row.label}</Text>
+                      <Text selectable className="font-sans text-sm leading-normal text-foreground">
+                        {row.name ? `${row.name}  ` : null}
+                        <Text className="font-mono text-sm text-foreground">{row.code}</Text>
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              ) : (laidOut ? !hasChangePreview : detailPath === "") ? (
+                <ApprovalRequestBody
+                  view={view}
+                  mono={
+                    props.approval.requestKind !== "permission" &&
+                    props.approval.requestKind !== "mcp-elicitation"
+                  }
+                />
+              ) : null}
+              {props.approval.reason ? (
+                <Text className="font-sans text-sm text-foreground-secondary">
+                  {props.approval.reason}
+                </Text>
+              ) : null}
+              {props.approval.fullAccessOverride ? (
+                <PressScale
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: explanationOpen }}
+                  className="min-h-12 justify-center"
+                  hitSlop={4}
+                  onPress={() => setExplanationOpen((open) => !open)}
+                >
+                  <Text className="font-t3-medium text-xs text-foreground-secondary underline">
+                    {m(FULL_ACCESS_OVERRIDE_QUESTION)}
+                  </Text>
+                  {explanationOpen ? (
+                    <Animated.View entering={FADE_IN} exiting={FADE_OUT}>
+                      <Text className="mt-1 font-sans text-xs leading-normal text-foreground-muted">
+                        {fullAccessOverrideExplanation(props.approval.fullAccessOverride, m)}
+                      </Text>
+                    </Animated.View>
+                  ) : null}
+                </PressScale>
+              ) : null}
+              {!canRespond ? (
+                <Text className="font-sans text-sm text-foreground-muted">
+                  <T>
+                    The provider process for this request is no longer available. Interrupt or
+                    restart the run to continue.
+                  </T>
+                </Text>
+              ) : null}
+              {warning ? (
                 <Animated.View entering={FADE_IN} exiting={FADE_OUT}>
-                  <Text className="mt-1 font-sans text-xs leading-normal text-foreground-muted">
-                    {fullAccessOverrideExplanation(props.approval.fullAccessOverride, m)}
+                  <Text className="font-sans text-xs leading-normal text-warning-foreground">
+                    {warning}
                   </Text>
                 </Animated.View>
               ) : null}
-            </PressScale>
-          ) : null}
-          {!canRespond ? (
-            <Text className="font-sans text-sm text-foreground-muted">
-              <T>
-                The provider process for this request is no longer available. Interrupt or restart
-                the run to continue.
-              </T>
-            </Text>
-          ) : null}
-          {warning ? (
-            <Animated.View entering={FADE_IN} exiting={FADE_OUT}>
-              <Text className="font-sans text-xs leading-normal text-warning-foreground">
-                {warning}
-              </Text>
-            </Animated.View>
-          ) : null}
-          <View className={minimal ? "gap-2" : "gap-1 pt-1"}>
+            </EdgeFadeScroll>
+          </Animated.View>
+          <View className={minimal ? "gap-2" : "gap-1 pt-1"} onLayout={measure(answersHeight)}>
             {allowOnceOption !== undefined && declineOption !== undefined && !stackedActions ? (
               <View className="flex-row items-center gap-2">
                 <View className="min-w-0 flex-1">{decisionButton(declineOption, "secondary")}</View>
@@ -382,67 +433,5 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         </RaisedSurface>
       </MotionStage>
     </LayoutAnimationConfig>
-  );
-}
-
-/**
- * Approval text in a height-capped box that scrolls on its own, so long prompts never push
- * the approval buttons off-screen. When `fromEnd` is set, the box opens on its last line.
- */
-function ApprovalTextScroll(props: {
-  readonly parts: ReadonlyArray<ApprovalTextPart>;
-  readonly mono: boolean;
-  readonly fromEnd?: boolean;
-}) {
-  const box = useRef<ComponentRef<typeof ScrollView>>(null);
-  const { themeAppearance } = useAppearancePreferences();
-  const [only, ...others] = props.parts;
-  // Named characters keep their own warning color, which token colors would drown.
-  const command = props.mono && only && !only.named && others.length === 0 ? only.text : null;
-  return (
-    <ScrollView
-      ref={box}
-      className="max-h-40 grow-0 rounded-[12px] bg-subtle"
-      contentContainerClassName="px-3 py-2.5"
-      nestedScrollEnabled
-      alwaysBounceVertical={false}
-      onContentSizeChange={
-        props.fromEnd ? () => box.current?.scrollToEnd({ animated: false }) : undefined
-      }
-    >
-      {command === null ? (
-        <ApprovalTextParts parts={props.parts} mono={props.mono} />
-      ) : (
-        <CommandCodeText className="text-sm leading-5" command={command} theme={themeAppearance} />
-      )}
-    </ScrollView>
-  );
-}
-
-function ApprovalTextParts(props: {
-  readonly parts: ReadonlyArray<ApprovalTextPart>;
-  readonly mono: boolean;
-}) {
-  return (
-    <Text
-      selectable
-      className={cn(
-        "text-sm",
-        props.mono ? "font-mono leading-5 text-foreground" : "font-sans text-foreground-secondary",
-      )}
-    >
-      {props.parts.map((part, index) =>
-        part.named ? (
-          // Tinted only: a second font inside wrapped lines makes Android lay the text out shorter
-          // than it draws, which cuts off its last lines.
-          // oxlint-disable-next-line react/no-array-index-key -- parts never reorder and two may read alike
-          <Text key={index} className="text-warning-foreground">
-            {part.text}
-          </Text>
-        ) : (
-          part.text
-        ),
-      )}
-    </Text>
   );
 }

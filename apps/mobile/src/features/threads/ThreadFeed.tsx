@@ -229,6 +229,7 @@ import {
   FADE_IN,
   FADE_OUT,
   MotionSwap,
+  SWAP_LEAD,
   useMobileMotion,
 } from "../../components/ui/Motion";
 import { useAppActive } from "../../lib/appState";
@@ -402,11 +403,11 @@ import {
   type RenderReasoning,
   type ViewedImageRenderer,
 } from "./thread-work-log";
-import { ThreadSubagentGroup } from "./thread-subagent-group";
+import { LaunchedFrom, ThreadSubagentGroup } from "./thread-subagent-group";
 import { MarkdownReveal, MarkdownReveals } from "../../native/markdownReveal";
-import { AgentReceipt, ResponseArrival } from "./SendFeedback";
+import { SentBubble } from "./SendFeedback";
 import { type LaunchSend, type LeaveForEnd, type SendPresentation } from "./send-presentation";
-import { AfterSend, SentReceipt } from "./AfterSend";
+import { AfterSend, SentReceipt, useWaitDue } from "./AfterSend";
 import { ListEase } from "./ListEase";
 import { MessageBubble } from "./MessageBubble";
 import { useTranscriptDisclosures } from "./transcript-disclosures";
@@ -419,6 +420,7 @@ import {
   TranscriptArrivals,
   adjacentAssistantReply,
   waitingRows,
+  isReply,
   type GroupedThreadFeedRow,
   type ThreadFeedRow,
 } from "./pending-thread-feed";
@@ -1169,7 +1171,6 @@ function MessageAttachmentFile(props: {
 const handoffProps = (handoff: SentImageHandoff | undefined) => (handoff ? { handoff } : {});
 
 function UserMessageMedia(props: {
-  readonly receipt: ReactNode;
   readonly messageId: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly pendingAttachments: QueuedThreadMessage["attachments"];
@@ -1259,7 +1260,6 @@ function UserMessageMedia(props: {
   ];
   return collage ? (
     <View style={{ width: 320, maxWidth: "100%", alignSelf: "flex-end" }}>
-      {props.receipt}
       <View
         className="overflow-hidden rounded-[20px] bg-border"
         style={{ gap: StyleSheet.hairlineWidth }}
@@ -1301,7 +1301,6 @@ function UserMessageMedia(props: {
           key={index}
           style={{ width: item.image ? undefined : 320, maxWidth: "100%" }}
         >
-          {index === media.length - 1 ? props.receipt : null}
           <View className="overflow-hidden rounded-[20px]">
             {item.content}
             <View
@@ -1939,7 +1938,8 @@ function useMarkdownStyles(): MarkdownStyleSets {
     transcriptStyle === "terminal"
       ? { regular: regularFontFamily, bold: boldFontFamily }
       : fontFamilies;
-  const userLineHeight = resolveScaledTextRole("body", appearance.baseFontSize).lineHeight;
+  // The size of the draft, so that a sent message keeps the size it was typed in.
+  const userText = resolveScaledTextRole("body", appearance.baseFontSize);
   const paragraphSpacing = density === "generous" ? 16 : density === "compact" ? 8 : 12;
 
   return {
@@ -1958,11 +1958,8 @@ function useMarkdownStyles(): MarkdownStyleSets {
         dividerColor: markdownUserBodyColor,
         contextChipBorderColor,
         fontSize:
-          transcriptStyle === "minimal"
-            ? nativeMarkdownTypography.fontSize - 2
-            : nativeMarkdownTypography.fontSize,
-        lineHeight:
-          transcriptStyle === "minimal" ? nativeMarkdownTypography.lineHeight - 4 : userLineHeight,
+          transcriptStyle === "minimal" ? userText.fontSize : nativeMarkdownTypography.fontSize,
+        lineHeight: userText.lineHeight,
         paragraphSpacing,
         headingFontSizes: nativeMarkdownTypography.headingFontSizes,
         fontFamily: userFonts.regular,
@@ -2176,7 +2173,7 @@ function ThreadAutomationMessageRow(props: {
           </Text>
         </Pressable>
       ) : null}
-      <Text className="text-xs tabular-nums text-step-detail">{props.timestampLabel}</Text>
+      <Text className="text-2xs tabular-nums text-step-detail">{props.timestampLabel}</Text>
       <UserMessageCopyButton
         large={!!props.cardWidth}
         text={props.text}
@@ -2664,7 +2661,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             iconSize={props.replyActionSize.icon}
             windowsDrivePaths={props.markdownLinkHandlers.windowsDrivePaths}
           />
-          <Text className="text-xs tabular-nums text-step-detail">
+          <Text className="text-2xs tabular-nums text-step-detail">
             {props.formatMessageTime(message.updatedAt)}
           </Text>
         </Animated.View>
@@ -2707,6 +2704,7 @@ function renderFeedEntry(
   > & {
     readonly waitingRunId: RunId | null;
     readonly afterLanding: boolean;
+    readonly afterReply: boolean;
     readonly plans: ReturnType<typeof threadFeedPlans> | null;
     readonly arrivals: TranscriptArrivals;
     readonly reveals: MarkdownReveals | null;
@@ -2796,9 +2794,7 @@ function renderFeedEntry(
             style={{ minHeight: estimatedRowHeight }}
           >
             <SymbolView name="clock" size={14} tintColor={iconSubtleColor} />
-            <Text className="text-foreground-muted" style={{ fontSize: 13, lineHeight: 20 }}>
-              {entry.label}
-            </Text>
+            <Text className="text-sm text-foreground-muted">{entry.label}</Text>
           </Animated.View>
         </View>
       );
@@ -2894,8 +2890,11 @@ function renderFeedEntry(
   if (entry.type === "thinking") {
     return (
       <AfterSend
-        immediate={props.afterLanding}
+        // A provider that starts at once would flash its name.
+        immediate={props.afterLanding && !entry.providerStartingLabel}
         wait
+        starting={entry.providerStartingLabel !== undefined}
+        due={props.afterReply}
         reveals={props.reveals}
         runId={entry.runId}
         {...(EASES_ROWS ? { onShown: () => props.arrivals.showWait(info.index, entry) } : {})}
@@ -3298,6 +3297,12 @@ function renderFeedEntry(
         ),
       );
       const standaloneMedia = foldRowId === null && presentation.attribution !== "guest";
+      const sent = {
+        sends: props.sends,
+        message,
+        own: standaloneMedia,
+        undelivered: entry.pendingMessage !== undefined && !entry.acknowledged,
+      };
       const mediaAttachments = standaloneMedia ? attachments.filter(isMediaAttachment) : [];
       const visibleAttachments = attachments.filter(
         (attachment) =>
@@ -3473,12 +3478,12 @@ function renderFeedEntry(
               accessible={false}
               accessibilityElementsHidden
               importantForAccessibility="no"
-              className="text-xs text-step-detail"
+              className="text-2xs text-step-detail"
             >
               ·
             </Text>
           ) : null}
-          <Text className="text-xs tabular-nums text-step-detail">
+          <Text className="text-2xs tabular-nums text-step-detail">
             {entry.pendingMessage && !entry.acknowledged && entry.id !== props.pendingFoldMessageId
               ? m(msg({ context: "message not yet sent" })`Pending`)
               : props.formatMessageTime(message.createdAt)}
@@ -3578,9 +3583,9 @@ function renderFeedEntry(
             <GuestMessageName name={presentation.guestName} />
           ) : null}
           {mediaAttachments.length + pendingMedia.length > 0 ? (
-            <MessageBubble
+            <SentBubble
+              {...sent}
               kind="media"
-              messageId={message.id}
               color={undefined}
               cornerRadius={0}
               style={{
@@ -3589,11 +3594,6 @@ function renderFeedEntry(
               }}
             >
               <UserMessageMedia
-                receipt={
-                  !hasBubble && !incoming ? (
-                    <AgentReceipt sends={props.sends} message={message} />
-                  ) : null
-                }
                 messageId={message.id}
                 attachments={mediaAttachments}
                 pendingAttachments={pendingMedia}
@@ -3602,36 +3602,41 @@ function renderFeedEntry(
                 onPressPreview={props.onPressPreview}
                 onPlaybackStart={props.onPlaybackStart}
               />
-            </MessageBubble>
+            </SentBubble>
           ) : null}
           {fileCards ? (
-            <View
-              className="items-end"
+            <SentBubble
+              {...sent}
+              kind="files"
+              color={undefined}
+              cornerRadius={0}
               style={{ maxWidth: props.duoColumns && !minimal ? "85%" : props.userBubbleMaxWidth }}
             >
-              {fileCards.map((file) => {
-                const pendingFile = pendingAttachments.find(
-                  (attachment) => attachment.id === file.id,
-                );
-                return (
-                  <MessageAttachmentFile
-                    key={file.id}
-                    environmentId={props.environmentId}
-                    attachment={
-                      pendingFile?.uploadedAttachmentId
-                        ? { ...file, id: pendingFile.uploadedAttachmentId }
-                        : file
-                    }
-                    available={
-                      pendingFile === undefined || pendingFile.uploadedAttachmentId !== undefined
-                    }
-                    onPressPreview={props.onPressPreview}
-                    onPlaybackStart={props.onPlaybackStart}
-                    standaloneFile
-                  />
-                );
-              })}
-            </View>
+              <View className="items-end">
+                {fileCards.map((file) => {
+                  const pendingFile = pendingAttachments.find(
+                    (attachment) => attachment.id === file.id,
+                  );
+                  return (
+                    <MessageAttachmentFile
+                      key={file.id}
+                      environmentId={props.environmentId}
+                      attachment={
+                        pendingFile?.uploadedAttachmentId
+                          ? { ...file, id: pendingFile.uploadedAttachmentId }
+                          : file
+                      }
+                      available={
+                        pendingFile === undefined || pendingFile.uploadedAttachmentId !== undefined
+                      }
+                      onPressPreview={props.onPressPreview}
+                      onPlaybackStart={props.onPlaybackStart}
+                      standaloneFile
+                    />
+                  );
+                })}
+              </View>
+            </SentBubble>
           ) : null}
           {incoming ? (
             header
@@ -3649,20 +3654,15 @@ function renderFeedEntry(
                       : null),
               }}
             >
-              <AgentReceipt
-                sends={props.sends}
-                message={message}
-                lastLineCenter={(minimal ? 12 : 10) + styles.nativeTextStyle.lineHeight / 2}
-              />
-              <MessageBubble
-                messageId={message.id}
+              <SentBubble
+                {...sent}
                 color={voiceOnly ? undefined : userBubbleColor}
                 cornerRadius={minimal ? 16 : 20}
               >
                 {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
                 {header}
                 {bubbleBodyVisible ? body : null}
-              </MessageBubble>
+              </SentBubble>
             </View>
           ) : null}
           {bubbleBodyVisible ? null : collapsedProblem}
@@ -4224,7 +4224,9 @@ function DisclosureRow(props: {
       ? null
       : arrivals.index(props.rows, props.index),
   );
-  const [said] = useState(() => arrivals.said);
+  const [said] = useState(() => ({ label: arrivals.said, level: arrivals.waited }));
+  const [behind] = useState(() => arrivals.followsWait(props.index));
+  const [launch] = useState(() => arrivals.launching(props.rows, props.index));
   // A reply mounted as history must not fade its first line in from a wait either.
   const [wait] = useState(() =>
     burst !== null || (EASES_ROWS && props.kind === "reply" && insertion === null)
@@ -4349,12 +4351,13 @@ function DisclosureRow(props: {
         {block ? (
           body
         ) : burst !== null && burst >= 0 && !props.reduced ? (
-          <ResponseArrival index={burst}>{body}</ResponseArrival>
+          <Arrive index={burst}>{body}</Arrive>
         ) : wait && keepsBrain ? (
           <PreviousThinkingLabel value={said}>{body}</PreviousThinkingLabel>
         ) : wait ? (
           <MotionSwap
             from="wait"
+            fromLevel={said.level}
             value="next"
             waitForLayout
             style={{ minHeight: props.workRowSizing.estimatedRowHeight }}
@@ -4374,10 +4377,14 @@ function DisclosureRow(props: {
               )
             }
           </MotionSwap>
+        ) : launch && !props.reduced ? (
+          <LaunchedFrom value={launch}>{body}</LaunchedFrom>
         ) : insertion === null || (props.kind === "reply" && !props.reduced) ? (
           body
         ) : (
-          <Arrive index={insertion}>{body}</Arrive>
+          <Arrive index={insertion} wait={behind ? SWAP_LEAD : 0}>
+            {body}
+          </Arrive>
         )}
       </Animated.View>
     </LayoutAnimationConfig>
@@ -5431,7 +5438,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
     // user leaving the end; only a scroll away stops end following.
-    props.sends.placed();
     onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
   };
   const handleMetricsChange = () => {
@@ -5607,10 +5613,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             entry.workingSince !== undefined,
         )?.id ?? null)
       : null;
+  const beforeLast = presentedFeed.at(-2);
+  const waitDue = useWaitDue(
+    presentedFeed.at(-1)?.type === "thinking" && isReply(beforeLast) ? beforeLast.id : null,
+    latestId,
+    reveals,
+  );
   const [groupFeed] = useState(createThreadFeedGrouping);
   const groupedFeed = useMemo(
     () =>
-      groupFeed(presentedFeed, {
+      groupFeed(waitDue ? presentedFeed : presentedFeed.slice(0, -1), {
         separateWaitSlots: EASES_ROWS,
         workflowOpeningMessageId: workflowOpening?.messageId,
         setupAnchorIndex,
@@ -5619,6 +5631,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }),
     [
       groupFeed,
+      waitDue,
       presentedFeed,
       workflowOpening?.messageId,
       setupAnchorIndex,
@@ -5900,16 +5913,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A different source can occupy the same index.
   }, [jumpToMessageId, jumpIndex, loadedListKey, feedThreadKey]);
 
-  const receiptViewport = useStableCallback(() => {
-    const box = viewportRef.current?.getBoundingClientRect();
-    if (!box) return undefined;
-    return { top: box.top + anchorTopInset, bottom: box.bottom - contentInsetEndAdjustment.get() };
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A receipt needs the live clip, including the header and composer.
-  useLayoutEffect(
-    () => props.sends.registerViewport(receiptViewport),
-    [props.sends, receiptViewport],
-  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this feed so read aloud can scroll the word it reads into view
   useEffect(
     () =>
@@ -6840,6 +6843,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             sends: props.sends,
             waitingRunId: props.awaitingAnswer ? latestId : null,
             afterLanding: props.sends.entrance(info.data, info.index) !== null,
+            afterReply: isReply(info.data[info.index - 1]),
             plans,
             arrivals,
             reveals:

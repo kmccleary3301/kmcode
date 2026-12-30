@@ -10,6 +10,7 @@ const NativeMessageBubble = requireNativeView<{
   readonly ordinal: number;
   readonly bubbleColor: number;
   readonly cornerRadius: number;
+  readonly waiting: boolean;
   readonly style?: StyleProp<ViewStyle>;
   readonly children: ReactNode;
 }>("T3MessageBubble");
@@ -23,6 +24,7 @@ export function MessageBubble(props: MessageBubbleProps) {
       ordinal={props.ordinal ?? 0}
       bubbleColor={typeof color === "number" ? color : 0}
       cornerRadius={props.cornerRadius}
+      waiting={props.waiting ?? false}
       style={props.style}
     >
       {props.children}

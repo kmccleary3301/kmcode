@@ -234,7 +234,13 @@ export const THREAD_SWIPE_ACTIONS = [
 export const ThreadSwipePreferences = Schema.Struct({
   full: Schema.Literals(THREAD_SWIPE_ACTIONS),
   secondary: Schema.Literals(THREAD_SWIPE_ACTIONS),
-}).check(Schema.makeFilter(({ full, secondary }) => full !== secondary));
+  /** What the longest pull does, once someone picks it. */
+  third: Schema.optionalKey(Schema.Literals(THREAD_SWIPE_ACTIONS)),
+}).check(
+  Schema.makeFilter(
+    ({ full, secondary, third }) => full !== secondary && third !== full && third !== secondary,
+  ),
+);
 export type ThreadSwipePreferences = typeof ThreadSwipePreferences.Type;
 
 export const DEFAULT_THREAD_SWIPES: ThreadSwipePreferences = {
@@ -245,7 +251,18 @@ export const DEFAULT_THREAD_SWIPES: ThreadSwipePreferences = {
 export function hasDefaultThreadSwipes(preferences: ThreadSwipePreferences) {
   return (
     preferences.full === DEFAULT_THREAD_SWIPES.full &&
-    preferences.secondary === DEFAULT_THREAD_SWIPES.secondary
+    preferences.secondary === DEFAULT_THREAD_SWIPES.secondary &&
+    preferences.third === undefined
+  );
+}
+
+/** What the longest pull does: the saved choice, or the first of these the other two leave free. */
+export function thirdThreadSwipe(preferences: ThreadSwipePreferences) {
+  return (
+    preferences.third ??
+    (["pin", "mark-unread", "copy-thread"] as const).find(
+      (id) => id !== preferences.full && id !== preferences.secondary,
+    )!
   );
 }
 
@@ -255,14 +272,16 @@ export function changeThreadSwipe(
   id: string,
 ): ThreadSwipePreferences {
   const action = THREAD_SWIPE_ACTIONS.find((choice) => choice === id);
-  if (!action || current[slot] === action) return current;
-  if (slot === "secondary") {
-    return action === current.full ? current : { ...current, secondary: action };
-  }
-  return {
-    full: action,
-    secondary: action === current.secondary ? current.full : current.secondary,
+  const slots = { ...current, third: thirdThreadSwipe(current) };
+  if (!action || slots[slot] === action) return current;
+  // An action another pull holds trades places with this one.
+  const holder = (["full", "secondary", "third"] as const).find((name) => slots[name] === action);
+  const { third, ...pair } = {
+    ...slots,
+    ...(holder ? { [holder]: slots[slot] } : null),
+    [slot]: action,
   };
+  return third === thirdThreadSwipe(pair) ? pair : { ...pair, third };
 }
 
 export function resolveThreadSwipeButtons(
@@ -273,19 +292,49 @@ export function resolveThreadSwipeButtons(
   pinningSupported: boolean,
 ) {
   if (defaults.primary === "unsnooze" || hasDefaultThreadSwipes(preferences)) return defaults;
-  function resolve(id: ThreadSwipePreferences["full"]) {
+  const resolve = threadSwipeResolver(defaults, thread, canOperate, pinningSupported);
+  // A missing primary leaves the second button tap-only.
+  return {
+    primary: resolve(preferences.full),
+    secondary: resolve(preferences.secondary),
+  } as const;
+}
+
+function threadSwipeResolver(
+  defaults: ReturnType<typeof resolveThreadListSwipeActions>,
+  thread: Pick<EnvironmentThreadShell, "pinnedAt" | "latestRun" | "runtime" | "source">,
+  canOperate: boolean,
+  pinningSupported: boolean,
+) {
+  return (id: ThreadSwipePreferences["full"]) => {
     if (id === "settle") return defaults.primary;
     if (id === "snooze") return defaults.secondary;
     if (!canOperate) return null;
     if (id === "pin") return pinningSupported ? (thread.pinnedAt == null ? "pin" : "unpin") : null;
     if (id === "mark-unread" && !canMarkThreadUnread(thread)) return null;
     return id;
-  }
-  // A missing primary leaves the second button tap-only.
+  };
+}
+
+export type ThreadSwipeAction = NonNullable<ReturnType<ReturnType<typeof threadSwipeResolver>>>;
+
+/** What a pull does from the shortest to the longest, and every action a flick lays out. */
+export function resolveThreadSwipeStages(
+  defaults: ReturnType<typeof resolveThreadListSwipeActions>,
+  preferences: ThreadSwipePreferences | undefined,
+  thread: Pick<EnvironmentThreadShell, "pinnedAt" | "latestRun" | "runtime" | "source">,
+  canOperate: boolean,
+  pinningSupported: boolean,
+): { readonly stages: readonly ThreadSwipeAction[]; readonly strip: readonly ThreadSwipeAction[] } {
+  if (defaults.primary === "unsnooze") return { stages: ["unsnooze"], strip: [] };
+  const swipes = preferences ?? DEFAULT_THREAD_SWIPES;
+  const resolve = threadSwipeResolver(defaults, thread, canOperate, pinningSupported);
+  const available = (ids: readonly ThreadSwipePreferences["full"][]) =>
+    ids.flatMap((id) => resolve(id) ?? []);
   return {
-    primary: resolve(preferences.full),
-    secondary: resolve(preferences.secondary),
-  } as const;
+    stages: available([swipes.full, swipes.secondary, thirdThreadSwipe(swipes)]),
+    strip: available(["settle", "snooze", "pin", "mark-unread", "copy-thread"]),
+  };
 }
 
 function submenuOrSingle<A extends ThreadListMenuAction>(

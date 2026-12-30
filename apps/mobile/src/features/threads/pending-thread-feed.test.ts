@@ -1,12 +1,5 @@
 import { compactEditorInsets } from "./compactEditorInsets";
-import {
-  SendPresentation,
-  confirmedInput,
-  promotedPrompt,
-  receiptPosition,
-  RECEIPT_VISIBLE_MS,
-  RECEIPT_ENTER_MS,
-} from "./send-presentation";
+import { SendPresentation, confirmedInput, promotedPrompt } from "./send-presentation";
 import {
   rememberDraftImage,
   rememberSubmissionImages,
@@ -688,10 +681,27 @@ describe("local send handoff", () => {
     expect(measured).toEqual(mirrored);
   });
 
-  it("keeps the check outside the last line or the bottom of a photo for 1200 ms", () => {
-    expect(receiptPosition(24)).toEqual({ start: -22, bottom: 17 });
-    expect(receiptPosition(undefined)).toEqual({ start: -22, bottom: 0 });
-    expect([RECEIPT_ENTER_MS, RECEIPT_VISIBLE_MS]).toEqual([120, 1200]);
+  it("mutes a message until its agent has it, or works on it", () => {
+    const sends = new SendPresentation();
+    const sent = prompt("local");
+    const item = { type: "user_message", messageId: "local", status: "completed" };
+    const seen = (extra: object) =>
+      ({ ...sent.message, projectedItem: { item: { ...item, ...extra } } }) as typeof sent.message;
+    expect(sends.waits(sent.message, false)).toBe(false);
+    expect(sends.waits(sent.message, true)).toBe(true);
+    sends.begin("local", undefined);
+    expect(sends.waits(sent.message, false)).toBe(true);
+    expect(sends.waits(seen({}), false)).toBe(true);
+    expect(sends.waits(seen({ agentAcceptedAt: 1 }), false)).toBe(false);
+    expect(sends.waits(seen({ status: "failed" }), false)).toBe(false);
+    // Work in the turn it was sent into says nothing about a steer nobody read yet.
+    const steer = { ...sent, message: seen({ status: "pending" }) };
+    sends.committed([steer, answer("work")]);
+    expect(sends.waits(steer.message, false)).toBe(true);
+    const read = { ...sent, message: seen({}) };
+    sends.committed([read, answer("work")]);
+    expect(sends.waits(read.message, false)).toBe(false);
+    sends.leave();
   });
 
   it("reserves joining cards through landing and excludes only the promoted ID until rejection", async () => {
@@ -745,18 +755,24 @@ describe("local send handoff", () => {
       "two",
       "reserve:two",
     ]);
-    expect(sends.consume("one")).toBe(false);
+    const accepted = (id: string) =>
+      ({
+        ...prompt(id).message,
+        projectedItem: {
+          item: { type: "user_message", messageId: id, status: "completed", agentAcceptedAt: 1 },
+        },
+      }) as unknown as Parameters<typeof sends.waits>[0];
+    expect(sends.waits(accepted("one"), false)).toBe(true);
     a.resolve(true);
     await vi.advanceTimersByTimeAsync(0);
-    expect(sends.consume("one")).toBe(true);
-    expect(sends.consume("one")).toBe(false);
-    expect(sends.consume("two")).toBe(false);
+    expect(sends.waits(accepted("one"), false)).toBe(false);
+    expect(sends.waits(accepted("two"), false)).toBe(true);
     expect(sends.snapshot().flying).toBe(true);
     sends.leave();
     expect(sends.snapshot().flying).toBe(false);
     b.resolve(true);
     await vi.advanceTimersByTimeAsync(290);
-    expect(sends.consume("two")).toBe(false);
+    expect(sends.waits(accepted("two"), false)).toBe(false);
     expect(sends.present(rows, "a", "b", "c")).toBe(rows);
     expect(vi.getTimerCount()).toBe(0);
   });

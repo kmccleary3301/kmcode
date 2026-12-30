@@ -589,19 +589,17 @@ function MicrophoneRow(props: {
       {onForget ? (
         <ThreadSwipeable
           backgroundColor="transparent"
-          fullSwipeAction="primary"
           fullSwipeWidth={windowWidth - 40}
-          onDelete={onForget}
-          primaryAction={{
-            accessibilityLabel: gt`Forget ${{ title }}`,
-            destructive: true,
-            icon: "trash",
-            label: gt({ context: "verb, forget a microphone" })`Forget`,
-            onPress: onForget,
-          }}
-          secondaryAction={null}
+          actions={[
+            {
+              accessibilityLabel: gt`Forget ${{ title }}`,
+              icon: "trash",
+              label: gt({ context: "verb, forget a microphone" })`Forget`,
+              tone: "danger",
+              onPress: onForget,
+            },
+          ]}
           threadKey={`microphone:${microphoneEntryKey(entry)}`}
-          threadTitle={title}
         >
           {() => row}
         </ThreadSwipeable>

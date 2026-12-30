@@ -49,18 +49,25 @@ const GLYPH = {
 export function AgentGlyph({ state }: { readonly state: MinimalAgentState }) {
   const { reduced } = useMobileMotion();
   return (
-    <View className="size-[16px] shrink-0 items-center justify-center" aria-hidden>
-      <SymbolView
-        name={reduced && state === "working" ? "circle.dashed" : GLYPH[state]}
-        size={14}
-        tintColorClassName={
-          state === "failed"
-            ? "accent-danger-foreground"
-            : state === "approval" || state === "input"
-              ? "accent-warning-foreground"
-              : "accent-icon-muted"
-        }
-      />
-    </View>
+    <MotionSwap
+      icon
+      value={state}
+      className="size-[16px] shrink-0 items-center justify-center"
+      aria-hidden
+    >
+      {(shown) => (
+        <SymbolView
+          name={reduced && shown === "working" ? "circle.dashed" : GLYPH[shown]}
+          size={14}
+          tintColorClassName={
+            shown === "failed"
+              ? "accent-danger-foreground"
+              : shown === "approval" || shown === "input"
+                ? "accent-warning-foreground"
+                : "accent-icon-muted"
+          }
+        />
+      )}
+    </MotionSwap>
   );
 }

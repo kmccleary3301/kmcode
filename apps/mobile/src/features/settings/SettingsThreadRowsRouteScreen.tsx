@@ -3,6 +3,7 @@ import {
   hasDefaultThreadSwipes,
   DEFAULT_THREAD_SWIPES,
   THREAD_SWIPE_ACTIONS,
+  thirdThreadSwipe,
 } from "@t3tools/client-runtime/state/thread-list";
 import { Menu } from "../../components/ui/Menu";
 import { SettingsRow } from "./components/SettingsRow";
@@ -121,7 +122,6 @@ function useSampleChipContent(): ThreadRowItemContent {
         showBadge: false,
       },
       iconUrl: null,
-      nameLabel: null,
     },
     subagents: 2,
     timeLabel: formatCompactRelativeTime(
@@ -278,12 +278,9 @@ export function SettingsThreadRowsRouteScreen() {
     snooze: gt({ context: "verb, thread action" })`Snooze`,
   };
   const swipeRows = [
-    { slot: "full", title: gt`Full swipe`, choices: THREAD_SWIPE_ACTIONS },
-    {
-      slot: "secondary",
-      title: gt`Second button`,
-      choices: THREAD_SWIPE_ACTIONS.filter((id) => id !== swipes.full),
-    },
+    { slot: "full", title: gt`Short pull`, action: swipes.full },
+    { slot: "secondary", title: gt`Longer pull`, action: swipes.secondary },
+    { slot: "third", title: gt`Longest pull`, action: thirdThreadSwipe(swipes) },
   ] as const;
   const layout = resolveSidebarRowLayout(
     AsyncResult.isSuccess(preferences) ? (preferences.value.threadRowLayout ?? {}) : {},
@@ -495,16 +492,16 @@ export function SettingsThreadRowsRouteScreen() {
         <SettingsSection
           separated
           title={gt`Swipe actions`}
-          footer={gt`A full swipe runs the first button. Snooze opens a time picker.`}
+          footer={gt`Pull a session left and let go on the one you want. A quick flick shows them all.`}
         >
-          {swipeRows.map(({ slot, title, choices }) => (
+          {swipeRows.map(({ slot, title, action }) => (
             <Menu
               key={slot}
               title={title}
-              actions={choices.map((id) => ({
+              actions={THREAD_SWIPE_ACTIONS.map((id) => ({
                 id,
                 title: swipeLabels[id],
-                state: id === swipes[slot] ? ("on" as const) : ("off" as const),
+                state: id === action ? ("on" as const) : ("off" as const),
               }))}
               onPressAction={({ nativeEvent }) => {
                 const id = nativeEvent.event;
@@ -521,10 +518,10 @@ export function SettingsThreadRowsRouteScreen() {
             >
               <SettingsRow
                 disabled={!ready}
-                icon={slot === "full" ? "arrow.left" : "ellipsis"}
+                icon="arrow.left"
                 label={title}
                 valuePosition="trailing"
-                value={swipeLabels[swipes[slot]]}
+                value={swipeLabels[action]}
               />
             </Menu>
           ))}

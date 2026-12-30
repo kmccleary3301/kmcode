@@ -14,12 +14,13 @@ import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
 import { SymbolView } from "../components/ui/AppSymbol";
 import { MotionSwap, swapStyle, useMobileMotion } from "../components/ui/Motion";
 import { HoldListEndContext } from "../features/threads/holdListEndContext";
+import { MOBILE_MOTION } from "../lib/designTokens";
 import { MOBILE_TRANSITION } from "../lib/easing";
 
 const PREVIEW_MAX_HEIGHT = 560;
-// The ground between the code and the preview. It goes once the code has, and is back before it.
-const GROUND_WAIT = 100;
-const GROUND_IN = 80;
+// The ground between the code and the preview. It clears as the code goes, and is back before it.
+const GROUND_WAIT = 60;
+const GROUND_IN = 120;
 
 /** A preview shown at its full height has nothing to scroll, so a drag over it scrolls the thread. */
 function PreviewWebView(props: ComponentProps<typeof WebView>) {
@@ -59,7 +60,7 @@ export function RunnablePreview({
   readonly children: ReactNode;
 }) {
   const gt = useGT();
-  const { reduced, enter, exit } = useMobileMotion();
+  const { reduced, enter } = useMobileMotion();
   const [stage, setStage] = useState<Stage>("code");
   const [codeHeight, setCodeHeight] = useState(0);
   const [previewHeight, setPreviewHeight] = useState(0);
@@ -136,7 +137,7 @@ export function RunnablePreview({
           style={{
             opacity: previewShown ? 0 : 1,
             transitionProperty: "opacity",
-            transitionDuration: previewShown ? exit : GROUND_IN,
+            transitionDuration: previewShown ? MOBILE_MOTION.swap : GROUND_IN,
             transitionDelay: previewShown ? GROUND_WAIT : 0,
             transitionTimingFunction: MOBILE_TRANSITION.enter,
           }}
@@ -155,10 +156,13 @@ export function RunnablePreview({
           previewShown ? resize("leaving") : setStage(stage === "starting" ? "code" : "starting")
         }
       >
-        <MotionSwap value={previewShown ? "preview" : stage === "starting" ? "starting" : "code"}>
-          {(shown) => (
-            <View className="flex-row items-center gap-1.5">
-              {shown === "starting" ? (
+        <View className="flex-row items-center gap-1.5">
+          <MotionSwap
+            blend
+            value={previewShown ? "preview" : stage === "starting" ? "starting" : "code"}
+          >
+            {(shown) =>
+              shown === "starting" ? (
                 <AppActivityIndicator size={14} colorClassName="accent-primary-text" />
               ) : (
                 <SymbolView
@@ -171,7 +175,11 @@ export function RunnablePreview({
                   }
                   type="monochrome"
                 />
-              )}
+              )
+            }
+          </MotionSwap>
+          <MotionSwap value={previewShown ? "preview" : "code"}>
+            {(shown) => (
               <Text
                 className={
                   shown === "preview"
@@ -181,9 +189,9 @@ export function RunnablePreview({
               >
                 {shown === "preview" ? gt`Show code` : gt`Run preview`}
               </Text>
-            </View>
-          )}
-        </MotionSwap>
+            )}
+          </MotionSwap>
+        </View>
       </Pressable>
     </View>
   );

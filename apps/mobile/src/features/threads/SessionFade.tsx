@@ -7,7 +7,8 @@ import { keyboardPageChange } from "../layout/workspace/page-input";
 const native =
   Platform.OS === "android"
     ? requireOptionalNativeModule<{
-        coverSession(): boolean;
+        coverSession(length: number): boolean;
+        sessionMounted(): Promise<void>;
         uncoverSession(): Promise<void>;
       }>("T3ListEase")
     : null;
@@ -26,6 +27,8 @@ interface SessionFadeProps {
   /** The session this page shows, or null for a draft. */
   readonly session: string | null;
   readonly enabled: boolean;
+  /** How long the fade takes against its times at normal speed. */
+  readonly length: number;
 }
 
 /**
@@ -34,18 +37,26 @@ interface SessionFadeProps {
  */
 export class SessionFade extends Component<SessionFadeProps> {
   override shouldComponentUpdate(next: SessionFadeProps) {
-    return next.session !== this.props.session || next.enabled !== this.props.enabled;
+    return (
+      next.session !== this.props.session ||
+      next.enabled !== this.props.enabled ||
+      next.length !== this.props.length
+    );
   }
   override getSnapshotBeforeUpdate(previous: SessionFadeProps) {
     if (previous.session === this.props.session) return false;
     const becomesSession = sent !== null && sent === this.props.session;
     sent = null;
     if (becomesSession) return false;
-    return this.props.enabled && !keyboardPageChange() && native?.coverSession() === true;
+    const { enabled, length } = this.props;
+    return enabled && !keyboardPageChange() && native?.coverSession(length) === true;
   }
   override componentDidUpdate(_previous: SessionFadeProps, _state: unknown, covered: boolean) {
+    if (!covered) return;
     // A draft has no rows to wait for.
-    if (covered && this.props.session === null) void native?.uncoverSession();
+    if (this.props.session === null) void native?.uncoverSession();
+    // The new page reaches the screen when this task ends, which can be long after the commit.
+    else setTimeout(() => void native?.sessionMounted(), 0);
   }
   override render() {
     return null;

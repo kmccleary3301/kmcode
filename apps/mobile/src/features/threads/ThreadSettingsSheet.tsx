@@ -256,7 +256,7 @@ function OptionMenu(props: {
           {props.label}
         </Text>
         <View className="grow" />
-        <Text className="shrink text-[15px] text-foreground-muted" numberOfLines={1}>
+        <Text className="shrink text-sm text-foreground-muted" numberOfLines={1}>
           {props.value}
         </Text>
         <SymbolView
@@ -1168,7 +1168,7 @@ function ThreadSettingsMainContent(props: {
           className="mx-[8px] mb-[2px] min-h-[46px] justify-center rounded-xl px-[12px] active:opacity-60 android:min-h-[48px]"
           onPress={() => session.toggleProvider(item.key)}
         >
-          <Text className="text-[15px] text-foreground-muted">
+          <Text className="text-sm text-foreground-muted">
             {item.expanded
               ? gt({ context: "collapses the list of older models" })`Show less`
               : gt({ context: "expands the list of older models" })`Show more`}
@@ -1187,7 +1187,7 @@ function ThreadSettingsMainContent(props: {
     }
     if (item.kind === "empty") {
       return (
-        <Text className="p-4 text-[15px] text-foreground-muted">
+        <Text className="p-4 text-sm text-foreground-muted">
           {searching
             ? gt`No matching models`
             : session.rail === FAVORITES_SECTION_KEY

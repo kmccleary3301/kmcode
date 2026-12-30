@@ -489,7 +489,7 @@ function ReopenedThreadClose(props: {
 }
 
 export function ThreadRouteScreen(props: ThreadRouteScreenProps) {
-  const { animatePages } = useMobilePresentation();
+  const { animatePages, pageLength } = useMobilePresentation();
   const { environmentId, threadId } = props.route.params ?? {};
   return (
     <ThreadScreenHost>
@@ -498,6 +498,7 @@ export function ThreadRouteScreen(props: ThreadRouteScreenProps) {
           environmentId && threadId ? sessionKey(String(environmentId), String(threadId)) : null
         }
         enabled={animatePages}
+        length={pageLength}
       />
       {props.route.params?.draft ? (
         <NewTaskDraftRouteScreen

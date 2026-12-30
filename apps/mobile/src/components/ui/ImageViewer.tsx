@@ -23,7 +23,7 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaFrame } from "react-native-safe-area-context";
-import { scheduleOnRN } from "react-native-worklets";
+import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 
 import { assetImageSource } from "../../lib/assetImageSource";
 import { MOBILE_EASING, MOBILE_SPRING } from "../../lib/easing";
@@ -48,8 +48,15 @@ const TAP_ZOOM = 2.5;
 const SHARP_ZOOM = 1.4;
 const PAGE_GAP = 24;
 const PICTURE_RADIUS = 12;
-/** How far a picture has grown when the page behind it is out of sight. */
-const COVERED = 0.6;
+/** How dark the page behind is before the viewer's own header shows over it. */
+const COVERED = 0.85;
+/** The page goes dark and comes back a little slower than the picture travels. */
+const GROUND_MS = 260;
+/** A picture crosses most of the screen, so it takes longer than the app's small moves. */
+const FLY = {
+  open: { ...MOBILE_SPRING.open, stiffness: 196, damping: 28 },
+  close: { ...MOBILE_SPRING.close, stiffness: 324, damping: 36 },
+} as const;
 /** How far a picture is dragged before the header is gone and the page starts to show. */
 const HEADER_GONE = 48;
 /** A picture that is not on the page and loads for longer than this lets the viewer open first. */
@@ -92,6 +99,12 @@ const within = (value: number, limit: number) => {
   return Math.min(Math.max(value, -limit), limit);
 };
 
+/** What a drag leaves of the dark behind a picture. */
+const undragged = (y: number, screen: number) => {
+  "worklet";
+  return 1 - Math.min(Math.max(Math.abs(y) - HEADER_GONE, 0) / (screen * 0.7), 1);
+};
+
 /** The middle of two fingers that pinch stands still, which looks like a tap. */
 const failWithTwoFingers = (event: GestureTouchEvent) => {
   "worklet";
@@ -110,6 +123,10 @@ function useViewerMotion() {
     active: useSharedValue(0),
     /** 0 where the picture stands on the page, 1 full screen. */
     progress: useSharedValue(0),
+    /** How much of the page behind is covered, before the drag that thins it. */
+    ground: useSharedValue(0),
+    /** The ground keeps what the drag left of it, and clears from there. */
+    clearing: useSharedValue(false),
     origin: useSharedValue<PresentationFrame | null>(null),
     scale: useSharedValue(1),
     x: useSharedValue(0),
@@ -334,13 +351,22 @@ export function ImageViewer(props: ImageViewerProps) {
     value.set(
       reduced
         ? withTiming(to, { duration: MOBILE_MOTION.adjust, easing: MOBILE_EASING.enter }, finished)
-        : withSpring(to, to === 0 ? MOBILE_SPRING.close : MOBILE_SPRING.open, finished),
+        : withSpring(to, to === 0 ? FLY.close : FLY.open, finished),
     );
+  };
+  const cover = (to: 0 | 1) => {
+    const reach = screen.height;
+    scheduleOnUI(() => {
+      if (to === 0) motion.ground.set(motion.ground.get() * undragged(motion.dragY.get(), reach));
+      motion.clearing.set(to === 0);
+      motion.ground.set(withTiming(to, { duration: GROUND_MS, easing: MOBILE_EASING.appear }));
+    });
   };
   const open = useStableCallback((tag: number | null) => {
     if (phase.current !== "opening") return;
     phase.current = "open";
     settle(motion.progress, 1);
+    cover(1);
     // The copy has to be on the screen before the picture under it goes.
     if (tag !== null) requestAnimationFrame(() => phase.current === "open" && conceal(tag));
   });
@@ -399,10 +425,11 @@ export function ImageViewer(props: ImageViewerProps) {
     conceal(found?.tag ?? null);
     motion.origin.set(found);
     settle(motion.progress, 0, finish);
+    cover(0);
     // With no place to go back to it fades where the finger left it.
     if (!found) return;
     for (const value of [motion.x, motion.y, motion.dragX, motion.dragY]) settle(value, 0);
-    motion.scale.set(withSpring(1, MOBILE_SPRING.close));
+    motion.scale.set(withSpring(1, FLY.close));
   });
   /** The page shows through while the picture is dragged off it. */
   const lift = useStableCallback(async () => {
@@ -638,12 +665,11 @@ export function ImageViewer(props: ImageViewerProps) {
   // Two headers stand in the same place, so the page is dark whenever the viewer's own shows.
   const groundStyle = useAnimatedStyle(() => ({
     opacity:
-      Math.min(motion.progress.get() / COVERED, 1) *
-      (1 - Math.min(Math.max(Math.abs(motion.dragY.get()) - HEADER_GONE, 0) / (height * 0.7), 1)),
+      motion.ground.get() * (motion.clearing.get() ? 1 : undragged(motion.dragY.get(), height)),
   }));
   const chromeStyle = useAnimatedStyle(() => ({
     opacity:
-      Math.max((motion.progress.get() - COVERED) / (1 - COVERED), 0) *
+      Math.max((motion.ground.get() - COVERED) / (1 - COVERED), 0) *
       motion.chrome.get() *
       (1 - Math.min(Math.abs(motion.dragY.get()) / HEADER_GONE, 1)),
     // Hidden, it must not take the taps of the picture under it.

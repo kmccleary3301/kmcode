@@ -156,7 +156,7 @@ export function CollapsibleUserMessageBody(props: {
           hitSlop={8}
           className="-mb-1 mt-1 min-h-7 items-end justify-center active:opacity-70"
         >
-          <Text className="font-t3-medium text-xs text-user-bubble-foreground-muted">
+          <Text className="font-t3-medium text-sm text-user-bubble-foreground-muted">
             {props.expanded ? <T>Show less</T> : <T>Show full message</T>}
           </Text>
         </Pressable>

@@ -420,7 +420,7 @@ function BackgroundAgentCard(props: {
             {props.agent?.startedAt ? <AgentElapsed subagent={props.agent} /> : null}
           </View>
           {minimal && props.status && !props.needsUserAction ? (
-            <Text className="text-[13px] leading-[18px] text-foreground-muted">{props.status}</Text>
+            <Text className="text-xs text-foreground-muted">{props.status}</Text>
           ) : null}
           {props.progress ? (
             <Text numberOfLines={2} className="text-xs text-foreground-muted">

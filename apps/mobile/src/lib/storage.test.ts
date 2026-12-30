@@ -146,7 +146,7 @@ describe("mobile connection storage", () => {
         messageFontId: "anthropic-serif",
         monoFontId: "anthropic-mono",
         themeMode: "light",
-        baseFontSize: 17,
+        baseFontSize: parchment.baseFontSize,
         terminalFontSize: null,
       });
     }).pipe(Effect.provide(PreferencesLayer)),

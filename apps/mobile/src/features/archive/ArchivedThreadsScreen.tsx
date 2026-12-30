@@ -30,6 +30,7 @@ import { RelativeTime } from "../../components/RelativeTime";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useServerConfigs } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
+import type { SwipeAction } from "../home/swipe-pull";
 import { ThreadSwipeable, type ThreadSwipeAccessibility } from "../home/thread-swipe-actions";
 import type { ArchivedThreadGroup, ArchivedThreadSortOrder } from "./archivedThreadList";
 import { SettingsScreenContent } from "../settings/components/SettingsScreen";
@@ -212,10 +213,7 @@ function ArchivedThreadRow(props: {
 
       <View className="min-w-0 flex-1 gap-1">
         <View className="flex-row items-center gap-2">
-          <Text
-            className="min-w-0 flex-1 text-base font-t3-medium leading-snug text-foreground"
-            numberOfLines={1}
-          >
+          <Text className="min-w-0 flex-1 text-base text-foreground" numberOfLines={1}>
             {props.thread.title}
           </Text>
           <Text className="min-w-[30px] text-right text-xs tabular-nums text-foreground-tertiary">
@@ -249,6 +247,22 @@ function ArchivedThreadRow(props: {
     overflow: "hidden" as const,
   };
   if (!canOperateThread) return <View style={containerStyle}>{rowContent()}</View>;
+  const swipeActions: SwipeAction[] = [
+    {
+      accessibilityLabel: gt`Unarchive ${{ title: props.thread.title }}`,
+      icon: "arrow.uturn.backward",
+      label: gt({ context: "verb, swipe action" })`Unarchive`,
+      tone: "back",
+      onPress: props.onUnarchive,
+    },
+    {
+      accessibilityLabel: gt`Delete ${{ title: props.thread.title }}`,
+      icon: "trash",
+      label: gt({ context: "verb, swipe action that deletes a thread" })`Delete`,
+      tone: "danger",
+      onPress: props.onDelete,
+    },
+  ];
 
   return (
     <ThreadSwipeable
@@ -257,17 +271,11 @@ function ArchivedThreadRow(props: {
       backgroundColor={cardColor}
       containerStyle={containerStyle}
       fullSwipeWidth={windowWidth - 32}
-      onDelete={props.onDelete}
       onSwipeableClose={props.onSwipeableClose}
       onSwipeableWillOpen={props.onSwipeableWillOpen}
-      primaryAction={{
-        accessibilityLabel: gt`Unarchive ${{ title: props.thread.title }}`,
-        icon: "arrow.uturn.backward",
-        label: gt({ context: "verb, swipe action" })`Unarchive`,
-        onPress: props.onUnarchive,
-      }}
+      actions={swipeActions}
+      strip={swipeActions}
       simultaneousWith={props.simultaneousSwipeGesture}
-      threadTitle={props.thread.title}
     >
       {(_close, swipeAccessibility) => rowContent(swipeAccessibility)}
     </ThreadSwipeable>

@@ -853,10 +853,7 @@ export function InlineQueue(
                     </View>
                   ) : null}
                   {caption || !images.length ? (
-                    <Text
-                      numberOfLines={2}
-                      className="text-[14px] leading-[20px] text-foreground-muted"
-                    >
+                    <Text numberOfLines={2} className="text-sm text-foreground-muted">
                       {caption || gt`Attachments`}
                     </Text>
                   ) : null}

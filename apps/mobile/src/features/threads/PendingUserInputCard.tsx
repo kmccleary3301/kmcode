@@ -376,9 +376,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                           <View className="min-w-0 flex-1 gap-0.5">
                             <Text
                               textRole="body"
-                              className={
-                                minimal ? "font-t3-medium text-[14px] leading-5" : undefined
-                              }
+                              className={minimal ? "font-t3-medium text-sm" : undefined}
                               style={proseDirectionStyle(option.label, setDirection)}
                             >
                               {option.label}
@@ -388,7 +386,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                                 textRole="footnote"
                                 className={
                                   minimal
-                                    ? "text-[13px] leading-[18px] text-foreground-secondary"
+                                    ? "text-xs text-foreground-secondary"
                                     : "text-foreground-secondary"
                                 }
                                 style={proseDirectionStyle(description, setDirection)}

@@ -221,7 +221,7 @@ function BrowserBar(
                 lineBreakModeIOS="middle"
                 numberOfLines={1}
                 textAlign={draft === null ? "center" : "left"}
-                className="h-11 min-w-0 flex-1 pl-3 font-sans text-[15px]"
+                className="h-11 min-w-0 flex-1 pl-3 font-sans text-sm"
                 style={{ color: inkColor }}
               />
               <PressScale

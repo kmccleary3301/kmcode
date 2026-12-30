@@ -174,14 +174,14 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const threadTitle = titleMenu ? (
     <>
       <View nativeID="session-page" className="flex-row items-center gap-1.5">
-        {/* Threads are told apart by the end of their title, so a long one takes a second line
-            where the bar has room for it. Naming a thread must not move the page under the bar. */}
+        {/* Outside minimal a long title takes a second line where the bar has room for it. Naming
+            a thread must not move the page under the bar. */}
         <AppText
-          numberOfLines={fontScale > (minimal ? 1 : 1.15) || (!minimal && titleFitsOneLine) ? 1 : 2}
+          numberOfLines={minimal || fontScale > 1.15 || titleFitsOneLine ? 1 : 2}
           style={minimal ? { letterSpacing: -0.08, includeFontPadding: false } : undefined}
           className={cn(
             "shrink font-t3-medium text-foreground",
-            minimal ? "text-[14px] leading-[20px]" : titleFitsOneLine ? "text-base" : "text-sm",
+            minimal ? "text-sm" : titleFitsOneLine ? "text-base" : "text-sm",
           )}
         >
           {props.title}

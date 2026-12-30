@@ -2,7 +2,8 @@ import { screensModule as screens } from "../../../native/screensModule";
 
 let keyboardUntil = 0;
 
-export function setNativePageMotion(enabled: boolean) {
+export function setNativePageMotion(enabled: boolean, length: number) {
+  screens?.setPageMotion?.(`length:${length}`);
   screens?.setPageMotion?.(enabled ? "smooth" : "instant");
 }
 

@@ -55,9 +55,7 @@ export function QuestionAnswerHistory(props: {
           {text ? (
             <Text
               selectable={minimal}
-              className={
-                minimal ? "text-[14px] leading-5 text-foreground" : "ms-3 text-sm text-foreground"
-              }
+              className={minimal ? "text-sm text-foreground" : "ms-3 text-sm text-foreground"}
             >
               {text}
             </Text>

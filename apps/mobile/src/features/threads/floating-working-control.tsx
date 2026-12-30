@@ -28,6 +28,7 @@ import {
   CONTROL_EXITING,
   FADE_IN,
   FADE_OUT,
+  MotionSwap,
   useMobileMotion,
 } from "../../components/ui/Motion";
 import { MOBILE_EASING } from "../../lib/easing";
@@ -36,8 +37,6 @@ import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { BrowserPreviewButton } from "../browser/browser-preview-button";
 import { DevicePreviewButton } from "../devices/device-preview-button";
 import type { FloatingStatusAction, FloatingWorkingStatus } from "./floating-working-status";
-
-import { ShimmeringWorkContent } from "./thread-work-log";
 
 const CONTROL_HEIGHT = 48;
 const CONTROL_GAP = 10;
@@ -204,7 +203,7 @@ function WorkingControl(props: FloatingWorkingControlProps) {
   }));
 
   // It is measured twice before its label has a width. That must not slide it in from the side.
-  const capsuleLayout = useListMotion({ hasRows: hasCapsule, horizontal: true });
+  const capsuleLayout = useListMotion({ hasRows: hasCapsule, resizes: true });
 
   // Pressing "Scroll to end" hides it, so it must act on release, not press-in: React Native's
   // responder stays on a view removed mid-touch, and the next tap (often Send) is lost.
@@ -338,16 +337,17 @@ function WorkingControl(props: FloatingWorkingControlProps) {
             size={minimal ? 15 : 13}
             tintColorClassName="accent-foreground"
           />
-          <Text
-            className={
-              minimal
-                ? "shrink font-t3-medium text-[13px] leading-[18px] tabular-nums"
-                : "font-t3-medium text-xs tabular-nums"
-            }
-            numberOfLines={1}
-          >
-            {agents.label}
-          </Text>
+          <MotionSwap blend value={agents.label} style={{ flexShrink: minimal ? 1 : 0 }}>
+            {(label) => (
+              <Text
+                className="font-t3-medium text-xs tabular-nums"
+                numberOfLines={1}
+                ellipsizeMode="clip"
+              >
+                {label}
+              </Text>
+            )}
+          </MotionSwap>
         </Pressable>
       ) : null}
       {hasQueue ? (
@@ -373,14 +373,26 @@ function WorkingControl(props: FloatingWorkingControlProps) {
             <View className="absolute left-0 h-4 w-px bg-border" />
           ) : null}
           <SymbolView name="list.number" size={13} tintColorClassName="accent-foreground" />
-          <Text className="shrink font-t3-medium text-xs tabular-nums" numberOfLines={1}>
-            {gt`${plural(
+          <MotionSwap
+            blend
+            value={gt`${plural(
               { count: props.queuedCount },
               {
                 other: part`${{ count: props.queuedCount }} queued`,
               },
             )}`}
-          </Text>
+            style={{ flexShrink: 1 }}
+          >
+            {(label) => (
+              <Text
+                className="font-t3-medium text-xs tabular-nums"
+                numberOfLines={1}
+                ellipsizeMode="clip"
+              >
+                {label}
+              </Text>
+            )}
+          </MotionSwap>
         </Pressable>
       ) : null}
     </View>
@@ -408,19 +420,23 @@ function WorkingControl(props: FloatingWorkingControlProps) {
               layout={capsuleLayout}
               className="h-[48px] min-w-0 shrink justify-center"
             >
-              <View
+              {/* A view keeps its parent's final width, so the ground and the clip each grow too. */}
+              <Animated.View
+                layout={capsuleLayout}
                 pointerEvents="none"
                 className="absolute inset-x-0 rounded-full border border-raised-border bg-raised"
                 style={{ height: Math.min(48, Math.max(34, Math.ceil(20 * fontScale) + 10)) }}
               />
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                bounces={false}
-                contentContainerStyle={{ alignItems: "center" }}
-              >
-                {capsuleContent}
-              </ScrollView>
+              <Animated.View layout={capsuleLayout} className="overflow-hidden rounded-full">
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  bounces={false}
+                  contentContainerStyle={{ alignItems: "center" }}
+                >
+                  {capsuleContent}
+                </ScrollView>
+              </Animated.View>
             </Animated.View>
           ) : null}
           {props.showScrollToEnd ? (
@@ -628,60 +644,39 @@ function FloatingStatusLabel(props: {
       </StatusLabelRow>
     );
   }
-  if (props.status.kind === "goal") {
-    const inlineObjective = props.status.objective.replace(/\s+/gu, " ").trim();
-    return (
-      <StatusLabelRow
-        key="goal"
-        accessibilityLabel={props.status.accessibilityLabel}
-        accessibilityHint={gt`Shows the goal objective and usage`}
-        accessibilityRole="button"
-        className="gap-2"
-        onLayout={props.onLayout}
-        onPress={props.status.onPress}
-      >
-        <SymbolView
-          name="target"
-          size={13}
-          tintColorClassName="accent-foreground"
-          type="monochrome"
-        />
-        <Text
-          className="shrink font-t3-medium text-xs text-foreground tabular-nums"
-          numberOfLines={1}
-        >
-          {props.status.label}
-          {props.status.usage !== null ? (
-            <Text className="font-t3-medium text-xs text-foreground-muted">
-              {` · ${props.status.usage}`}
-            </Text>
-          ) : null}
-          {inlineObjective.length > 0 ? (
-            <Text className="font-t3-regular text-xs text-foreground-muted">
-              {` · ${inlineObjective}`}
-            </Text>
-          ) : null}
-        </Text>
-      </StatusLabelRow>
-    );
-  }
+  const inlineObjective = props.status.objective.replace(/\s+/gu, " ").trim();
   return (
     <StatusLabelRow
-      key="preparing"
-      accessibilityLabel={props.status.label}
-      className="gap-1.5"
+      key="goal"
+      accessibilityLabel={props.status.accessibilityLabel}
+      accessibilityHint={gt`Shows the goal objective and usage`}
+      accessibilityRole="button"
+      className="gap-2"
       onLayout={props.onLayout}
+      onPress={props.status.onPress}
     >
-      <SymbolView name="agent.working" size={14} tintColorClassName="accent-primary-text" />
-      <ShimmeringWorkContent
-        className="flex-none"
-        textClassName="font-t3-medium"
-        compact
-        icon="ellipsis"
-        iconSubtleColor="transparent"
-        label={props.status.label}
-        showIcon={false}
+      <SymbolView
+        name="target"
+        size={13}
+        tintColorClassName="accent-foreground"
+        type="monochrome"
       />
+      <Text
+        className="shrink font-t3-medium text-xs text-foreground tabular-nums"
+        numberOfLines={1}
+      >
+        {props.status.label}
+        {props.status.usage !== null ? (
+          <Text className="font-t3-medium text-xs text-foreground-muted">
+            {` · ${props.status.usage}`}
+          </Text>
+        ) : null}
+        {inlineObjective.length > 0 ? (
+          <Text className="font-t3-regular text-xs text-foreground-muted">
+            {` · ${inlineObjective}`}
+          </Text>
+        ) : null}
+      </Text>
     </StatusLabelRow>
   );
 }

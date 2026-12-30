@@ -1,9 +1,11 @@
 import { keyboardPageChange } from "../../features/layout/workspace/page-input";
+import { PAGE_FADE } from "../../features/layout/workspace/page-transitions";
 import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, StyleSheet, View, type ViewProps } from "react-native";
 import Animated, {
   FadeIn,
   FadeOut,
+  LinearTransition,
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
@@ -18,8 +20,8 @@ import { useReduceMotionEnabled } from "../../lib/appState";
 import { MOBILE_MOTION } from "../../lib/designTokens";
 import { MOBILE_EASING, MOBILE_TRANSITION } from "../../lib/easing";
 
-const PAGE_OUT = 120;
-const PAGE_WAIT = 40;
+const SWAP_LEAVE = 120;
+const SWAP_WAIT = 40;
 
 export function useMobileMotion() {
   const { duration } = useMobilePresentation();
@@ -46,17 +48,17 @@ export const SHORT_FADE_IN = FadeIn.duration(MOBILE_MOTION.adjust)
   .easing(MOBILE_EASING.arrive)
   .reduceMotion(ReduceMotion.Never);
 export const FADE_IN = FadeIn.duration(MOBILE_MOTION.enter)
-  .easing(MOBILE_EASING.arrive)
+  .easing(MOBILE_EASING.appear)
   .reduceMotion(ReduceMotion.Never);
 // Details inside a transcript row: the rows below start moving two frames later.
 export const DETAIL_IN = FadeIn.duration(MOBILE_MOTION.enter)
   .delay(MOBILE_MOTION.stagger)
-  .easing(MOBILE_EASING.arrive)
+  .easing(MOBILE_EASING.appear)
   .reduceMotion(ReduceMotion.Never);
 // A wait that ends before this shows no spinner at all, instead of a flash of one.
-export const WAIT_IN = FadeIn.duration(MOBILE_MOTION.adjust)
+export const WAIT_IN = FadeIn.duration(MOBILE_MOTION.swap)
   .delay(150)
-  .easing(MOBILE_EASING.arrive)
+  .easing(MOBILE_EASING.appear)
   .reduceMotion(ReduceMotion.Never);
 export const FADE_OUT = FadeOut.duration(MOBILE_MOTION.exit)
   .easing(MOBILE_EASING.arrive)
@@ -123,29 +125,36 @@ export function arrivalStyle(alpha: number, reduced: boolean) {
   "worklet";
   return {
     opacity: alpha,
-    filter: softMask(alpha, reduced),
-    transform: reduced || alpha === 1 ? [] : [{ translateY: (1 - alpha) * MOBILE_MOTION.travel }],
+    transform: reduced || alpha === 1 ? [] : [{ translateY: (1 - alpha) * MOBILE_MOTION.rise }],
   };
 }
 
 // Only mounted for fresh insertions. Offscreen and recycled rows have no animation to replay.
-export function Arrive({ index, children }: { index: number; children: ReactNode }) {
+export function Arrive({
+  index,
+  wait = 0,
+  children,
+}: {
+  readonly index: number;
+  readonly wait?: number;
+  readonly children: ReactNode;
+}) {
   const { reduced } = useMobileMotion();
   const progress = useSharedValue(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Start on the first committed frame. No JS ticks.
   useLayoutEffect(() => {
     progress.set(
       withDelay(
-        reduced ? 0 : arrivalDelay(index),
+        reduced ? 0 : wait + arrivalDelay(index),
         withTiming(1, {
-          duration: reduced ? MOBILE_MOTION.adjust : MOBILE_MOTION.enter,
-          easing: MOBILE_EASING.arrive,
+          duration: reduced ? MOBILE_MOTION.adjust : MOBILE_MOTION.appear,
+          easing: MOBILE_EASING.appear,
           reduceMotion: ReduceMotion.Never,
         }),
         ReduceMotion.Never,
       ),
     );
-  }, [index, progress, reduced]);
+  }, [index, progress, reduced, wait]);
   const style = useAnimatedStyle(() => arrivalStyle(progress.get(), reduced));
   return <Animated.View style={style}>{children}</Animated.View>;
 }
@@ -182,13 +191,13 @@ export function fadeStyle(visible: boolean) {
   } as const;
 }
 
-/** One of several texts in the same place, with the times of `FadePane`: the last is gone first. */
+/** One of several texts in the same place: the last is gone before the next one shows. */
 export function swapStyle(visible: boolean) {
   return {
     opacity: visible ? 1 : 0,
     transitionProperty: "opacity",
-    transitionDuration: visible ? MOBILE_MOTION.swap : PAGE_OUT,
-    transitionDelay: visible ? PAGE_WAIT : 0,
+    transitionDuration: visible ? MOBILE_MOTION.swap : SWAP_LEAVE,
+    transitionDelay: visible ? SWAP_WAIT : 0,
     transitionTimingFunction: MOBILE_TRANSITION.enter,
   } as const;
 }
@@ -255,11 +264,7 @@ export function PageTitle({
   );
 }
 
-/**
- * One of several pages in the same place, on a ground of their color. The last is all but gone
- * before the next one shows, so no two texts are read over each other. `SessionFade.kt` and
- * `rns_fade_in.xml` have the same times.
- */
+/** One of several pages in the same place, on a ground of their color. */
 export function FadePane({
   active,
   initial,
@@ -283,7 +288,7 @@ export function FadePane({
 }
 
 function usePageFade(active: boolean, initial: boolean, preview = false) {
-  const { animatePages } = useMobilePresentation();
+  const { animatePages, pageLength } = useMobilePresentation();
   const opacity = useSharedValue(initial ? 1 : 0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fades on the UI thread, from wherever an earlier switch had got to
   useLayoutEffect(() => {
@@ -295,24 +300,46 @@ function usePageFade(active: boolean, initial: boolean, preview = false) {
     const move = () => {
       "worklet";
       const to = withTiming(active ? 1 : 0, {
-        duration: active ? MOBILE_MOTION.swap : PAGE_OUT,
-        easing: MOBILE_EASING.enter,
+        duration: (active ? PAGE_FADE.in : PAGE_FADE.out) * pageLength,
+        easing: active ? MOBILE_EASING.arrive : MOBILE_EASING.leave,
         reduceMotion: ReduceMotion.Never,
       });
-      opacity.set(active ? withDelay(PAGE_WAIT, to, ReduceMotion.Never) : to);
+      opacity.set(active ? withDelay(PAGE_FADE.wait * pageLength, to, ReduceMotion.Never) : to);
     };
-    // The next page is mounted in the frame after this commit, which can take a while. The one
-    // before it stays until then, or there would be an empty page in between.
+    // Mounting the next page holds up the frames after this commit, and a fade that ran meanwhile
+    // would be over when they come. So it sets off once two frames in a row are on time.
     scheduleOnUI(() => {
       "worklet";
-      requestAnimationFrame(() => requestAnimationFrame(move));
+      let onTime = 0;
+      let last = 0;
+      let left = 24;
+      const wait = (now: number) => {
+        onTime = last > 0 && now - last < 28 ? onTime + 1 : 0;
+        last = now;
+        left = left - 1;
+        if (onTime >= 2 || left === 0) move();
+        else requestAnimationFrame(wait);
+      };
+      requestAnimationFrame(wait);
     });
-  }, [active, animatePages, opacity, preview]);
+  }, [active, animatePages, opacity, pageLength, preview]);
   return useAnimatedStyle(() => ({ opacity: opacity.get() }));
 }
 
 type ContentKey = string | number;
 const SWAP_OUT = MOBILE_MOTION.adjust;
+/** What follows a swap sets off once its new text does. */
+export const SWAP_LEAD = SWAP_OUT / 2;
+
+/** What stands after a word that swaps. It closes up once the longer of the two is mostly gone. */
+export const STEP_SLIDE = LinearTransition.duration(MOBILE_MOTION.swap)
+  .delay(SWAP_LEAD)
+  .easing(MOBILE_EASING.move);
+/** A time or a result that a line gains, in the empty space after its words. */
+export const CLOCK_IN = FadeIn.duration(MOBILE_MOTION.swap)
+  .delay(SWAP_LEAD)
+  .easing(MOBILE_EASING.appear)
+  .reduceMotion(ReduceMotion.Never);
 
 type ContentValue = ContentKey | { readonly ios: string; readonly android: string };
 function contentKey(value: ContentValue): ContentKey {
@@ -324,9 +351,11 @@ function contentKey(value: ContentValue): ContentKey {
 export function MotionSwap<T extends ContentValue>({
   value,
   from,
+  fromLevel = 1,
   waitForLayout = false,
   children,
   icon = false,
+  blend = false,
   roll = false,
   end = false,
   ...props
@@ -334,10 +363,14 @@ export function MotionSwap<T extends ContentValue>({
   readonly value: T;
   /** The label that occupied this slot before a virtualized row changed keys. */
   readonly from?: T | undefined;
+  /** How far that label had faded in by then. */
+  readonly fromLevel?: number;
   /** Keep the previous full-width row until the incoming row has a measured height. */
   readonly waitForLayout?: boolean;
   readonly children: (value: T) => ReactNode;
   readonly icon?: boolean;
+  /** Nearly the same text, such as a count. It crosses over, so what both have never dims. */
+  readonly blend?: boolean;
   readonly roll?: boolean;
   /** The slot ends its row, so what leaves keeps its right edge. */
   readonly end?: boolean;
@@ -368,6 +401,7 @@ export function MotionSwap<T extends ContentValue>({
           id={contentKey(key)}
           current={contentKey(key) === contentKey(value)}
           initial={shown.leaving.length === 0}
+          level={from !== undefined && contentKey(key) === contentKey(from) ? fromLevel : 1}
           fullWidth={waitForLayout}
           onLayout={
             !ready && contentKey(key) === contentKey(value)
@@ -378,6 +412,7 @@ export function MotionSwap<T extends ContentValue>({
           }
           ready={ready}
           icon={icon}
+          blend={blend}
           roll={roll}
           end={end}
           finish={finish}
@@ -401,10 +436,12 @@ function SwapLayer({
   id,
   current,
   initial,
+  level,
   ready,
   fullWidth,
   onLayout,
   icon,
+  blend,
   roll,
   end,
   finish,
@@ -413,17 +450,19 @@ function SwapLayer({
   readonly id: ContentKey;
   readonly current: boolean;
   readonly initial: boolean;
+  readonly level: number;
   readonly ready: boolean;
   readonly fullWidth: boolean;
   readonly onLayout: ViewProps["onLayout"];
   readonly icon: boolean;
+  readonly blend: boolean;
   readonly roll: boolean;
   readonly end: boolean;
   readonly finish: (id: ContentKey) => void;
   readonly children: ReactNode;
 }) {
   const { reduced } = useMobileMotion();
-  const progress = useSharedValue(initial || !current ? 1 : 0);
+  const progress = useSharedValue(initial ? 1 : current ? 0 : level);
   const natural = useRef<number | undefined>(undefined);
   const [width, setWidth] = useState<number>();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an outgoing layer is measured in the width of the new label, which cuts a longer one to "Wo…"
@@ -435,22 +474,24 @@ function SwapLayer({
     if (initial || !ready) return;
     // Two different labels in one place read as a smear, so the old one is mostly
     // gone before the new one shows. An icon keeps its place and can cross over.
+    const crosses = icon || blend || reduced;
     const fade = withTiming(
       current ? 1 : 0,
       {
-        duration: reduced || icon ? MOBILE_MOTION.swap : current ? MOBILE_MOTION.swap : SWAP_OUT,
-        easing: fullWidth && !current ? MOBILE_EASING.move : MOBILE_EASING.arrive,
+        duration: crosses || current ? MOBILE_MOTION.swap : SWAP_OUT,
+        easing: crosses || fullWidth ? MOBILE_EASING.move : MOBILE_EASING.appear,
         reduceMotion: ReduceMotion.Never,
       },
       (done) => {
         if (done && !current) scheduleOnRN(finish, id);
       },
     );
-    progress.set(current && !icon && !reduced ? withDelay(SWAP_OUT / 2, fade) : fade);
-  }, [current, finish, fullWidth, icon, id, initial, progress, ready, reduced]);
+    progress.set(current && !crosses ? withDelay(SWAP_LEAD, fade) : fade);
+  }, [blend, current, finish, fullWidth, icon, id, initial, progress, ready, reduced]);
   const style = useAnimatedStyle(() => ({
     opacity: progress.get(),
-    filter: softMask(progress.get(), reduced),
+    // Only a glyph. Words that come into focus halfway through a fade seem to jump.
+    filter: icon ? softMask(progress.get(), reduced) : [],
     transform: reduced
       ? []
       : icon

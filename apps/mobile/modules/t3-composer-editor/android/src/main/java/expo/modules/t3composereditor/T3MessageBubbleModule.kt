@@ -24,6 +24,7 @@ class T3MessageBubbleModule : Module() {
       Prop("messageId") { view: T3MessageBubbleView, value: String -> view.nextMessageId = value }
       Prop("kind") { view: T3MessageBubbleView, value: String -> view.nextKind = value }
       Prop("ordinal") { view: T3MessageBubbleView, value: Int -> view.nextOrdinal = value }
+      Prop("waiting") { view: T3MessageBubbleView, value: Boolean -> view.nextWaiting = value }
       OnViewDidUpdateProps { view: T3MessageBubbleView -> view.applyMessage() }
     }
   }
@@ -57,7 +58,13 @@ class T3MessageBubbleView(context: Context, appContext: AppContext) : ExpoView(c
   internal var nextMessageId = ""
   internal var nextKind = "text"
   internal var nextOrdinal = 0
+  internal var nextWaiting = false
   internal var retained: PicturePixels? = null
+  private val painter by lazy { SentWaitPainter(resources.displayMetrics.density) }
+  private val box = RectF()
+
+  /** A sent message's bubble, group of pictures or file cards. A picture inside one follows it. */
+  private val wait get() = if (kind in SENT) SentWait.of(messageId) else null
 
   /** A send is painting it on its way here. */
   internal var carried = false
@@ -78,6 +85,10 @@ class T3MessageBubbleView(context: Context, appContext: AppContext) : ExpoView(c
   }
 
   fun applyMessage() {
+    if (nextKind in SENT) {
+      SentWait.set(nextMessageId, nextWaiting)
+      invalidate()
+    }
     if (nextMessageId == messageId && nextKind == kind && nextOrdinal == ordinal) return
     release()
     messageId = nextMessageId
@@ -114,6 +125,20 @@ class T3MessageBubbleView(context: Context, appContext: AppContext) : ExpoView(c
   internal fun drawContent(canvas: Canvas) = super.dispatchDraw(canvas)
 
   override fun dispatchDraw(canvas: Canvas) {
+    val wait = wait ?: return drawKind(canvas)
+    val part = wait.part
+    box.set(0f, 0f, width.toFloat(), height.toFloat())
+    if (kind == "text") painter.words(canvas, box, part) { drawKind(canvas) }
+    else painter.pictures(canvas, box, wait, part) { drawKind(canvas) }
+    // A last frame without the look has to follow the last one with it.
+    when (val next = wait.next) {
+      null -> Unit
+      0L -> postInvalidateOnAnimation()
+      else -> postInvalidateDelayed(next)
+    }
+  }
+
+  private fun drawKind(canvas: Canvas) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && canvas.isHardwareAccelerated &&
       (kind == "photo" || kind == "tile")) {
       val pixels = retained ?: PicturePixels.forTile(messageId, ordinal)
@@ -134,6 +159,12 @@ class T3MessageBubbleView(context: Context, appContext: AppContext) : ExpoView(c
   override fun onDraw(canvas: Canvas) {
     super.onDraw(canvas)
     if (paint.alpha == 0) return
+    val wait = if (kind == "text") wait else null
+    if (wait != null) {
+      box.set(0f, 0f, width.toFloat(), height.toFloat())
+      painter.bubble(canvas, box, cornerRadius, paint.color, wait, wait.part)
+      return
+    }
     if (kind == "queue") {
       val inset = dash.strokeWidth / 2
       dash.color = paint.color
@@ -144,6 +175,8 @@ class T3MessageBubbleView(context: Context, appContext: AppContext) : ExpoView(c
   }
 
   internal companion object {
+    private val SENT = setOf("text", "media", "files")
+
     // Only mounted native cells participate. Recycling unregisters the old identity.
     val attached = linkedSetOf<T3MessageBubbleView>()
   }

@@ -73,10 +73,10 @@ export function ThreadTurnRecap(props: {
         onPress={() => props.onToggle(opener.current)}
         contentClassName="min-h-[44px] flex-row flex-wrap items-center gap-1.5"
       >
-        {tasks.length ? <Text className="text-[13px] text-foreground-muted">{label}</Text> : null}
+        {tasks.length ? <Text className="text-xs text-foreground-muted">{label}</Text> : null}
         {tasks.length && count ? <Text className="text-foreground-muted">·</Text> : null}
         {count ? (
-          <Text className="text-[13px] text-foreground-muted">{gt`${plural({ count }, { one: part`${{ count }} file changed`, other: part`${{ count }} files changed` })}`}</Text>
+          <Text className="text-xs text-foreground-muted">{gt`${plural({ count }, { one: part`${{ count }} file changed`, other: part`${{ count }} files changed` })}`}</Text>
         ) : null}
         <DiffCounts additions={totals?.additions} deletions={totals?.deletions} />
         <TranscriptCaret expanded={props.open} right />

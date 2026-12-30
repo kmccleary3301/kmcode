@@ -1,5 +1,7 @@
 import {
+  PAGE_SPEED,
   pageTransitionsEnabled,
+  readPageSpeed,
   readPageTransitions,
   type PageTransitions,
 } from "../../layout/workspace/page-transitions";
@@ -109,6 +111,7 @@ interface AppearancePreferencesContextValue {
   readonly density: Density;
   readonly motion: InterfaceMotion;
   readonly pageTransitions: PageTransitions;
+  readonly pageSpeed: number;
   readonly monoFontId: MobileMonoFontId;
   readonly monoFontFamily: string;
   readonly setMonoFontId: (value: MobileMonoFontId) => void;
@@ -134,11 +137,18 @@ const durations = {
   gentle: mobileDesign.motion.disclose,
 };
 
-function presentation(density: Density, motion: InterfaceMotion, animatePages = false) {
+function presentation(
+  density: Density,
+  motion: InterfaceMotion,
+  animatePages = false,
+  pageSpeed: number = PAGE_SPEED.normal,
+) {
   return {
     density,
     motion,
     animatePages,
+    /** How long a page change takes against its times at normal speed. */
+    pageLength: PAGE_SPEED.normal / pageSpeed,
     ...presentationSizes[density],
     duration: durations[motion],
   };
@@ -398,11 +408,15 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const pageTransitions = readPageTransitions(storedPreferences?.pageTransitions);
   const reduced = useReduceMotionEnabled();
   const animatePages = pageTransitionsEnabled(isReady, reduced, motion, pageTransitions);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- native sheets and pops consult the policy before the next screen mounts
-  useLayoutEffect(() => setNativePageMotion(animatePages), [animatePages]);
+  const pageSpeed = readPageSpeed(storedPreferences?.pageSpeed);
   const layout = useMemo(
-    () => presentation(density, motion, animatePages),
-    [density, motion, animatePages],
+    () => presentation(density, motion, animatePages, pageSpeed),
+    [density, motion, animatePages, pageSpeed],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- native sheets and pops consult the policy before the next screen mounts
+  useLayoutEffect(
+    () => setNativePageMotion(animatePages, layout.pageLength),
+    [animatePages, layout.pageLength],
   );
   const transcriptStyle = storedPreferences?.transcriptStyle ?? "minimal";
   const preferredMessageFont =
@@ -460,6 +474,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       density,
       motion,
       pageTransitions,
+      pageSpeed,
       monoFontId,
       monoFontFamily: MOBILE_MONO_FONT_FAMILIES[monoFontId],
       setMonoFontId,
@@ -497,6 +512,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       density,
       motion,
       pageTransitions,
+      pageSpeed,
       monoFontId,
       setMonoFontId,
       setTerminalFontSize,

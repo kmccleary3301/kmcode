@@ -240,6 +240,7 @@
     "./work-log/presentation": "./src/work-log/presentation.ts",
     "./work-log/tool-presentation": "./src/work-log/toolPresentation.ts",
     "./work-log/command-label": "./src/work-log/commandLabel.ts",
+    "./work-log/approval-view": "./src/work-log/approvalView.ts",
     "./work-log/embedded-scripts": "./src/work-log/embeddedScripts.ts",
     "./work-log/syntax-tokens": "./src/work-log/syntaxTokens.ts",
     "./work-log/scroll-anchor": "./src/work-log/scrollAnchor.ts",

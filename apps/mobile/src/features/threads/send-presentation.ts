@@ -5,22 +5,12 @@ import {
   type ThreadFeedRow,
 } from "./pending-thread-feed";
 
-export const RECEIPT_VISIBLE_MS = 1200;
 /** The two halves of one provider update reach the feed up to 66 ms apart. */
 const PACKET_WAIT_MS = 120;
 /** The answer reached the feed up to 290 ms after the end of its run. */
 const ANSWER_WAIT_MS = 3000;
 /** A server that answers sooner gets no "Sending…", instead of a flash of it. */
 const SENDING_AFTER_MS = 800;
-export const RECEIPT_ENTER_MS = 120;
-export const RECEIPT_SIZE = 14;
-
-export function receiptPosition(lastLineCenter: number | undefined) {
-  return {
-    start: -8 - RECEIPT_SIZE,
-    bottom: lastLineCenter === undefined ? 0 : lastLineCenter - RECEIPT_SIZE / 2,
-  };
-}
 
 export type SendKind = "send" | "queue" | "promote";
 export type LaunchSend = (
@@ -39,7 +29,8 @@ type Attempt = {
   started: number;
   phase: "flying" | "landed" | "open";
   instant: boolean;
-  consumed: boolean;
+  /** Its agent has it, or has shown so by working on it. */
+  received: boolean;
   unconfirmed: boolean;
   late?: boolean;
   localPrompt?: Prompt;
@@ -78,30 +69,6 @@ export class SendPresentation {
   private joining = new Set<string>();
   private retained: string[] = [];
   private view = this.makeSnapshot();
-  private placements = new Set<() => void>();
-
-  viewport?: () => { top: number; bottom: number } | undefined;
-
-  constructor(readonly composerTop?: () => number | undefined) {}
-
-  registerViewport(viewport: () => { top: number; bottom: number } | undefined) {
-    this.viewport = viewport;
-    this.placed();
-    return () => {
-      if (this.viewport === viewport) delete this.viewport;
-    };
-  }
-
-  onPlacement(notify: () => void) {
-    this.placements.add(notify);
-    return () => {
-      this.placements.delete(notify);
-    };
-  }
-
-  placed() {
-    for (const notify of this.placements) notify();
-  }
 
   retain(keys: string[]) {
     this.retained = keys;
@@ -149,7 +116,7 @@ export class SendPresentation {
       started: Date.now(),
       phase: flight ? "flying" : "open",
       instant: !flight,
-      consumed: false,
+      received: false,
       unconfirmed: false,
       localPrompt: promoted,
     };
@@ -185,13 +152,15 @@ export class SendPresentation {
     return this.attempts.get(id);
   }
 
-  consume(id: string) {
-    const attempt = this.get(id);
-    if (!attempt || attempt.consumed || attempt.phase === "flying") return false;
-    clearTimeout(attempt.timer);
-    clearTimeout(attempt.sending);
-    attempt.consumed = true;
-    return true;
+  /** Whether a message of the reader's own is still on its way to its agent. */
+  waits(message: Prompt["message"], undelivered: boolean) {
+    const attempt = this.get(message.id);
+    const status = message.projectedItem?.item.status;
+    if (status === "cancelled" || status === "failed") return false;
+    // It lands first, so the reader sees the color come.
+    if (attempt?.phase === "flying") return true;
+    if (attempt?.received || agentAccepted(message)) return false;
+    return undelivered || status === "pending" || attempt !== undefined;
   }
 
   remove(id: string) {
@@ -220,15 +189,34 @@ export class SendPresentation {
   committed(rows: readonly ThreadFeedRow[]) {
     this.prior = rows;
     if (!this.attempts.size) return;
-    for (const row of rows) {
-      if (row.type !== "message" || row.message.role !== "user") continue;
+    let received = false;
+    let answered = false;
+    for (let index = rows.length - 1; index >= 0; index -= 1) {
+      const row = rows[index]!;
+      if (row.type !== "message" || row.message.role !== "user") {
+        // Not every agent says that it has a message. Work after it says the same, unless it
+        // was sent into a turn that goes on without it.
+        answered ||=
+          row.type !== "thinking" &&
+          row.type !== "pending-fold" &&
+          !(row.type === "run-fold" && row.workingSince);
+        continue;
+      }
       const attempt = this.get(row.id);
+      const unread = row.message.projectedItem?.item.status === "pending";
+      if (attempt && !attempt.received && ((answered && !unread) || agentAccepted(row.message))) {
+        attempt.received = received = true;
+        clearTimeout(attempt.timer);
+        clearTimeout(attempt.sending);
+      }
+      answered = false;
       if (!attempt) continue;
       // The thread outline can acknowledge the first message before the
       // visible turn items contain it. Only the mounted feed hands it off.
       if (row.message.projectedItem) attempt.localPrompt = undefined;
       else if (row.pendingMessage?.creation) attempt.localPrompt = row;
     }
+    if (received) this.changed();
   }
 
   // Hold only the displayed suffix. A second local prompt still owns its own slot.

@@ -36,10 +36,13 @@ const FIRST_LAYOUT_MS = 400;
 export function useListMotion({
   hasRows = true,
   horizontal = false,
+  resizes = false,
   searching = false,
 }: {
   readonly hasRows?: boolean;
   readonly horizontal?: boolean;
+  /** One view whose width follows its content. Both of its edges move. */
+  readonly resizes?: boolean;
   readonly searching?: boolean;
 } = {}) {
   const { reduced, enter } = useMobileMotion();
@@ -53,6 +56,24 @@ export function useListMotion({
   }, [hasRows, searching, settled]);
   const move: LayoutAnimationFunction = (values) => {
     "worklet";
+    if (resizes) {
+      const from = !reduced && settled.get() && values.currentWidth > 0;
+      const timing = { duration: enter, easing: MOBILE_EASING.move };
+      return {
+        initialValues: {
+          originX: from ? values.currentOriginX : values.targetOriginX,
+          originY: values.targetOriginY,
+          width: from ? values.currentWidth : values.targetWidth,
+          height: values.targetHeight,
+        },
+        animations: {
+          originX: withTiming(values.targetOriginX, timing),
+          originY: values.targetOriginY,
+          width: withTiming(values.targetWidth, timing),
+          height: values.targetHeight,
+        },
+      };
+    }
     if (horizontal) {
       const delta =
         !settled.get() || values.currentWidth === 0
@@ -97,8 +118,8 @@ function arrive(opacity: SharedValue<number>, delay: number, reduced: boolean) {
     withDelay(
       reduced ? 0 : delay,
       withTiming(1, {
-        duration: reduced ? MOBILE_MOTION.adjust : MOBILE_MOTION.enter,
-        easing: MOBILE_EASING.arrive,
+        duration: reduced ? MOBILE_MOTION.adjust : MOBILE_MOTION.appear,
+        easing: MOBILE_EASING.appear,
         reduceMotion: ReduceMotion.Never,
       }),
       ReduceMotion.Never,
@@ -343,17 +364,22 @@ export function useEmptiedRows<Item>(items: readonly Item[], enabled: boolean, a
   return enabled && items.length === 0 ? rows : items;
 }
 
-export function ListCell({
-  arrivals,
-  id,
-  kind = "",
-  children,
-}: {
+interface ListCellProps {
   readonly arrivals: Arrivals;
   readonly id: string;
   readonly kind?: string;
   readonly children: ReactNode;
-}) {
+}
+
+/** A pooled cell that takes a new row starts over, or it draws that row for a frame at full ink. */
+export function ListCell(props: ListCellProps) {
+  const { arrivals, id } = props;
+  const [turn, setTurn] = useState({ id, count: 0 });
+  if (turn.id !== id) setTurn({ id, count: arrivals.awaits(id) ? turn.count + 1 : turn.count });
+  return <ListCellRow key={turn.count} {...props} />;
+}
+
+function ListCellRow({ arrivals, id, kind = "", children }: ListCellProps) {
   // A cell made for a new row starts clear, so the row never shows for a frame before its fade.
   const [initial] = useState(() => (arrivals.awaits(id) ? 0 : 1));
   const opacity = useSharedValue(initial);

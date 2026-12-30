@@ -2,7 +2,8 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { ReceiptMark } from "../../features/threads/SendFeedback";
+import { SentBubble } from "../../features/threads/SendFeedback";
+import { SendPresentation } from "../../features/threads/send-presentation";
 import { AfterSend } from "../../features/threads/AfterSend";
 import { MarkdownReveals } from "../../native/markdownReveal";
 import { MOBILE_MOTION } from "../../lib/designTokens";
@@ -26,8 +27,7 @@ vi.mock("../../lib/easing", () => ({
   MOBILE_EASING: { move: "move", arrive: "arrive" },
   MOBILE_TRANSITION: {},
 }));
-vi.mock("gt-react-native", () => ({ useGT: () => String.raw }));
-vi.mock("./AppSymbol", () => ({ SymbolView: () => <span>check</span> }));
+vi.mock("gt-react-native", () => ({ useGT: () => (text: unknown) => String(text) }));
 vi.mock("react-native", () => ({
   AccessibilityInfo: { announceForAccessibility: motion.announce },
   View: "div",
@@ -63,6 +63,7 @@ vi.mock("react-native-reanimated", async () => {
     },
     FadeIn: fade,
     FadeOut: fade,
+    LinearTransition: fade,
     ReduceMotion: {},
     useAnimatedStyle: () => ({}),
     useSharedValue: (initial: number) =>
@@ -133,7 +134,7 @@ it("fades only a visible insertion, never first paint, recycling, reorder or sea
   render("dabc", "d");
   render("dabc", "a");
   render("dabc", "d");
-  expect(motion.timings).toEqual([MOBILE_MOTION.enter]);
+  expect(motion.timings).toEqual([MOBILE_MOTION.appear]);
 });
 
 it("fades an insertion whose cell the list assigns after the commit", () => {
@@ -154,7 +155,7 @@ it("fades an insertion whose cell the list assigns after the commit", () => {
   act(() => root.render(<Late ids="abc" visible="a" />));
   expect(motion.timings).toEqual([]);
   act(() => root.render(<Late ids="abc" visible="c" />));
-  expect(motion.timings).toEqual([MOBILE_MOTION.enter]);
+  expect(motion.timings).toEqual([MOBILE_MOTION.appear]);
 });
 
 it("shows what changed while the list was away once it is back", () => {
@@ -179,7 +180,7 @@ it("shows what changed while the list was away once it is back", () => {
   show("cab", true);
   expect(motion.timings).toEqual([]);
   show("cab", false);
-  expect(motion.timings).toEqual([MOBILE_MOTION.enter]);
+  expect(motion.timings).toEqual([MOBILE_MOTION.appear]);
 });
 
 it("fades a row that jumps over others and leaves the ones it passes alone", () => {
@@ -204,7 +205,7 @@ it("fades a row that jumps over others and leaves the ones it passes alone", () 
   const show = (ids: string) => act(() => root.render(<Rows ids={ids} />));
   show("abcd");
   show("dabc");
-  expect(motion.timings).toEqual([MOBILE_MOTION.enter]);
+  expect(motion.timings).toEqual([MOBILE_MOTION.appear]);
   // Rows on both sides, so it waits until they have made room.
   expect(motion.delays).toEqual([160]);
   show("dabce");
@@ -340,37 +341,43 @@ it("reserves a wait slot without handing it off until the preceding text finishe
   expect(shown).not.toHaveBeenCalled();
   act(finish);
   act(() => {
-    vi.advanceTimersByTime(MOBILE_MOTION.exit);
+    vi.advanceTimersByTime(500);
   });
   expect(shown).toHaveBeenCalledTimes(1);
 });
 
-it.each([false, true])(
-  "times one receipt from first layout even after a late mount, reduced motion %s",
-  (reduced) => {
-    vi.useFakeTimers();
-    motion.reduced = reduced;
-    const host = document.createElement("div");
-    const root = createRoot(host);
-    using _dispose = { [Symbol.dispose]: () => act(() => root.unmount()) };
-    act(() => root.render(<ReceiptMark label="Received by agent" />));
-    act(() => {
-      vi.advanceTimersByTime(450);
-    });
-    expect(motion.announce).not.toHaveBeenCalled();
-    act(() => motion.measure?.(14));
-    act(() => {
-      vi.advanceTimersByTime(720);
-    });
-    act(() => motion.measure?.(14));
-    act(() => {
-      vi.advanceTimersByTime(479);
-    });
-    expect(host.textContent).toBe("check");
-    expect(motion.announce).toHaveBeenCalledExactlyOnceWith("Received by agent");
-    act(() => {
-      vi.advanceTimersByTime(1);
-    });
-    expect(host.textContent).toBe("");
-  },
-);
+it("tells a screen reader once when the agent has the message", () => {
+  const sends = new SendPresentation();
+  sends.begin("sent", undefined);
+  const message = (agentAcceptedAt?: number) =>
+    ({
+      id: "sent",
+      text: "Hello",
+      projectedItem: {
+        item: { type: "user_message", messageId: "sent", status: "completed", agentAcceptedAt },
+      },
+    }) as unknown as Parameters<typeof sends.waits>[0];
+  const root = createRoot(document.createElement("div"));
+  using _dispose = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  const show = (at?: number) =>
+    act(() =>
+      root.render(
+        <SentBubble
+          sends={sends}
+          message={message(at)}
+          own
+          undelivered={false}
+          color="grey"
+          cornerRadius={16}
+        >
+          Hello
+        </SentBubble>,
+      ),
+    );
+  show();
+  expect(motion.announce).not.toHaveBeenCalled();
+  show(1);
+  show(1);
+  expect(motion.announce).toHaveBeenCalledTimes(1);
+  sends.leave();
+});

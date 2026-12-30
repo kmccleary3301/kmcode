@@ -11,9 +11,13 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import Animated from "react-native-reanimated";
 
-import { MotionSwap } from "./ui/Motion";
+import { MotionSwap, useMobileMotion } from "./ui/Motion";
 import { cn } from "../lib/cn";
+import { MOBILE_MOTION } from "../lib/designTokens";
+import { MOBILE_TRANSITION } from "../lib/easing";
+import { useUniwindTheme } from "../lib/useUniwindTheme";
 import { AppText as Text } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
 import { PressScale } from "./ui/PressScale";
@@ -294,8 +298,10 @@ export function ComposerActionButton(props: {
   readonly onTouchStart?: PressableProps["onTouchStart"];
 }) {
   const { scale, smallIconSize } = useAndroidControlSizing();
+  const colors = useUniwindTheme();
+  const { reduced } = useMobileMotion();
   const circleSize = Math.round((props.size === "large" ? 44 : 37) * scale);
-  const fadeIcon = props.disabled === true && props.variant !== "danger";
+  const tone = props.variant === "danger" ? "danger" : props.disabled ? "off" : "on";
   return (
     <PressScale
       accessibilityLabel={props.accessibilityLabel}
@@ -309,38 +315,54 @@ export function ComposerActionButton(props: {
       onLongPress={props.onLongPress}
       onTouchStart={props.onTouchStart}
     >
-      <View
-        style={{ width: circleSize, height: circleSize }}
-        className={cn(
-          "items-center justify-center rounded-full",
-          props.variant === "danger" ? "bg-danger" : props.disabled ? "bg-subtle" : "bg-primary",
-        )}
+      {/* One disc for every state. Its color and glyph change over the same moment. */}
+      <Animated.View
+        className="items-center justify-center rounded-full"
+        style={{
+          width: circleSize,
+          height: circleSize,
+          backgroundColor:
+            colors[
+              tone === "danger"
+                ? "--color-danger"
+                : tone === "off"
+                  ? "--color-subtle"
+                  : "--color-primary"
+            ],
+          transitionProperty: "backgroundColor",
+          transitionDuration: reduced ? 0 : MOBILE_MOTION.swap,
+          transitionTimingFunction: MOBILE_TRANSITION.move,
+        }}
       >
-        {/* Fade the icon as one layer: a translucent tint, or opacity on a Tabler icon (which
-            copies it onto every path), stacks where the SVG strokes overlap. */}
-        <View
-          className={fadeIcon ? "opacity-38" : undefined}
-          needsOffscreenAlphaCompositing={fadeIcon}
+        <MotionSwap
+          value={`${typeof props.icon === "object" ? props.icon.android : props.icon}:${tone}`}
+          blend
+          className="items-center justify-center"
         >
-          <MotionSwap value={props.icon} icon className="items-center justify-center">
-            {(icon) => (
+          {() => (
+            // Fade the icon as one layer: a translucent tint, or opacity on a Tabler icon (which
+            // copies it onto every path), stacks where the SVG strokes overlap.
+            <View
+              className={tone === "off" ? "opacity-38" : undefined}
+              needsOffscreenAlphaCompositing={tone === "off"}
+            >
               <SymbolView
-                name={icon}
+                name={props.icon}
                 size={props.size === "large" ? Math.round(20 * scale) : smallIconSize}
                 weight="semibold"
                 tintColorClassName={
-                  props.variant === "danger"
+                  tone === "danger"
                     ? "accent-danger-foreground"
-                    : props.disabled
+                    : tone === "off"
                       ? "accent-foreground"
                       : "accent-primary-foreground"
                 }
                 type="monochrome"
               />
-            )}
-          </MotionSwap>
-        </View>
-      </View>
+            </View>
+          )}
+        </MotionSwap>
+      </Animated.View>
     </PressScale>
   );
 }

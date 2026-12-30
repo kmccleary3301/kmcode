@@ -2,7 +2,7 @@ import * as DateTime from "effect/DateTime";
 import { useTurnItemDetail } from "../../state/queries";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { keyboardPageChange } from "../layout/workspace/page-input";
-import { MotionSwap, useMobileMotion } from "../../components/ui/Motion";
+import { CLOCK_IN, MotionSwap, useMobileMotion } from "../../components/ui/Motion";
 import { MOBILE_TRANSITION } from "../../lib/easing";
 import Animated from "react-native-reanimated";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
@@ -436,12 +436,11 @@ function CompactElapsed({ agent }: { agent: AgentData }) {
     (agent.completedAt ? DateTime.toEpochMillis(agent.completedAt) : now) -
     DateTime.toEpochMillis(agent.startedAt);
   return (
-    <Text
-      numberOfLines={1}
-      className="w-[40px] text-end text-[12px] leading-[16px] tabular-nums text-foreground-muted"
-    >
-      {agentClock(elapsed, messages)}
-    </Text>
+    <Animated.View entering={CLOCK_IN} className="w-[46px]">
+      <Text numberOfLines={1} className="text-end text-2xs tabular-nums text-foreground-muted">
+        {agentClock(elapsed, messages)}
+      </Text>
+    </Animated.View>
   );
 }
 
@@ -493,7 +492,7 @@ function AgentDetail({
   return (
     <>
       {load && !full ? (
-        <Text className="text-[13px] text-foreground-muted">
+        <Text className="text-xs text-foreground-muted">
           {fetched.error
             ? gt`Couldn't load output: ${{ error: fetched.error }}`
             : gt`Loading output…`}
@@ -504,7 +503,7 @@ function AgentDetail({
           key={line === agent.prompt ? "prompt" : line === agent.progress ? "progress" : "result"}
           selectable
           className={cn(
-            "text-[13px] leading-[19px] text-foreground-secondary",
+            "text-xs text-foreground-secondary",
             state === "failed" &&
               line === (agent.result || agent.progress) &&
               "text-danger-foreground",
@@ -513,7 +512,7 @@ function AgentDetail({
           {line}
         </Text>
       ))}
-      <Text selectable className="text-[12px] leading-[17px] text-foreground-muted tabular-nums">
+      <Text selectable className="text-2xs text-foreground-muted tabular-nums">
         {[
           agentStateLabel(state, messages),
           provider ? resolveProviderInstanceDisplayName(provider) : agent.driver,
@@ -568,7 +567,14 @@ export function MinimalAgentRow(props: {
       modelSelection: agent.modelSelection,
       provider: provider.provider,
     });
-  const metadata = [status, meta?.modelLabel, effort, agent.remoteChild?.label, props.parent]
+  // The sheet has one line for this. The provider's icon or the detail says who hosts the model.
+  const metadata = [
+    status,
+    meta?.modelLabel.slice(meta.modelLabel.lastIndexOf("/") + 1),
+    effort,
+    agent.remoteChild?.label,
+    props.parent,
+  ]
     .filter(Boolean)
     .join(" · ");
   const toggleLabel = open ? gt`Hide details for ${{ title }}` : gt`Show details for ${{ title }}`;
@@ -627,7 +633,7 @@ export function MinimalAgentRow(props: {
                 <View className="flex-1 flex-row items-center">
                   <Text
                     numberOfLines={fontScale >= 1.3 ? 2 : 1}
-                    className="shrink-0 font-t3-medium text-[14px] leading-[20px]"
+                    className="shrink-0 font-t3-medium text-sm"
                     style={{
                       includeFontPadding: false,
                       maxWidth: !stacked && subtitle && subtitle !== title ? "62%" : "100%",
@@ -641,7 +647,7 @@ export function MinimalAgentRow(props: {
                         <Text
                           numberOfLines={1}
                           style={{ includeFontPadding: false }}
-                          className={cn("text-[14px] leading-[20px]", secondary)}
+                          className={cn("text-sm", secondary)}
                         >
                           {text}
                         </Text>
@@ -653,8 +659,8 @@ export function MinimalAgentRow(props: {
               </View>
               {stacked && subtitle ? (
                 <Text
-                  numberOfLines={sheet || fontScale >= 2 ? undefined : 2}
-                  className={cn("text-[13px] leading-[18px]", secondary)}
+                  numberOfLines={fontScale >= 2 ? undefined : sheet && fontScale < 1.3 ? 1 : 2}
+                  className={cn("text-xs", sheet ? "text-foreground-muted" : secondary)}
                 >
                   {subtitle}
                 </Text>
@@ -662,7 +668,7 @@ export function MinimalAgentRow(props: {
               {sheet && detail && !open ? (
                 <Text
                   numberOfLines={2}
-                  className={cn("mt-0.5 text-[13px] leading-[18px]", secondary)}
+                  className={cn("mt-0.5 text-xs text-foreground-secondary", secondary)}
                 >
                   {detail}
                 </Text>

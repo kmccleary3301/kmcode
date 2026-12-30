@@ -65,7 +65,7 @@ export function ProviderSubagentBar(props: {
               numberOfLines={minimal ? 2 : 1}
               className={
                 minimal
-                  ? "shrink text-[13px] leading-[18px] text-foreground-muted"
+                  ? "shrink text-xs text-foreground-muted"
                   : "shrink-0 font-sans text-sm text-foreground-secondary"
               }
             >

@@ -287,9 +287,7 @@ function WorkflowMemberRow(props: {
         detail || error || (minimal && labels.length > 0) ? (
           <View className="gap-1">
             {minimal && labels.length > 0 ? (
-              <Text className="text-[13px] leading-[18px] text-foreground-muted">
-                {labels.join(" · ")}
-              </Text>
+              <Text className="text-xs text-foreground-muted">{labels.join(" · ")}</Text>
             ) : null}
             {detail ? (
               <Text textRole="label" numberOfLines={1} className="text-foreground-muted">

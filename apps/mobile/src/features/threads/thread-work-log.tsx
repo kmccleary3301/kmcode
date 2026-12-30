@@ -47,6 +47,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useEffect,
   useState,
   type ComponentProps,
   type ReactNode,
@@ -54,7 +55,6 @@ import {
 import {
   type ColorValue,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text as RNText,
   useWindowDimensions,
@@ -92,6 +92,7 @@ import {
   withVisibleControlCharacters,
 } from "@t3tools/client-runtime/work-log/command-label";
 
+import { EdgeFadeScroll } from "../../components/ui/EdgeFadeScroll";
 import { AppText as Text, type AppTextProps } from "../../components/ui/AppText";
 import { T3Wordmark } from "../../components/T3Wordmark";
 import { BrowserAppIcon } from "./BrowserAppIcon";
@@ -154,11 +155,13 @@ import { useMcpServerIcon } from "./McpServerIconsContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { subagentNotificationLabel } from "./threadAgentsPresentation";
 import {
+  CLOCK_IN,
   DETAIL_IN,
   DisclosureTurn,
   useMobileMotion,
   FADE_OUT,
   MotionSwap,
+  STEP_SLIDE,
 } from "../../components/ui/Motion";
 import { MOBILE_MOTION } from "../../lib/designTokens";
 import { DiffCounts, ThreadFileChangeDiff } from "./thread-file-change-diff";
@@ -195,7 +198,7 @@ function WorkLogIcon(props: {
   if (props.icon === "computer") {
     return (
       <BrowserAppIcon
-        size={14}
+        size={16}
         {...(colorClassName ? { colorClassName } : { color: props.color })}
       />
     );
@@ -211,7 +214,7 @@ function WorkLogIcon(props: {
               ? { ios: "iphone", android: "smartphone" }
               : props.icon
       }
-      size={14}
+      size={16}
       weight="medium"
       {...(colorClassName ? { tintColorClassName: colorClassName } : { tintColor: props.color })}
       type="monochrome"
@@ -997,48 +1000,16 @@ function ThreadReadWorkLogLink(props: {
   );
 }
 
-export const PreviousThinkingLabel = createContext<string | undefined>(undefined);
+/** What the live row said when this thought took its place, and how far it had faded in. */
+export const PreviousThinkingLabel = createContext<
+  { readonly label: string | undefined; readonly level: number } | undefined
+>(undefined);
 
 /** Whether the one-line preview already shows a whole thought. Guesses wide, so a doubt still opens. */
 function thoughtFitsRow(text: string, windowWidth: number, fontSize: number) {
   const thought = text.trim();
   const room = Math.min(windowWidth, 412) - 90;
   return /^[\x20-\u024f]+$/u.test(thought) && thought.length * fontSize * 0.48 <= room;
-}
-
-const DETAIL_EDGE_FADE = { start: 16, end: 28 } as const;
-
-/**
- * A long detail in a small window. Android fades an edge at one strength wherever the list stands,
- * so each edge gets a fade only as deep as what is left beyond it. A detail that fits has none.
- */
-function DetailScroll(props: { readonly children: ReactNode }) {
-  const seen = useRef({ y: 0, height: 0, content: 0 });
-  const [fade, setFade] = useState({ start: 0, end: 0 });
-  const measure = (change: { y?: number; height?: number; content?: number }) => {
-    Object.assign(seen.current, change);
-    const { y, height, content } = seen.current;
-    if (!height || !content) return;
-    const start = Math.round(Math.min(Math.max(y, 0), DETAIL_EDGE_FADE.start));
-    const end = Math.round(Math.min(Math.max(content - height - y, 0), DETAIL_EDGE_FADE.end));
-    setFade((old) => (old.start === start && old.end === end ? old : { start, end }));
-  };
-  return (
-    <ScrollView
-      nestedScrollEnabled
-      directionalLockEnabled
-      showsVerticalScrollIndicator
-      fadingEdgeLength={fade}
-      className="max-h-60"
-      contentContainerStyle={{ paddingRight: 8 }}
-      scrollEventThrottle={16}
-      onLayout={(event) => measure({ height: event.nativeEvent.layout.height })}
-      onContentSizeChange={(_, content) => measure({ content })}
-      onScroll={(event) => measure({ y: event.nativeEvent.contentOffset.y })}
-    >
-      {props.children}
-    </ScrollView>
-  );
 }
 
 const LABEL_FILLS = { flex: 1, minWidth: 0 } as const;
@@ -1184,7 +1155,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     (thread) => thread?.projection.turnItems,
   );
   const work = lifecycle ? readWorkJobs(shownItem, lifecycle, pending) : snapshot;
-  const previousLabel = useContext(PreviousThinkingLabel);
+  const previous = useContext(PreviousThinkingLabel);
+  const previousLabel = previous?.label;
   const reasoning = row.projectedItem.item.type === "reasoning" ? row.projectedItem.item : null;
   const liveReasoningText = useAtomValue(
     row.lifecycleStatus === "inProgress" && reasoning?.streaming && props.detailRef != null
@@ -1458,19 +1430,31 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           : work
             ? workRowSymbolName(row.icon)
             : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
-  // One line of text changes as one, or a long result would push the old time over the old name.
+  const working = minimal && row.live && !reduced;
+  const sourced = Boolean(toolIcon) && !step?.failed && !(minimal && (failed || todo || work));
+  const glyph = working
+    ? "working"
+    : sourced
+      ? "source"
+      : typeof icon === "object"
+        ? icon.android
+        : icon;
   const inline = Boolean(step) && hugs && !terminal && !commandNotice;
+  const object = step?.path ? fileBaseName(step.path) : step?.object;
+  const folder = minimal ? undefined : file?.folder || step?.folder;
   const outcome = (
     <>
       {step?.outcome ? (
-        <Text
-          numberOfLines={large ? 2 : 1}
-          className={minimal ? "text-[13px] text-step-detail" : "text-xs text-foreground-muted"}
-        >
-          · {step.outcome}
-        </Text>
+        <Animated.View entering={reduced ? undefined : CLOCK_IN}>
+          <Text
+            numberOfLines={large ? 2 : 1}
+            className={minimal ? "text-xs text-step-detail" : "text-xs text-foreground-muted"}
+          >
+            · {step.outcome}
+          </Text>
+        </Animated.View>
       ) : minimal && failed && !step ? (
-        <Text className="text-[13px] text-step-detail">
+        <Text className="text-xs text-step-detail">
           · <T>Failed</T>
         </Text>
       ) : null}
@@ -1572,35 +1556,43 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         >
           {terminal ? null : (
             <WorkLogIconSlot minimal={minimal}>
-              {minimal && row.live && !reduced ? (
-                <SymbolView
-                  name="agent.working"
-                  size={14}
-                  tintColorClassName="accent-primary-text"
-                />
-              ) : toolIcon && !step?.failed && !(minimal && (failed || todo || work)) ? (
-                <ToolActivityIconView
-                  environmentId={props.environmentId}
-                  icon={toolIcon}
-                  fallback={icon}
-                  fallbackColor={props.iconSubtleColor}
-                  themeAppearance={props.themeAppearance}
-                />
-              ) : (
-                <WorkLogIcon
-                  icon={icon}
-                  color={props.iconSubtleColor}
-                  colorClassName={
-                    isUsageLimit
-                      ? "accent-warning-foreground"
-                      : iconIsDestructive
-                        ? "accent-danger-foreground"
-                        : failed
-                          ? "accent-danger-foreground"
-                          : undefined
-                  }
-                />
-              )}
+              <MotionSwap
+                icon
+                value={glyph}
+                from={minimal && previous && !reduced ? "working" : undefined}
+                fromLevel={previous?.level}
+                className="items-center justify-center"
+              >
+                {(shown) =>
+                  shown === "working" ? (
+                    <SymbolView
+                      name="agent.working"
+                      size={16}
+                      tintColorClassName="accent-primary-text"
+                    />
+                  ) : toolIcon && shown === "source" ? (
+                    <ToolActivityIconView
+                      environmentId={props.environmentId}
+                      icon={toolIcon}
+                      fallback={icon}
+                      fallbackColor={props.iconSubtleColor}
+                      themeAppearance={props.themeAppearance}
+                    />
+                  ) : (
+                    <WorkLogIcon
+                      icon={icon}
+                      color={props.iconSubtleColor}
+                      colorClassName={
+                        isUsageLimit
+                          ? "accent-warning-foreground"
+                          : iconIsDestructive || failed
+                            ? "accent-danger-foreground"
+                            : undefined
+                      }
+                    />
+                  )
+                }
+              </MotionSwap>
             </WorkLogIconSlot>
           )}
           {commandNotice ? (
@@ -1613,53 +1605,73 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               </Text>
             </View>
           ) : step && !terminal ? (
-            <MotionSwap
-              value={inline ? `${step.verb}\n${step.outcome ?? ""}` : step.verb}
+            // The verb is what a step ends with. What it worked on stays legible and closes up.
+            <View
+              className={stack ? "min-w-0 gap-1" : "min-w-0 flex-row items-baseline gap-1.5"}
               style={labelSlot}
             >
-              {(line) => (
-                <View
-                  className={stack ? "min-w-0 gap-1" : "min-w-0 flex-row items-baseline gap-1.5"}
-                >
+              <MotionSwap
+                value={step.verb}
+                style={{
+                  minWidth: 0,
+                  flexShrink: object ? 0 : 1,
+                  maxWidth: object && !stack ? (hugs ? 240 : "65%") : undefined,
+                }}
+              >
+                {(verb) => (
                   <Text
                     numberOfLines={1}
                     className={cn(
+                      "text-sm",
                       minimal
                         ? row.live
-                          ? "text-sm text-foreground"
-                          : "text-sm text-step"
-                        : "font-t3-medium text-sm text-foreground-secondary",
-                      step.object ? (hugs ? "max-w-60" : "max-w-[65%]") : "shrink",
+                          ? "text-foreground"
+                          : "text-step"
+                        : "font-t3-medium text-foreground-secondary",
                     )}
                   >
-                    {line.split("\n")[0]}
+                    {verb}
                   </Text>
-                  {step.object ? (
-                    <Text
-                      numberOfLines={large ? 2 : 1}
-                      ellipsizeMode={step.path ? "middle" : "tail"}
-                      className={cn(
-                        "min-w-0 shrink text-sm",
-                        minimal ? "text-step-detail" : "text-foreground-muted",
+                )}
+              </MotionSwap>
+              {object || folder || (inline && (step.outcome || work)) ? (
+                <Animated.View
+                  layout={reduced || stack ? undefined : STEP_SLIDE}
+                  className={
+                    stack ? "min-w-0 gap-1" : "min-w-0 shrink flex-row items-baseline gap-1.5"
+                  }
+                >
+                  {object ? (
+                    <MotionSwap value={object} style={LABEL_HUGS}>
+                      {(name) => (
+                        <Text
+                          numberOfLines={large ? 2 : 1}
+                          ellipsizeMode={step.path ? "middle" : "tail"}
+                          className={cn(
+                            "text-sm",
+                            minimal ? "text-step-detail" : "text-foreground-muted",
+                          )}
+                        >
+                          {name}
+                        </Text>
                       )}
-                    >
-                      {step.path ? fileBaseName(step.path) : step.object}
-                    </Text>
+                    </MotionSwap>
                   ) : null}
-                  {!minimal && (file?.folder || step.folder) ? (
+                  {folder ? (
                     <Text numberOfLines={1} className="shrink-[100] text-xs text-foreground-muted">
-                      · {file?.folder || step.folder}
+                      · {folder}
                     </Text>
                   ) : null}
                   {inline ? outcome : null}
-                </View>
-              )}
-            </MotionSwap>
+                </Animated.View>
+              ) : null}
+            </View>
           ) : minimal && reasoning ? (
             <MotionSwap
               from={
                 previousLabel === undefined || previousLabel === previewText ? undefined : "wait"
               }
+              fromLevel={previous?.level}
               value={expanded ? "open" : "closed"}
               style={labelSlot}
             >
@@ -1705,6 +1717,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           ) : (
             <MotionSwap
               from={reasoning ? previousLabel : undefined}
+              fromLevel={previous?.level}
               value={displayText}
               style={labelSlot}
             >
@@ -1890,7 +1903,12 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 }
               >
                 {fileChange || todo ? null : (
-                  <DetailScroll>
+                  <EdgeFadeScroll
+                    directionalLockEnabled
+                    showsVerticalScrollIndicator
+                    className="max-h-60"
+                    contentContainerStyle={{ paddingRight: 8 }}
+                  >
                     {work ? (
                       <JobList
                         work={work}
@@ -2021,7 +2039,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                       </Text>
                     ) : null}
                     {streamsOutput ? null : exitLine}
-                  </DetailScroll>
+                  </EdgeFadeScroll>
                 )}
                 {!streamsOutput &&
                 shownItem.type === "command_execution" &&
@@ -2197,6 +2215,8 @@ export function ThreadWorkGroupToggle(props: {
   );
 }
 
+const STARTING_MS = 180;
+
 export function ThreadThinkingRow(props: {
   readonly detailRef?: ScopedThreadRef | null | undefined;
   readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
@@ -2222,11 +2242,21 @@ export function ThreadThinkingRow(props: {
       : NO_STREAMING_TEXT,
   );
   const liveLabel = liveText !== null ? formatLiveThoughtPreview(liveText) || undefined : undefined;
-  const label = props.providerStartingLabel ?? liveLabel ?? props.label ?? gt`Thinking`;
-  const driver = props.providerStartingDriver;
+  // A row that comes with it stays hidden this long by itself, in AfterSend.
+  const [came] = useState(props.providerStartingLabel);
+  const [held, setHeld] = useState(came);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a provider that is up again at once would only flash its name over the wait
+  useEffect(() => {
+    const timer = setTimeout(() => setHeld(props.providerStartingLabel), STARTING_MS);
+    return () => clearTimeout(timer);
+  }, [props.providerStartingLabel]);
+  const starting = held === undefined ? undefined : props.providerStartingLabel;
+  const label = starting ?? liveLabel ?? props.label ?? gt`Thinking`;
+  const driver = starting === undefined ? undefined : props.providerStartingDriver;
   const { arrivals } = props;
+  const grows = liveLabel !== undefined && starting === undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a live thought changes without a feed commit, and its last words are what the next step fades from
-  useLayoutEffect(() => arrivals?.say(label), [arrivals, label]);
+  useLayoutEffect(() => arrivals?.say(label, grows), [arrivals, grows, label]);
   const { reduced } = useMobileMotion();
   const { messageFontFamily } = useAppearancePreferences();
   if (props.rowSizing.minimal)
@@ -2241,11 +2271,11 @@ export function ThreadThinkingRow(props: {
           {(provider) => (
             <WorkLogIconSlot minimal>
               {provider ? (
-                <ProviderIcon provider={provider} size={14} />
+                <ProviderIcon provider={provider} size={16} />
               ) : (
                 <SymbolView
                   name={reduced ? "brain" : "agent.working"}
-                  size={14}
+                  size={16}
                   tintColorClassName="accent-primary-text"
                 />
               )}
@@ -2255,7 +2285,7 @@ export function ThreadThinkingRow(props: {
         <MotionSwap
           className="min-w-0 flex-1"
           // A live thought grows in place. Every other label is one of its own.
-          value={liveLabel === undefined || props.providerStartingLabel ? label : ""}
+          value={grows ? "" : label}
         >
           {(fixed) => (
             <Text
@@ -2281,7 +2311,7 @@ export function ThreadThinkingRow(props: {
         iconNode={
           driver === undefined ? undefined : (
             <View style={{ opacity: 0.7 }}>
-              <ProviderIcon provider={driver} size={14} />
+              <ProviderIcon provider={driver} size={16} />
             </View>
           )
         }
@@ -2456,9 +2486,9 @@ function WorkElapsed({
   const now = toServerClock(environmentId, useVisibleSecondClock(live));
   const elapsed = workElapsedMs(work, now, job);
   return elapsed >= 1000 ? (
-    <Text className={cn("shrink-0 tabular-nums text-step-detail", job ? "text-xs" : "text-[13px]")}>
-      · {formatDuration(elapsed, m)}
-    </Text>
+    <Animated.View entering={CLOCK_IN} className="shrink-0">
+      <Text className="tabular-nums text-xs text-step-detail">· {formatDuration(elapsed, m)}</Text>
+    </Animated.View>
   ) : null;
 }
 

@@ -341,7 +341,7 @@ internal class T3SendFlight(
   }
 
   /** Muted by the time it lands, if its agent does not have it by then. */
-  private fun mutedInk(wait: SentWait) = wait.part * ink(elapsed, SEND_MS)
+  private val waitInk get() = ink(elapsed, SEND_MS)
 
   override fun draw(canvas: Canvas) {
     if (!canvas.isHardwareAccelerated || finished) return
@@ -386,7 +386,7 @@ internal class T3SendFlight(
           tile.drawContent(canvas)
         }
       }
-      if (wait != null) painter.pictures(canvas, rect, wait, mutedInk(wait), draw) else draw()
+      if (wait != null) painter.pictures(canvas, rect, wait, waitInk, draw) else draw()
       canvas.restoreToCount(clip)
     }
     canvas.restoreToCount(save)
@@ -407,7 +407,7 @@ internal class T3SendFlight(
     val wait = SentWait.of(id)
     if (shell) {
       if (wait != null) {
-        painter.bubble(canvas, rect, radius, target.bubbleColor, wait, mutedInk(wait), ink(elapsed))
+        painter.bubble(canvas, rect, radius, target.bubbleColor, wait, waitInk, ink(elapsed))
       } else if (!queue) {
         fill.color = target.bubbleColor
         fill.alpha = (fill.alpha * ink(elapsed)).toInt()
@@ -429,7 +429,7 @@ internal class T3SendFlight(
     }
     val draw = { text?.draw(canvas, rect, elapsed, horizontal, progress, promote || queue) ?: Unit }
     // The words can still be outside the bubble's box while they leave the field.
-    if (wait != null) painter.words(canvas, null, mutedInk(wait), draw) else draw()
+    if (wait != null) painter.words(canvas, null, wait, waitInk, draw) else draw()
     canvas.restoreToCount(save)
   }
 

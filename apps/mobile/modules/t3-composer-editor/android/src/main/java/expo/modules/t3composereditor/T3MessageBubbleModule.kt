@@ -126,10 +126,9 @@ class T3MessageBubbleView(context: Context, appContext: AppContext) : ExpoView(c
 
   override fun dispatchDraw(canvas: Canvas) {
     val wait = wait ?: return drawKind(canvas)
-    val part = wait.part
     box.set(0f, 0f, width.toFloat(), height.toFloat())
-    if (kind == "text") painter.words(canvas, box, part) { drawKind(canvas) }
-    else painter.pictures(canvas, box, wait, part) { drawKind(canvas) }
+    if (kind == "text") painter.words(canvas, box, wait) { drawKind(canvas) }
+    else painter.pictures(canvas, box, wait) { drawKind(canvas) }
     // A last frame without the look has to follow the last one with it.
     when (val next = wait.next) {
       null -> Unit
@@ -162,7 +161,7 @@ class T3MessageBubbleView(context: Context, appContext: AppContext) : ExpoView(c
     val wait = if (kind == "text") wait else null
     if (wait != null) {
       box.set(0f, 0f, width.toFloat(), height.toFloat())
-      painter.bubble(canvas, box, cornerRadius, paint.color, wait, wait.part)
+      painter.bubble(canvas, box, cornerRadius, paint.color, wait)
       return
     }
     if (kind == "queue") {

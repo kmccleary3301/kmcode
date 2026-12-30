@@ -20,17 +20,22 @@ import androidx.annotation.RequiresApi
  */
 internal class SentWait private constructor() {
   private val born = SystemClock.uptimeMillis()
-  private var from = 1f
+  private var mutedFrom = 1f
+  private var smokeFrom = 1f
   private var changed = born
   private var waiting = true
 
-  /** How much of the muted look shows, from 1 to 0. */
-  val part: Float
-    get() {
-      val time = (SystemClock.uptimeMillis() - changed).toFloat()
-      return if (waiting) from + (1 - from) * mute.getInterpolation((time / MUTE_MS).coerceAtMost(1f))
-      else from * (1 - clear.getInterpolation((time / CLEAR_MS).coerceAtMost(1f)))
-    }
+  /** How muted the words and pictures are, from 1 to 0. Their color comes back first. */
+  val muted: Float get() = level(mutedFrom, clear, CLEAR_MS)
+
+  /** How much of the smoke shows, from 1 to 0. It thins out behind the words. */
+  val smoke: Float get() = level(smokeFrom, thin, THIN_MS)
+
+  private fun level(from: Float, out: PathInterpolator, duration: Float): Float {
+    val time = (SystemClock.uptimeMillis() - changed).toFloat()
+    return if (waiting) from + (1 - from) * mute.getInterpolation((time / MUTE_MS).coerceAtMost(1f))
+    else from * (1 - out.getInterpolation((time / duration).coerceAtMost(1f)))
+  }
 
   /** Seconds the grey has drifted. It comes to rest on a message that nobody picks up. */
   val drift: Float
@@ -48,25 +53,28 @@ internal class SentWait private constructor() {
 
   private fun turn(waiting: Boolean) {
     if (this.waiting == waiting) return
-    from = part
+    mutedFrom = muted
+    smokeFrom = smoke
     this.waiting = waiting
     changed = SystemClock.uptimeMillis()
-    if (!ValueAnimator.areAnimatorsEnabled()) changed -= CLEAR_MS.toLong()
+    if (!ValueAnimator.areAnimatorsEnabled()) changed -= THIN_MS.toLong()
   }
 
   companion object {
     private const val MUTE_MS = 240f
     private const val CLEAR_MS = 420f
+    private const val THIN_MS = 1_000f
     private const val SMOOTH_MS = 4_000f
     private const val DRIFT_MS = 30_000f
     private val mute = PathInterpolator(0.33f, 1f, 0.68f, 1f)
     private val clear = PathInterpolator(0.3f, 0.5f, 0.3f, 1f)
+    private val thin = PathInterpolator(0.5f, 1f, 0.89f, 1f)
     private val drifting = PathInterpolator(0.2f, 0.33f, 0.6f, 1f)
     private val all = linkedMapOf<String, SentWait>()
 
     fun of(id: String): SentWait? {
       val wait = all[id] ?: return null
-      if (wait.part > 0f) return wait
+      if (wait.smoke > 0f) return wait
       all.remove(id)
       return null
     }
@@ -91,7 +99,8 @@ internal class SentWaitPainter(private val density: Float) {
   private val colors = ColorMatrix()
 
   /** The bubble itself: its own color where nothing waits, drifting grey where something does. */
-  fun bubble(canvas: Canvas, box: RectF, radius: Float, color: Int, wait: SentWait, part: Float, alpha: Float = 1f) {
+  fun bubble(canvas: Canvas, box: RectF, radius: Float, color: Int, wait: SentWait, ink: Float = 1f, alpha: Float = 1f) {
+    val part = wait.smoke * ink
     val grey = luminance(color)
     val dark = grey < 0.5f
     val low = shade(if (dark) grey * 0.72f else grey + (1 - grey) * 0.5f)
@@ -107,7 +116,8 @@ internal class SentWaitPainter(private val density: Float) {
   }
 
   /** What is in the bubble, muted. */
-  fun words(canvas: Canvas, box: RectF?, part: Float, draw: () -> Unit) {
+  fun words(canvas: Canvas, box: RectF?, wait: SentWait, ink: Float = 1f, draw: () -> Unit) {
+    val part = wait.muted * ink
     colors.setSaturation(1 - part)
     layer.colorFilter = ColorMatrixColorFilter(colors)
     layer.alpha = (255 * (1 - 0.45f * part)).toInt()
@@ -117,7 +127,8 @@ internal class SentWaitPainter(private val density: Float) {
   }
 
   /** Pictures without a bubble around them: grey, with the same smoke over them. */
-  fun pictures(canvas: Canvas, box: RectF, wait: SentWait, part: Float, draw: () -> Unit) {
+  fun pictures(canvas: Canvas, box: RectF, wait: SentWait, ink: Float = 1f, draw: () -> Unit) {
+    val part = wait.muted * ink
     colors.setSaturation(1 - part)
     val light = 1 - 0.3f * part
     colors.postConcat(ColorMatrix().apply { setScale(light, light, light, 1f) })
@@ -126,7 +137,7 @@ internal class SentWaitPainter(private val density: Float) {
     val save = canvas.saveLayer(box, layer)
     draw()
     if (Build.VERSION.SDK_INT >= 33 && canvas.isHardwareAccelerated) {
-      veil.shader = smoke(box, wait, part, Color.TRANSPARENT, SMOKE_LOW, SMOKE_HIGH)
+      veil.shader = smoke(box, wait, wait.smoke * ink, Color.TRANSPARENT, SMOKE_LOW, SMOKE_HIGH)
       veil.blendMode = BlendMode.SRC_ATOP
       canvas.drawRect(box, veil)
     }
@@ -149,8 +160,7 @@ internal class SentWaitPainter(private val density: Float) {
     val SMOKE_LOW = Color.argb(120, 0, 0, 0)
     val SMOKE_HIGH = Color.argb(46, 255, 255, 255)
 
-    // Two octaves of gradient noise that drift apart while they change. The light patches clear
-    // first, so the grey breaks up as it goes.
+    // Two octaves of gradient noise that drift apart while they change.
     const val SMOKE = """
       uniform float2 origin;
       uniform float unit;
@@ -187,8 +197,7 @@ internal class SentWaitPainter(private val density: Float) {
         n += 0.5 * noise(float3(p.x * 2.1 - time * 0.2, p.y * 2.1 + time * 0.16, time * 0.55 + 11.0));
         float tone = smoothstep(-0.55, 0.55, n);
         half4 grey = mix(low, high, half(tone));
-        float left = clamp(part * 1.6 - tone * 0.6, 0.0, 1.0);
-        half4 color = mix(rest, grey, half(left));
+        half4 color = mix(rest, grey, half(part));
         return half4(color.rgb * color.a, color.a);
       }
     """

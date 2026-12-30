@@ -87,7 +87,7 @@ import {
   piRecordNumber as recordNumber,
   piRecordString as recordString,
   type PiRpcConnection,
-  type PiRpcError,
+  PiRpcError,
   type PiRpcRecord,
 } from "./rpc.ts";
 import {
@@ -122,7 +122,10 @@ const PI_WORKPOOL_BATCH_RESULT_PATTERN =
   /^## ([^\r\n]+?) · agent `[^`\r\n]+` · (completed|failed|cancelled)\s*$/gm;
 const decodePiJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const encodePiJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const isPiRpcError = Schema.is(PiRpcError);
 const PI_SESSION_TIMEOUT_MS = 60_000;
+/** Waits before each relaunch of an omp that started without its logins; a waking Mac needs a few seconds. */
+const OMP_LOGIN_RETRY_DELAYS = ["0 seconds", "5 seconds", "10 seconds", "15 seconds"] as const;
 // A compaction of a large session takes minutes; one still running after this is stuck.
 const PI_BACKGROUND_COMPACTION_TIMEOUT_MS = 20 * 60_000;
 const PI_PROMPT_SUGGESTION_TIMEOUT = "2 minutes";
@@ -963,6 +966,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       let runtimeRetired = false;
       // Open while registration's lifecycle request may terminate Pi, so the pump awaits its replacement.
       let registrationLifecycle: Deferred.Deferred<void> | null = null;
+      // Turns whose prompt or compaction was sent, even if the send then failed.
+      const promptedTurns = new WeakSet<ProviderAdapter.ProviderAdapterTurnInput>();
       let pendingWake: PiWake | null = null;
       let extensionStatusReset: {
         previous: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>;
@@ -1214,15 +1219,19 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         return ordinal;
       };
 
-      const replaceConnection = Effect.fnUntraced(function* () {
+      const replaceConnection = Effect.fnUntraced(function* (
+        options: { readonly sessionPath?: string | undefined; readonly permitHeld?: boolean } = {},
+      ) {
+        const exclusively = (effect: Effect.Effect<void>) =>
+          options.permitHeld === true ? effect : sessionEventPermit.withPermits(1)(effect);
         yield* Scope.close(started.scope, Exit.void);
-        yield* sessionEventPermit.withPermits(1)(cancelPendingPrompts(yield* DateTime.now));
-        started = yield* startConnection().pipe(
+        yield* exclusively(cancelPendingPrompts(yield* DateTime.now));
+        started = yield* startConnection(options.sessionPath).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
         connection = started.connection;
         // The replaced Pi's compaction never ends, so prompts it held would wait forever.
-        yield* sessionEventPermit.withPermits(1)(
+        yield* exclusively(
           Effect.sync(() => {
             nativeCompacting = false;
             preparedMayBeInstalled = false;
@@ -4778,6 +4787,35 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           ),
       );
 
+      // Runs inside startTurn, which holds sessionEventPermit.
+      const relaunchOnSession = Effect.fnUntraced(function* (state: PiThreadState) {
+        // omp writes a new session's file with its first message; it exits when given a missing one.
+        const sessionFile = state.providerThread.nativeThreadRef?.nativeId;
+        const persisted =
+          sessionFile != null &&
+          (yield* fileSystem.exists(sessionFile).pipe(Effect.orElseSucceed(() => false)));
+        // Terminating ends the event pump's read; it waits for this gate, then moves to the new
+        // connection. Closing the scope alone would leave it reading the old one.
+        const gate = yield* Deferred.make<void>();
+        registrationLifecycle = gate;
+        yield* connection.terminate.pipe(
+          Effect.andThen(
+            replaceConnection({
+              sessionPath: persisted ? sessionFile : undefined,
+              permitHeld: true,
+            }),
+          ),
+          Effect.ensuring(
+            Effect.suspend(() => {
+              if (registrationLifecycle === gate) registrationLifecycle = null;
+              return Deferred.succeed(gate, undefined);
+            }),
+          ),
+        );
+        adoptLiveSessionFile(state, yield* request({ type: "get_state" }, PI_SESSION_TIMEOUT_MS));
+        appliedThinking = null;
+      });
+
       const applySelection = Effect.fnUntraced(function* (modelSelection: ModelSelection) {
         const thinking = getModelSelectionStringOptionValue(modelSelection, "thinking");
         // pi.setModel and /preset can change the model without an RPC event.
@@ -4871,6 +4909,45 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           }
           serviceTierMayBeSet = serviceTier !== null;
         }
+      });
+
+      // A provider without a single model has no login. A mistyped model leaves the others listed.
+      const lacksModelLogin = (
+        modelSelection: ModelSelection,
+        error: { readonly _tag: string },
+      ) => {
+        if (!isPiRpcError(error) || error.operation !== "set_model") return false;
+        const provider = resolvePiModelSlug(modelSelection.model, discoveredModels)?.provider;
+        return (
+          provider !== undefined &&
+          !(discoveredModels ?? []).some((model) => recordString(model, "provider") === provider)
+        );
+      };
+
+      // omp reads its logins once, at launch. One launched without a network keeps no models until
+      // it is relaunched. No turn has run in a process that never applied a model.
+      const applySelectionWithLogin = Effect.fnUntraced(function* (
+        state: PiThreadState,
+        modelSelection: ModelSelection,
+      ) {
+        const relaunchable = dialect.binary === "omp" && appliedModel === null;
+        let attempt = yield* Effect.result(applySelection(modelSelection));
+        for (const delay of relaunchable ? OMP_LOGIN_RETRY_DELAYS : []) {
+          if (attempt._tag === "Success" || !lacksModelLogin(modelSelection, attempt.failure))
+            break;
+          yield* Effect.sleep(delay);
+          if (closed || stopRequested || threadState !== state) break;
+          yield* relaunchOnSession(state);
+          attempt = yield* Effect.result(applySelection(modelSelection));
+        }
+        if (attempt._tag === "Success") return;
+        if (!lacksModelLogin(modelSelection, attempt.failure)) return yield* attempt.failure;
+        return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+          driver,
+          detail: `${dialect.displayName} lists no models for the provider of '${modelSelection.model}'`,
+          reason: "model_login_unavailable",
+          cause: attempt.failure,
+        });
       });
 
       // Before every turn; cleanup runs on wakes too. Best effort: without it Pi compacts as before.
@@ -5048,7 +5125,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             const continuation =
               turnInput.message.createdBy === "agent" &&
               turnInput.message.creationSource === "provider";
-            if (!continuation) yield* applySelection(turnInput.modelSelection);
+            if (!continuation) yield* applySelectionWithLogin(state, turnInput.modelSelection);
             yield* syncBackgroundCompaction(continuation);
             if (turnInput.appThread.title !== appliedSessionName) {
               yield* request({
@@ -5150,6 +5227,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 state.activeTurn = activeTurn;
                 activeTurn.adoptedWake = wake !== null && !continuation;
                 yield* releaseAsyncCompletionWakeHolds();
+                promptedTurns.add(turnInput);
                 if (compactCommand !== null) {
                   yield* connection.send(compactRpcRecord(compactCommand));
                   pendingCompactResponses.push({
@@ -5222,6 +5300,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     providerThreadId: turnInput.providerThread.id,
                     runId: turnInput.runId,
                     cause,
+                    // Without this, the next turn abandons the native session as possibly corrupt.
+                    ...(promptedTurns.has(turnInput) ? {} : { refusedBeforePrompt: true }),
                   }),
               ),
             ),
@@ -5723,7 +5803,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     return piThreadSnapshot(state.providerThread);
                   }
                   let forkEntryId: string | undefined;
-                  let sourceEntries = switchedTo === undefined ? readCurrentEntries : readEntries;
+                  const sourceEntries = switchedTo === undefined ? readCurrentEntries : readEntries;
                   if (recoveredLegacySource !== undefined) {
                     const listing = piSessionListing(yield* sourceEntries);
                     const completedAt = target?.completedAt;
@@ -5750,9 +5830,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                       );
                     forkEntryId = retained.forkEntryId;
                   } else if (verifySource) {
-                    const data = yield* sourceEntries;
-                    sourceEntries = Effect.succeed(data);
-                    const listing = piSessionListing(data);
+                    // The persisted file has no RPC size limit; a long session's entries exceed it.
+                    const listing =
+                      switchedTo === undefined
+                        ? piSessionListing(yield* sourceEntries)
+                        : yield* readSessionFile(switchedTo);
                     // Without a captured checkpoint prompt, verify back to an earlier retained
                     // prompt in the same file or to the root if none was captured.
                     const anchorId =

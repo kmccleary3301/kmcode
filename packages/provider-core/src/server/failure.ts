@@ -102,6 +102,8 @@ const CODEX_PERMISSION_PROFILE_REJECTION =
 const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
   previous_turn_active: "the previous turn is still running",
   attachment_unreadable: "an attachment could not be read",
+  model_login_unavailable:
+    "it has no working login for this model right now, often because the network or its login server is unreachable",
 };
 
 /**

@@ -4887,3 +4887,155 @@ describe("PiRpc teardown", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
+
+describe("omp started without its logins", () => {
+  const MODEL = "openai-codex/gpt-test";
+  const withLogins = (fake: FakePi) =>
+    fake.queueModels([{ provider: "openai-codex", id: "gpt-test" }]);
+
+  // Every spawn before `loginsFrom` lists no models, as omp does while its login server is away.
+  const makeFleet = Effect.fn("PiTest.makeFleet")(function* (options: {
+    readonly loginsFrom: number;
+    readonly sessionFile: string;
+  }) {
+    const spawned: Array<FakePi> = [];
+    const makeOne = (hasLogins: boolean) =>
+      makeFakePi({
+        dialect: OMP_DIALECT,
+        initialSessionFile: options.sessionFile,
+        override: (req, res) =>
+          Effect.succeed(
+            req["type"] === "set_model" && (!hasLogins || req["provider"] !== "openai-codex")
+              ? { ...res, success: false, error: "Model not found" }
+              : res,
+          ),
+      });
+    const fleet = yield* Effect.forEach([0, 1, 2, 3, 4, 5], (index) =>
+      makeOne(index >= options.loginsFrom).pipe(
+        Effect.tap((fake) => Effect.sync(() => index >= options.loginsFrom && withLogins(fake))),
+      ),
+    );
+    const spawner = ChildProcessSpawner.make((command) => {
+      const fake = fleet[spawned.length]!;
+      spawned.push(fake);
+      return fake.spawner.spawn(command);
+    });
+    const { harness } = yield* openPiSession({
+      fake: fleet[0]!,
+      dialect: OMP_DIALECT,
+      spawner,
+      model: MODEL,
+    });
+    return { fleet, spawned, harness, thread: yield* harness.ensureThread() };
+  });
+
+  // Moves the test clock through the waits between relaunches. Nothing marks the moment such a wait
+  // begins, so the clock moves in small steps with a turn of the event loop between them.
+  const settle = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(effect);
+      // oxlint-disable-next-line t3code/no-polling-loop-in-tests -- fixed count; advances the test clock, never waits for real time
+      for (let step = 0; step < 400 && fiber.pollUnsafe() === undefined; step += 1) {
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a zero-delay macrotask boundary that delivers the fake's output, not a wait for time
+        yield* Effect.promise(() => new Promise((resolve) => setImmediate(resolve)));
+        yield* TestClock.adjust("250 millis");
+      }
+      return yield* Fiber.join(fiber);
+    });
+
+  const startErrorOf = (error: unknown) => {
+    assert.instanceOf(error, ProviderAdapter.ProviderAdapterTurnStartError);
+    return error;
+  };
+
+  piTest(
+    "relaunches on the same saved session until the logins are back",
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const sessionFile = `${yield* fs.makeTempDirectoryScoped()}/saved.jsonl`;
+      yield* fs.writeFileString(sessionFile, "{}\n");
+      const { spawned, harness, thread } = yield* makeFleet({ loginsFrom: 3, sessionFile });
+
+      const turn = yield* settle(thread.startTurn("Overnight check"));
+      assert.lengthOf(spawned, 4);
+      for (const relaunched of spawned.slice(1)) {
+        const { args } = relaunched.lastSpawn();
+        assert.equal(args[args.indexOf("--session") + 1], sessionFile);
+      }
+      const live = spawned[3]!;
+      yield* live.takeRequest("prompt");
+      yield* live.emitTurnEnd();
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.isEmpty(spawned.slice(0, 3).flatMap((fake) => fake.requestsOf("prompt")));
+      assert.equal(thread.currentProviderThread().nativeThreadRef?.nativeId, sessionFile);
+      assert.notInclude(["error", "stopped"], harness.session.providerSession.status);
+    }),
+  );
+
+  piTest(
+    "relaunches without a session file that omp has not written yet",
+    Effect.gen(function* () {
+      const { spawned, thread } = yield* makeFleet({
+        loginsFrom: 1,
+        sessionFile: "/fake/unwritten.jsonl",
+      });
+      const turn = yield* settle(thread.startTurn("First message"));
+      assert.lengthOf(spawned, 2);
+      assert.notInclude(spawned[1]!.lastSpawn().args, "--session");
+      yield* spawned[1]!.takeRequest("prompt");
+      yield* spawned[1]!.emitTurnEnd();
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }),
+  );
+
+  piTest(
+    "reports an unsent prompt when the logins stay away, then recovers on the next turn",
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const sessionFile = `${yield* fs.makeTempDirectoryScoped()}/saved.jsonl`;
+      yield* fs.writeFileString(sessionFile, "{}\n");
+      const { spawned, thread } = yield* makeFleet({ loginsFrom: 5, sessionFile });
+
+      const error = yield* settle(thread.startTurn("Overnight check").pipe(Effect.flip));
+      const startError = startErrorOf(error);
+      assert.isTrue(startError.refusedBeforePrompt);
+      assert.deepInclude(startError.cause, { reason: "model_login_unavailable" });
+      assert.lengthOf(spawned, 5);
+      assert.isEmpty(spawned.flatMap((fake) => fake.requestsOf("prompt")));
+
+      const turn = yield* settle(thread.startTurn("Try again"));
+      assert.lengthOf(spawned, 6);
+      yield* spawned[5]!.takeRequest("prompt");
+      yield* spawned[5]!.emitTurnEnd();
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.equal(thread.currentProviderThread().nativeThreadRef?.nativeId, sessionFile);
+    }),
+  );
+
+  piTest(
+    "never relaunches a process that has run a turn, or for a model its provider does not list",
+    Effect.gen(function* () {
+      const { fleet, spawned, thread } = yield* makeFleet({
+        loginsFrom: 0,
+        sessionFile: "/fake/live.jsonl",
+      });
+      yield* finishTurn(thread, fleet[0]!);
+      const missing = yield* thread
+        .startTurn("Other provider", { modelSelection: sel("anthropic/claude-test") })
+        .pipe(Effect.flip);
+      const missingLogin = startErrorOf(missing);
+      assert.deepInclude(missingLogin.cause, { reason: "model_login_unavailable" });
+      assert.isTrue(missingLogin.refusedBeforePrompt);
+      yield* finishTurn(thread, fleet[0]!);
+      assert.lengthOf(spawned, 1);
+
+      const mistyped = yield* makeFleet({ loginsFrom: 6, sessionFile: "/fake/typo.jsonl" });
+      withLogins(mistyped.fleet[0]!);
+      const error = yield* mistyped.thread.startTurn("Typo").pipe(Effect.flip);
+      const typo = startErrorOf(error);
+      assert.isTrue(typo.refusedBeforePrompt);
+      assert.isFalse(isProtocolError(typo.cause));
+      assert.lengthOf(mistyped.spawned, 1);
+    }),
+  );
+});

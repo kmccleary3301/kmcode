@@ -2736,7 +2736,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           nodeId,
           providerTurnId,
           nativeRequestRef: providerRefForDriver(nativeRequestId),
-          kind: method === "confirm" ? "command" : "user_input",
+          kind: method === "confirm" ? piApprovalRequestKind(title) : "user_input",
           status: "pending",
           responseCapability: { type: "live", providerSessionId: input.providerSessionId },
           createdAt,
@@ -5395,6 +5395,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               sessionApprovals.add(pending.approvalKey);
             }
             const resolvedAt = yield* DateTime.now;
+            // As the orchestrator records it, or a refused request turns into a completed one.
+            const status =
+              requestInput.decision === "decline" || requestInput.decision === "cancel"
+                ? "cancelled"
+                : "completed";
             pending.runtimeRequest = {
               ...pending.runtimeRequest,
               status: "resolved",
@@ -5409,14 +5414,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             yield* emit({
               type: "node.updated",
               driver,
-              node: { ...pending.node, status: "completed", completedAt: resolvedAt },
+              node: { ...pending.node, status, completedAt: resolvedAt },
             });
             yield* emit({
               type: "turn_item.updated",
               driver,
               turnItem: {
                 ...pending.turnItem,
-                status: "completed",
+                status,
                 completedAt: resolvedAt,
                 updatedAt: resolvedAt,
               },

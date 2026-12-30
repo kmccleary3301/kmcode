@@ -3466,6 +3466,13 @@ describe("PiAdapter", () => {
       yield* fake.emit(pi.confirm("ui-other", "Run project extensions?", "A different project."));
       const other = yield* harness.awaitRequest((r) => r.nativeRequestRef?.nativeId === "ui-other");
       assert.equal(other.nativeRequestRef?.nativeId, "ui-other");
+      yield* harness.session.respondToRuntimeRequest({ requestId: other.id, decision: "decline" });
+      const refused = yield* awaitItem(
+        harness,
+        "approval_request",
+        (item) => item.requestId === other.id && item.status !== "waiting",
+      );
+      assert.equal(refused.status, "cancelled");
     }),
   );
 
@@ -3696,6 +3703,8 @@ describe("PiAdapter", () => {
           (yield* awaitItem(harness, "approval_request", undefined, fresh)).requestKind,
           requestKind,
         );
+        const request = yield* harness.awaitRequest((r) => r.nativeRequestRef?.nativeId === id);
+        assert.equal(request.kind, requestKind);
       }
     }),
   );

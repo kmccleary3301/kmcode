@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import { useAssetUrls } from "~/assets/assetUrls";
+import { useDelayedStatus } from "~/hooks/useDelayedStatus";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { elapsedSecondTick, toServerClock } from "@t3tools/client-runtime/clock";
@@ -625,6 +626,9 @@ function CompactingLabel({ createdAt }: { createdAt: string | null }) {
   );
 }
 
+/** A provider that starts within this goes straight to "Thinking", without its name in between. */
+const STARTING_NAME_MS = 900;
+
 export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "thinking" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -636,20 +640,21 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     providerStartingLabel,
     providerStarting,
   } = use(TimelineRowActivityCtx);
+  const startingLabel = useDelayedStatus("provider", providerStartingLabel, STARTING_NAME_MS);
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
   // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
   const live = ctx.pendingApprovals.size === 0;
   const activity = (
     <LiveActivityRow
       label={
-        (providerStartingLabel === null ? null : m(providerStartingLabel)) ??
+        (startingLabel === null ? null : m(startingLabel)) ??
         row.label ??
         liveAnswerPreview ??
         gt`Thinking`
       }
       iconName="brain"
       iconNode={
-        providerStarting === null ? undefined : (
+        startingLabel === null || providerStarting === null ? undefined : (
           <ProviderStartingIcon
             environmentId={ctx.activeThreadEnvironmentId ?? null}
             instanceId={providerStarting.instanceId}

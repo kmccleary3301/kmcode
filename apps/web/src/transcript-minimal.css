@@ -477,6 +477,12 @@
   }
 }
 
+@keyframes turn-over {
+  from {
+    opacity: 0.45;
+  }
+}
+
 /* Live rows move only a few pixels. Streaming prose resolves in place. */
 .km-transcript:is(
   [data-transcript-style="minimal"],
@@ -507,6 +513,10 @@
   .step-row-enter.after-wait > [data-work-log-block],
   .motion-enter {
     animation: motion-enter var(--motion-arrive) var(--ease-appear) backwards;
+  }
+  /* "Worked for 12s" takes the place of "Working for 12s", which goes at once. */
+  .step-row-enter[data-timeline-row-kind="turn-fold"] {
+    animation: turn-over var(--motion-swap-in) var(--ease-arrive) backwards;
   }
   .step-row-enter.after-wait > [data-work-log-block] {
     animation-delay: var(--motion-swap-lead);

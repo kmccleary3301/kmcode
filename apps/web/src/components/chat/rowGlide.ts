@@ -1236,9 +1236,7 @@ export function createRowGlide(
         });
         if (laid) waiting.push(fade);
       }
-      const replaces =
-        vacated.some((top) => top === row.top || top === row.top - scrolled) ||
-        (crossed >= 0 && Math.abs(passed! + scrolled - row.top) <= ROW_SEAM);
+      const replaces = vacated.some((top) => top === row.top || top === row.top - scrolled);
       if (
         own === undefined &&
         !replaces &&

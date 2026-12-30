@@ -43,6 +43,16 @@ export function foldRows(list: HTMLElement | null, view: HTMLElement | null, cha
     duration: after.size < before.size ? CLOSE_MS : OPEN_MS,
     easing: GLIDE_EASING,
   };
+  // Rows that end up out of view go as far as the first of them needs to, so they keep their
+  // distance from each other on the way, however far beyond the edge they land.
+  let up = 0;
+  let down = 0;
+  for (const [row, old] of before) {
+    const now = after.get(row);
+    if (!now || !seen(old) || seen(now)) continue;
+    if (now.top > old.top) down ||= bottom - old.top;
+    else up = top - old.bottom;
+  }
   const wayOf = (old: number, now: number) =>
     Math.sign(old - now) * Math.min(Math.abs(old - now), height);
   const endOf = (places: ReadonlyMap<HTMLElement, Place>) =>
@@ -65,10 +75,8 @@ export function foldRows(list: HTMLElement | null, view: HTMLElement | null, cha
         });
       continue;
     }
-    // A row that ends up out of view goes from its place to the edge, however far beyond it lands.
     const from = seen(old) ? old.top - now.top : wayOf(old.top, now.top);
-    const to =
-      seen(now) || !seen(old) ? 0 : now.top > old.top ? bottom - now.top : top - now.bottom;
+    const to = seen(now) || !seen(old) ? 0 : from + (now.top > old.top ? down : up);
     edge = { from: now.top + from, to: now.top + to };
     if (Math.abs(from) < 0.5 || (!seen(now) && !seen(old))) continue;
     row.dataset.foldOver = "";

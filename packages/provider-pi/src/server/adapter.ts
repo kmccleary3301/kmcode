@@ -3486,22 +3486,19 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             turn.compactionCancelled = event["aborted"] === true;
             const result = event["result"];
             if (result === null || result === undefined) {
-              if (event["aborted"] === true) {
+              const errorMessage = recordString(event, "errorMessage");
+              if (event["aborted"] === true || event["skipped"] === true) {
                 yield* emitCompaction(turn, compaction, "cancelled");
-                if (
-                  (turn.settleWhenIdle || !turn.sawAgentActivity) &&
-                  releasedPromptTurnId !== turn.providerTurn.id
-                ) {
-                  yield* scheduleSettleProbe(turn, turn.settleWhenIdle);
-                }
-                return;
+              } else if (event["type"] === "auto_compaction_end" && errorMessage === undefined) {
+                // OMP can also compact by dropping old tool output, which leaves no summary.
+                yield* emitCompaction(turn, compaction, "completed");
+              } else {
+                yield* emitCompaction(turn, compaction, "failed", {
+                  summary: (
+                    errorMessage ?? `${dialect.displayName} context compaction failed.`
+                  ).slice(0, 1_000),
+                });
               }
-              const errorMessage =
-                recordString(event, "errorMessage") ??
-                `${dialect.displayName} context compaction failed.`;
-              yield* emitCompaction(turn, compaction, "failed", {
-                summary: errorMessage.slice(0, 1_000),
-              });
               if (
                 (turn.settleWhenIdle || !turn.sawAgentActivity) &&
                 releasedPromptTurnId !== turn.providerTurn.id

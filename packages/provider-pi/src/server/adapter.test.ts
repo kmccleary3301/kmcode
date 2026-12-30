@@ -425,6 +425,50 @@ describe("PiAdapter", () => {
     }),
   );
 
+  for (const [name, end, expected] of [
+    ["dropped old tool output", { skipped: false }, { status: "completed" }],
+    [
+      "found nothing to drop",
+      { skipped: true, errorMessage: "Auto-shake found nothing eligible to drop" },
+      { status: "cancelled" },
+    ],
+    [
+      "failed",
+      { skipped: false, errorMessage: "Shake could not write the session" },
+      { status: "failed", summary: "Shake could not write the session" },
+    ],
+  ] as const) {
+    piTest(
+      `reports an OMP compaction without a summary that ${name}`,
+      Effect.gen(function* () {
+        const { fake, harness, thread } = yield* openPi({ dialect: OMP_DIALECT });
+        const turn = yield* beginTurn(thread, fake);
+        yield* fake.emitAll(
+          { type: "auto_compaction_start", reason: "idle", action: "shake" },
+          {
+            type: "auto_compaction_end",
+            action: "shake",
+            result: undefined,
+            aborted: false,
+            willRetry: false,
+            ...end,
+          },
+        );
+        assert.deepInclude(
+          yield* awaitItem(harness, "compaction", (item) => item.status !== "running"),
+          expected,
+        );
+        yield* fake.emitAll(pi.assistantEnd("Done"), {
+          type: "agent_end",
+          messages: [],
+          willRetry: false,
+          isTerminal: true,
+        });
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      }),
+    );
+  }
+
   piTest(
     "enables OMP message references only when T3 reference tools are available",
     Effect.gen(function* () {

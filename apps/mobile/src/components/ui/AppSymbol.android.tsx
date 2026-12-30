@@ -42,6 +42,7 @@ import IconMessages from "@tabler/icons-react-native/IconMessages";
 import IconPictureInPicture from "@tabler/icons-react-native/IconPictureInPicture";
 import IconPictureInPictureOff from "@tabler/icons-react-native/IconPictureInPictureOff";
 import IconPlayerStop from "@tabler/icons-react-native/IconPlayerStop";
+import IconRotate from "@tabler/icons-react-native/IconRotate";
 import IconRotateClockwise2 from "@tabler/icons-react-native/IconRotateClockwise2";
 import IconSelector from "@tabler/icons-react-native/IconSelector";
 import IconShieldLock from "@tabler/icons-react-native/IconShieldLock";
@@ -140,6 +141,7 @@ import IconPlayerPlayFilled from "@tabler/icons-react-native/IconPlayerPlayFille
 import IconPlayerStopFilled from "@tabler/icons-react-native/IconPlayerStopFilled";
 import IconWaveSine from "@tabler/icons-react-native/IconWaveSine";
 import IconVolume from "@tabler/icons-react-native/IconVolume";
+import IconVolumeOff from "@tabler/icons-react-native/IconVolumeOff";
 import IconPlus from "@tabler/icons-react-native/IconPlus";
 import IconQrcode from "@tabler/icons-react-native/IconQrcode";
 import IconQuote from "@tabler/icons-react-native/IconQuote";
@@ -215,6 +217,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   stop: IconPlayerStop,
   "arrow.left.arrow.right": IconArrowsLeftRight,
   "arrow.clockwise": IconRefresh,
+  "arrow.counterclockwise": IconRotate,
   "arrow.triangle.2.circlepath": IconRefresh,
   "arrow.down": IconArrowDown,
   "arrow.down.circle": IconCircleArrowDown,
@@ -349,6 +352,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "sun.max": IconSun,
   "stop.fill": IconPlayerStopFilled,
   "speaker.wave.2": IconVolume,
+  "speaker.slash": IconVolumeOff,
   waveform: IconWaveSine,
   target: IconTarget,
   terminal: IconTerminal2,

@@ -185,11 +185,12 @@ function ImagePreviewHeader(
     onAttachFile: props.onAttachFile,
   });
   return (
-    <View className="bg-black/70" style={{ paddingTop: insets.top }}>
+    <View className="bg-black/85" style={{ paddingTop: insets.top }}>
       <MediaPreviewHeader
         title={props.image?.name ?? gt`Image`}
         lastTitle={props.lastImage?.name}
         media={mediaActions}
+        showsSave
         closeAccessibilityLabel={gt`Close image`}
         onClose={props.onRequestClose}
       />

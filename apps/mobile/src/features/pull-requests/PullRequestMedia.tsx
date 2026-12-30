@@ -133,6 +133,7 @@ export function PullRequestMedia(props: {
     ...media.source,
     name,
     mimeType: videoMime,
+    sourceIdentifier: props.url,
     actionsSource: videoActionsSource,
   };
   return (

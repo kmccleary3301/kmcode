@@ -560,11 +560,10 @@ describe("ThreadInlineFilePreview playback", () => {
           uri: "https://example.com/clip.mp4",
           name: "clip.mp4",
           thumbnailKey: "clip",
-          expanded: true,
-          autoPlay: true,
         }),
       ),
     );
+    await act(async () => container.querySelector("button")!.click());
     expect(audio.video.playing).toBe(true);
     expect(audio.setAudioMode).toHaveBeenCalledTimes(modes);
     expect(audio.setActive).toHaveBeenCalledTimes(activations);

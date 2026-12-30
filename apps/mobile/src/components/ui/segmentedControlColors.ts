@@ -12,6 +12,14 @@ export function segmentedControlColors(
   appearance: MobileThemeAppearance,
   variant: SegmentedControlProps<string>["variant"],
 ) {
+  if (variant === "media") {
+    return {
+      trackColor: "rgba(255, 255, 255, 0.1)",
+      selectedColor: "rgba(255, 255, 255, 0.24)",
+      selectedTextColor: "#ffffff",
+      mutedColor: "rgba(255, 255, 255, 0.72)",
+    };
+  }
   const card = variant === "card";
   const trackColor =
     card && appearance === "dark"

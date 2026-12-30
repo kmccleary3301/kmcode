@@ -41,6 +41,7 @@ import {
   useRowArrival,
   usePresentedRows,
   useThoughtArrival,
+  beginArrival,
   showWait,
 } from "./timelineArrival";
 import { createRowGlide } from "./rowGlide";
@@ -2593,9 +2594,11 @@ const TimelineRowContent = memo(function TimelineRowContent({
         data-reply-status={replyStatus || undefined}
         data-waits={delaysWait || undefined}
         onAnimationStart={
-          delaysWait
+          row.kind === "thinking" && (delaysWait || first)
             ? (event) => {
-                if (event.currentTarget === event.target) showWait(row);
+                if (event.currentTarget !== event.target) return;
+                if (delaysWait) showWait(row);
+                else if (first) beginArrival(first);
               }
             : undefined
         }

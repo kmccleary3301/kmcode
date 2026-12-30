@@ -151,6 +151,13 @@ it("preserves direct scroll when the list takes the new inset before resize deli
   viewport.scrollTop = 340;
   viewport.dispatchEvent(new Event("scroll"));
   expect(surface.hasAttribute("data-scroll-collapsed")).toBe(true);
+  // A ride to the end opens the field as it sets off, however far the end still is.
+  viewport.dataset.scrollingToEnd = "";
+  viewport.dispatchEvent(new Event("scroll"));
+  expect(surface.hasAttribute("data-scroll-collapsed")).toBe(false);
+  delete viewport.dataset.scrollingToEnd;
+  viewport.dispatchEvent(new Event("scroll"));
+  expect(surface.hasAttribute("data-scroll-collapsed")).toBe(true);
   prompt.style.height = "56px";
   await measured(main);
   viewport.scrollTop = 400;

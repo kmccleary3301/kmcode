@@ -10,7 +10,8 @@ import {
   type TimelineLatestRun,
 } from "./MessagesTimeline.logic";
 
-const HEADER_DELAY_MS = 40;
+/** The page lifts to make room for the header. Its words wait until the room is wide enough. */
+const HEADER_DELAY_MS = 120;
 /** A message often lands just before its header is known. The wait under it lets that come first. */
 const LONE_WAIT_MS = 160;
 
@@ -260,6 +261,12 @@ export function showWait(row: Wait) {
   visibleWaits.add(row);
 }
 
+/** Arrivals whose delay is over. A wait that never showed must not fade out under what replaces it. */
+const begun = new WeakSet<Arrival>();
+export function beginArrival(arrival: Arrival) {
+  begun.add(arrival);
+}
+
 export interface Arrival {
   readonly afterLanding?: boolean;
   readonly wait?: Wait;
@@ -342,6 +349,7 @@ export function createTimelineArrivals() {
   let source: readonly MessagesTimelineRow[] = [];
   let working = false;
   let tail: string | undefined;
+  let waiting: Arrival | undefined;
   let arrivals = new Map<string, Arrival>();
   return (
     rows: readonly MessagesTimelineRow[],
@@ -378,6 +386,7 @@ export function createTimelineArrivals() {
         !wait.reserved &&
         wait.deliveryStartedAt === undefined &&
         !wait.groupId &&
+        (!waiting || begun.has(waiting)) &&
         (!wait.waits || visibleWaits.has(wait) || arrivals.get(wait.id)?.continuingWait);
       const continues =
         visibleWait &&
@@ -386,6 +395,7 @@ export function createTimelineArrivals() {
         rows.at(-2)?.kind !== "message" &&
         (rows.at(-2)?.id !== source.at(-2)?.id || arrivals.get(nextWait.id)?.continuingWait);
       let index = 0;
+      let opened = false;
       for (const row of rows.slice(lastPrompt + 1)) {
         const pending = samePrompt ? arrivals.get(row.id) : undefined;
         if (instant || (row.kind === "thinking" && row.reserved)) continue;
@@ -398,14 +408,20 @@ export function createTimelineArrivals() {
         } else if (continues && row === nextWait)
           next.set(row.id, { delay: 0, continuingWait: true });
         else if (pending && !displayed.has(pending)) next.set(row.id, pending);
-        else if (previous.has(row.id) || row.kind === "thinking") continue;
-        else {
+        else if (previous.has(row.id)) continue;
+        else if (row.kind === "thinking") {
+          // After a step it waits by its own rule, and a group's disclosure is on the page already.
+          if (row.waits || row.groupId) continue;
+          next.set(row.id, { delay: opened ? HEADER_DELAY_MS + ROW_STAGGER_MS : LONE_WAIT_MS });
+        } else {
           const settled = steps.find((step) => standsFor(row, step));
           if (settled) next.set(row.id, { delay: 0, settled });
           // "Working for" opens a place over the line that already waits, with no new entry to
           // announce it. It shows once there is room.
-          else if (row.kind === "working") next.set(row.id, { delay: HEADER_DELAY_MS });
-          else if (appended || working !== live) {
+          else if (row.kind === "working") {
+            opened = true;
+            next.set(row.id, { delay: HEADER_DELAY_MS });
+          } else if (appended || working !== live) {
             const replacesWait =
               ((row.kind === "message" && row.message.role === "assistant") ||
                 (row.kind === "work" && !row.isExpandedToolGroup) ||
@@ -421,6 +437,10 @@ export function createTimelineArrivals() {
         }
       }
     }
+    const line = rows.at(-1);
+    const given = line?.kind === "thinking" ? next.get(line.id) : undefined;
+    if (given) waiting = given.continuingWait ? undefined : given;
+    else if (line?.kind !== "thinking" || line.id !== last?.id) waiting = undefined;
     tail = lastEntry;
     thread = identity;
     working = live;

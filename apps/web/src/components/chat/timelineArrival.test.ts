@@ -3,7 +3,12 @@ import { expect, it } from "vite-plus/test";
 
 import type { TimelineEntry } from "../../session-logic";
 import type { MessagesTimelineRow, TimelineLatestRun } from "./MessagesTimeline.logic";
-import { agentAccepted, createRunHandover, createTimelineArrivals } from "./timelineArrival";
+import {
+  agentAccepted,
+  beginArrival,
+  createRunHandover,
+  createTimelineArrivals,
+} from "./timelineArrival";
 
 const message = (id: string, role: "assistant" | "user") =>
   ({ kind: "message", id, message: { id: MessageId.make(id), role } }) as MessagesTimelineRow;
@@ -37,6 +42,33 @@ it("only fades a prior wait over a reply to the same user message", () => {
     "reply",
   );
   expect(next.get("reply")?.wait).toBeUndefined();
+});
+
+it("fades the first line in below its header, and never fades one out that was not seen", () => {
+  const ask = message("ask", "user");
+  const sending = {
+    kind: "thinking",
+    id: "delivery:ask",
+    createdAt: null,
+    deliveryStartedAt: 0,
+  } as const;
+  const working = { kind: "working", id: "working", createdAt: null } as const;
+  const wait = { kind: "thinking", id: "wait", createdAt: null } as const;
+  const step = message("step", "assistant");
+  const project = createTimelineArrivals();
+  project([ask, sending], "one", true, true, "ask");
+  const shown = [ask, working, wait];
+  const first = project(shown, "one", true, true, "ask").get("wait");
+  expect(first?.delay).toBeGreaterThan(
+    project(shown, "one", true, true, "ask").get("working")?.delay ?? Infinity,
+  );
+  const next = [ask, working, step];
+  expect(project(next, "one", true, true, "step").get("step")?.wait).toBeUndefined();
+
+  const seen = createTimelineArrivals();
+  seen([ask, sending], "one", true, true, "ask");
+  beginArrival(seen(shown, "one", true, true, "ask").get("wait")!);
+  expect(seen(next, "one", true, true, "step").get("step")?.wait).toBe(wait);
 });
 
 it("stays on the turn in view until a queued message's own run has something to show", () => {

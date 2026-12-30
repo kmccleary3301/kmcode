@@ -15,10 +15,10 @@ const delays = (list: HTMLElement) =>
     ),
   );
 
-it("shows what unfolds as the next row clears it, and takes it away before that row is back", () => {
+function setup(viewHeight: number) {
   document.documentElement.style.setProperty("--t3-reduced-motion", "0");
   const view = document.createElement("div");
-  view.style.height = "600px";
+  view.style.height = `${viewHeight}px`;
   const list = document.createElement("div");
   list.style.position = "relative";
   view.append(list);
@@ -34,6 +34,21 @@ it("shows what unfolds as the next row clears it, and takes it away before that 
         return row;
       }),
     );
+  return {
+    view,
+    list,
+    cells,
+    show,
+    [Symbol.dispose]() {
+      view.remove();
+      document.documentElement.style.removeProperty("--t3-reduced-motion");
+    },
+  };
+}
+
+it("shows what unfolds as the next row clears it, and takes it away before that row is back", () => {
+  using page = setup(600);
+  const { view, list, cells, show } = page;
   show(["a", "b"]);
   foldRows(list, view, () => show(["a", "a1", "a2", "a3", "a4", "b", "b1", "b2"]));
   const opening = delays(list) as Record<"a1" | "a4" | "b1" | "b2", number>;
@@ -44,6 +59,24 @@ it("shows what unfolds as the next row clears it, and takes it away before that 
   foldRows(list, view, () => show(["a", "b"]));
   const closing = delays(list) as Record<"a1" | "a4", number>;
   expect(closing.a1).toBeGreaterThan(closing.a4);
-  view.remove();
-  document.documentElement.style.removeProperty("--t3-reduced-motion");
+});
+
+it("keeps the rows that leave the view apart on their way out", () => {
+  using page = setup(ROW * 8);
+  const { view, list, cells, show } = page;
+  show(["a", "b", "c", "d"]);
+  const next = ["a", "b", "c", "d"].flatMap((id) => [
+    id,
+    ...Array.from({ length: 12 }, (_, index) => `${id}${index}`),
+  ]);
+  foldRows(list, view, () => show(next));
+  const ends = ["b", "c", "d"].map((id) => {
+    const row = cells.get(id)!;
+    for (const move of row.getAnimations()) {
+      move.pause();
+      move.currentTime = Number(move.effect!.getTiming().duration) - 0.01;
+    }
+    return Math.round(row.getBoundingClientRect().top - view.getBoundingClientRect().top);
+  });
+  expect(ends).toEqual([ROW * 8, ROW * 9, ROW * 10]);
 });

@@ -213,7 +213,11 @@ async function scrollToTimelineBoundary(
   if (signal.aborted) return;
 
   const releaseHold = viewport.holdProgrammaticScroll();
-  const cancelListScroll = () => list.cancelScroll();
+  if (key === "End") viewport.scrollNode.dataset.scrollingToEnd = "";
+  const cancelListScroll = () => {
+    delete viewport.scrollNode.dataset.scrollingToEnd;
+    list.cancelScroll();
+  };
   signal.addEventListener("abort", cancelListScroll, { once: true });
   const target = key === "Home" ? () => 0 : measuredEndOffset;
   try {
@@ -228,6 +232,7 @@ async function scrollToTimelineBoundary(
     if (!signal.aborted) await settleListScroll(list, target, () => signal.aborted);
   } finally {
     signal.removeEventListener("abort", cancelListScroll);
+    if (!signal.aborted) delete viewport.scrollNode.dataset.scrollingToEnd;
     releaseHold();
   }
 }
@@ -494,7 +499,8 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     followedInsetRef.current = composerTimelineInset;
     const node = viewportRef.current?.scrollNode;
     if (!node || readCurrentFollow().mode !== "following") return;
-    if (grew) {
+    // A ride to the end aims at the new end by itself.
+    if (grew && !boundaryScrollRef.current) {
       // In the same frame as the composer: waiting for the list leaves its last line covered.
       node.scrollTo({ top: measuredEndOffset(node), behavior: "instant" });
       scrollToEndStable();

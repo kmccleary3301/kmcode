@@ -453,9 +453,11 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     use(TimelineRowActivityCtx);
   const compacting = row.compacting === true || isCompacting;
   const terminal = use(TranscriptStyleCtx) === "terminal";
-  // Don't flash a new status while the reply is still resolving.
-  const finishing = useDebouncedValue(isWorking && row.status === "finishing", TURN_END_HOLD_MS);
-  const status = row.status === "finishing" && !finishing ? "working" : (row.status ?? "working");
+  // Don't flash a new status while the reply is still resolving. A turn that ends with agents
+  // still at work waits for them for a moment, too.
+  const passing = row.status === "finishing" || row.status === "waiting-for-agents";
+  const settled = useDebouncedValue(isWorking && passing, TURN_END_HOLD_MS);
+  const status = passing && !settled ? "working" : (row.status ?? "working");
   const shimmer = !terminal && status === "working" && (isPreparingWorktree || compacting);
   const timer = row.createdAt ? (
     <WorkingTimer createdAt={row.createdAt} workCompletedAt={row.workCompletedAt} />

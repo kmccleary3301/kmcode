@@ -1022,6 +1022,16 @@ export function createRowGlide(
     });
     if (tail?.id === LIVE_ACTIVITY_ROW_ID && ways.at(-2) === undefined)
       ways[rows.length - 1] = undefined;
+    // The status line moves from over the work to under it when only agents go on. It would cover
+    // what stays on its way past, so it comes in where it belongs now.
+    const passed = tail ? before.get(tail.id) : undefined;
+    const crossed =
+      !toggled &&
+      passed !== undefined &&
+      rows.some((row) => row !== tail && (before.get(row.id) ?? passed) > passed)
+        ? rows.length - 1
+        : -1;
+    if (crossed >= 0) ways[crossed] = undefined;
     if (carryingWait && wait && previousWait) {
       // A reply can take over mid-glide, while the last tool also changes its bottom padding.
       const offset = previousWait.top - wait.top;
@@ -1226,12 +1236,14 @@ export function createRowGlide(
         });
         if (laid) waiting.push(fade);
       }
-      const replaces = vacated.some((top) => top === row.top || top === row.top - scrolled);
+      const replaces =
+        vacated.some((top) => top === row.top || top === row.top - scrolled) ||
+        (crossed >= 0 && Math.abs(passed! + scrolled - row.top) <= ROW_SEAM);
       if (
         own === undefined &&
         !replaces &&
         !toggled &&
-        index < lastSeen &&
+        (index < lastSeen || index === crossed) &&
         !row.cell.querySelector(".step-row-enter, .chat-markdown[data-streaming]")
       ) {
         row.cell.animate([{ opacity: 0 }, {}], {

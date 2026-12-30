@@ -42,11 +42,13 @@ export function useComposerRestingTransition(
       if (node.hasAttribute("data-fold-anchored")) return;
       const gap = scrollEnd(node) - node.scrollTop;
       const collapsed = surface.hasAttribute("data-scroll-collapsed");
-      const next = composerCollapsedAtDistance(gap, collapsed);
+      // It opens as a ride to the end sets off, or the page would come to rest twice.
+      const riding = node.hasAttribute("data-scrolling-to-end");
+      const next = !riding && composerCollapsedAtDistance(gap, collapsed);
       if (next === collapsed) return;
       // Hiding the scroll-to-end pill can commit the new inset before ResizeObserver runs.
       // Save the reader's offset before touching the editor, so we can undo just that step.
-      returning.current = next ? null : { node, top: node.scrollTop };
+      returning.current = next || riding ? null : { node, top: node.scrollTop };
       surface.toggleAttribute("data-scroll-collapsed", next);
     };
     const doc = surface.ownerDocument;

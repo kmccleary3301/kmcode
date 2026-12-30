@@ -915,6 +915,19 @@ describe("row glide", () => {
     expect(getComputedStyle(cells.get("sent")!).clipPath).toBe("none");
   });
 
+  it("never hides an agent that goes on under the status line that moves past it", async () => {
+    using glided = list(["ask", "status", "agent", "thinking"]);
+    await seen();
+    glided.show(["ask", "fold", "agent", "reply", "status"]);
+    await seen();
+    const { cells } = glided;
+    expect(cells.get("agent")!.style.clipPath).toBe("");
+    expect(covered(cells.get("agent")!)).toBe(0);
+    // It comes in under the work instead of sliding down over it.
+    expect(starts(cells.get("status")!, "translate")).toBeUndefined();
+    expect(getComputedStyle(cells.get("status")!).opacity).not.toBe("1");
+  });
+
   it("fades out the steps a finished turn folds, and leaves nothing of them behind", async () => {
     using glided = list(["ask", "step 1", "step 2", "reply"]);
     await seen();

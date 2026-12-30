@@ -130,6 +130,9 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string | Msg> = {
   bars: msg({ context: "show effort as bars" })`Bars`,
 };
 
+/** One preview for a run of arrow keys. Each would start the one before it over. */
+const KEYS_REST_MS = 250;
+
 function PageTransitionsRow() {
   const gt = useGT();
   const id = useId();
@@ -139,6 +142,7 @@ function PageTransitionsRow() {
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [second, setSecond] = useState(false);
   const preview = useRef<HTMLDivElement>(null);
+  const later = useRef<ReturnType<typeof setTimeout>>(undefined);
   const smooth = pageTransitions === "smooth";
   const pages = [gt`General`, gt`Appearance`];
   const show = () => {
@@ -147,6 +151,10 @@ function PageTransitionsRow() {
     if (!smooth || !preview.current || motionPreference(preview.current) !== "full") return;
     const [from, to] = [panes![Number(second)], panes![Number(!second)]] as HTMLElement[];
     swapPages(from!, to!);
+  };
+  const showSoon = () => {
+    clearTimeout(later.current);
+    later.current = setTimeout(show, KEYS_REST_MS);
   };
   return (
     <SettingsRow
@@ -204,31 +212,33 @@ function PageTransitionsRow() {
               <T>Preview</T>
             </Button>
           </div>
-          {smooth ? (
-            <label className="flex items-center gap-3 text-xs text-muted-foreground">
-              <T>Speed</T>
-              <input
-                className="settings-slider min-w-0 flex-1"
-                max={MAX_PAGE_SPEED}
-                min={MIN_PAGE_SPEED}
-                onChange={(event) => update({ pageSpeed: Number(event.currentTarget.value) })}
-                onKeyUp={(event) => {
-                  if (event.key.startsWith("Arrow")) show();
-                }}
-                onPointerUp={show}
-                step={10}
-                style={sliderStyle(
-                  (pageSpeed - MIN_PAGE_SPEED) / (MAX_PAGE_SPEED - MIN_PAGE_SPEED),
-                )}
-                type="range"
-                value={pageSpeed}
-                aria-valuetext={`${(pageSpeed / 100).toFixed(1)}×`}
-              />
-              <output className="w-7 text-end tabular-nums text-foreground">
-                {(pageSpeed / 100).toFixed(1)}×
-              </output>
-            </label>
-          ) : null}
+          <label
+            className={cn(
+              "flex items-center gap-3 text-xs text-muted-foreground transition-opacity",
+              !smooth && "opacity-40",
+            )}
+          >
+            <T>Speed</T>
+            <input
+              className="settings-slider min-w-0 flex-1"
+              disabled={!smooth}
+              max={MAX_PAGE_SPEED}
+              min={MIN_PAGE_SPEED}
+              onChange={(event) => update({ pageSpeed: Number(event.currentTarget.value) })}
+              onKeyUp={(event) => {
+                if (event.key.startsWith("Arrow")) showSoon();
+              }}
+              onPointerUp={show}
+              step={10}
+              style={sliderStyle((pageSpeed - MIN_PAGE_SPEED) / (MAX_PAGE_SPEED - MIN_PAGE_SPEED))}
+              type="range"
+              value={pageSpeed}
+              aria-valuetext={`${(pageSpeed / 100).toFixed(1)}×`}
+            />
+            <output className="w-7 text-end tabular-nums text-foreground">
+              {(pageSpeed / 100).toFixed(1)}×
+            </output>
+          </label>
           <div
             aria-hidden
             className="grid h-26 grid-cols-[42%_1fr] overflow-hidden rounded-lg border bg-background text-3xs"

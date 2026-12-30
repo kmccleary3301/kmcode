@@ -7,25 +7,28 @@
     background-color: var(--color-sidebar-row-selected) !important;
   }
 }
-:root[data-page-choosing]
+:root[data-page-choosing="threads"]
   :is(
     [data-thread-item] [data-sidebar-row][aria-current="page"],
-    [data-thread-key] [data-active="true"],
-    [data-settings-section][aria-current="page"]
+    [data-thread-key] [data-active="true"]
   ):not([data-page-chosen]),
-:root[data-row-gliding]
+:root[data-page-choosing="settings"]
+  [data-settings-section][aria-current="page"]:not([data-page-chosen]),
+:root[data-row-gliding="threads"]
   :is(
-    [data-page-chosen],
     [data-thread-item] [data-sidebar-row][aria-current="page"],
-    [data-thread-key] [data-active="true"],
-    [data-settings-section][aria-current="page"]
-  ) {
+    [data-thread-key] [data-active="true"]
+  ),
+:root[data-row-gliding="settings"] [data-settings-section][aria-current="page"],
+:root[data-row-gliding] [data-page-chosen] {
   background-color: transparent !important;
   box-shadow: none !important;
-  transition: none !important;
+  &:not([data-row-awaits]) {
+    transition: none !important;
+  }
 }
 /* The pointer rests on the chosen row, and its fill goes as the highlight comes. */
-:root[data-row-gliding] [data-page-chosen] {
+:root[data-row-gliding] [data-row-awaits] {
   transition: background-color var(--motion-adjust) var(--ease-disclosure) !important;
 }
 :root[data-row-landing] :is([data-sidebar-row], [data-active="true"], [data-settings-section]) {

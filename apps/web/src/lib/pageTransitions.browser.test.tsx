@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 import { fakeTimers, render } from "../../test/render";
-import { enterPage, installPageTransitions, leavePage } from "./pageTransitions";
+import { enterPage, installPageTransitions, swapPages, leavePage } from "./pageTransitions";
 
 function workspace() {
   return (
@@ -107,6 +107,17 @@ it("lets the reader see a thread load once it takes too long", async () => {
   expect(screen.copies()).toEqual(["middle text"]);
   screen.ready();
   await vi.waitFor(() => expect(screen.fadesIn()).toBe(true));
+});
+
+it("leaves no pane of a preview faded once it hides by itself", async () => {
+  const [from, to] = [document.createElement("div"), document.createElement("div")];
+  document.body.append(from, to);
+  swapPages(from, to);
+  from.getAnimations()[0]!.finish();
+  await vi.waitFor(() => expect(from.getAnimations()).toEqual([]));
+  expect(getComputedStyle(from).opacity).toBe("1");
+  from.remove();
+  to.remove();
 });
 
 it("cuts on Instant", async () => {

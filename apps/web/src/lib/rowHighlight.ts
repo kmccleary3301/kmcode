@@ -7,6 +7,10 @@ let flight: { readonly node: HTMLElement; readonly move: Animation; readonly fil
 const planeOf = (row: HTMLElement) =>
   row.closest<HTMLElement>('[data-slot="scroll-area-viewport"], [data-row-plane]');
 
+/** Which list a row is in. A page over the app has its own, and the one under it stands still. */
+export const rowList = (row: HTMLElement) =>
+  row.dataset.settingsSection === undefined ? "threads" : "settings";
+
 /**
  * Carries the selected row's fill to the row chosen next. Both rows are bare on the way, and the
  * chosen one takes over its own fill when it lands. See `data-page-choosing` in the styles.
@@ -38,7 +42,8 @@ export function glideHighlight(from: HTMLElement | null, to: HTMLElement) {
   Object.assign(node.style, place(end));
   plane.prepend(node);
   const root = to.ownerDocument.documentElement;
-  root.toggleAttribute("data-row-gliding", true);
+  root.dataset.rowGliding = rowList(to);
+  to.dataset.rowAwaits = "";
   const origin = start ?? end;
   const move = node.animate(
     [
@@ -55,6 +60,7 @@ export function glideHighlight(from: HTMLElement | null, to: HTMLElement) {
   flight = { node, move, fill };
   move.onfinish = move.oncancel = () => {
     node.remove();
+    delete to.dataset.rowAwaits;
     if (flight?.node !== node) return;
     flight = null;
     // The row takes over in the same frame, so its own fade must not run.

@@ -10111,6 +10111,7 @@
   "c0fc97d53012261d": "Coller un code",
   "87bf5fac913854c3": "Approbation…",
   "ff2be1207818c3c8": "Choisissez ce qu’il peut faire",
+  "aa8791fa95c87432": "Saisissez un code de connexion",
   "0c4ec0d50bf9f420": ["Approuver ", ["level"]],
   "64a47e3d433dc74c": "Refus…",
   "1017e5f07acb58b8": "Fermez cette page et relancez la connexion depuis votre agent.",
@@ -14300,7 +14301,9 @@
   "e97ae06dbdd1bb66": "Accès",
   "11940688ec3a7047": "Connexion",
   "f5ccb1b5c018dcf4": "Connectez-vous d’abord à un environnement.",
-  "035b7343f23df8b2": "T3 Connect n’est pas disponible dans cette version.",
+  "0433d09e488ada99": ["Connectez-vous d’abord à ", ["environment"], "."],
+  "dfeb121b3d5b58c6": ["Mettez à jour T3 Code sur ", ["environment"]],
+  "c9891dc3d7c338f5": "URL",
   "3086b6040d9dca6a": "Que peut faire l’app ?",
   "b3ef59c48894e675": ["Que peut faire ", ["app"], " ?"],
   "d3be0244005cb3ff": "Exécute des commandes et modifie des fichiers sans demander",
@@ -14323,8 +14326,6 @@
     ["environment"],
     ". Chaque app nécessite toujours votre approbation."
   ],
-  "0433d09e488ada99": ["Connectez-vous d’abord à ", ["environment"], "."],
-  "dfeb121b3d5b58c6": ["Mettez à jour T3 Code sur ", ["environment"]],
   "77270e69fabec88c": [
     "Cet appareil a besoin de l’autorisation Voir le relais sur ",
     ["environment"],
@@ -14345,7 +14346,6 @@
     ["app"],
     " ouvre la page de connexion, choisissez ce qu’elle peut faire et approuvez avec votre compte T3 Connect."
   ],
-  "c9891dc3d7c338f5": "URL",
   "1f2cb8dd96ddd135": "Message",
   "0ecdc77e7853ea0b": ["Aide de ", ["app"]],
   "381072ded9878d44": "Retour aux commandes",
@@ -14363,6 +14363,7 @@
   "dc6557ee6c13281b": ["Expire ", ["time"], " · usage unique"],
   "a25aa3b0fd78e5ae": ["Copier ", ["label"]],
   "af036929f69c9eca": ["Associé : ", ["environments"]],
+  "3c790ccee0ff3a4f": "Collez le code sur la page de connexion ouverte par l’app.",
   "9ec433045537acfc": "Vérifier à nouveau",
   "88f60e3d23ebcdd8": "Vérification de T3 Connect…",
   "5492129175e04f8d": "Votre compte T3 Connect n’a plus de tunnels.",

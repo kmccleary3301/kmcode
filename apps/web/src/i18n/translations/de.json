@@ -10128,6 +10128,7 @@
   "c0fc97d53012261d": "Code einfügen",
   "87bf5fac913854c3": "Wird genehmigt…",
   "ff2be1207818c3c8": "Wähle, was es tun darf",
+  "aa8791fa95c87432": "Anmeldecode eingeben",
   "0c4ec0d50bf9f420": [["level"], " genehmigen"],
   "64a47e3d433dc74c": "Wird abgelehnt…",
   "1017e5f07acb58b8": "Schließe diese Seite und starte die Anmeldung erneut über deinen Agenten.",
@@ -14345,7 +14346,9 @@
   "e97ae06dbdd1bb66": "Zugriff",
   "11940688ec3a7047": "Verbinden",
   "f5ccb1b5c018dcf4": "Verbinde dich zuerst mit einer Umgebung.",
-  "035b7343f23df8b2": "T3 Connect ist in diesem Build nicht verfügbar.",
+  "0433d09e488ada99": ["Verbinde dich zuerst mit ", ["environment"], "."],
+  "dfeb121b3d5b58c6": ["T3 Code auf ", ["environment"], " aktualisieren"],
+  "c9891dc3d7c338f5": "URL",
   "3086b6040d9dca6a": "Was kann die App?",
   "b3ef59c48894e675": ["Was darf ", ["app"], " tun?"],
   "d3be0244005cb3ff": "Führt Befehle aus und bearbeitet Dateien, ohne zu fragen",
@@ -14368,8 +14371,6 @@
     ["environment"],
     " diese Adresse. Jede App braucht trotzdem deine Genehmigung."
   ],
-  "0433d09e488ada99": ["Verbinde dich zuerst mit ", ["environment"], "."],
-  "dfeb121b3d5b58c6": ["T3 Code auf ", ["environment"], " aktualisieren"],
   "77270e69fabec88c": [
     "Dieses Gerät braucht die Berechtigung „Relay anzeigen“ auf ",
     ["environment"],
@@ -14390,7 +14391,6 @@
     ["app"],
     " die Anmeldeseite öffnet, wähle, was es tun darf, und genehmige mit deinem T3-Connect-Konto."
   ],
-  "c9891dc3d7c338f5": "URL",
   "1f2cb8dd96ddd135": "Nachricht",
   "0ecdc77e7853ea0b": ["Hilfe zu ", ["app"]],
   "381072ded9878d44": "Zurück zu den Befehlen",
@@ -14412,6 +14412,7 @@
   "dc6557ee6c13281b": ["Läuft ", ["time"], " ab · einmalig"],
   "a25aa3b0fd78e5ae": [["label"], " kopieren"],
   "af036929f69c9eca": ["Verknüpft: ", ["environments"]],
+  "3c790ccee0ff3a4f": "Füge den Code auf der Anmeldeseite ein, die die App öffnet.",
   "9ec433045537acfc": "Erneut prüfen",
   "88f60e3d23ebcdd8": "T3 Connect wird geprüft…",
   "5492129175e04f8d": "Dein T3-Connect-Konto hat keine Tunnel mehr.",

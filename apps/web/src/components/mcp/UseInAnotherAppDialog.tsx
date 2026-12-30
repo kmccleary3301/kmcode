@@ -5,6 +5,7 @@ import {
   managedCapabilityDenial,
   managedRuntimeModeDenial,
 } from "@t3tools/client-runtime/contract-labels";
+import { localEnvironmentMcpUrl } from "@t3tools/client-runtime/connection";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import {
   AuthAccessWriteScope,
@@ -77,18 +78,55 @@ export function UseInAnotherAppDialog({ requested }: { readonly requested: Envir
           <>
             <WizardHeader title={title} />
             <WizardPanel>
-              <GateMessage
-                title={
-                  environment === null
-                    ? gt`Connect to an environment first.`
-                    : gt`T3 Connect is not available in this build.`
-                }
-              />
+              {environment === null ? (
+                <GateMessage title={gt`Connect to an environment first.`} />
+              ) : (
+                <DirectConnect key={environment.environmentId} environment={environment} />
+              )}
             </WizardPanel>
           </>
         )}
       </WizardPopup>
     </Dialog>
+  );
+}
+
+/** A build without T3 Connect has no public address, so the app signs in at the environment's own. */
+function DirectConnect({ environment }: { readonly environment: EnvironmentPresentation }) {
+  const gt = useGT();
+  const levels = useGrantableLevels(environment);
+  const [picked, setPicked] = useState<AuthMcpClientAccess | null>(null);
+  const access = picked ?? defaultLevel(levels);
+  const { label: name, serverConfig } = environment;
+  if (environment.connection.phase !== "connected" || serverConfig === null) {
+    return <GateMessage title={gt`Connect to ${{ environment: name }} first.`} />;
+  }
+  if (serverConfig.environment.capabilities.mcpApprovalCodes !== true) {
+    return <GateMessage title={gt`Update T3 Code on ${{ environment: name }}`} />;
+  }
+  const mcpUrl = localEnvironmentMcpUrl({ entry: environment.entry });
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-muted-foreground">
+        <T>Paste the code on the sign-in page the app opens.</T>
+      </p>
+      {mcpUrl === null ? null : <CopyRow label={gt`URL`} value={mcpUrl} />}
+      <AccessChoice
+        heading={gt`What can the app do?`}
+        access={access}
+        levels={levels}
+        onPick={setPicked}
+      />
+      {access === null ? null : (
+        <ApprovalCode
+          key={access}
+          environmentId={environment.environmentId}
+          name={name}
+          access={access}
+        />
+      )}
+      <LinkedLine environment={environment} access={access} />
+    </div>
   );
 }
 
@@ -115,7 +153,7 @@ function Wizard({
   const [step, setStep] = useState<Step>(0);
   const [choice, setChoice] = useState<Choice | null>(null);
   const [picked, setPicked] = useState<AuthMcpClientAccess | null>(null);
-  const access = picked ?? DEFAULT_LEVELS.find((level) => levels.get(level) === undefined) ?? null;
+  const access = picked ?? defaultLevel(levels);
   const open = gate.gate.kind === "open";
   // The level is picked on the sign-in page, so the wizard neither asks for it nor needs a code.
   const hostedApproval =
@@ -145,28 +183,12 @@ function Wizard({
         ) : step === 0 ? (
           <AppStep choice={choice} onChoose={setChoice} />
         ) : step === 1 ? (
-          <section className="space-y-3">
-            <h3 className="text-sm font-medium">{levelsHeading}</h3>
-            <RadioGroup
-              aria-label={levelsHeading}
-              value={access}
-              onValueChange={(value) => setPicked(value as AuthMcpClientAccess)}
-            >
-              {AuthMcpClientAccess.literals.map((level) => (
-                <AccessOption
-                  key={level}
-                  access={level}
-                  selected={level === access}
-                  disabledReason={levels.get(level)}
-                  description={
-                    level === "full-access"
-                      ? gt`Runs commands and edits files without asking`
-                      : null
-                  }
-                />
-              ))}
-            </RadioGroup>
-          </section>
+          <AccessChoice
+            heading={levelsHeading}
+            access={access}
+            levels={levels}
+            onPick={setPicked}
+          />
         ) : choice !== null && (hostedApproval || access !== null) ? (
           <ConnectStep
             environment={environment}
@@ -200,6 +222,42 @@ function Wizard({
   );
 }
 
+function AccessChoice({
+  heading,
+  access,
+  levels,
+  onPick,
+}: {
+  readonly heading: string;
+  readonly access: AuthMcpClientAccess | null;
+  readonly levels: GrantableLevels;
+  readonly onPick: (level: AuthMcpClientAccess) => void;
+}) {
+  const gt = useGT();
+  return (
+    <section className="space-y-3">
+      <h3 className="text-sm font-medium">{heading}</h3>
+      <RadioGroup
+        aria-label={heading}
+        value={access}
+        onValueChange={(value) => onPick(value as AuthMcpClientAccess)}
+      >
+        {AuthMcpClientAccess.literals.map((level) => (
+          <AccessOption
+            key={level}
+            access={level}
+            selected={level === access}
+            disabledReason={levels.get(level)}
+            description={
+              level === "full-access" ? gt`Runs commands and edits files without asking` : null
+            }
+          />
+        ))}
+      </RadioGroup>
+    </section>
+  );
+}
+
 /** The level the Access step starts at: Auto, else the next one down that can be granted. */
 const DEFAULT_LEVELS: readonly AuthMcpClientAccess[] = [
   "auto",
@@ -207,6 +265,11 @@ const DEFAULT_LEVELS: readonly AuthMcpClientAccess[] = [
   "approval-required",
   "read-only",
 ];
+
+type GrantableLevels = ReturnType<typeof useGrantableLevels>;
+
+const defaultLevel = (levels: GrantableLevels) =>
+  DEFAULT_LEVELS.find((level) => levels.get(level) === undefined) ?? null;
 
 /** Why each level cannot be granted on this environment; absent when it can. */
 function useGrantableLevels(environment: EnvironmentPresentation) {

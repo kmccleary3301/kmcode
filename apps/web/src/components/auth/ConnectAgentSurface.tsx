@@ -269,11 +269,10 @@ export function McpConsent({
   }
 
   const { details } = loaded;
-  const canApprove =
-    armed &&
-    pending === null &&
-    access !== null &&
-    resolveApprovalDecision({ code: pairingCode, access, details }) !== null;
+  const decision =
+    access === null ? null : resolveApprovalDecision({ code: pairingCode, access, details });
+  const canApprove = armed && pending === null && decision !== null;
+  const needsCode = acceptsCode && access !== null && decision === null;
   // A code from "Use T3 Code in another app" names its level, so the page does not ask again.
   const codeAccess = parseMcpApprovalCode(pairingCode)?.access;
   const approveLevel = codeAccess ?? access;
@@ -419,7 +418,9 @@ export function McpConsent({
               ? gt`Approving…`
               : approveLevel === null
                 ? gt`Choose what it may do`
-                : gt`Approve ${{ level: messages(accessConfig[approveLevel].label) }}`}
+                : needsCode
+                  ? gt`Enter a sign-in code`
+                  : gt`Approve ${{ level: messages(accessConfig[approveLevel].label) }}`}
           </Button>
           <Button
             disabled={pending !== null}

@@ -432,6 +432,8 @@ function WorkingControl(props: FloatingWorkingControlProps) {
                   horizontal
                   showsHorizontalScrollIndicator={false}
                   bounces={false}
+                  // It takes its next width at once. The capsule around it clips what leaves.
+                  style={{ overflow: "visible" }}
                   contentContainerStyle={{ alignItems: "center" }}
                 >
                   {capsuleContent}

@@ -1,7 +1,7 @@
 import { keyboardPageChange } from "../../features/layout/workspace/page-input";
 import { PAGE_FADE } from "../../features/layout/workspace/page-transitions";
 import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Platform, StyleSheet, View, type ViewProps } from "react-native";
+import { Platform, StyleSheet, View, type ViewInstance, type ViewProps } from "react-native";
 import Animated, {
   FadeIn,
   FadeOut,
@@ -340,10 +340,31 @@ export const CLOCK_IN = FadeIn.duration(MOBILE_MOTION.swap)
   .delay(SWAP_LEAD)
   .easing(MOBILE_EASING.appear)
   .reduceMotion(ReduceMotion.Never);
+/** The same between two others, once the last of them has made way. */
+export const RESULT_IN = FadeIn.duration(MOBILE_MOTION.swap)
+  .delay(SWAP_LEAD * 2)
+  .easing(MOBILE_EASING.appear)
+  .reduceMotion(ReduceMotion.Never);
 
 type ContentValue = ContentKey | { readonly ios: string; readonly android: string };
 function contentKey(value: ContentValue): ContentKey {
   return typeof value === "object" ? `${value.ios}:${value.android}` : value;
+}
+
+/** The same words around another count, or the same start. Anything else would cross into a smear. */
+function nearlySame(a: ContentValue, b: ContentValue) {
+  const [one, other] = [a, b].map((value) => String(contentKey(value)).replace(/\d+/g, "#"));
+  return one!.startsWith(other!) || other!.startsWith(one!);
+}
+
+function createMeasuredWidth() {
+  let width: number | undefined;
+  return {
+    get: () => width,
+    set: (next: number) => {
+      width = next;
+    },
+  };
 }
 
 // What leaves stays until its own fade is over, also when the next change lands meanwhile.
@@ -353,6 +374,7 @@ export function MotionSwap<T extends ContentValue>({
   from,
   fromLevel = 1,
   waitForLayout = false,
+  loose = false,
   children,
   icon = false,
   blend = false,
@@ -367,29 +389,33 @@ export function MotionSwap<T extends ContentValue>({
   readonly fromLevel?: number;
   /** Keep the previous full-width row until the incoming row has a measured height. */
   readonly waitForLayout?: boolean;
+  /** `from` is short, and can be wider than what takes its place. */
+  readonly loose?: boolean;
   readonly children: (value: T) => ReactNode;
   readonly icon?: boolean;
-  /** Nearly the same text, such as a count. It crosses over, so what both have never dims. */
+  /** A text that crosses over to one that is nearly the same, so what both have never dims. */
   readonly blend?: boolean;
   readonly roll?: boolean;
   /** The slot ends its row, so what leaves keeps its right edge. */
   readonly end?: boolean;
 }) {
   const [ready, setReady] = useState(!waitForLayout);
-  const [shown, setShown] = useState<{ readonly current: T; readonly leaving: readonly T[] }>({
-    current: from ?? value,
-    leaving: [],
-  });
+  const [shown, setShown] = useState<{
+    readonly current: T;
+    readonly leaving: readonly T[];
+    readonly near: boolean;
+  }>({ current: from ?? value, leaving: [], near: true });
   if (contentKey(shown.current) !== contentKey(value))
     setShown({
       current: value,
+      near: nearlySame(shown.current, value),
       leaving: [...shown.leaving, shown.current].filter(
         (key) => contentKey(key) !== contentKey(value),
       ),
     });
   const finish = useCallback((gone: ContentKey) => {
     setShown((now) => ({
-      current: now.current,
+      ...now,
       leaving: now.leaving.filter((key) => contentKey(key) !== gone),
     }));
   }, []);
@@ -403,16 +429,11 @@ export function MotionSwap<T extends ContentValue>({
           initial={shown.leaving.length === 0}
           level={from !== undefined && contentKey(key) === contentKey(from) ? fromLevel : 1}
           fullWidth={waitForLayout}
-          onLayout={
-            !ready && contentKey(key) === contentKey(value)
-              ? (event) => {
-                  if (event.nativeEvent.layout.height > 0) setReady(true);
-                }
-              : undefined
-          }
+          loose={loose}
+          onReady={setReady}
           ready={ready}
           icon={icon}
-          blend={blend}
+          blend={blend && shown.near}
           roll={roll}
           end={end}
           finish={finish}
@@ -432,6 +453,8 @@ const SwapContent = memo(
   (_, next) => !next.current,
 );
 
+const LOOSE = { start: 0, end: -240 } as const;
+
 function SwapLayer({
   id,
   current,
@@ -439,7 +462,8 @@ function SwapLayer({
   level,
   ready,
   fullWidth,
-  onLayout,
+  loose,
+  onReady,
   icon,
   blend,
   roll,
@@ -453,7 +477,8 @@ function SwapLayer({
   readonly level: number;
   readonly ready: boolean;
   readonly fullWidth: boolean;
-  readonly onLayout: ViewProps["onLayout"];
+  readonly loose: boolean;
+  readonly onReady: (ready: true) => void;
   readonly icon: boolean;
   readonly blend: boolean;
   readonly roll: boolean;
@@ -463,12 +488,18 @@ function SwapLayer({
 }) {
   const { reduced } = useMobileMotion();
   const progress = useSharedValue(initial ? 1 : current ? 0 : level);
-  const natural = useRef<number | undefined>(undefined);
-  const [width, setWidth] = useState<number>();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an outgoing layer is measured in the width of the new label, which cuts a longer one to "Wo…"
+  const layer = useRef<ViewInstance>(null);
+  // An outgoing layer is laid out in the width of the new label, which cuts a longer one to "Wo…".
+  // Its own width has to come in the same commit, or one frame shows that.
+  const [natural] = useState(createMeasuredWidth);
+  const width = current || fullWidth ? undefined : natural.get();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a layout event waits until JavaScript is free, and the room for the new row would stand empty that long
   useLayoutEffect(() => {
-    setWidth(current || fullWidth ? undefined : natural.current);
-  }, [current, fullWidth]);
+    if (ready || !current) return;
+    layer.current?.measure((_x, _y, _width, height) => {
+      if (height > 0) onReady(true);
+    });
+  }, [current, onReady, ready]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the two UI-thread layers and retires only the layer that finished fading
   useLayoutEffect(() => {
     if (initial || !ready) return;
@@ -502,15 +533,18 @@ function SwapLayer({
   }));
   return (
     <Animated.View
+      ref={layer}
       onLayout={(event) => {
-        if (current) natural.current = event.nativeEvent.layout.width;
-        onLayout?.(event);
+        const { width: laid, height } = event.nativeEvent.layout;
+        if (current) natural.set(laid);
+        if (current && !ready && height > 0) onReady(true);
       }}
       pointerEvents={current && fullWidth ? "box-none" : "none"}
       aria-hidden={!current}
       style={[
         !current && { position: "absolute", width },
         !current && fullWidth && { left: 0, right: 0 },
+        !current && loose && width === undefined && LOOSE,
         !current && end && { right: 0 },
         style,
       ]}

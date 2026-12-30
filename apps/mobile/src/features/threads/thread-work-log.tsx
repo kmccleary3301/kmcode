@@ -1792,9 +1792,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               ) : null}
               {minimal ? (
                 canExpand && expanded ? (
-                  <View className="ms-auto">
+                  <Animated.View entering={reduced ? undefined : CLOCK_IN} className="ms-auto">
                     <TranscriptCaret expanded />
-                  </View>
+                  </Animated.View>
                 ) : null
               ) : (
                 <View className="h-4 w-4 items-center justify-center">

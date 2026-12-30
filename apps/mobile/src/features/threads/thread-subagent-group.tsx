@@ -28,7 +28,7 @@ import { MOBILE_MOTION } from "../../lib/designTokens";
 import { MOBILE_EASING } from "../../lib/easing";
 import { MINIMAL_WORK_ROW_HEIGHT } from "../../lib/layout";
 import {
-  CLOCK_IN,
+  RESULT_IN,
   FADE_IN,
   MotionSwap,
   SHORT_FADE_IN,
@@ -443,6 +443,7 @@ function Launch({
               </MotionSwap>
               <Animated.View layout={reduced ? undefined : STEP_SLIDE}>
                 <MotionSwap
+                  loose
                   value="agents"
                   from={step && !reduced ? "launch" : undefined}
                   fromLevel={launch?.level}
@@ -469,7 +470,10 @@ function Launch({
                 </MotionSwap>
               </Animated.View>
               {alert ? (
-                <Animated.View entering={reduced ? undefined : CLOCK_IN}>
+                <Animated.View
+                  entering={reduced ? undefined : RESULT_IN}
+                  layout={reduced ? undefined : STEP_SLIDE}
+                >
                   <Text
                     className={
                       counts.failed
@@ -482,7 +486,9 @@ function Launch({
                 </Animated.View>
               ) : null}
             </View>
-            <AgentCaret open={open} side />
+            <Animated.View layout={reduced ? undefined : STEP_SLIDE}>
+              <AgentCaret open={open} side />
+            </Animated.View>
           </View>
         </InkPressable>
       </Animated.View>

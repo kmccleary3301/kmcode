@@ -105,6 +105,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as HostReadiness from "../background/HostReadiness.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as DeviceHost from "../device/DeviceHost.ts";
 import * as DeviceService from "../device/DeviceService.ts";
@@ -519,6 +520,7 @@ const layerScheduledTasksForCleanup = RuntimeLayer.layerScheduledTask.pipe(
       ServerSecretStore.layer,
       SecretResolver.layer,
       Scheduler.layer,
+      HostReadiness.layerTest(),
       layerTerminalManagerTest,
       ProviderRegistry.layerEmpty,
     ),

@@ -43,6 +43,7 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as HostReadiness from "../background/HostReadiness.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
@@ -206,6 +207,7 @@ const makeLayer = (
             }),
         }),
         layerProjectionStore,
+        HostReadiness.layerTest(),
         ServerSettings.layerTest({ autoResumeLimitedThreads: true }),
       ),
     ),

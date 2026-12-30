@@ -28,6 +28,7 @@ export * from "./checkpointDiff.ts";
 export * from "./model.ts";
 export * from "./keybindings.ts";
 export * from "./server.ts";
+export * from "./embedOrigins.ts";
 export * from "./settings.ts";
 export * from "./productIdentity.ts";
 export * from "./managedPolicy.ts";

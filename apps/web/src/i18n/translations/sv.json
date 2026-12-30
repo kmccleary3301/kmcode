@@ -14269,7 +14269,6 @@
   "e97ae06dbdd1bb66": "Åtkomst",
   "11940688ec3a7047": "Anslut",
   "f5ccb1b5c018dcf4": "Anslut till en miljö först.",
-  "035b7343f23df8b2": "T3 Connect är inte tillgängligt i den här versionen.",
   "3086b6040d9dca6a": "Vad får appen göra?",
   "b3ef59c48894e675": ["Vad kan ", ["app"], " göra?"],
   "d3be0244005cb3ff": "Kör kommandon och redigerar filer utan att fråga",
@@ -24849,5 +24848,17 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "aa8791fa95c87432": "Ange en inloggningskod",
+  "b42abef133daf48c": "Det gick inte att ändra Aperture-projektet",
+  "3c790ccee0ff3a4f": "Klistra in koden på inloggningssidan som appen öppnar.",
+  "17abd1d027d4f4fe": [
+    ["address"],
+    " is not an exact address. Use one like https://aperture.example.com, with no path or wildcard. http:// works only for localhost and 127.0.0.1."
+  ],
+  "3167dea0c333f00c": ["Enter at most ", ["max"], " addresses."],
+  "6b40e7b22e0f1c70": "Pages that may show KM Code",
+  "79606283e46df995": "Web addresses that may show KM Code inside them, one per line. People using those pages can act in KM Code, including approving what agents ask to do. Reload the page after a change.",
+  "9862d1bb681af869": "Clear pages that may show KM Code",
+  "81e23d46acdcd0f8": "Mixed. Enter addresses to apply to all selected targets."
 }

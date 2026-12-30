@@ -166,6 +166,25 @@ describe("resolveInitialServerAuthGateState", () => {
     expect(testApi.calls.browserSession).toEqual([{ credential: "desktop-bootstrap-token" }]);
   });
 
+  it("tells the server when it signs in from inside a frame", async () => {
+    const testApi = await installAuthApi({
+      session: () => authenticatedSession(LOOPBACK_AUTH),
+      browserSession: () => Effect.succeed(browserSession(["orchestration:read"])),
+    });
+    const testWindow = installTestBrowser("http://localhost/");
+    const { submitServerAuthCredential } = await import("./environments/primary");
+
+    vi.stubGlobal("window", Object.assign(testWindow, { self: testWindow, top: testWindow }));
+    await submitServerAuthCredential("first");
+    vi.stubGlobal("window", Object.assign(testWindow, { top: {} }));
+    await submitServerAuthCredential("second");
+
+    expect(testApi.calls.browserSession).toEqual([
+      { credential: "first" },
+      { credential: "second", framed: true },
+    ]);
+  });
+
   it("retries the desktop bootstrap while the backend is still unreachable", async () => {
     const nextSession = sequence(
       unauthenticatedSession(DESKTOP_AUTH),

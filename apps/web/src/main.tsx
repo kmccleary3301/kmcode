@@ -11,6 +11,9 @@ import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
 
+// A page that shows the app in a frame cannot see for itself whether the browser let it load.
+if (window.self !== window.top) window.parent.postMessage("t3code:frame-loaded", "*");
+
 const stopTrackingKeyboardLayout = trackKeyboardLayout();
 import.meta.hot?.dispose(stopTrackingKeyboardLayout);
 

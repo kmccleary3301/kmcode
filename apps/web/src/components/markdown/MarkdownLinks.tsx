@@ -16,6 +16,7 @@ import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import { mediaKindFromPath } from "@t3tools/shared/filePreview";
+import { parseApertureObjectHref } from "@t3tools/shared/apertureLinks";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
 import {
@@ -54,6 +55,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ContextChip } from "../ContextChip";
 import { useNativeFileDrag } from "../../useNativeFileDrag";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { ApertureObjectChip } from "../chat/ApertureObjectChip";
 import { AssistantCitationChip } from "../chat/AssistantCitationChip";
 import { MarkdownThreadLink } from "../chat/MarkdownThreadLink";
 import { FileTagChipContent } from "../chat/FileTagChip";
@@ -1048,6 +1050,21 @@ export function MarkdownAnchor({
         )}
       </a>
     );
+    const aperture = serverConfig?.settings?.aperture;
+    const apertureWebUrl = aperture?.enabled ? aperture.webUrl : "";
+    const aperturePath = href ? parseApertureObjectHref(href, apertureWebUrl) : null;
+    if (href && aperturePath !== null && environmentId && plainText.trim()) {
+      const writtenAsUrl = parseApertureObjectHref(plainText, apertureWebUrl) !== null;
+      return (
+        <ApertureObjectChip
+          environmentId={environmentId}
+          path={aperturePath}
+          href={href}
+          label={writtenAsUrl ? null : plainText}
+          link={link}
+        />
+      );
+    }
     if (!faviconHost || !href) {
       return link;
     }

@@ -126,7 +126,20 @@ export function readAuthorizationRequest(): AuthMcpAuthorizationRequest {
 }
 
 export function ConnectAgentSurface() {
+  const gt = useGT();
   const [authorization] = useState(readAuthorizationRequest);
+  // The app can open this page itself inside a frame, where the server's frame ban does not reach.
+  const [framed] = useState(() => window.top !== window.self);
+  if (framed) {
+    return (
+      <AuthSurfaceShell>
+        <ConnectAgentHeading
+          title={gt`Open this page in its own window`}
+          description={gt`For your safety, agent sign-ins cannot be approved inside another site.`}
+        />
+      </AuthSurfaceShell>
+    );
+  }
   return <McpConsent authorization={authorization} transport={primaryTransport} acceptsCode />;
 }
 
@@ -256,11 +269,10 @@ export function McpConsent({
   }
 
   const { details } = loaded;
-  const canApprove =
-    armed &&
-    pending === null &&
-    access !== null &&
-    resolveApprovalDecision({ code: pairingCode, access, details }) !== null;
+  const decision =
+    access === null ? null : resolveApprovalDecision({ code: pairingCode, access, details });
+  const canApprove = armed && pending === null && decision !== null;
+  const needsCode = acceptsCode && access !== null && decision === null;
   // A code from "Use T3 Code in another app" names its level, so the page does not ask again.
   const codeAccess = parseMcpApprovalCode(pairingCode)?.access;
   const approveLevel = codeAccess ?? access;
@@ -406,7 +418,9 @@ export function McpConsent({
               ? gt`Approving…`
               : approveLevel === null
                 ? gt`Choose what it may do`
-                : gt`Approve ${{ level: messages(accessConfig[approveLevel].label) }}`}
+                : needsCode
+                  ? gt`Enter a sign-in code`
+                  : gt`Approve ${{ level: messages(accessConfig[approveLevel].label) }}`}
           </Button>
           <Button
             disabled={pending !== null}

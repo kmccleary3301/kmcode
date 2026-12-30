@@ -13598,7 +13598,6 @@
   "e97ae06dbdd1bb66": "액세스",
   "11940688ec3a7047": "연결",
   "f5ccb1b5c018dcf4": "먼저 환경에 연결하세요.",
-  "035b7343f23df8b2": "이 빌드에서는 T3 Connect를 사용할 수 없습니다.",
   "3086b6040d9dca6a": "앱으로 무엇을 할 수 있나요?",
   "b3ef59c48894e675": [["app"], "에 무엇을 허용할까요?"],
   "d3be0244005cb3ff": "확인 없이 명령을 실행하고 파일을 편집합니다",
@@ -23797,5 +23796,17 @@
   "8a7fde7c3ead39fc": "검토 가이드 준비됨",
   "6d7f7e9d1c304fbf": "검토 가이드 실패",
   "3c0251c48f1b09b1": "가이드 열기",
-  "f105ebba00bd4f07": "검토 가이드를 시작할 수 없습니다"
+  "f105ebba00bd4f07": "검토 가이드를 시작할 수 없습니다",
+  "aa8791fa95c87432": "로그인 코드 입력",
+  "b42abef133daf48c": "Aperture 프로젝트를 변경하지 못했습니다",
+  "3c790ccee0ff3a4f": "앱이 여는 로그인 페이지에 코드를 붙여 넣으세요.",
+  "17abd1d027d4f4fe": [
+    ["address"],
+    " is not an exact address. Use one like https://aperture.example.com, with no path or wildcard. http:// works only for localhost and 127.0.0.1."
+  ],
+  "3167dea0c333f00c": ["Enter at most ", ["max"], " addresses."],
+  "6b40e7b22e0f1c70": "Pages that may show KM Code",
+  "79606283e46df995": "Web addresses that may show KM Code inside them, one per line. People using those pages can act in KM Code, including approving what agents ask to do. Reload the page after a change.",
+  "9862d1bb681af869": "Clear pages that may show KM Code",
+  "81e23d46acdcd0f8": "Mixed. Enter addresses to apply to all selected targets."
 }

@@ -100,7 +100,7 @@ import {
   managedRuntimeModeCeilingMessage,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
+import { threadToolOverridesEqual, withApertureProject } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -774,6 +774,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.tag.set":
     case "thread.group.set":
     case "thread.tool-overrides.set":
+    case "thread.aperture-project.set":
     case "thread.visit":
     case "thread.mark-unread":
     case "thread.metadata.update":
@@ -4951,6 +4952,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.tag.set"
           | "thread.group.set"
           | "thread.tool-overrides.set"
+          | "thread.aperture-project.set"
           | "thread.active.reorder"
           | "thread.mark-unread"
           | "thread.metadata.update"
@@ -5818,8 +5820,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: thread.updatedAt,
           };
         }
-        case "thread.tool-overrides.set":
-          return { ...thread, toolOverrides: command.toolOverrides };
+        case "thread.tool-overrides.set": {
+          // The project has its own command, and older clients do not know the field: absent keeps it.
+          const aperture = thread.toolOverrides?.aperture;
+          return {
+            ...thread,
+            toolOverrides: { ...(aperture && { aperture }), ...command.toolOverrides },
+          };
+        }
+        case "thread.aperture-project.set":
+          return {
+            ...thread,
+            toolOverrides: withApertureProject(thread.toolOverrides, command.aperture),
+          };
         case "thread.group.set":
           return groupSnoozedUntil === null
             ? { ...thread, group: command.group }
@@ -6412,6 +6425,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.group.set":
           return "thread.tags-updated" as const;
         case "thread.tool-overrides.set":
+        case "thread.aperture-project.set":
           return "thread.tool-overrides-updated" as const;
         case "thread.mark-unread":
           return "thread.marked-unread" as const;
@@ -18389,6 +18403,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.tag.set":
       case "thread.group.set":
       case "thread.tool-overrides.set":
+      case "thread.aperture-project.set":
       case "thread.mark-unread":
       case "thread.link.pin":
       case "thread.link.unpin":

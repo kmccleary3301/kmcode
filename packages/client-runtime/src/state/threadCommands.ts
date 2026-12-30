@@ -58,6 +58,7 @@ import {
   setThreadInteractionMode,
   setThreadRuntimeMode,
   setThreadGroup,
+  setThreadApertureProject,
   setThreadToolOverrides,
   pinThread,
   reorderPinnedThread,
@@ -460,6 +461,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     setToolOverrides: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-tool-overrides",
       execute: setThreadToolOverrides,
+      scheduler,
+      concurrency,
+    }),
+    setApertureProject: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-aperture-project",
+      execute: setThreadApertureProject,
       scheduler,
       concurrency,
     }),

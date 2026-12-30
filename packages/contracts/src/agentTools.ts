@@ -144,6 +144,15 @@ export type DisabledSkills = typeof DisabledSkills.Type;
 export const DisabledSkillsProjectOverride = Schema.Record(TrimmedNonEmptyString, Schema.Boolean);
 export type DisabledSkillsProjectOverride = typeof DisabledSkillsProjectOverride.Type;
 
+const ApertureScopeName = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
+
+/** One Aperture project. */
+export const ApertureProjectRef = Schema.Struct({
+  entity: ApertureScopeName,
+  project: ApertureScopeName,
+});
+export type ApertureProjectRef = typeof ApertureProjectRef.Type;
+
 /**
  * A thread's own switches, by name. `true` turns a server or skill on for the
  * thread even where settings have it off; `false` turns it off. An absent
@@ -153,6 +162,11 @@ export type DisabledSkillsProjectOverride = typeof DisabledSkillsProjectOverride
 export const ThreadToolOverrides = Schema.Struct({
   mcpServers: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, Schema.Boolean)),
   skills: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, Schema.Boolean)),
+  /**
+   * The project the thread's Aperture tools use; absent uses the settings' default. The tools
+   * read it on each call, so a change reaches a running session.
+   */
+  aperture: Schema.optionalKey(ApertureProjectRef),
 });
 export type ThreadToolOverrides = typeof ThreadToolOverrides.Type;
 

@@ -14351,7 +14351,6 @@
   "e97ae06dbdd1bb66": "Acesso",
   "11940688ec3a7047": "Conectar",
   "f5ccb1b5c018dcf4": "Conecte-se a um ambiente primeiro.",
-  "035b7343f23df8b2": "O T3 Connect não está disponível nesta versão.",
   "3086b6040d9dca6a": "O que o app pode fazer?",
   "b3ef59c48894e675": ["O que ", ["app"], " pode fazer?"],
   "d3be0244005cb3ff": "Executa comandos e edita arquivos sem perguntar",
@@ -25010,5 +25009,17 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
+  "aa8791fa95c87432": "Digite um código de login",
+  "b42abef133daf48c": "Não foi possível alterar o projeto do Aperture",
+  "3c790ccee0ff3a4f": "Cole o código na página de login que o app abrir.",
+  "17abd1d027d4f4fe": [
+    ["address"],
+    " is not an exact address. Use one like https://aperture.example.com, with no path or wildcard. http:// works only for localhost and 127.0.0.1."
+  ],
+  "3167dea0c333f00c": ["Enter at most ", ["max"], " addresses."],
+  "6b40e7b22e0f1c70": "Pages that may show KM Code",
+  "79606283e46df995": "Web addresses that may show KM Code inside them, one per line. People using those pages can act in KM Code, including approving what agents ask to do. Reload the page after a change.",
+  "9862d1bb681af869": "Clear pages that may show KM Code",
+  "81e23d46acdcd0f8": "Mixed. Enter addresses to apply to all selected targets."
 }

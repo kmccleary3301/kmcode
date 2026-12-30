@@ -5,11 +5,18 @@ import {
   ProjectId,
   requiredScopesForServerSettingsPatch,
   ServerSettings,
+  ThreadToolOverrides,
   type McpServerConfig,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyThreadToolOverrides } from "./agentTools.ts";
+import {
+  applyThreadToolOverrides,
+  parseApertureProjectRef,
+  threadToolOverridesEqual,
+  withApertureProject,
+} from "./agentTools.ts";
 import { resolveProjectSettings } from "./projectSettings.ts";
 import { applyServerSettingsPatch } from "./serverSettings.ts";
 
@@ -28,6 +35,35 @@ const supabase: McpServerConfig = {
     env: [{ name: "SUPABASE_ACCESS_TOKEN", value: "env-token", sensitive: true }],
   },
 };
+
+describe("a thread's Aperture project", () => {
+  const aperture = { entity: "research", project: "llm" };
+  const switches = { mcpServers: { github: true }, skills: { "grill-me": false } };
+
+  it("decodes beside older rows, trimmed and bounded", () => {
+    const decode = Schema.decodeUnknownSync(ThreadToolOverrides);
+    expect(decode(switches)).toEqual(switches);
+    expect(decode({ aperture: { entity: " research ", project: "llm" } })).toEqual({ aperture });
+    for (const project of ["", "  ", "x".repeat(129)]) {
+      expect(() => decode({ aperture: { entity: "research", project } })).toThrow();
+    }
+  });
+
+  it("changes alone, and needs no new session", () => {
+    const attached = withApertureProject(switches, aperture);
+    expect(attached).toEqual({ ...switches, aperture });
+    expect(withApertureProject(attached, null)).toEqual(switches);
+    expect(threadToolOverridesEqual(attached, switches)).toBe(true);
+    expect(threadToolOverridesEqual(attached, { ...attached, skills: {} })).toBe(false);
+  });
+
+  it("reads only entity/project", () => {
+    expect(parseApertureProjectRef("research/llm")).toEqual(aperture);
+    for (const text of ["", "research", "research/", "/llm", "research/llm/runs"]) {
+      expect(parseApertureProjectRef(text)).toBeNull();
+    }
+  });
+});
 
 describe("project tools overrides", () => {
   it("merges servers per name so environment servers still reach the project", () => {

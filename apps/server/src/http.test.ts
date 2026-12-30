@@ -56,6 +56,7 @@ import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
+import * as ServerSettings from "./serverSettings.ts";
 
 import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
 import * as ServerHttp from "./http.ts";
@@ -573,7 +574,10 @@ const layerFileResponse = Layer.mergeAll(
   NodeCrypto.layerDigest,
 );
 
-const makeStaticRequest = Effect.fn("HttpTest.makeStaticRequest")(function* (staticDir: string) {
+const makeStaticRequest = Effect.fn("HttpTest.makeStaticRequest")(function* (
+  staticDir: string,
+  embedOrigins: ReadonlyArray<string> = [],
+) {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const layerApp = Layer.merge(
@@ -584,6 +588,7 @@ const makeStaticRequest = Effect.fn("HttpTest.makeStaticRequest")(function* (sta
   const services = yield* Layer.build(
     HttpRouter.serve(layerApp, { disableListenLog: true }).pipe(
       Layer.provideMerge(ServerConfig.layer({ ...config, staticDir })),
+      Layer.provideMerge(ServerSettings.layerTest({ embedOrigins })),
       Layer.provideMerge(Layer.succeed(FileSystem.FileSystem, fileSystem)),
       Layer.provideMerge(NodeHttpServer.layerTest),
     ),
@@ -730,6 +735,50 @@ it.layer(
       expect(head.status).toBe(200);
       expect(head.headers["content-length"]).toBe(String(Buffer.byteLength(nextHtml)));
       expect(yield* head.text).toBe("");
+    }),
+  );
+
+  it.effect("lets only the listed addresses frame the web app", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-static-frame-" });
+      yield* fs.writeFileString(path.join(staticDir, "index.html"), "<html></html>");
+      yield* fs.writeFileString(path.join(staticDir, "app.js"), "export {};");
+      for (const origins of [
+        ["https://aperture.example.com"],
+        ["https://aperture.example.com", "http://127.0.0.1:31704"],
+      ]) {
+        const request = yield* makeStaticRequest(staticDir, origins);
+        for (const resource of ["/", "/threads/example"]) {
+          const page = yield* request(resource);
+          expect(page.headers["content-security-policy"]).toBe(
+            `frame-ancestors ${origins.join(" ")}`,
+          );
+          expect(page.headers["x-frame-options"]).toBeUndefined();
+        }
+        const script = yield* request("/app.js");
+        expect(script.headers["content-security-policy"]).toBeUndefined();
+        for (const resource of [
+          "/connect-agent",
+          "/approve-agent",
+          "/guest",
+          "/connect-agent/",
+          "//connect-agent",
+          "/threads/../connect-agent",
+          "/Connect-Agent?client_id=a",
+          "/%63onnect%2Dagent",
+          "/connect-agent%0D",
+          "/%5Cconnect-agent",
+          "/guest?share=a",
+          "/guest/a/b/c",
+        ]) {
+          const page = yield* request(resource);
+          expect(page.status, resource).toBe(200);
+          expect(page.headers["content-security-policy"], resource).toBe("frame-ancestors 'none'");
+          expect(page.headers["x-frame-options"], resource).toBe("DENY");
+        }
+      }
     }),
   );
 

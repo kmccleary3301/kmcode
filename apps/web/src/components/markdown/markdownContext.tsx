@@ -208,6 +208,9 @@ export interface ChatMarkdownComponentState {
             readonly windowsDrivePaths?: boolean;
           };
         };
+        readonly settings?: {
+          readonly aperture?: { readonly enabled: boolean; readonly webUrl: string };
+        };
       }
     | null
     | undefined;

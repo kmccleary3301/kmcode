@@ -6,6 +6,13 @@ import {
   PairingRouteSurface,
 } from "../components/auth/PairingRouteSurface";
 
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    /** The page that asked for pairing. In history state, so no link can choose where pairing leads. */
+    pairReturnTo?: string;
+  }
+}
+
 export const Route = createFileRoute("/pair")({
   beforeLoad: async ({ context }) => {
     const { authGateState } = context;
@@ -47,7 +54,7 @@ function PairRouteView() {
       auth={authGateState.auth}
       onAuthenticated={() => {
         // Recreate the connection so WebSocket and cached scopes use the new pairing cookie.
-        router.history.replace("/");
+        router.history.replace(router.history.location.state.pairReturnTo ?? "/");
         router.history.flush();
         window.location.reload();
       }}

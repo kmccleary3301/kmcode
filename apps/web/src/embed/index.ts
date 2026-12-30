@@ -1,4 +1,4 @@
-import type { EmbedHost } from "./host";
+import { createEmbedHost } from "./host";
 import type { EmbeddedApp, EmbedOptions } from "./start";
 
 export type { EmbeddedApp, EmbedOptions, EmbedTheme } from "./start";
@@ -13,25 +13,32 @@ function element(className: string, parent?: HTMLElement): HTMLElement {
   return node;
 }
 
-/** Keeps the root's theme attributes on the elements the page places elsewhere. */
-function mirrorRoot(root: HTMLElement, slots: readonly HTMLElement[]): void {
+/** Keeps the root's theme on the elements the page places elsewhere, beside what the page gave them. */
+function mirrorRoot(root: HTMLElement, slots: readonly HTMLElement[]): MutationObserver {
+  let names = new Set<string>();
+  let classes: readonly string[] = [];
   const sync = () => {
+    const nextNames = new Set(root.getAttributeNames());
+    nextNames.delete("class");
+    nextNames.delete("data-t3-embed-root");
+    const nextClasses = [...root.classList];
     for (const slot of slots) {
-      for (const name of slot.getAttributeNames()) {
-        if (name !== "data-t3-embed-slot" && !root.hasAttribute(name)) slot.removeAttribute(name);
-      }
-      for (const { name, value } of root.attributes) {
-        if (name !== "data-t3-embed-root") slot.setAttribute(name, value);
-      }
+      for (const name of names) if (!nextNames.has(name)) slot.removeAttribute(name);
+      for (const name of nextNames) slot.setAttribute(name, root.getAttribute(name) ?? "");
+      slot.classList.remove(...classes.filter((name) => !nextClasses.includes(name)));
+      slot.classList.add(...nextClasses);
     }
+    names = nextNames;
+    classes = nextClasses;
   };
   sync();
-  new MutationObserver(sync).observe(root, { attributes: true });
+  const observer = new MutationObserver(sync);
+  observer.observe(root, { attributes: true });
+  return observer;
 }
 
-function loadStyles(): Promise<void> {
+function loadStyles(link: HTMLLinkElement): Promise<void> {
   return new Promise((resolve, reject) => {
-    const link = document.createElement("link");
     link.rel = "stylesheet";
     // Written as text: Vite resolves a `new URL` beside the source, not beside the built entry.
     link.href = import.meta.url.replace(/[^/]*$/, "embed.css");
@@ -45,28 +52,44 @@ function loadStyles(): Promise<void> {
 
 let mounted: Promise<EmbeddedApp> | undefined;
 
-/** Starts the app inside the page. A page has one app, so a second call returns the first. */
+/**
+ * Starts the app inside the page. A page has one app, so a second call returns the first. A start
+ * that failed to load leaves nothing behind, and the next call tries again.
+ */
 export function mount(options: EmbedOptions): Promise<EmbeddedApp> {
-  mounted ??= start(options);
+  mounted ??= start(options).catch((error: unknown) => {
+    mounted = undefined;
+    throw error;
+  });
   return mounted;
 }
 
 async function start(options: EmbedOptions): Promise<EmbeddedApp> {
   const root = element(ROOT_CLASS);
   root.setAttribute("data-t3-embed-root", "");
-  const host: EmbedHost = {
+  const { sidebar, main, settings } = options;
+  const host = createEmbedHost({
     root,
     popups: element("t3-embed-popups", root),
-    sidebar: options.sidebar,
-    main: options.main,
-    settings: options.settings,
-  };
-  options.sidebar.setAttribute("data-t3-embed-slot", "sidebar");
-  options.main.setAttribute("data-t3-embed-slot", "main");
-  options.settings.setAttribute("data-t3-embed-slot", "settings");
+    sidebar,
+    main,
+    settings,
+  });
+  sidebar.setAttribute("data-t3-embed-slot", "sidebar");
+  main.setAttribute("data-t3-embed-slot", "main");
+  settings.setAttribute("data-t3-embed-slot", "settings");
   globalThis.__T3_EMBED__ = host;
-  mirrorRoot(root, [options.sidebar, options.main, options.settings]);
+  const mirror = mirrorRoot(root, [sidebar, main, settings]);
+  const styles = document.createElement("link");
   document.body.append(root);
-  const [app] = await Promise.all([import("./start"), loadStyles()]);
-  return app.startEmbeddedApp(host, options);
+  try {
+    const [app] = await Promise.all([import("./start"), loadStyles(styles)]);
+    return await app.startEmbeddedApp(host, options);
+  } catch (error) {
+    mirror.disconnect();
+    root.remove();
+    styles.remove();
+    globalThis.__T3_EMBED__ = undefined;
+    throw error;
+  }
 }

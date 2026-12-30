@@ -641,7 +641,8 @@ function clearThemeHalves(): boolean {
   return true;
 }
 
-export function refreshTheme({ preservePreview = false } = {}): void {
+// An embedded app wears the page's theme as a preview, which nothing it stores replaces.
+export function refreshTheme({ preservePreview = embedHost() !== undefined } = {}): void {
   if (typeof window === "undefined") return;
   lastAppliedTheme = null;
   applyTheme(getStored(), { suppressTransitions: true, preservePreview });
@@ -650,7 +651,9 @@ export function refreshTheme({ preservePreview = false } = {}): void {
 
 export function useTheme() {
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-  const { theme, resolvedTheme } = snapshot;
+  const { theme } = snapshot;
+  const renderedAppearance = useRenderedAppearance();
+  const resolvedTheme = embedHost() === undefined ? snapshot.resolvedTheme : renderedAppearance;
 
   const setFollowSystem = (nextFollowSystem: boolean): boolean => {
     const currentMode = readAppearanceModePreference(theme);

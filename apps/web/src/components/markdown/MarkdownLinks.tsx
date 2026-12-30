@@ -80,6 +80,7 @@ import { useChatMarkdownRendererState, type ChatMarkdownComponentState } from ".
 import { MarkdownLinkContext } from "./MarkdownMedia";
 import { PullRequestLinkPreview } from "../pullRequest/PullRequestLinkPreview";
 import { useGT } from "gt-react";
+import { embedHost } from "../../embed/host";
 import { configuredHostedAppUrl } from "../../hostedPairing";
 import { readPreparedConnection } from "../../state/session";
 
@@ -380,9 +381,12 @@ function handleMarkdownFragmentClick(event: ReactMouseEvent<HTMLAnchorElement>, 
   if (!target) return;
 
   event.preventDefault();
-  const nextUrl = new URL(window.location.href);
-  nextUrl.hash = href.slice(1);
-  window.history.pushState(window.history.state, "", nextUrl);
+  // The address belongs to the page around an embedded app.
+  if (embedHost() === undefined) {
+    const nextUrl = new URL(window.location.href);
+    nextUrl.hash = href.slice(1);
+    window.history.pushState(window.history.state, "", nextUrl);
+  }
   target.scrollIntoView({ block: "nearest" });
 }
 

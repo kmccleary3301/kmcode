@@ -10,7 +10,7 @@ import { AppRoot } from "../AppRoot";
 import { whenLocaleReady } from "../i18n/runtime";
 import { trackKeyboardLayout } from "../keyboardLayout";
 import { applyThemeColorPreview } from "../themePalette";
-import { type EmbedHost, trackEmbedPresses } from "./host";
+import type { EmbedHost } from "./host";
 import {
   connectSettings,
   type EmbedNavigation,
@@ -40,13 +40,17 @@ export interface EmbedOptions {
   readonly onSettingsIndex?: ((index: EmbedSettingsIndex) => void) | undefined;
   readonly onSettingsPathChange?: ((path: string) => void) | undefined;
   /** The app sent the user to a setting: bring the settings forward. */
-  readonly onOpenSettings?: (() => void) | undefined;
+  readonly onOpenSettings?: ((path: string) => void) | undefined;
+  /** The settings sent the user to a thread or another page: bring the main view forward. */
+  readonly onOpenMain?: (() => void) | undefined;
 }
 
 export interface EmbeddedApp {
   readonly setTheme: (theme: EmbedTheme) => void;
   readonly open: (path: string) => void;
   readonly openSettings: (path: string) => void;
+  /** Hands the app a key before the page acts on it. For a page with window shortcuts of its own. */
+  readonly handleKey: (event: Event) => void;
 }
 
 export async function startEmbeddedApp(
@@ -58,10 +62,10 @@ export async function startEmbeddedApp(
   const setTheme = ({ appearance, colors, css, syntax }: EmbedTheme) =>
     applyThemeColorPreview(colors, appearance, syntax, css);
   setTheme(options.theme);
-  trackEmbedPresses(host);
   trackKeyboardLayout();
   const navigation: EmbedNavigation = {
-    onOpenSettings: () => options.onOpenSettings?.(),
+    onOpenMain: () => options.onOpenMain?.(),
+    onOpenSettings: (path) => options.onOpenSettings?.(path),
     onSettingsPathChange: (path) => options.onSettingsPathChange?.(path),
   };
   const history = mainHistory(options.path ?? "/", navigation);
@@ -83,5 +87,6 @@ export async function startEmbeddedApp(
     setTheme,
     open: (path) => router.history.push(path),
     openSettings: (path) => showSettings(path, navigation),
+    handleKey: host.handleKey,
   };
 }

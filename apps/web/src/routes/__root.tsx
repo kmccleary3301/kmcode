@@ -293,7 +293,7 @@ function RootRouteBranch() {
         </FirstRunGate>
       )}
       {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
-      <ThemeEditorHost />
+      {embed ? null : <ThemeEditorHost />}
     </div>
   );
 }

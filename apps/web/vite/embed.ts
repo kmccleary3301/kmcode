@@ -25,6 +25,7 @@ interface SelectorParser {
     readonly astSync: (selector: string) => { readonly first: SelectorNode };
   };
   readonly className: (options: { readonly value: string }) => SelectorNode;
+  readonly universal: () => SelectorNode;
 }
 const selectorParser: SelectorParser = require("postcss-selector-parser");
 
@@ -42,9 +43,27 @@ const ROOT_READS: ReadonlyArray<readonly [RegExp, string]> = [
   ],
   [/(?<![.\w])document\.body(?=\.(?:append|appendChild|style)\b)/g, ROOT],
   [/(?<=getComputedStyle\()document\.body(?=\))/g, ROOT],
+  // The same for a document a module was handed, which may be a pop-out window's. Sizes stay.
+  [
+    /(?<![=!]==?\s*)\b(doc|view\.document|(?:[\w$]+\.)*ownerDocument)\.documentElement\b(?!\.client|\)\.fontSize)/g,
+    "globalThis.__T3_EMBED__.rootOf($1)",
+  ],
+  [
+    /\b(doc|(?:[\w$]+\.)*ownerDocument)\.body(?=\.(?:append|(?:has|remove|toggle)Attribute)\()/g,
+    "globalThis.__T3_EMBED__.rootOf($1)",
+  ],
   // The fallback of a portal target, and the target of a drag ghost.
   [/(?<=(?:\?\?|,)\s*)document\.body(?=,?\s*\))/g, "globalThis.__T3_EMBED__.popups"],
 ];
+
+// The app listens on the window and the document, where the page's keys go too. Every listener for a
+// key or a paste goes through the embed, which passes on what is meant for the app.
+const KEY_TYPES = `(?=["'](?:keydown|keypress|paste|copy|cut|beforeinput)["'])`;
+const KEY_LISTENER = new RegExp(
+  String.raw`([\w$]+(?:\??\.[\w$]+)*)\??\.(add|remove)EventListener\(\s*${KEY_TYPES}`,
+  "g",
+);
+const MISSED_KEY_LISTENER = new RegExp(String.raw`EventListener\(\s*${KEY_TYPES}`);
 
 // The app names its public images by their place on its own site.
 const PUBLIC_IMAGE = /\bsrc="(\/mascot\/[^"]+)"/g;
@@ -66,6 +85,16 @@ export function embedRootPlugin(webRoot: string): Plugin {
         return `src={import.meta.ROLLUP_FILE_URL_${reference}}`;
       });
       for (const [pattern, replacement] of ROOT_READS) next = next.replace(pattern, replacement);
+      next = next.replace(
+        KEY_LISTENER,
+        (_, target: string, action: string) =>
+          `globalThis.__T3_EMBED__.${action === "add" ? "listen" : "unlisten"}(${target}, `,
+      );
+      if (MISSED_KEY_LISTENER.test(next)) {
+        this.error(
+          `${id} hears keys in a way vite/embed.ts does not know, so it would take the page's.`,
+        );
+      }
       return next === code ? undefined : { code: next, map: null };
     },
   };
@@ -74,6 +103,32 @@ export function embedRootPlugin(webRoot: string): Plugin {
 const DOCUMENT_TAGS = new Set(["html", "body"]);
 // Classes the app puts on its document root.
 const ROOT_CLASSES = new Set(["dark", "wco", "no-transitions"]);
+
+const isScope = (node: SelectorNode) => node.type === "class" && node.value === SCOPE;
+const firstCompound = (selector: SelectorNode) => {
+  const end = selector.nodes.findIndex((node) => node.type === "combinator");
+  return end === -1 ? selector.nodes : selector.nodes.slice(0, end);
+};
+
+/** Puts a selector under the scope, unless it starts there. */
+function scopeStart(selector: SelectorNode): void {
+  const start = firstCompound(selector);
+  const [first] = start;
+  if (!first || start.some(isScope)) return;
+  // `:is(html.dark, .note) p` starts at the root in one branch and not in the other.
+  const choice = start.find(
+    (node) =>
+      node.type === "pseudo" &&
+      /^:(?:is|where)$/.test(node.value ?? "") &&
+      node.nodes.some((branch) => firstCompound(branch).some(isScope)),
+  );
+  if (choice !== undefined) return choice.nodes.forEach(scopeStart);
+  first.spaces.before = "";
+  // Zero specificity, so the app's own rules keep the order they had.
+  for (const node of selectorParser().astSync(`:where(.${SCOPE}) x`).first.nodes.slice(0, 2)) {
+    selector.insertBefore(first, node);
+  }
+}
 
 const scopeSelector = selectorParser((selectors) => {
   selectors.each((selector) => {
@@ -84,20 +139,18 @@ const scopeSelector = selectorParser((selectors) => {
       }
       const isRoot =
         (node.type === "pseudo" && (node.value === ":root" || node.value === ":host")) ||
-        (node.type === "tag" && DOCUMENT_TAGS.has(node.value ?? "")) ||
-        (node.type === "id" && node.value === "root");
+        (node.type === "tag" && DOCUMENT_TAGS.has(node.value ?? ""));
       if (isRoot) node.replaceWith(selectorParser.className({ value: SCOPE }));
     });
-    const [first] = selector.nodes;
-    const startsAtScope = selector.nodes
-      .slice(0, selector.nodes.findIndex((node) => node.type === "combinator") >>> 0)
-      .some((node) => node.type === "class" && node.value === SCOPE);
-    if (!first || startsAtScope) return;
-    first.spaces.before = "";
-    // Zero specificity, so the app's own rules keep the order they had.
-    for (const node of selectorParser().astSync(`:where(.${SCOPE}) x`).first.nodes.slice(0, 2)) {
-      selector.insertBefore(first, node);
-    }
+    // The app's own container is everything under the root, so it adds nothing to a rule that starts there.
+    const fromRoot = firstCompound(selector).some(isScope);
+    selector.walk((node) => {
+      if (node.type !== "id" || node.value !== "root") return;
+      node.replaceWith(
+        fromRoot ? selectorParser.universal() : selectorParser.className({ value: SCOPE }),
+      );
+    });
+    scopeStart(selector);
   });
 });
 
@@ -116,6 +169,12 @@ function scopeEmbedCss(css: string): string {
   root.walkRules((rule) => {
     if (!isKeyframes(rule) && !isNested(rule))
       rule.selector = scopeSelector.processSync(rule.selector);
+  });
+  // The page brings the interface font. A second face of the same name would replace the page's.
+  root.walkAtRules("font-face", (rule) => {
+    rule.walkDecls("font-family", ({ value }) => {
+      if (/^["']?Inter["']?$/.test(value)) rule.remove();
+    });
   });
   root.walkAtRules("layer", (rule) => {
     rule.params = rule.params

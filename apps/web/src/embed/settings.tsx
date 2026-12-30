@@ -38,22 +38,32 @@ export interface EmbedSettingsIndex {
   readonly search: (query: string) => ReadonlyArray<EmbedSettingsLink & { readonly page: string }>;
 }
 
+/** Settings the page has instead: see AppearanceSettingsPanel. */
+const PAGE_THEME_SETTINGS = new Set<string>(["color-scheme", "theme"]);
+
 const isSettingsPath = (path: string): boolean => /^\/settings(?:[/?#]|$)/.test(path);
 
 /**
  * A page shows the settings beside a thread, so they have a place of their own to be: a second
- * router. A step from one to the other, such as a task's link to its thread, crosses over here.
+ * router. A step from one to the other, such as a task's link to its thread, crosses over here. It
+ * leaves neither page, so neither has unsaved work to ask about.
  */
 function steer(
   history: RouterHistory,
   stays: (path: string) => boolean,
   elsewhere: (path: string, state: unknown) => void,
+  router: () => AppRouter | undefined,
 ): RouterHistory {
   const { push, replace } = history;
+  const cross = (path: string, state: unknown) => {
+    elsewhere(path, state);
+    // The router waits for its own history to move, which it does not here.
+    queueMicrotask(() => router()?.commitLocationPromise?.resolve());
+  };
   history.push = (path, state, options) =>
-    stays(path) ? push(path, state, options) : elsewhere(path, state);
+    stays(path) ? push(path, state, options) : cross(path, state);
   history.replace = (path, state, options) =>
-    stays(path) ? replace(path, state, options) : elsewhere(path, state);
+    stays(path) ? replace(path, state, options) : cross(path, state);
   return history;
 }
 
@@ -66,7 +76,9 @@ const subscribe = (listener: () => void) => {
 
 export interface EmbedNavigation {
   /** A setting the app sent the user to: the page brings its settings forward. */
-  readonly onOpenSettings: () => void;
+  readonly onOpenSettings: (path: string) => void;
+  /** The other way: something in the settings lives in the main view. */
+  readonly onOpenMain: () => void;
   readonly onSettingsPathChange: (path: string) => void;
 }
 
@@ -77,8 +89,9 @@ export function mainHistory(path: string, navigation: EmbedNavigation): RouterHi
     (next) => !isSettingsPath(next),
     (next, state) => {
       showSettings(next, navigation, state);
-      navigation.onOpenSettings();
+      navigation.onOpenSettings(next.replace(/[?#].*$/, ""));
     },
+    () => mainRouter,
   );
 }
 
@@ -105,7 +118,11 @@ export function showSettings(path: string, navigation: EmbedNavigation, state?: 
   const history = steer(
     createMemoryHistory({ initialEntries: ["/settings/general"] }),
     isSettingsPath,
-    (next) => mainRouter?.history.push(next),
+    (next) => {
+      mainRouter?.history.push(next);
+      navigation.onOpenMain();
+    },
+    () => settingsRouter,
   );
   history.replace(path, entryState);
   const router = getRouter(history);
@@ -166,11 +183,12 @@ export function EmbeddedSettingsFrame({
 export function EmbeddedSettings({ host }: { readonly host: EmbedHost }) {
   const m = useMessages();
   const router = useSyncExternalStore(subscribe, () => settingsRouter);
-  const items = useAvailableSettingsSearchItems();
+  const available = useAvailableSettingsSearchItems();
   const groups = settingsNavGroups(
     useHasSecretProvidersEnvironment(),
     useHasMcpGatewayEnvironment(),
   );
+  const items = available.filter((item) => !PAGE_THEME_SETTINGS.has(item.id));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the list to the page around the app
   useEffect(() => {
     reportIndex({

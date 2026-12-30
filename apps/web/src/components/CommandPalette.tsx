@@ -275,6 +275,7 @@ import {
   useCommandPaletteThreadItems,
 } from "./CommandPaletteThreadItems";
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
+import { embedHost } from "../embed/host";
 import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
 import {
   PORT_FORWARD_GROUP_PREFIX,
@@ -1983,10 +1984,10 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  actionItems.push(changeThemeItem);
-  actionItems.push(changeAppearanceItem);
-
-  actionItems.push(themeEditorItem);
+  // A page around the app has the themes.
+  if (embedHost() === undefined) {
+    actionItems.push(changeThemeItem, changeAppearanceItem, themeEditorItem);
+  }
 
   if (boringSidebarEnabled !== null) {
     actionItems.push({

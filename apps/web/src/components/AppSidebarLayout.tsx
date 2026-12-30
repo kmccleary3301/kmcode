@@ -47,6 +47,7 @@ import {
   usePanelNavigationSuppression,
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
+import { embedHost } from "../embed/host";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { PageMotion } from "./PageMotion";
 import { PaneGlide } from "./PaneGlide";
@@ -165,18 +166,22 @@ function readRoutePanelsOpen(router: AnyRouter) {
   };
 }
 
+/** The window's history, or the app's own where the window belongs to a page around it. */
+const historyOf = (router: AnyRouter) =>
+  embedHost() === undefined ? window.history : router.history;
+
 function registerNavigationHistoryCommands(router: AnyRouter): () => void {
   return registerCommands(
     {
       "navigation.back": (event) => {
         event.preventDefault();
         event.stopPropagation();
-        window.history.back();
+        historyOf(router).back();
       },
       "navigation.forward": (event) => {
         event.preventDefault();
         event.stopPropagation();
-        window.history.forward();
+        historyOf(router).forward();
       },
     },
     {
@@ -230,7 +235,7 @@ function registerPullRequestsEscapeCommand(router: AnyRouter): () => void {
         const activeElement = document.activeElement;
         if (activeElement instanceof HTMLElement) activeElement.blur();
         if (router.state.location.state.__TSR_index !== 0) {
-          window.history.back();
+          historyOf(router).back();
           return;
         }
         void router.navigate({ to: "/" });
@@ -251,7 +256,7 @@ function registerSettingsAndUsageEscapeCommand(router: AnyRouter): () => void {
         const activeElement = document.activeElement;
         if (activeElement instanceof HTMLElement) activeElement.blur();
         if (router.state.location.state.__TSR_index !== 0) {
-          window.history.back();
+          historyOf(router).back();
           return;
         }
         void router.navigate({ to: "/" });

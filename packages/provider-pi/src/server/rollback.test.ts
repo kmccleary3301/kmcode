@@ -35,6 +35,7 @@ it.effect.each([
   "handoff prompt left in the source",
   "a checkpoint recorded before upgrading, followed by a session switch",
   "switch timed out after attaching",
+  "a source session too large to list over RPC",
 ] as const)("restores exactly the retained Pi history for %s", (scenario) =>
   Effect.gen(function* () {
     const repro =
@@ -81,6 +82,9 @@ it.effect.each([
           : []),
       ],
       ...(switchApplied === undefined ? {} : { hangSwitch: switchApplied }),
+      ...(scenario === "a source session too large to list over RPC"
+        ? { oversizedFiles: [oldFile] }
+        : {}),
     });
     const harness = yield* AdapterHarness.open(yield* makeFakePiAdapter(tree.fake), {
       threadId: ThreadId.make("pi-rollback"),
@@ -153,7 +157,12 @@ it.effect.each([
     );
     assert.equal(
       restored.providerThread.nativeConversationHeadRef?.nativeId,
-      shouldFork ? "a1" : "a2",
+      // The head entry is only known through the RPC listing, which this scenario fails.
+      scenario === "a source session too large to list over RPC"
+        ? undefined
+        : shouldFork
+          ? "a1"
+          : "a2",
     );
     assert.deepEqual(
       tree.sessions.get(tree.liveFile())?.map(({ id }) => id),

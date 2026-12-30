@@ -40,9 +40,11 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as SessionStore from "./SessionStore.ts";
 import { traceAuthenticatedRelayRequest, traceRelayRequest } from "../cloud/traceRelayRequest.ts";
+import { readEmbedOrigins } from "./embedOrigins.ts";
 import { deriveAuthClientMetadata } from "./utils.ts";
 import { checkRequestDpopProof } from "./dpop.ts";
 import { requestUrl } from "../requestUrl.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 
 const CREDENTIAL_RESPONSE_HEADERS = {
   "cache-control": "no-store",
@@ -226,6 +228,15 @@ const sessionCookieOptions = (request: HttpServerRequest.HttpServerRequest) => (
   secure: Option.exists(requestUrl(request), (url) => url.protocol === "https:"),
 });
 
+// Another site's frame only gets a cookie kept per embedding site.
+const FRAMED_SESSION_COOKIE_OPTIONS = {
+  httpOnly: true,
+  path: "/",
+  sameSite: "none",
+  secure: true,
+  partitioned: true,
+} as const;
+
 const appendSessionCookie = (
   request: HttpServerRequest.HttpServerRequest,
   cookieName: string,
@@ -296,6 +307,7 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const sessions = yield* SessionStore.SessionStore;
+    const serverSettings = yield* ServerSettingsService;
 
     return handlers
       .handle(
@@ -350,20 +362,35 @@ export const layer = HttpApiBuilder.group(
                 ? previousCredential.token
                 : undefined,
             );
+            const framed =
+              args.payload.framed === true && (yield* readEmbedOrigins(serverSettings)).length > 0;
+            const plainOptions = sessionCookieOptions(request);
+            const cookieOptions = framed ? FRAMED_SESSION_COOKIE_OPTIONS : plainOptions;
+            // On one site, a framed and a plain cookie can both exist and the older is read first, so
+            // replacing one clears the other. `hostOnly` keeps `domain` off the wire; it only stops
+            // Cookies from merging the two.
+            const otherCookie =
+              previousCredential?.source === "cookie"
+                ? yield* Effect.fromResult(
+                    Cookies.expireCookie(Cookies.empty, sessions.cookieName, {
+                      ...(framed ? plainOptions : FRAMED_SESSION_COOKIE_OPTIONS),
+                      domain: "other-cookie",
+                      hostOnly: true,
+                    }),
+                  ).pipe(
+                    Effect.catch(() => failEnvironmentInternal("browser_session_cookie_failed")),
+                  )
+                : Cookies.empty;
             const cookieName = result.cookieName ?? sessions.cookieName;
             const selectedCookie = yield* Effect.fromResult(
-              Cookies.set(Cookies.empty, cookieName, result.sessionToken, {
-                ...sessionCookieOptions(request),
+              Cookies.set(otherCookie, cookieName, result.sessionToken, {
+                ...cookieOptions,
                 expires: DateTime.toDate(result.response.expiresAt),
               }),
             ).pipe(Effect.catch(() => failEnvironmentInternal("browser_session_cookie_failed")));
             const sessionCookies = result.expireNormalCookie
               ? yield* Effect.fromResult(
-                  Cookies.expireCookie(
-                    selectedCookie,
-                    sessions.cookieName,
-                    sessionCookieOptions(request),
-                  ),
+                  Cookies.expireCookie(selectedCookie, sessions.cookieName, cookieOptions),
                 ).pipe(Effect.catch(() => failEnvironmentInternal("browser_session_cookie_failed")))
               : selectedCookie;
 

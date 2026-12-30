@@ -1,8 +1,15 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  CommandId,
+  OrchestratorMcpFailure,
+  type ApertureProjectRef,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { parseApertureProjectRef } from "@t3tools/shared/agentTools";
 import {
   ApertureEmbedReferenceSchema,
   type ApertureEmbedTokenPayload,
 } from "@t3tools/shared/apertureEmbed";
+import { apertureObjectHref, apertureRunPath } from "@t3tools/shared/apertureLinks";
 import * as Clock from "effect/Clock";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as DateTime from "effect/DateTime";
@@ -19,6 +26,7 @@ import * as AperturePreview from "../../../aperture/AperturePreview.ts";
 import * as ApertureRuntime from "../../../aperture/ApertureRuntime.ts";
 import { APERTURE_GUIDE_TOPICS, apertureGuideText } from "../../../aperture/ApertureGuide.ts";
 import * as ApertureWidgetStore from "../../../aperture/ApertureWidgetStore.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -146,20 +154,59 @@ const resolveAsOf = Effect.fn("ApertureHandlers.resolveAsOf")((value: string | u
   }),
 );
 
-const resolveScope = (
-  settings: { readonly defaultEntity: string; readonly defaultProject: string },
-  options: ScopeOptions,
-) => {
-  const entity = options.entity ?? settings.defaultEntity;
-  const project = options.project ?? settings.defaultProject;
-  return entity.trim().length === 0 || project.trim().length === 0
-    ? Effect.fail(
-        failure(
+const readThreadOverrides = Effect.fn("ApertureHandlers.readThreadOverrides")(
+  (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const thread = yield* threads
+        .getThreadShell(threadId)
+        .pipe(Effect.mapError(() => failure("The calling thread could not be read.")));
+      return thread?.toolOverrides;
+    }),
+);
+
+interface DefaultScope {
+  readonly defaultEntity: string;
+  readonly defaultProject: string;
+}
+
+/** What the thread's tools use when a call names nothing. */
+const threadScope = (settings: DefaultScope, attached: ApertureProjectRef | undefined) =>
+  attached === undefined
+    ? {
+        entity: settings.defaultEntity,
+        project: settings.defaultProject,
+        source: "default" as const,
+      }
+    : { ...attached, source: "thread" as const };
+
+/** The call's own scope, then the thread's, then the settings'. */
+const resolveScope = Effect.fn("ApertureHandlers.resolveScope")(
+  (settings: DefaultScope, threadId: ThreadId, options: ScopeOptions) =>
+    Effect.gen(function* () {
+      const attached =
+        options.entity !== undefined && options.project !== undefined
+          ? undefined
+          : (yield* readThreadOverrides(threadId))?.aperture;
+      const entity = options.entity ?? attached?.entity ?? settings.defaultEntity;
+      // The thread's project exists only in the thread's entity.
+      const project =
+        options.project ??
+        (attached?.entity === entity ? attached.project : settings.defaultProject);
+      if (entity.trim().length === 0 || project.trim().length === 0) {
+        return yield* failure(
           "Set Aperture's default entity and project, or supply both to this tool.",
           "invalid_request",
-        ),
-      )
-    : Effect.succeed({ entity, project });
+        );
+      }
+      return { entity, project };
+    }),
+);
+
+/** Without a configured web URL there is no address to give. */
+const objectLink = (path: string, webUrl: string) => {
+  const link = apertureObjectHref(path, webUrl);
+  return link === null ? {} : { link };
 };
 
 /**
@@ -277,7 +324,7 @@ const preview = Effect.fn("ApertureHandlers.preview")(
       ) {
         return yield* failure(INVALID_WIDGET_ID_MESSAGE, "invalid_request");
       }
-      const scope = yield* resolveScope(apertureSettings, options);
+      const scope = yield* resolveScope(apertureSettings, threadId, options);
       const asOf = yield* resolveAsOf(options.asOf);
       const previewService = yield* AperturePreview.AperturePreview;
       const result = yield* previewService
@@ -314,7 +361,7 @@ const render = Effect.fn("ApertureHandlers.render")((toolName: string, options: 
   Effect.gen(function* () {
     const apertureSettings = yield* readEnabledApertureSettings;
     const threadId = yield* callerThreadId(toolName);
-    const scope = yield* resolveScope(apertureSettings, options);
+    const scope = yield* resolveScope(apertureSettings, threadId, options);
     const asOf = yield* resolveAsOf(options.asOf);
     const target = {
       kind: options.kind,
@@ -391,6 +438,7 @@ const handlers = {
       const defaults = {
         defaultEntity: aperture.defaultEntity,
         defaultProject: aperture.defaultProject,
+        scope: threadScope(aperture, (yield* readThreadOverrides(threadId))?.aperture),
       };
       if (!aperture.enabled) {
         return {
@@ -469,7 +517,7 @@ const handlers = {
     Effect.gen(function* () {
       const apertureSettings = yield* readEnabledApertureSettings;
       const threadId = yield* callerThreadId("aperture_query");
-      const scope = yield* resolveScope(apertureSettings, input);
+      const scope = yield* resolveScope(apertureSettings, threadId, input);
       const asOf = yield* nowIso;
       const token: ApertureEmbedTokenPayload = {
         refId: "aperture_query",
@@ -506,6 +554,10 @@ const handlers = {
               name: run.name,
               state: run.state,
               createdAt: run.created_at,
+              ...objectLink(
+                apertureRunPath(scope.entity, scope.project, run.id),
+                apertureSettings.webUrl,
+              ),
               ...(summary.length === 0 ? {} : { summary }),
             };
           }),
@@ -562,6 +614,63 @@ const handlers = {
         ),
         truncated: false,
       };
+    }),
+  ),
+  aperture_find: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      const apertureSettings = yield* readEnabledApertureSettings;
+      const threadId = yield* callerThreadId("aperture_find");
+      // Aperture reads a project only within its entity.
+      const entity =
+        input.entity ??
+        (input.project === undefined
+          ? undefined
+          : ((yield* readThreadOverrides(threadId))?.aperture?.entity ??
+            apertureSettings.defaultEntity.trim()));
+      if (entity === "") {
+        return yield* failure(
+          "Supply the project's entity, or set Aperture's default entity.",
+          "invalid_request",
+        );
+      }
+      const connection = yield* ApertureConnection.ApertureConnection;
+      const objects = yield* connection
+        .searchObjects({ ...input, entity })
+        .pipe(Effect.mapError((error) => failure(error.message)));
+      return {
+        objects: objects.map((object) => ({
+          ...object,
+          ...objectLink(object.path, apertureSettings.webUrl),
+        })),
+      };
+    }),
+  ),
+  aperture_attach: McpToolAccess.actsAsCaller(({ project }) =>
+    Effect.gen(function* () {
+      const apertureSettings = yield* readEnabledApertureSettings;
+      const threadId = yield* callerThreadId("aperture_attach");
+      const wanted = project === null ? null : parseApertureProjectRef(project);
+      if (project !== null && wanted === null) {
+        return yield* failure('project must be "entity/project", or null.', "invalid_request");
+      }
+      if (wanted !== null) {
+        const connection = yield* ApertureConnection.ApertureConnection;
+        const readable = yield* connection
+          .readableProjectsIn(wanted.entity)
+          .pipe(Effect.mapError((error) => failure(error.message)));
+        if (!readable.some(({ project: name }) => name === wanted.project)) {
+          return yield* failure(
+            `Aperture's API key cannot read ${project}, or it does not exist. Use aperture_find to list projects.`,
+            "invalid_request",
+          );
+        }
+      }
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const commandId = CommandId.make(`mcp:${yield* randomUuidV4}`);
+      yield* threads
+        .dispatch({ type: "thread.aperture-project.set", commandId, threadId, aperture: wanted })
+        .pipe(Effect.mapError(() => failure("The thread's Aperture project could not be saved.")));
+      return { scope: threadScope(apertureSettings, wanted ?? undefined) };
     }),
   ),
   aperture_figure_preview: McpToolAccess.readsAsCaller(({ spec, ...options }) =>
@@ -633,6 +742,8 @@ export const layerStandard = McpToolAccess.toLayer(ApertureStandardToolkit, {
   aperture_status: handlers.aperture_status,
   aperture_guide: handlers.aperture_guide,
   aperture_query: handlers.aperture_query,
+  aperture_find: handlers.aperture_find,
+  aperture_attach: handlers.aperture_attach,
   aperture_figure_render: handlers.aperture_figure_render,
   aperture_widget_push: handlers.aperture_widget_push,
   aperture_widget_list: handlers.aperture_widget_list,

@@ -57,6 +57,15 @@ describe("parseNewThreadLink", () => {
     });
   });
 
+  it("carries an Aperture project, and ignores one it cannot read", () => {
+    const apertureOf = (value: string) => {
+      const link = parseNewThreadLink(`?prompt=x&aperture=${value}`, noSourceControl);
+      return link.ok && link.value.kind === "new" ? link.value.aperture : null;
+    };
+    expect(apertureOf("research%2Fllm")).toEqual({ entity: "research", project: "llm" });
+    expect(apertureOf("research")).toBeUndefined();
+  });
+
   it("expands GitHub short forms and reads full URLs as written", () => {
     const seen: Array<string> = [];
     const recording: PromptLinkSourceControl = {

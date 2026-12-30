@@ -711,6 +711,21 @@ describe("composerDraftStore project draft thread mapping", () => {
     resetComposerDraftStore();
   });
 
+  it("keeps a draft's Aperture project on its machine, and drops it on another", () => {
+    const store = useComposerDraftStore.getState();
+    const aperture = { entity: "research", project: "llm" };
+    const attached = () => useComposerDraftStore.getState().getDraftSession(draftId)?.aperture;
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    store.setDraftThreadContext(draftId, { aperture });
+    store.setDraftThreadContext(draftId, { projectRef: otherProjectRef });
+    expect(attached()).toEqual(aperture);
+    store.setDraftThreadContext(draftId, { projectRef: remoteProjectRef });
+    expect(attached()).toBeUndefined();
+    store.setDraftThreadContext(draftId, { aperture });
+    store.setDraftThreadContext(draftId, { aperture: null });
+    expect(attached()).toBeUndefined();
+  });
+
   it("clears composer data for one environment without touching another", () => {
     const store = useComposerDraftStore.getState();
     const localThreadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);

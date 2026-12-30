@@ -54,7 +54,7 @@ import { ChatAttachment, ChatAttachmentId } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
-import { ThreadToolOverrides } from "./agentTools.ts";
+import { ApertureProjectRef, ThreadToolOverrides } from "./agentTools.ts";
 import {
   OrchestrationSearchThreadsInput,
   OrchestrationSearchThreadsResult,
@@ -3763,6 +3763,13 @@ export const OrchestrationV2Command = Schema.Union([
     toolOverrides: ThreadToolOverrides,
   }),
   Schema.Struct({
+    /** Attaches the thread to an Aperture project, or to none, and keeps its other switches. */
+    type: Schema.Literal("thread.aperture-project.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    aperture: Schema.NullOr(ApertureProjectRef),
+  }),
+  Schema.Struct({
     type: Schema.Literal("thread.pin.reorder"),
     commandId: CommandId,
     threadId: ThreadId,
@@ -4603,6 +4610,8 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   ]),
   /** The group a new thread starts in. Ignored for an existing thread or while Thread groups is off. */
   group: Schema.optional(ThreadGroup),
+  /** A new thread's tool switches. Ignored for an existing thread. */
+  toolOverrides: Schema.optional(ThreadToolOverrides),
   initialMessage: Schema.optional(
     Schema.Struct({
       messageId: Schema.optional(MessageId),

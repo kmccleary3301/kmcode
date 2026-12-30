@@ -30,6 +30,7 @@ import {
   type ThreadGroup,
   type ThreadId,
   type ThreadToolOverrides,
+  type ApertureProjectRef,
   type ThreadEnvMode,
   type UploadChatAttachment,
   type GuestMessageId,
@@ -173,6 +174,10 @@ export interface SetThreadInteractionModeInput extends ThreadCommandInput {
   readonly interactionMode: ProviderInteractionMode;
 }
 
+export interface SetThreadApertureProjectInput extends ThreadCommandInput {
+  readonly aperture: ApertureProjectRef | null;
+}
+
 export interface SetThreadToolOverridesInput extends ThreadCommandInput {
   readonly toolOverrides: ThreadToolOverrides;
 }
@@ -195,6 +200,7 @@ interface StartThreadBootstrap {
     readonly createdAt: string;
     /** The group the new thread starts in. */
     readonly group?: ThreadGroup;
+    readonly toolOverrides?: ThreadToolOverrides;
   };
   /**
    * Avoids a round trip to fetch thread metadata when preparing a worktree for a loaded thread.
@@ -852,6 +858,17 @@ export const setThreadToolOverrides = Effect.fn("EnvironmentCommands.setThreadTo
   },
 );
 
+export const setThreadApertureProject = Effect.fn("EnvironmentCommands.setThreadApertureProject")(
+  function* (input: SetThreadApertureProjectInput) {
+    return yield* dispatch({
+      type: "thread.aperture-project.set",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      aperture: input.aperture,
+    });
+  },
+);
+
 export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(function* (
   input: SetThreadGroupInput,
 ) {
@@ -936,6 +953,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       interactionMode: input.interactionMode,
       workspaceStrategy,
       ...(bootstrap?.group === undefined ? {} : { group: bootstrap.group }),
+      ...(bootstrap?.toolOverrides === undefined ? {} : { toolOverrides: bootstrap.toolOverrides }),
       initialMessage: {
         messageId: input.message.messageId,
         text: input.message.text,

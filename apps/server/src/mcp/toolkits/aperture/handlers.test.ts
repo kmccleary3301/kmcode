@@ -1,5 +1,12 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  ThreadId,
+  type OrchestrationV2ServerCommand,
+  type ThreadToolOverrides,
+} from "@t3tools/contracts";
+import { withApertureProject } from "@t3tools/shared/agentTools";
 import type { ApertureEmbedTokenIssueInput } from "@t3tools/shared/apertureEmbed";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -9,18 +16,22 @@ import * as Stream from "effect/Stream";
 import { HttpClientRequest, HttpClientResponse } from "effect/http";
 import { describe, expect, it } from "@effect/vitest";
 
+import type { ApertureObjectCard } from "@t3tools/contracts";
 import * as ApertureConnection from "../../../aperture/ApertureConnection.ts";
 import * as ApertureEmbedToken from "../../../aperture/ApertureEmbedToken.ts";
 import * as AperturePreview from "../../../aperture/AperturePreview.ts";
 import * as ApertureRuntime from "../../../aperture/ApertureRuntime.ts";
 import * as ApertureWidgetStore from "../../../aperture/ApertureWidgetStore.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { liveThreadsLayer } from "../../McpToolAccess.testkit.ts";
+import { liveThreadShell, liveThreadsLayer } from "../../McpToolAccess.testkit.ts";
 import * as ApertureHandlers from "./handlers.ts";
 import {
+  ApertureAttachTool,
   ApertureFigureRenderTool,
+  ApertureFindTool,
   ApertureGuideTool,
   ApertureQueryTool,
   ApertureStatusTool,
@@ -43,6 +54,8 @@ const decodeQueryBody = Schema.decodeUnknownSync(
     Schema.Struct({ kind: Schema.String, as_of: Schema.optional(Schema.Number) }),
   ),
 );
+const decodeAttachResult = Schema.decodeUnknownEffect(ApertureAttachTool.successSchema);
+const decodeFindResult = Schema.decodeUnknownEffect(ApertureFindTool.successSchema);
 const decodeQueryResult = Schema.decodeUnknownEffect(ApertureQueryTool.successSchema);
 const decodeFigureRenderResult = Schema.decodeUnknownEffect(ApertureFigureRenderTool.successSchema);
 const decodeStatusResult = Schema.decodeUnknownEffect(ApertureStatusTool.successSchema);
@@ -80,7 +93,29 @@ const historyResponse = {
   ],
 };
 
+const runsResponse = {
+  runs: [{ id: "run-1", name: "baseline", state: "finished", created_at: 1 }],
+  next_cursor: null,
+};
+
+const runCard: ApertureObjectCard = {
+  path: "/admin/demo/runs/run-1",
+  status: "ok",
+  kind: "run",
+  entity: "admin",
+  project: "demo",
+  id: "run-1",
+  title: "baseline",
+  state: "finished",
+  tone: "ok",
+  detail: null,
+  updatedAt: null,
+  live: false,
+};
+
 const makeHarness = (fixture: {
+  readonly queryResponse?: unknown;
+  readonly toolOverrides?: ThreadToolOverrides;
   readonly enabled?: boolean;
   readonly embedErrors?: AperturePreview.AperturePreviewResult["embedErrors"];
   readonly dataStatus?: AperturePreview.AperturePreviewResult["dataStatus"];
@@ -88,11 +123,40 @@ const makeHarness = (fixture: {
 }) =>
   Effect.gen(function* () {
     const requests = yield* Ref.make<ReadonlyArray<ApertureConnection.ApertureRequestInput>>([]);
+    const searches = yield* Ref.make<ReadonlyArray<ApertureConnection.ApertureObjectSearch>>([]);
     const issued = yield* Ref.make<ReadonlyArray<ApertureEmbedTokenIssueInput>>([]);
     const widgetCalls = yield* Ref.make<ReadonlyArray<string>>([]);
     const previewCalls = yield* Ref.make(0);
+    const overrides = yield* Ref.make(fixture.toolOverrides);
+    const commands = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+    const layerThreads = Layer.effect(
+      ThreadManagementService.ThreadManagementService,
+      Effect.map(ThreadManagementService.ThreadManagementService, (live) =>
+        ThreadManagementService.ThreadManagementService.of({
+          ...live,
+          getThreadShell: (id) =>
+            Ref.get(overrides).pipe(
+              Effect.map((toolOverrides) => ({
+                ...liveThreadShell(id),
+                ...(toolOverrides === undefined ? {} : { toolOverrides }),
+              })),
+            ),
+          dispatch: (command) =>
+            Ref.update(commands, (all) => [...all, command]).pipe(
+              Effect.andThen(
+                command.type === "thread.aperture-project.set"
+                  ? Ref.update(overrides, (current) =>
+                      withApertureProject(current, command.aperture),
+                    )
+                  : Effect.void,
+              ),
+              Effect.as({ sequence: 1, storedEvents: [] }),
+            ),
+        }),
+      ),
+    ).pipe(Layer.provide(liveThreadsLayer));
     const dependencies = Layer.mergeAll(
-      liveThreadsLayer,
+      layerThreads,
       Layer.succeed(McpInvocationContext.McpInvocationContext, {
         environmentId: EnvironmentId.make("environment:aperture"),
         requestNamespace: "provider:aperture",
@@ -112,14 +176,27 @@ const makeHarness = (fixture: {
           memberships: [],
         }),
         projects: () => Effect.succeed([]),
+        readableProjectsIn: (entity) =>
+          entity === "broken"
+            ? Effect.fail({
+                _tag: "ApertureConnectionError" as const,
+                code: "bad_response" as const,
+                message: "Aperture returned HTTP 502.",
+              })
+            : Effect.succeed(entity === "research" ? [{ entity, project: "llm" }] : []),
+        readableProjects: Effect.succeed([]),
         health: Effect.succeed(true),
         ready: Effect.succeed(true),
+        resolveObjects: (paths) =>
+          Effect.succeed(paths.map((path) => ({ path, status: "unavailable" }))),
+        searchObjects: (search) =>
+          Ref.update(searches, (all) => [...all, search]).pipe(Effect.as([runCard])),
         request: (input) =>
           Ref.update(requests, (all) => [...all, input]).pipe(
             Effect.as(
               HttpClientResponse.fromWeb(
                 HttpClientRequest.post(input.path),
-                new Response(encodeJson(historyResponse), { status: 200 }),
+                new Response(encodeJson(fixture.queryResponse ?? historyResponse), { status: 200 }),
               ),
             ),
           ),
@@ -181,7 +258,7 @@ const makeHarness = (fixture: {
       McpToolAccess.HandlersLayer.layer(ApertureHandlers.layerFigurePreview),
       McpToolAccess.HandlersLayer.layer(ApertureHandlers.layerWidgetPreview),
     ).pipe(Layer.provideMerge(dependencies));
-    return { layer, requests, issued, widgetCalls, previewCalls };
+    return { layer, requests, searches, commands, issued, widgetCalls, previewCalls };
   });
 
 describe("Aperture MCP tools", () => {
@@ -238,6 +315,148 @@ describe("Aperture MCP tools", () => {
           expect(yield* Ref.get(harness.issued)).toMatchObject([
             { threadId, entity: "admin", project: "demo", asOf },
           ]);
+        }).pipe(Effect.provide(harness.layer)),
+      ),
+    ),
+  );
+
+  it.effect("finds objects with the address that draws them inline, and links queried runs", () =>
+    makeHarness({ queryResponse: runsResponse }).pipe(
+      Effect.flatMap((harness) =>
+        Effect.gen(function* () {
+          const toolkit = yield* ApertureToolkit;
+          const link = "http://aperture.test/admin/demo/runs/run-1";
+          const found = yield* toolkit
+            .handle("aperture_find", { text: "base", kinds: ["run"], project: "demo", limit: 5 })
+            .pipe(Stream.unwrap, Stream.runCollect);
+          expect(yield* decodeFindResult(found.at(-1)?.result)).toEqual({
+            objects: [{ ...runCard, link }],
+          });
+          expect(yield* Ref.get(harness.searches)).toEqual([
+            { text: "base", kinds: ["run"], entity: "admin", project: "demo", limit: 5 },
+          ]);
+
+          const queried = yield* toolkit
+            .handle("aperture_query", { operation: "runs" })
+            .pipe(Stream.unwrap, Stream.runCollect);
+          const query = yield* decodeQueryResult(queried.at(-1)?.result);
+          expect(query.runs?.map((run) => run.link)).toEqual([link]);
+        }).pipe(Effect.provide(harness.layer)),
+      ),
+    ),
+  );
+
+  it.effect("takes the scope from the call, then the thread, then settings", () =>
+    makeHarness({
+      queryResponse: runsResponse,
+      toolOverrides: { aperture: { entity: "research", project: "llm" } },
+    }).pipe(
+      Effect.flatMap((harness) =>
+        Effect.gen(function* () {
+          const toolkit = yield* ApertureToolkit;
+          const scopeOf = (input: { readonly entity?: string; readonly project?: string }) =>
+            toolkit.handle("aperture_query", { operation: "runs", ...input }).pipe(
+              Stream.unwrap,
+              Stream.runCollect,
+              Effect.flatMap((results) => decodeQueryResult(results.at(-1)?.result)),
+              Effect.map(({ entity, project }) => `${entity}/${project}`),
+            );
+          expect(yield* scopeOf({})).toBe("research/llm");
+          expect(yield* scopeOf({ project: "vision" })).toBe("research/vision");
+          // Another entity keeps settings' project, never the thread's.
+          expect(yield* scopeOf({ entity: "admin" })).toBe("admin/demo");
+          expect(yield* scopeOf({ entity: "lab", project: "x" })).toBe("lab/x");
+
+          yield* toolkit
+            .handle("aperture_find", { text: "base" })
+            .pipe(Stream.unwrap, Stream.runCollect);
+          yield* toolkit
+            .handle("aperture_find", { text: "base", project: "vision" })
+            .pipe(Stream.unwrap, Stream.runCollect);
+          expect((yield* Ref.get(harness.searches)).map(({ entity }) => entity)).toEqual([
+            undefined,
+            "research",
+          ]);
+
+          const status = yield* toolkit
+            .handle("aperture_status", {})
+            .pipe(Stream.unwrap, Stream.runCollect);
+          expect((yield* decodeStatusResult(status.at(-1)?.result)).scope).toEqual({
+            entity: "research",
+            project: "llm",
+            source: "thread",
+          });
+        }).pipe(Effect.provide(harness.layer)),
+      ),
+    ),
+  );
+
+  it.effect("attaches only its own thread, to a project the key can read", () =>
+    makeHarness({ toolOverrides: { skills: { "grill-me": false } } }).pipe(
+      Effect.flatMap((harness) =>
+        Effect.gen(function* () {
+          const toolkit = yield* ApertureToolkit;
+          const attach = (project: string | null) =>
+            toolkit.handle("aperture_attach", { project }).pipe(
+              Stream.unwrap,
+              Stream.runCollect,
+              Effect.map((results) => results.at(-1)),
+            );
+          for (const refused of ["research/secret", "research", "research/llm/runs"]) {
+            expect(yield* attach(refused)).toMatchObject({
+              isFailure: true,
+              result: { code: "invalid_request" },
+            });
+          }
+          // Aperture failing says nothing about the project.
+          expect(yield* attach("broken/llm")).toMatchObject({
+            isFailure: true,
+            result: { code: "orchestration_error", message: "Aperture returned HTTP 502." },
+          });
+          expect(yield* Ref.get(harness.commands)).toEqual([]);
+
+          const attached = yield* attach("research/llm");
+          expect((yield* decodeAttachResult(attached?.result)).scope).toEqual({
+            entity: "research",
+            project: "llm",
+            source: "thread",
+          });
+          const detached = yield* attach(null);
+          expect((yield* decodeAttachResult(detached?.result)).scope).toEqual({
+            entity: "admin",
+            project: "demo",
+            source: "default",
+          });
+          expect(yield* Ref.get(harness.commands)).toMatchObject([
+            {
+              type: "thread.aperture-project.set",
+              threadId,
+              aperture: { entity: "research", project: "llm" },
+            },
+            {
+              type: "thread.aperture-project.set",
+              threadId,
+              aperture: null,
+            },
+          ]);
+        }).pipe(Effect.provide(harness.layer)),
+      ),
+    ),
+  );
+
+  it.effect("attaches nothing while Aperture is off", () =>
+    makeHarness({ enabled: false }).pipe(
+      Effect.flatMap((harness) =>
+        Effect.gen(function* () {
+          const toolkit = yield* ApertureToolkit;
+          const results = yield* toolkit
+            .handle("aperture_attach", { project: "research/llm" })
+            .pipe(Stream.unwrap, Stream.runCollect);
+          expect(results.at(-1)).toMatchObject({
+            isFailure: true,
+            result: { code: "capability_denied" },
+          });
+          expect(yield* Ref.get(harness.commands)).toEqual([]);
         }).pipe(Effect.provide(harness.layer)),
       ),
     ),

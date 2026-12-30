@@ -12,6 +12,7 @@ import { pendingScopedWritesAtom } from "./scopedSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SecretInput } from "./SecretInput";
 import { DeviceSourcesSettings } from "./DeviceSourcesSettings";
+import { EmbedOriginsSetting } from "./EmbedOriginsSetting";
 import {
   ApertureConnectionError,
   AuthSettingsWriteScope,
@@ -1918,6 +1919,7 @@ function ApertureIntegrationSettings() {
           </Button>
         }
       />
+      <EmbedOriginsSetting />
     </SettingsSection>
   );
 }

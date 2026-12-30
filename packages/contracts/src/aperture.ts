@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { ApertureProjectRef } from "./agentTools.ts";
 import { ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const ApertureConnectionErrorCode = Schema.Literals([
@@ -79,3 +80,54 @@ export const ApertureFetchStreamEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("end") }),
 ]);
 export type ApertureFetchStreamEvent = typeof ApertureFetchStreamEvent.Type;
+
+export const APERTURE_OBJECTS_MAX = 50;
+
+export const ApertureObjectCard = Schema.Struct({
+  path: Schema.String,
+  status: Schema.Literal("ok"),
+  /** Open: Aperture adds kinds without a KM Code release. */
+  kind: Schema.String,
+  entity: Schema.String,
+  project: Schema.String,
+  id: Schema.String,
+  title: Schema.String,
+  state: Schema.NullOr(Schema.String),
+  tone: Schema.Literals(["active", "ok", "warning", "error", "neutral"]),
+  detail: Schema.NullOr(Schema.String),
+  updatedAt: Schema.NullOr(Schema.String),
+  /** The card may still change. */
+  live: Schema.Boolean,
+});
+export type ApertureObjectCard = typeof ApertureObjectCard.Type;
+
+/** Not found, not readable, or Aperture could not be asked: a reader cannot tell which. */
+export const ApertureObjectUnavailable = Schema.Struct({
+  path: Schema.String,
+  status: Schema.Literal("unavailable"),
+});
+
+export const ApertureObjectEntry = Schema.Union([ApertureObjectCard, ApertureObjectUnavailable]);
+export type ApertureObjectEntry = typeof ApertureObjectEntry.Type;
+
+export const ApertureResolveObjectsInput = Schema.Struct({
+  paths: Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024))).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(APERTURE_OBJECTS_MAX),
+  ),
+});
+export type ApertureResolveObjectsInput = typeof ApertureResolveObjectsInput.Type;
+
+/** One entry per path, in the order asked. */
+export const ApertureResolveObjectsResult = Schema.Struct({
+  objects: Schema.Array(ApertureObjectEntry),
+});
+export type ApertureResolveObjectsResult = typeof ApertureResolveObjectsResult.Type;
+
+export const ApertureListProjectsInput = Schema.Struct({});
+
+/** The projects the configured key can read. */
+export const ApertureListProjectsResult = Schema.Struct({
+  projects: Schema.Array(ApertureProjectRef),
+});
+export type ApertureListProjectsResult = typeof ApertureListProjectsResult.Type;

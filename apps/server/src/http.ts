@@ -66,6 +66,7 @@ import {
 } from "./assets/AttachmentUpload.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import { isNeverFramedPath, readEmbedOrigins } from "./auth/embedOrigins.ts";
 import { isDirectRouteRequest } from "./auth/utils.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
 import {
@@ -85,6 +86,7 @@ import {
 import { matchesConditionalHeaders, matchesIfNoneMatch, weakFileEtag } from "./httpConditional.ts";
 import { allowLongUpload } from "./httpResponseErrorGuard.ts";
 import { requestUrl } from "./requestUrl.ts";
+import { ServerSettingsService } from "./serverSettings.ts";
 
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "localhost"]);
@@ -956,7 +958,7 @@ const streamStaticFile = (file: FileSystem.File, size: bigint) =>
     }),
   );
 
-// The app can approve agents and start threads in one click, so no other site may frame it.
+// The app can approve agents and start threads in one click, so by default no other site may frame it.
 const SPA_FRAME_HEADERS = {
   "Content-Security-Policy": "frame-ancestors 'none'",
   "X-Frame-Options": "DENY",
@@ -1042,6 +1044,16 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
     const fileInfo = opened.info;
     const mimeType = Option.getOrElse(Mime.getType(filePath), () => "application/octet-stream");
     const isHtml = mimeType === "text/html";
+    const embedOrigins =
+      isHtml && !isNeverFramedPath(url.value.pathname)
+        ? yield* readEmbedOrigins(yield* ServerSettingsService)
+        : [];
+    // X-Frame-Options cannot name a site, so a list of allowed sites drops it.
+    const frameHeaders = !isHtml
+      ? {}
+      : embedOrigins.length === 0
+        ? SPA_FRAME_HEADERS
+        : { "Content-Security-Policy": `frame-ancestors ${embedOrigins.join(" ")}` };
 
     // A hash-like name is not enough: custom static files can use the same naming pattern.
     const relativePath = path.relative(staticRoot, filePath).replaceAll("\\", "/");
@@ -1062,7 +1074,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
     };
     const headers: Record<string, string> = {
       "Cache-Control": cacheControl,
-      ...(isHtml ? SPA_FRAME_HEADERS : {}),
+      ...frameHeaders,
       ...validators(fileInfo),
     };
     const etag = headers.ETag;
@@ -1091,7 +1103,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       return HttpServerResponse.uint8Array(bytes, {
         headers: {
           "Cache-Control": cacheControl,
-          ...(isHtml ? SPA_FRAME_HEADERS : {}),
+          ...frameHeaders,
           ...validators({ ...info, size: ByteSize.bytes(bytes.byteLength) }),
         },
         contentType,

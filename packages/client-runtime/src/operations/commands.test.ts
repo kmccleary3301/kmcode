@@ -400,6 +400,7 @@ describe("V2 environment commands", () => {
             worktreePath: "/workspace/project-worktrees/feature",
             createdAt: "2026-06-20T00:00:00.000Z",
             group: { id: "group-1", name: "Launch" },
+            toolOverrides: { aperture: { entity: "research", project: "llm" } },
           },
         },
       }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
@@ -410,6 +411,7 @@ describe("V2 environment commands", () => {
         generateTitle: true,
         // A group draft's thread starts in its group.
         group: { id: "group-1", name: "Launch" },
+        toolOverrides: { aperture: { entity: "research", project: "llm" } },
         workspaceStrategy: {
           type: "existing_worktree",
           worktreePath: "/workspace/project-worktrees/feature",

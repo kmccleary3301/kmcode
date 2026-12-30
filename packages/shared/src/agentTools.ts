@@ -1,4 +1,12 @@
-import type { ServerSettings, ThreadToolOverrides } from "@t3tools/contracts";
+import {
+  ApertureProjectRef,
+  type ServerSettings,
+  type ThreadToolOverrides,
+} from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+const decodeApertureProjectRef = Schema.decodeUnknownOption(ApertureProjectRef);
 
 import { mergeProjectDisabledSkills } from "./projectSettings.ts";
 
@@ -48,7 +56,10 @@ function switchesEqual(
   );
 }
 
-/** Equal overrides whatever their key order; absent and empty read alike. */
+/**
+ * Whether a session opened with one set of overrides serves the other, whatever their key order;
+ * absent and empty read alike. The Aperture project is left out: no session holds it.
+ */
 export function threadToolOverridesEqual(
   left: ThreadToolOverrides | undefined,
   right: ThreadToolOverrides | undefined,
@@ -56,6 +67,21 @@ export function threadToolOverridesEqual(
   return (
     switchesEqual(left?.mcpServers, right?.mcpServers) && switchesEqual(left?.skills, right?.skills)
   );
+}
+
+/** The overrides with another Aperture project, or none, and every other switch as it was. */
+export function withApertureProject(
+  overrides: ThreadToolOverrides | undefined,
+  aperture: ApertureProjectRef | null,
+): ThreadToolOverrides {
+  const { aperture: _previous, ...switches } = overrides ?? {};
+  return aperture === null ? switches : { ...switches, aperture };
+}
+
+/** Reads `entity/project`, or null when the text is not that. */
+export function parseApertureProjectRef(text: string): ApertureProjectRef | null {
+  const [entity, project, ...rest] = text.split("/");
+  return rest.length > 0 ? null : Option.getOrNull(decodeApertureProjectRef({ entity, project }));
 }
 
 /**

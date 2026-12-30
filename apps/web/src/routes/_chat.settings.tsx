@@ -7,6 +7,7 @@ import { Button } from "../components/ui/button";
 import { useSettingsRestore } from "../components/settings/SettingsPanels";
 
 import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
+import { EmbeddedSettingsFrame, useIsSettingsRouter } from "../embed/settings";
 import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
 import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
 import {
@@ -155,10 +156,14 @@ function SettingsContentLayout() {
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
 
+  // A page around the app lists the settings itself.
+  const embedded = useIsSettingsRouter();
+  const Frame = embedded ? EmbeddedSettingsFrame : AppRouteModal;
+
   return (
-    <AppRouteModal label={gt`Settings`}>
+    <Frame label={gt`Settings`}>
       <div className="relative flex min-h-0 flex-1" data-t3-surface="route-settings">
-        <SettingsSidebarNav pathname={navPathname} />
+        {embedded ? null : <SettingsSidebarNav pathname={navPathname} />}
         <div
           {...contentArea}
           className="flex min-h-0 min-w-0 flex-1 flex-col"
@@ -175,7 +180,7 @@ function SettingsContentLayout() {
                   onRestored={() => setRestoreSignal((value) => value + 1)}
                 />
               ) : null}
-              <AppRouteModalClose />
+              {embedded ? null : <AppRouteModalClose />}
             </div>
           </header>
           <div
@@ -189,7 +194,7 @@ function SettingsContentLayout() {
           </div>
         </div>
       </div>
-    </AppRouteModal>
+    </Frame>
   );
 }
 

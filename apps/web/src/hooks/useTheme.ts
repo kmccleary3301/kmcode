@@ -26,6 +26,7 @@ import {
   type ThemeHalves,
   type ThemePreferenceMode,
 } from "../themePalette";
+import { embedHost } from "../embed/host";
 
 type Theme = ThemePreference;
 type ThemeSnapshot = {
@@ -279,6 +280,8 @@ function resolveBrowserChromeSurface(): HTMLElement {
 
 export function syncBrowserChromeTheme() {
   if (typeof document === "undefined" || typeof getComputedStyle === "undefined") return;
+  // The page around an embedded app paints its own chrome.
+  if (embedHost() !== undefined) return;
   const rootStyles = getComputedStyle(document.documentElement);
   const themeChromeColor = document.documentElement.dataset.themeId
     ? normalizeThemeColor(rootStyles.getPropertyValue("--app-chrome-background"))

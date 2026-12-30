@@ -19,6 +19,7 @@ import { useCloseAppModal } from "./sidebar/mainAppLocation";
 import { GlobalVoiceInputIndicator } from "./chat/GlobalVoiceInputIndicator";
 import { Button } from "./ui/button";
 import { DialogBackdrop } from "./ui/dialog";
+import { usePortalContainer } from "./ui/portal-container";
 import { closeOpenPopups } from "./ui/open-popups";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -126,7 +127,7 @@ export function AppRouteModal({
         if (!nextOpen) leave();
       }}
     >
-      <DialogPrimitive.Portal>
+      <DialogPrimitive.Portal container={usePortalContainer()}>
         <DialogBackdrop data-app-modal-backdrop="" />
         <DialogPrimitive.Viewport
           style={

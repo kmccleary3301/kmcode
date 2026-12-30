@@ -123,6 +123,8 @@
     "gt": "3.0.0-samsara.16",
     "oxc-transform-react": "~0.156.0",
     "playwright": "1.64.1",
+    "postcss": "8.5.33",
+    "postcss-selector-parser": "6.0.10",
     "react-test-renderer": "19.3.0",
     "tailwindcss": "^4.0.0",
     "vite": "catalog:",

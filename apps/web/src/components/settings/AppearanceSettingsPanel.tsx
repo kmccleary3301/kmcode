@@ -57,6 +57,7 @@ import { AppearanceCustomizationManager } from "./AppearanceCustomizationManager
 import { DiffColorsSettingsRow } from "./SettingsPanels";
 import { LoaderGallery } from "../chat/LoaderGallery";
 import { WidgetThemeGallery } from "./WidgetThemeGallery";
+import { embedHost } from "../../embed/host";
 import { TRANSCRIPT_STYLE_OPTIONS } from "../chat/transcriptStyle";
 
 // The preview renders a real transcript; load it with the Appearance page only when shown.
@@ -343,24 +344,27 @@ export function AppearanceSettingsPanel() {
 
   return (
     <SettingsPageContainer>
-      <SettingsSection id="appearance" title={gt`Colors & themes`} variant="plain" hideTitle>
-        <div id={searchableSetting("theme").id}>
-          <ThemeLibrary
-            appearanceMode={appearanceMode}
-            customThemes={customThemes}
-            initialAppearance={resolvedTheme}
-            refreshTheme={refreshTheme}
-            isImportOpen={isImportThemeOpen}
-            setAppearanceMode={setAppearanceMode}
-            setTheme={setTheme}
-            setThemeHalf={setThemeHalf}
-            theme={theme}
-            themeHalves={themeHalves}
-            onImportOpenChange={setIsImportThemeOpen}
-          />
-        </div>
-        <AppearanceCustomizationManager />
-      </SettingsSection>
+      {/* A page around the app has themes of its own, and the app wears them. */}
+      {embedHost() === undefined ? (
+        <SettingsSection id="appearance" title={gt`Colors & themes`} variant="plain" hideTitle>
+          <div id={searchableSetting("theme").id}>
+            <ThemeLibrary
+              appearanceMode={appearanceMode}
+              customThemes={customThemes}
+              initialAppearance={resolvedTheme}
+              refreshTheme={refreshTheme}
+              isImportOpen={isImportThemeOpen}
+              setAppearanceMode={setAppearanceMode}
+              setTheme={setTheme}
+              setThemeHalf={setThemeHalf}
+              theme={theme}
+              themeHalves={themeHalves}
+              onImportOpenChange={setIsImportThemeOpen}
+            />
+          </div>
+          <AppearanceCustomizationManager />
+        </SettingsSection>
+      ) : null}
 
       <SettingsSection id="appearance-interface" title={gt`Interface`}>
         <SettingsRow
@@ -617,7 +621,7 @@ export function AppearanceSettingsPanel() {
             />
           </Suspense>
         </SettingsRow>
-        <WidgetThemeGallery />
+        {embedHost() === undefined ? <WidgetThemeGallery /> : null}
         <SettingsRow
           {...searchableSetting("live-steps-kept-open")}
           description={gt`Minimal+ keeps this many of a running turn's latest edits, commands and subagents open; older ones fold as work continues, and all fold when the turn ends.`}

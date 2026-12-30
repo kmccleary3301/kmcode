@@ -51,6 +51,7 @@ import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
+import { embedHost } from "../../embed/host";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
@@ -398,6 +399,8 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
 }: {
   isElectron: boolean;
 }) {
+  // A page around the app has settings, pages and updates of its own.
+  if (embedHost() !== undefined) return <EmbeddedSidebarFooter />;
   return (
     <SidebarFooter data-t3-surface="toolbar" className="@container">
       <SidebarMenu className="flex-row items-center empty:hidden">
@@ -415,3 +418,26 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
     </SidebarFooter>
   );
 });
+
+function EmbeddedSidebarFooter() {
+  const gt = useGT();
+  const navigateToMainApp = useNavigateToMainApp();
+  const onUtilityPage = useLocation({
+    select: (location) => isSidebarUtilityPage(location.pathname),
+  });
+  return (
+    <SidebarFooter data-t3-surface="toolbar" className="@container has-[>ul:empty]:hidden">
+      <SidebarMenu className="flex-row items-center">
+        <SidebarHostPressureWarning />
+        <SidebarThreadUndoNotice />
+        {onUtilityPage ? (
+          <SidebarUtilityItem
+            icon={<ArrowLeftIcon />}
+            label={gt`Back`}
+            onClick={() => void navigateToMainApp()}
+          />
+        ) : null}
+      </SidebarMenu>
+    </SidebarFooter>
+  );
+}

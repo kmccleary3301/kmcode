@@ -1,6 +1,7 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
 
 import { resolveShortcutCommand, type ShortcutMatchContext } from "../keybindings";
+import { embedHost, ownsKey } from "../embed/host";
 import { isEditableFocused } from "../lib/editableFocus";
 import { eventDocument } from "../lib/ownerWindow";
 import { isPreviewFocused } from "../lib/previewFocus";
@@ -136,11 +137,12 @@ function runScopes(scopes: readonly CommandScope[], event: KeyboardEvent, view: 
 }
 
 function dispatchCaptureKeyDown(event: KeyboardEvent, view: Window): void {
-  if (isInsideKeybindingCapture(event.target)) return;
+  if (isInsideKeybindingCapture(event.target) || !ownsKey(event)) return;
   runScopes(captureScopes, event, view);
 }
 
 function dispatchKeyDown(event: KeyboardEvent, view: Window): void {
+  if (!ownsKey(event)) return;
   const consumed = runScopes(globalScopes, event, view) || event.defaultPrevented;
   for (const scope of observerScopes.slice()) {
     if (hears(scope, view)) scope.options.observe?.(event, consumed);
@@ -154,7 +156,9 @@ function ensureKeydownListener(view: Window | undefined) {
   if (keydownWindows.has(target)) return;
   keydownWindows.add(target);
   target.addEventListener("keydown", (event) => dispatchCaptureKeyDown(event, target), true);
-  target.addEventListener("keydown", (event) => dispatchKeyDown(event, target));
+  // A page around the app listens on the window, so the app hears its own keys one step sooner.
+  const bubbles = embedHost() === undefined ? target : target.document;
+  bubbles.addEventListener("keydown", (event) => dispatchKeyDown(event as KeyboardEvent, target));
 }
 
 function pushScope(list: CommandScope[], scope: CommandScope): () => void {

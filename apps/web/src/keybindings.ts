@@ -1,3 +1,4 @@
+import { ownsKey } from "./embed/host";
 import {
   type KeybindingCommand,
   type KeybindingShortcut,
@@ -222,6 +223,7 @@ export function resolveShortcutCommand(
   keybindings: ResolvedKeybindingsConfig,
   options?: ShortcutResolveOptions,
 ): KeybindingCommand | null {
+  if (!ownsKey(event)) return null;
   const isDottedI = event.key.toLowerCase() === "i\u0307";
   // An exact match the caller does not handle must still block the dotted-I fallback.
   const match = (fallback: boolean, filter: boolean) =>

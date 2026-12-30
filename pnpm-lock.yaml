@@ -1644,6 +1644,12 @@ importers:
       playwright:
         specifier: 1.64.1
         version: 1.64.1
+      postcss:
+        specifier: 8.5.33
+        version: 8.5.33
+      postcss-selector-parser:
+        specifier: 6.0.10
+        version: 6.0.10
       react-test-renderer:
         specifier: 19.3.0
         version: 19.3.0(react@19.3.0)

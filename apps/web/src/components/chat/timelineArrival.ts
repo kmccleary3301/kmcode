@@ -59,8 +59,8 @@ function waits(prompt: Prompt) {
   return status === "pending" || attempt !== undefined;
 }
 
-/** Longer than the color takes to come back in motion.css. */
-const CLEARED_MS = 560;
+/** Longer than the smoke takes to thin out in motion.css. */
+const CLEARED_MS = 1100;
 
 /** A message of the reader's own is muted from its send until its agent has it. */
 export function useSentWait(prompt: Prompt, own: boolean) {

@@ -720,7 +720,7 @@
 }
 
 /* A sent message has no color until its agent has it: grey words on grey that drifts like smoke.
- * The light patches clear first, so the grey breaks up as the color comes. */
+ * The words get their color back first. The smoke goes on drifting while it thins out. */
 [data-sent] {
   --ease-clear: cubic-bezier(0.3, 0.5, 0.3, 1);
   /* Two octaves of seamless noise, drawn ahead: a filter would hold the first frames back. */
@@ -755,7 +755,7 @@
   background: var(--message-surface);
   filter: grayscale(1);
   pointer-events: none;
-  transition: opacity 420ms var(--ease-clear);
+  transition: opacity 1000ms cubic-bezier(0.5, 1, 0.89, 1);
   &::before,
   &::after {
     content: "";
@@ -764,14 +764,12 @@
     background: var(--high);
     mask: var(--smoke) 0 0 / 360px 360px;
     animation: sent-smoke 11s linear 4;
-    transition: opacity 220ms var(--ease-clear);
   }
   &::before {
     inset: 0 0 0 -520px;
     background: var(--low);
     mask-size: 520px 520px;
     animation: sent-smoke-back 17s linear 3;
-    transition-duration: 320ms;
   }
 }
 [data-prompt-image] > [data-sent-smoke] {
@@ -782,11 +780,7 @@
   filter: none;
 }
 [data-sent="clear"] [data-sent-smoke] {
-  &,
-  &::before,
-  &::after {
-    opacity: 0;
-  }
+  opacity: 0;
 }
 /* The picture that travels is grey when it lands. The smoke comes over it there. */
 [data-prompt-landing] [data-prompt-image] > [data-sent-smoke] {

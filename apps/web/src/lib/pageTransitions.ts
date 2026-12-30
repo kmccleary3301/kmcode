@@ -8,10 +8,11 @@ import {
   GLIDE_EASING,
   GLIDE_MS,
   motionPreference,
+  OPEN_MS,
 } from "./motion";
 import { onNavigationBlocked } from "./navigationBlockers";
 import { captureGhost, type PageGhost } from "./pageGhost";
-import { glideHighlight } from "./rowHighlight";
+import { glideHighlight, rowList } from "./rowHighlight";
 import "./pageTransitions.css";
 
 /** How long the page before stays while the next one loads. After that the reader sees it load. */
@@ -76,7 +77,8 @@ export function installPageTransitions(doc: Document, router: AnyRouter, smooth:
     chosen?.removeAttribute("data-page-chosen");
     chosen = row;
     row?.setAttribute("data-page-chosen", "");
-    root.toggleAttribute("data-page-choosing", row !== null);
+    if (row) root.dataset.pageChoosing = rowList(row);
+    else delete root.dataset.pageChoosing;
   };
   const cancel = () => {
     choose(null);
@@ -194,6 +196,7 @@ const LABELS = [
 const COMPOSER = "[data-chat-composer-stack]";
 /** Stands in the same place on every thread, at the height of what it lists. */
 const CARD = "[data-thread-details-panel='inline']";
+const CARD_FACE = "[data-thread-details-card]";
 const EFFECT = "page-change";
 
 interface LeftPage {
@@ -274,7 +277,9 @@ function fadeIn(node: HTMLElement, after = false) {
 
 /** One page for another where both are there: the small ones in settings. */
 export function swapPages(from: HTMLElement, to: HTMLElement) {
-  leave(from);
+  const fade = leave(from);
+  // It stays in the page, so it may not stay faded once its own style hides it.
+  fade.onfinish = () => fade.cancel();
   fadeIn(to, true);
 }
 
@@ -303,6 +308,18 @@ export function enterPage(
     left.card.cover(card);
     left.card.node.style.zIndex = getComputedStyle(card).zIndex;
     fadeOut(left.card);
+    // Both cards keep one edge while the old one goes, or what only one of them lists hangs out.
+    const edges = [left.card.node, card].flatMap(
+      (home) => home.querySelector<HTMLElement>(CARD_FACE) ?? [],
+    );
+    const [before, now] = edges.map((edge) => edge.offsetHeight);
+    if (before && now && before !== now)
+      for (const edge of edges)
+        edge.animate([{ height: `${before}px` }, { height: `${now}px` }], {
+          id: EFFECT,
+          duration: OPEN_MS,
+          easing: GLIDE_EASING,
+        });
   }
   // The composer is the same one on every thread. A new draft holds it in the middle.
   const composer = main?.querySelector<HTMLElement>(COMPOSER);

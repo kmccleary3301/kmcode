@@ -5,6 +5,7 @@ import {
   use,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -15,6 +16,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 
+import { motionPreference } from "~/lib/motion";
 import { cn } from "~/lib/utils";
 import {
   trackSafePolygon,
@@ -38,6 +40,9 @@ const REOPEN_WINDOW_MS = 400;
 const CLOSE_GRACE_MS = 100;
 // A closed popup is still on screen, fading, for this long.
 const EXIT_MS = 150;
+// The positioner's own transition from one trigger to the next.
+const GLIDE_BETWEEN_MS = 150;
+const GLIDE_BETWEEN_EASING = "cubic-bezier(0.4, 0, 0.2, 1)";
 
 interface SharedTooltipContent {
   readonly render: () => ReactNode;
@@ -112,6 +117,36 @@ function isLikePlacement(a: SharedTooltipContent, b: SharedTooltipContent) {
   return a.side === b.side && a.align === b.align && a.variant === b.variant;
 }
 
+interface PopupSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+/** Takes the popup to the size of its next content while it glides to the next trigger. */
+function resizePopup(popup: HTMLElement, left: PopupSize) {
+  if (motionPreference(popup) !== "full") return;
+  const content = popup.firstElementChild as HTMLElement;
+  // Whole pixels, as `offsetWidth` gives them, would cut the end of a title in the last frame.
+  const { width, height } = getComputedStyle(popup);
+  // Laid out at its final width from the start, or its lines would wrap anew on the way.
+  const minWidth = getComputedStyle(content).width;
+  const timing = { duration: GLIDE_BETWEEN_MS, easing: GLIDE_BETWEEN_EASING };
+  popup.animate(
+    [
+      { width: `${left.width}px`, height: `${left.height}px`, overflow: "clip" },
+      { width, height, overflow: "clip" },
+    ],
+    timing,
+  );
+  content.animate(
+    [
+      { minWidth, opacity: 0.35 },
+      { minWidth, opacity: 1 },
+    ],
+    timing,
+  );
+}
+
 function createPositionAnchor(anchor: HTMLElement) {
   let rect: DOMRect | undefined;
   let frozen = false;
@@ -145,6 +180,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
   const current = useRef<SharedTooltipState | null>(null);
   const hovered = useRef<WeakMap<HTMLElement, HoveredTrigger>>(new WeakMap());
   const popupRef = useRef<HTMLDivElement | null>(null);
+  const leftSize = useRef<PopupSize | null>(null);
   const safePolygon = useRef<SafePolygonGuard | null>(null);
 
   const commit = (next: SharedTooltipState | null) => {
@@ -194,6 +230,11 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       // A Root that mounts open skips Base UI's mount transition, so the popup would slide in from (0,0).
       if (!last) flushSync(() => commit({ ...next, open: false }));
       if (immediate || last?.open || closedFor < REOPEN_WINDOW_MS) {
+        const popup = popupRef.current;
+        leftSize.current =
+          popup && last?.open && last.anchor !== anchor && !next.instant
+            ? { width: popup.offsetWidth, height: popup.offsetHeight }
+            : null;
         commit(next);
         return;
       }
@@ -359,6 +400,13 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       },
       stopSafePolygon,
     };
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the popup's next size is only known once its next content is laid out
+  useLayoutEffect(() => {
+    const left = leftSize.current;
+    leftSize.current = null;
+    if (left && popupRef.current) resizePopup(popupRef.current, left);
   });
 
   const activeAnchor = state?.open ? state.anchor : null;

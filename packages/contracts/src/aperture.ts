@@ -152,9 +152,9 @@ export const AperturePageServeInput = Schema.Struct({
 });
 export type AperturePageServeInput = typeof AperturePageServeInput.Type;
 
-/** The page's answer, whose shape Aperture owns. */
+/** The page's answer as JSON text. Aperture owns its shape. */
 export const AperturePageAnswerInput = Schema.Struct({
   id: Schema.String,
-  result: Schema.Unknown,
+  result: Schema.String,
 });
 export type AperturePageAnswerInput = typeof AperturePageAnswerInput.Type;

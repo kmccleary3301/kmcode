@@ -45,7 +45,9 @@ const answering = Atom.family((environmentId: EnvironmentId) =>
       subscribe(WS_METHODS.aperturePageServe, { pageId }).pipe(
         Stream.mapEffect(({ id, call }) =>
           Effect.promise(() => answer(call)).pipe(
-            Effect.flatMap((result) => request(WS_METHODS.aperturePageAnswer, { id, result })),
+            Effect.flatMap((result) =>
+              request(WS_METHODS.aperturePageAnswer, { id, result: JSON.stringify(result) }),
+            ),
             Effect.ignore,
           ),
         ),

@@ -157,9 +157,12 @@ const askPage = Effect.fn("ApertureHandlers.askPage")(
       const result = yield* pages
         .ask(threadId, call)
         .pipe(Effect.mapError((error) => failure(error.message)));
-      if (result === null) return yield* failure("The Aperture page could not do that.");
-      const answer = Schema.decodeUnknownOption(schema)(result);
-      if (Option.isNone(answer) || encodeJson(result).length > PAGE_ANSWER_MAX_CHARS) {
+      if (result === "null") return yield* failure("The Aperture page could not do that.");
+      const answer =
+        result.length > PAGE_ANSWER_MAX_CHARS
+          ? Option.none()
+          : Schema.decodeOption(Schema.fromJsonString(schema))(result);
+      if (Option.isNone(answer)) {
         return yield* failure("The Aperture page gave an answer KM Code cannot read.");
       }
       return answer.value;

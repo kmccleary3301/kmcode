@@ -19,7 +19,7 @@ export class AperturePageUnavailable extends Schema.TaggedError<AperturePageUnav
 
 interface OpenPage {
   readonly asks: Queue.Queue<AperturePageAsk>;
-  readonly waiting: Map<string, Deferred.Deferred<unknown, AperturePageUnavailable>>;
+  readonly waiting: Map<string, Deferred.Deferred<string, AperturePageUnavailable>>;
 }
 
 const NO_PAGE = new AperturePageUnavailable({
@@ -43,14 +43,15 @@ export class AperturePages extends Context.Service<
     readonly serve: (pageId: string) => Stream.Stream<AperturePageAsk>;
     readonly answer: (
       pageId: string,
-      answer: { readonly id: string; readonly result: unknown },
+      answer: { readonly id: string; readonly result: string },
     ) => Effect.Effect<void>;
     /** The reader wrote to a thread from this page, or from a client that shows none. */
     readonly wrote: (threadId: ThreadId, pageId: string | undefined) => Effect.Effect<void>;
+    /** The page's answer, as the JSON text it sent. */
     readonly ask: (
       threadId: ThreadId,
       call: AperturePageCall,
-    ) => Effect.Effect<unknown, AperturePageUnavailable>;
+    ) => Effect.Effect<string, AperturePageUnavailable>;
   }
 >()("t3/aperture/AperturePages") {}
 
@@ -100,7 +101,7 @@ export const layer = Layer.sync(AperturePages, () => {
       const page = pageId === undefined ? undefined : pages.get(pageId);
       if (page === undefined) return yield* NO_PAGE;
       const id = yield* randomUuidV4;
-      const answer = yield* Deferred.make<unknown, AperturePageUnavailable>();
+      const answer = yield* Deferred.make<string, AperturePageUnavailable>();
       page.waiting.set(id, answer);
       yield* Queue.offer(page.asks, { id, call });
       return yield* Deferred.await(answer).pipe(

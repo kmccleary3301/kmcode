@@ -1,5 +1,5 @@
 import { Component } from "react";
-import { GLIDE_EASING, motionPreference } from "~/lib/motion";
+import { GLIDE_EASING, carryFrom, motionPreference } from "~/lib/motion";
 import { observeResize } from "~/lib/observeResize";
 import { captureGhost } from "~/lib/pageGhost";
 
@@ -103,12 +103,12 @@ function capturePane(doc: Document) {
     };
     if (above) moves.push({ part: above.node, x: list?.x ?? 0, y: above.height });
     const travels = moves.map(({ part, x, y }) =>
-      part.animate([{ translate: `${x}px ${y}px` }, { translate: "0px 0px" }], {
-        id: "pane-glide",
-        duration,
-        easing: GLIDE_EASING,
-        composite: "add",
-      }),
+      carryFrom(
+        part,
+        { translate: `${x}px ${y}px` },
+        { translate: "0px 0px" },
+        { id: "pane-glide", duration, easing: GLIDE_EASING },
+      ),
     );
     void Promise.allSettled(travels.map((travel) => travel.finished)).then(done);
   };

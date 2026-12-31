@@ -4972,6 +4972,13 @@
   "541664c4b6951120": "Fetched",
   "d2f1f49377d898f6": "Viewing",
   "fa327bfae95210d9": "Viewed",
+  "e1a0ce2e00552177": "Obserwowane",
+  "e4da4dc1622fb1df": "Watched",
+  "ff40af9c4e8938af": "Listening to",
+  "8f05577b83d710ce": "Listened to",
+  "86b5e67f9555d34e": "an image",
+  "9b49c5ecb357e952": "a video",
+  "d791e23304868391": "a sound clip",
   "93222917228e794b": "Planning",
   "a9aa3cec035efa0b": "Planned",
   "70911945d26264a6": "Adding to plan",
@@ -5043,6 +5050,36 @@
   "f1a5c9265c6696b0": "Odrzucone polecenie",
   "0e2fac3a29f00795": "Zatrzymane polecenie",
   "88a050751d858e0e": "Wykonano polecenie",
+  "72e88e24852f7281": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Viewed ", ["count"], " image"],
+        "other": ["Viewed ", ["count"], " images"]
+      }
+    ]
+  ],
+  "7ddfa63cfae6487b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Watched ", ["count"], " video"],
+        "other": ["Watched ", ["count"], " videos"]
+      }
+    ]
+  ],
+  "38783b53f9812611": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listened to ", ["count"], " sound clip"],
+        "other": ["Listened to ", ["count"], " sound clips"]
+      }
+    ]
+  ],
   "c86bded629290a45": [
     [
       "count",
@@ -7070,6 +7107,18 @@
   "dc0e44a1bcde38ca": ["Przeszukano pliki ", ["glob"]],
   "2decd7b55c7e3ff2": ["Przeszukano ", ["query"]],
   "e5019e8ccbb2fe6d": ["Przeszukano w ", ["target"]],
+  "ebc24f07f51c9a73": "Viewing an image",
+  "980f5e7356d41698": "Viewed an image",
+  "58f9f4aa44a4fb71": ["Viewing ", ["name"]],
+  "ceca1aedf474ea59": ["Viewed ", ["name"]],
+  "7a5ea070e0a6749e": "Watching a video",
+  "90bdd80e4b89cf53": "Watched a video",
+  "25242b16478ad9d5": ["Watching ", ["name"]],
+  "c3d0481ece82f820": ["Watched ", ["name"]],
+  "0b17e19bba198de8": "Listening to a sound clip",
+  "a456f50eb9148ab4": "Listened to a sound clip",
+  "970ecf9cde4750d6": ["Listening to ", ["name"]],
+  "7f58cccc0ca6cd7a": ["Listened to ", ["name"]],
   "68a6002c522ab033": ["Odczytano plik +", ["count"], " więcej"],
   "27b24e3e8eaada60": ["Odczytano ", ["path"], " +", ["count"], " więcej"],
   "1eda8f0046341481": ["Odczytano ", ["path"]],
@@ -11847,6 +11896,11 @@
     },
     " more"
   ],
+  "b5b1864402d7278a": "Still sending",
+  "e3ab2e2511c53475": "Sending",
+  "111d88d9520cdfb7": ["Waiting for ", ["agent"]],
+  "1140b60051e0bbf3": "The server has not confirmed this message. Check the connection before you send it again.",
+  "8a109f6db23f5ab5": ["Your message is saved. ", ["agent"], " has not picked it up yet."],
   "348af08b0abfeedd": "Dodaj projekt",
   "29bfe097d485e251": "KM Code Mascot",
   "4c363d865e9f082e": "Wybierz projekt",
@@ -12198,9 +12252,6 @@
   "95e434270986b514": "Wczytywanie wcześniejszych tur…",
   "f2e105ed82b1ed6f": "Wczytywanie pominiętych elementów…",
   "6b499328e2821246": "Wczytaj pominięte elementy",
-  "4be486730c28d884": "Receipt unconfirmed",
-  "d709f5b9ca38b7d9": "Wysyłanie…",
-  "9b2c4fa142382ab3": "No receipt from the agent yet. Check the connection before resending.",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokenów"],
   "be8f34b3eb795bd9": "Nie udało się wczytać pracy. Kliknij, aby ponowić.",
   "557ad530b49a32cc": "1 earlier update",
@@ -12376,8 +12427,17 @@
   "e85ae7e1fcbabe2b": ["Preview ", ["title"]],
   "e27ff622d4653ccf": "Search failed.",
   "73e0562de0444374": "Copy search answer",
-  "c40dd083ef2241c1": "Pokaż mniej",
-  "53ae11ac35051433": ["+", ["count"], " more"],
+  "c60224a5ca1d29c7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used ", ["count"], " source"],
+        "other": ["Used ", ["count"], " sources"]
+      }
+    ]
+  ],
+  "72e8fc8d28dc80c7": [["count"], " completed"],
   "c9c3ff7bbc2a3c71": [
     "Plan ",
     {
@@ -12569,6 +12629,7 @@
   "36a859115a6595f4": "Edytuj w kompozytorze",
   "d636ea8968d17cf4": "Edytuj wiadomość w kolejce",
   "2dc9aa6d357cd5bd": "Usuń wiadomość z kolejki",
+  "c40dd083ef2241c1": "Pokaż mniej",
   "a65ef296dab81f1b": [
     [
       "count",
@@ -12637,8 +12698,8 @@
   "2b3277dfb1df94a4": "Aplikacja lub backend przechwytywania nie udostępnił zweryfikowanych danych dostępności.",
   "fd7ec0819b7570e9": "Task",
   "0b5da43b5a664624": "Result",
-  "59f3855c065d32f0": "Hide activity details",
-  "091e9fb4d7d8d32d": "Show activity details",
+  "051acc34eaf9d1df": "Activity",
+  "53db1026e837adcd": ["Answer from ", ["title"]],
   "b94ed159225cde48": [
     [
       "count",
@@ -13503,6 +13564,7 @@
   "f10b3c4292c41962": "Obudź teraz",
   "ed41217140d59b44": "Uśpij do resetu",
   "114274f13a0c0d40": "Ten kontekst nie jest już dostępny.",
+  "d709f5b9ca38b7d9": "Wysyłanie…",
   "2209c5cc5fccb393": ["Załącznik wideo, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["Załącznik plikowy, ", ["label"], ", ", ["size"]],
   "1856db128592c098": ["Element przeglądarki, ", ["label"]],
@@ -13535,7 +13597,7 @@
   "8a30892cbcdde512": "Fork rozmowy",
   "d62145682f19ece0": "Otwórz rozmowę źródłową",
   "576dfa37e05731fb": "Otwórz fork",
-  "1e18736c5a0b0c8f": ["na ", ["environment"]],
+  "1933e426a651d270": "Resumed",
   "173bb3a942561a0e": "Nowa sesja",
   "e068ab7312d3a55a": "Przekazanie kontekstu oczekuje",
   "50f167ba2a9765f4": "Przekazanie kontekstu",
@@ -13625,6 +13687,10 @@
   "ca5397d714dca11e": [["name"], ", obraz z możliwością powiększenia"],
   "a94e7cc3467cdfec": "Kliknij, aby powiększyć lub wrócić do dopasowania. Uszczypnij lub Ctrl+przewijaj, aby powiększać; przewijaj lub przeciągaj, aby przesuwać. Użyj Enter, aby przełączyć powiększenie, plus lub minus, aby powiększyć, i 0, aby dopasować.",
   "9cdd66bcf2496b9b": ["powiększenie ", ["percent"], "%"],
+  "62f98f3f5108206f": "Thinker, face and hand",
+  "929e962dbae52214": "Thinker, leaning",
+  "90f0d5cf6df795f5": "Thinker, whole statue",
+  "04e089ce24112062": "Brain",
   "79f4f5308329d5ec": "Poprzednie żądanie mogło się rozpocząć. Otwórz jego wątek i sprawdź przed ponownym wysłaniem.",
   "4cc80e7eebc431d7": ["Nie udało się uruchomić ", ["model"]],
   "0c2408352fbf45df": "Nie udało się wysłać wiadomości.",
@@ -18220,7 +18286,6 @@
   "3b86a20ad2f01d95": "Znalezione w stacku",
   "edd5611a96a67013": "Odrzucone",
   "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
-  "e1a0ce2e00552177": "Obserwowane",
   "ec8cd2e1f02440f1": [
     "Stack hosta ",
     ["host"],
@@ -22568,6 +22633,7 @@
   "a31a6194d7041928": "Otwieraj subagentów i rozmowy boczne w",
   "9ef3a733ac26bb62": "Wywołania narzędzi w czacie",
   "e5260b9ec6152c7a": "Transcript style",
+  "457663dd483c9cff": "Thinking icon",
   "025dcc42eb22e58a": "Otwieraj wątki od ostatniej wiadomości",
   "a9790e6e86fd66cb": "Komunikaty czytnika ekranu",
   "b885cead8901c361": "Tytuł okna czytnika ekranu",
@@ -24211,6 +24277,8 @@
   "ca8b75a7d7d7ce7e": "Duplikuj motyw",
   "f2043e87a10cb831": "Edytuj motyw",
   "595bdeefcdc9bf31": "Eksportuj plik motywu",
+  "bd0df08f41802dfc": "The mark beside an agent's thinking.",
+  "2f6213613137ebec": "Reset thinking icon to default",
   "fa7d4ad3c25e571f": "Wybierz, co pokazuje karta szczegółów wątku. Na karcie kliknij prawym przyciskiem, aby otworzyć tę listę, albo przeciągnij element, aby go przenieść.",
   "924e03e2b25540c1": "Zresetuj szczegóły wątku do domyślnych",
   "6376ba05eace0f70": ["Szczegóły wątku: włączone ", ["enabled"], " z ", ["total"]],
@@ -24706,6 +24774,7 @@
   "07914c79319e0b00": "minimal terminal compact transcript timeline tool rows work log density",
   "5590449e7676e933": "Loaders",
   "360253e5bc667526": "spinner globe favicon search loading working animation preview",
+  "16befda8c178c6f0": "brain thinker statue face hand thought reasoning",
   "c79ce1501161c502": "Live steps kept open",
   "94b2c67caa59f52b": "minimal plus running latest edits commands subagents fold",
   "43641551d79f7e37": "szeroko pełna szerokość w linii strona renderowanie wykres kokpit artefakt wyśrodkowany",
@@ -25144,6 +25213,7 @@
   ],
   "5b43574dce682f85": "Wystąpił błąd",
   "f923e3ed6cf7fd31": "Uśpij wątek",
+  "7ce0a27cdbac036b": "Starting",
   "915c92ecde05b381": "Oczekujące",
   "c44f94c59e5d5430": [
     [
@@ -26350,6 +26420,7 @@
   "3d1a88af11cc773c": "czekało",
   "fd9f4d3d3f64f954": "w kolejce",
   "eb26df2cde78651e": ["działa od ", ["duration"]],
+  "1e18736c5a0b0c8f": ["na ", ["environment"]],
   "5cf1711f75abaf49": "Oglądaj na żywo",
   "2a1ec0dca9cd50a0": "Transkrypt",
   "5c79467a48def53e": "nie może kontynuować, dopóki jego wersja workflowu nie zostanie ponownie zarejestrowana",

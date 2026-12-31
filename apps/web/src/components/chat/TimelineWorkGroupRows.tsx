@@ -80,12 +80,14 @@ import {
   thoughtPreviewMarkdown,
   toolGroupSummaryIconName,
   workEntryIconName,
+  workEntryIdentityIcon,
 } from "./TimelineWorkEntryRow.logic";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { useDebouncedValue } from "../../state/queries";
 import { TranscriptStyleCtx } from "./transcriptStyle";
 import { workEntryPresentation } from "./toolWorkEntryCompactSummary";
+import { StepChevron } from "./StepChevron";
 import { ToolIntentTag } from "./ToolIntentTag";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
@@ -683,7 +685,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
   );
 }
 
-function LiveActivityRow({
+export function LiveActivityRow({
   label,
   from,
   iconName,
@@ -981,7 +983,7 @@ export function LiveWorkEntryTimelineRow({
           )
         }
         iconName={workEntryIconName(row.entry)}
-        toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
+        toolIcon={workEntryIdentityIcon(row.entry, serverIcon)}
         failed={failed}
         active={row.active}
         createdAt={row.createdAt}
@@ -1054,6 +1056,7 @@ function WorkGroupHeader(props: {
               {failures}
             </span>
           )}
+          <StepChevron open={props.expanded} always />
           {props.intent === undefined ? null : <ToolIntentTag intent={props.intent} />}
         </span>
       }

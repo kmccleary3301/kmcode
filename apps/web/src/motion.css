@@ -93,6 +93,11 @@
   animation: none !important;
 }
 
+/* It keeps the words it had, not both sets of a change that was under way. */
+[data-leaving] .roll-out {
+  display: none;
+}
+
 [data-leaving] .stream-word {
   animation-play-state: paused !important;
 }
@@ -111,7 +116,8 @@
 [aria-expanded="false"] .motion-chevron {
   transition-duration: var(--motion-close);
 }
-[data-instant] > .motion-chevron {
+[data-instant] > .motion-chevron,
+[data-instant] .step-chevron > .motion-chevron {
   transition: none;
 }
 
@@ -525,9 +531,17 @@
 [data-t3-part="send-button"][data-from="stop"] {
   animation: fill-from-stop var(--motion-swap-in) var(--ease-appear);
 }
+[data-t3-part="stop-button"][data-from="lit"] {
+  animation-name: fill-from-lit;
+}
 @keyframes fill-from-send {
   from {
     background-color: color-mix(in srgb, var(--foreground) 12%, transparent);
+  }
+}
+@keyframes fill-from-lit {
+  from {
+    background-color: var(--message-action);
   }
 }
 @keyframes fill-from-stop {
@@ -540,8 +554,18 @@
   transition: none !important;
 }
 
-/* A press on Send now is answered at once: the controls clear away, and the card is all that is
- * left to go. They come back when the server takes its time, to say so, or when it refuses. */
+/* A press on Send now is answered at once: the card lights up, the controls clear away, and the
+ * card is all that is left to go. They come back when the server takes its time, to say so, or
+ * when it refuses. */
+[data-queued-message-bubble] {
+  transition:
+    color var(--motion-exit) var(--ease-disclosure),
+    border-color var(--motion-exit) var(--ease-disclosure);
+}
+[data-sending] [data-queued-message-bubble] {
+  border-color: color-mix(in srgb, var(--foreground) 45%, transparent);
+  color: var(--foreground);
+}
 [data-queue-actions] {
   transition: opacity var(--motion-duration) var(--ease-disclosure) 100ms;
 }
@@ -692,10 +716,6 @@
   pointer-events: none;
 }
 
-.delivery-line {
-  font-size: 0.8125rem;
-}
-
 @keyframes response-enter {
   from {
     opacity: 0;
@@ -763,13 +783,13 @@
     inset: 0 -360px 0 0;
     background: var(--high);
     mask: var(--smoke) 0 0 / 360px 360px;
-    animation: sent-smoke 11s linear 4;
+    animation: sent-smoke 11s calc(-1 * mod(var(--drift-at, 0ms), 11s)) linear 4;
   }
   &::before {
     inset: 0 0 0 -520px;
     background: var(--low);
     mask-size: 520px 520px;
-    animation: sent-smoke-back 17s linear 3;
+    animation: sent-smoke-back 17s calc(-1 * mod(var(--drift-at, 0ms), 17s)) linear 3;
   }
 }
 [data-prompt-image] > [data-sent-smoke] {

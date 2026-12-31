@@ -32,7 +32,7 @@ export function AnimatedWidth({
       )}
       style={width === null ? undefined : { width }}
     >
-      <span ref={contentRef} className="block w-max whitespace-nowrap">
+      <span ref={contentRef} className="block w-max shrink-0 whitespace-nowrap">
         {children}
       </span>
     </span>

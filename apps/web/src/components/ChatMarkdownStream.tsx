@@ -16,6 +16,7 @@ import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { createMarkdownRenderer } from "./chat/markdownRenderer";
+import { MarkdownCodeBlockFrame } from "./chat/MarkdownCodeBlock";
 import { MarkdownInlineCode } from "./markdown/MarkdownCode";
 import { MarkdownAnchor, nodeToPlainText } from "./markdown/MarkdownLinks";
 import { MarkdownImage } from "./markdown/MarkdownMedia";
@@ -78,10 +79,21 @@ const documentComponents: Partial<Components> = {
     const language = Array.isArray(classes)
       ? classes.find((name) => typeof name === "string" && name.startsWith("language-"))
       : undefined;
+    const { resolvedTheme } = useChatMarkdownRendererState();
+    const content = <CodeBlockContext value>{children}</CodeBlockContext>;
+    if (typeof language !== "string") return <pre {...props}>{content}</pre>;
+    // Framed like the finished block, which takes its place without a step.
     return (
-      <pre {...props} data-language={typeof language === "string" ? language.slice(9) : undefined}>
-        <CodeBlockContext value>{children}</CodeBlockContext>
-      </pre>
+      <MarkdownCodeBlockFrame
+        language={language.slice(9)}
+        fenceTitle={null}
+        theme={resolvedTheme}
+        headerProps={{ className: "min-h-7.5" }}
+      >
+        <pre {...props} className="chat-markdown-code-source" data-language={language.slice(9)}>
+          {content}
+        </pre>
+      </MarkdownCodeBlockFrame>
     );
   },
 };

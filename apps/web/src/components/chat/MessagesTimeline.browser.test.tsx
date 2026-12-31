@@ -1315,16 +1315,18 @@ describe("MessagesTimeline work rows", () => {
         ),
         { onOpenThread },
       );
+      // The line says whose work it was. The answer is there once it is opened.
+      for (const line of screen.buttons(/^Finished/)) await click(line);
       if (source === "delegated") {
-        expect(screen.text()).toContain("Final implementation report");
-        // A result is Markdown: the row shows its text, and text that is not syntax stays.
-        expect(screen.text()).toContain("Follow-up Result: # starts a comment in <Config>");
+        await vi.waitFor(() => expect(screen.text()).toContain("Final implementation report"));
+        // A result is Markdown, and text that is not syntax stays.
+        await vi.waitFor(() => expect(screen.text()).toMatch(/# starts a comment in <Config>/));
         expect(screen.text()).not.toContain("Old interrupted progress");
-        await click(screen.buttons("Open Simplify delivery")[0]!);
+        await click(screen.buttons("Open thread")[0]!);
         // A subagent's card says how it was clicked, so it opens beside the thread or in its place.
         expect(onOpenThread).toHaveBeenCalledWith(childThreadId, undefined, "primary");
       } else if (source === "legacy") {
-        expect(screen.text()).toContain("Old interrupted progress");
+        await vi.waitFor(() => expect(screen.text()).toContain("Old interrupted progress"));
       } else {
         expect(screen.text()).toContain("Notification fallback");
         expect(screen.text()).not.toContain("Old interrupted progress");

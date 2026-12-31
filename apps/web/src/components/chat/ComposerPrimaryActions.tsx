@@ -19,6 +19,7 @@ import { cn, isMacPlatform } from "~/lib/utils";
 import { useShortcutModifierState } from "../../shortcutModifierState";
 import { StageBackdropButtonArt, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
 import { Button } from "../ui/button";
+import { useDebouncedValue } from "~/state/queries";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -95,6 +96,9 @@ const formatPendingPrimaryActionLabel = (
   return input.questionIndex > 0 ? resolve(msg("Submit answers")) : resolve(msg("Submit answer"));
 };
 
+const SPINNER_WAIT_MS = 200;
+/** How long Stop remembers what the button in its place looked like. */
+const LIT_MEMORY_MS = 400;
 const STOP_PENDING_MAX_MS = 10_000;
 // The action that takes Stop's place ignores clicks this long, so repeat Stop clicks can't resume.
 const STOP_LANDED_CLICK_GUARD_MS = 500;
@@ -192,6 +196,8 @@ function useStopPhase(input: {
 
 function StopGenerationButton({
   from = null,
+  fromLit = false,
+  fromQueuing = false,
   stopPhase,
   canOperateThread,
   insidePendingAction,
@@ -202,6 +208,9 @@ function StopGenerationButton({
 }: {
   /** What the button showed before it turned into Stop. */
   from?: PrimaryGlyph | null;
+  /** That button could be pressed until then. */
+  fromLit?: boolean;
+  fromQueuing?: boolean;
   stopPhase: StopPhase;
   canOperateThread: boolean;
   insidePendingAction: boolean;
@@ -229,7 +238,7 @@ function StopGenerationButton({
             onInterrupt();
           }}
           data-t3-part="stop-button"
-          data-from={from ?? undefined}
+          data-from={from === null ? undefined : fromLit ? "lit" : "dim"}
           aria-label={stopPhase === "pending" ? gt`Stopping` : gt`Stop generation`}
         />
       }
@@ -241,7 +250,7 @@ function StopGenerationButton({
             : gt({ context: "verb, stops the running agent" })`Interrupt`
       }
     >
-      <PrimaryActionGlyph state="stop" enterFrom={from} />
+      <PrimaryActionGlyph state="stop" enterFrom={from} isQueuing={fromQueuing} />
     </SharedTooltipTrigger>
   );
 }
@@ -362,29 +371,41 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     !isSendHeld;
   const showResume = canResume && !hasSendableContent && !isEditingQueuedMessage;
   const isBusyOrHeld = isSendBusy || isSendHeld;
-  const glyph: PrimaryGlyph = isBusyOrHeld
-    ? "busy"
-    : showResume
-      ? "resume"
-      : isEditingQueuedMessage
-        ? "edit"
-        : goalCommandLabel !== null
-          ? "goal"
-          : isRunning
-            ? "dispatch"
-            : "send";
+  // Most sends are through before a spinner could turn once. Until then the button just stays lit.
+  const staysBusy = useDebouncedValue(isBusyOrHeld, SPINNER_WAIT_MS);
+  const glyph: PrimaryGlyph =
+    isBusyOrHeld && staysBusy
+      ? "busy"
+      : showResume
+        ? "resume"
+        : isEditingQueuedMessage
+          ? "edit"
+          : goalCommandLabel !== null
+            ? "goal"
+            : isRunning
+              ? "dispatch"
+              : "send";
   // Send and Stop are two buttons in one place. Each comes in from what the other last showed.
   const primary = pendingAction ? null : showsStop ? "stop" : glyph;
+  // The draft leaves the box in the same moment that Stop takes over, which must not dim it first.
+  const isLit = isBusyOrHeld || hasSendableContent || showResume;
+  const wasLit = useDebouncedValue(isLit, LIT_MEMORY_MS);
+  const wasQueuing = useDebouncedValue(isQueuing, LIT_MEMORY_MS);
   const [shown, setShown] = useState<{
     readonly glyph: PrimaryGlyph | null;
     readonly from: PrimaryGlyph | null;
-  }>({ glyph: primary, from: null });
-  if (shown.glyph !== primary) setShown({ glyph: primary, from: shown.glyph });
+    readonly fromLit: boolean;
+    readonly fromQueuing: boolean;
+  }>({ glyph: primary, from: null, fromLit: false, fromQueuing: false });
+  if (shown.glyph !== primary)
+    setShown({ glyph: primary, from: shown.glyph, fromLit: wasLit, fromQueuing: wasQueuing });
 
   const renderStopGenerationButton = (insidePendingAction: boolean) => (
     <StopGenerationButton
       key="interrupt"
       from={showsStop ? shown.from : null}
+      fromLit={shown.fromLit}
+      fromQueuing={shown.fromQueuing}
       stopPhase={stopPhase}
       canOperateThread={canOperateThread}
       insidePendingAction={insidePendingAction}
@@ -534,8 +555,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       className={cn(
         "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full shadow-xs motion-press enabled:cursor-pointer enabled:inset-shadow-control-highlight active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
         stageBackdropVariant
-          ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
-          : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
+          ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 not-aria-busy:disabled:opacity-64"
+          : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover not-aria-busy:disabled:bg-foreground/12 not-aria-busy:disabled:text-muted-foreground",
       )}
       {...pointerFocusProps}
       onClick={(event) => {

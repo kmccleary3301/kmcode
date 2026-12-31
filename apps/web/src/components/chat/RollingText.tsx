@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { use, useLayoutEffect, useRef, useState } from "react";
 
-import { ARRIVE_EASING, MOTION_MS, prefersReducedMotion } from "~/lib/motion";
+import { ARRIVE_EASING, MOTION_MS, carryFrom, prefersReducedMotion } from "~/lib/motion";
 import { TranscriptStyleCtx } from "./transcriptStyle";
 
 export interface RollSplit {
@@ -65,6 +65,9 @@ export function splitRoll(previous: string, next: string): RollSplit {
   };
 }
 
+/** For this long after its first paint a new row is too faint for a change in it to be seen. */
+const ENTERING_MS = 80;
+
 /** The words that leave are read until here. Mirrors --motion-swap-lead. */
 const SWAP_WAIT_MS = 60;
 
@@ -74,13 +77,12 @@ const SWAP_WAIT_MS = 60;
  */
 function glide(element: Element, fromX: number, delay = 0) {
   if (fromX <= 0) return;
-  element.animate([{ transform: `translateX(${fromX}px)` }, { transform: "translateX(0)" }], {
-    duration: MOTION_MS,
-    delay,
-    easing: ARRIVE_EASING,
-    fill: "backwards",
-    composite: "add",
-  });
+  carryFrom(
+    element,
+    { transform: `translateX(${fromX}px)` },
+    { transform: "translateX(0)" },
+    { duration: MOTION_MS, delay, easing: ARRIVE_EASING, fill: "backwards" },
+  );
 }
 
 /**
@@ -93,6 +95,21 @@ function measureText(element: Element): { readonly left: number; readonly width:
   const box = range.getBoundingClientRect();
   const right = element.lastElementChild?.getBoundingClientRect().right ?? box.right;
   return { left: box.left, width: right - box.left };
+}
+
+/** What the rest of the line holds, wherever the changed text is nested. */
+function* afterText(root: Element) {
+  const line = root.closest("[data-roll-line]") ?? root.parentElement;
+  for (let node: Element | null = root; node && node !== line; node = node.parentElement)
+    for (let next = node.nextElementSibling; next; next = next.nextElementSibling) yield next;
+}
+
+/** As wide as a digit, and empty. */
+const NO_DIGIT = "\u2007";
+
+/** Gives a number that gains a digit a column for it to roll in. */
+function withColumns(split: RollSplit): RollSplit {
+  return split.numeric ? { ...split, from: split.from.padStart(split.to.length, NO_DIGIT) } : split;
 }
 
 /** Where the line is cut off: its own box's right edge, or its nearest clipping ancestor's. */
@@ -126,6 +143,7 @@ export function RollingText({
   const enabled = use(TranscriptStyleCtx) !== "terminal";
   const rootRef = useRef<HTMLSpanElement>(null);
   const suffixRef = useRef<HTMLSpanElement>(null);
+  const mountedAt = useRef<number>(undefined);
   const [roll, setRoll] = useState<RollState>({
     text: from,
     split: null,
@@ -137,20 +155,23 @@ export function RollingText({
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (root === null) return;
+    const now = performance.now();
+    mountedAt.current ??= now;
     if (roll.text !== text) {
-      const entering = root
-        .closest(".step-row-enter")
-        ?.getAnimations()
-        .some(
-          (animation) =>
-            Number(animation.currentTime) - Number(animation.effect?.getTiming().delay ?? 0) < 80,
-        );
-      const before =
-        enabled && !entering && !prefersReducedMotion() ? measureText(root) : undefined;
-      const split = before === undefined ? null : splitRoll(roll.text, text);
+      // A row that is still coming in just says the new words.
+      const row = root.closest<HTMLElement>(".step-row-enter");
+      const entering =
+        row !== null &&
+        now - mountedAt.current < ENTERING_MS + (Number.parseFloat(row.style.animationDelay) || 0);
+      const split =
+        enabled && !entering && !prefersReducedMotion()
+          ? withColumns(splitRoll(roll.text, text))
+          : null;
+      // Digits roll in place, so where the text was does not matter to them.
+      const before = split && !split.numeric ? measureText(root) : undefined;
       setRoll({
         text,
-        // A count that gains or loses a digit has no column to roll it in.
+        // A count that loses a digit has no column to roll it in.
         split: split?.numeric && split.from.length !== split.to.length ? null : split,
         version: roll.version + 1,
         fromLeft: before?.left ?? 0,
@@ -169,6 +190,24 @@ export function RollingText({
       );
       return;
     }
+    // Asked before anything below moves, while the page is still laid out.
+    const plays = root
+      .getAnimations({ subtree: true })
+      .some((each) => each instanceof CSSAnimation);
+    // A new digit rolls in at the front, and pushes what follows it over.
+    if (roll.split.numeric && roll.split.from.startsWith(NO_DIGIT)) {
+      const columns = [...root.querySelectorAll(".digit-roll")];
+      const added = roll.split.from.lastIndexOf(NO_DIGIT) + 1;
+      const by = -added * (columns[0]?.getBoundingClientRect().width ?? 0);
+      for (const element of [...columns.slice(added), suffixRef.current, ...afterText(root)])
+        if (element && by)
+          carryFrom(
+            element,
+            { transform: `translateX(${by}px)` },
+            { transform: "translateX(0)" },
+            { duration: MOTION_MS, easing: ARRIVE_EASING },
+          );
+    }
     const widthDelta = roll.fromWidth - after.width;
     // Digit rolls include an offscreen accessible copy in the range. Its negative
     // margin must never shift the timer or the text beside it.
@@ -178,21 +217,14 @@ export function RollingText({
       if (incoming && root.hasAttribute("data-tool-verb"))
         glide(incoming, widthDelta, SWAP_WAIT_MS);
       if (suffixRef.current) glide(suffixRef.current, widthDelta, SWAP_WAIT_MS);
-      // The rest of the line starts where the old words left it, wherever the
-      // changed text is nested.
-      const line = root.closest("[data-roll-line]") ?? root.parentElement;
-      for (let node: Element | null = root; node && node !== line; node = node.parentElement) {
-        for (let next = node.nextElementSibling; next; next = next.nextElementSibling) {
-          glide(next, widthDelta, SWAP_WAIT_MS);
-        }
-      }
+      for (const next of afterText(root)) glide(next, widthDelta, SWAP_WAIT_MS);
     }
     // The line itself moved (its status glyph left as it settled): glide it home.
     const leftDelta = roll.fromLeft - after.left;
     if (!roll.split.numeric && Math.abs(leftDelta) >= 0.5 && root.parentElement)
       glide(root.parentElement, leftDelta);
     // Nothing plays here, so no end of it would come: the line is plain text at once.
-    if (!root.getAnimations({ subtree: true }).some((each) => each instanceof CSSAnimation))
+    if (!plays)
       setRoll((current) =>
         current.version === roll.version ? { ...current, split: null } : current,
       );
@@ -254,7 +286,13 @@ function DigitRoll({ from, to }: { readonly from: string; readonly to: string })
       <span aria-hidden="true">
         {Array.from(to, (digit, index) => {
           const previous = from[index];
-          if (previous === digit) return digit;
+          if (previous === digit && !from.startsWith(NO_DIGIT)) return digit;
+          if (previous === digit)
+            return (
+              <span key={index} className="digit-roll">
+                {digit}
+              </span>
+            );
           return (
             <span key={index} className="digit-roll" data-direction={direction}>
               <span className="digit-roll-column">

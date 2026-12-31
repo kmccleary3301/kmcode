@@ -1459,6 +1459,57 @@ describe("deriveMessagesTimelineRows", () => {
 });
 
 describe("v2 run and attempt history", () => {
+  it("keeps a turn's time once another turn follows it", () => {
+    const runId = "turn-timed" as never;
+    const message = (id: string, role: "assistant" | "user", at: string) => ({
+      id: `${id}-entry`,
+      kind: "message" as const,
+      createdAt: at,
+      message: {
+        id: id as never,
+        role,
+        text: id,
+        runId: role === "user" ? null : runId,
+        createdAt: at,
+        updatedAt: at,
+        streaming: false,
+      },
+    });
+    const timelineEntries = [
+      message("ask", "user", "2026-01-01T00:00:00.000Z"),
+      {
+        id: "work-entry",
+        kind: "work" as const,
+        createdAt: "2026-01-01T00:00:01.000Z",
+        entry: {
+          id: "work",
+          createdAt: "2026-01-01T00:00:01.000Z",
+          runId,
+          label: "Ran command",
+          tone: "tool" as const,
+        },
+      },
+      message("reply", "assistant", "2026-01-01T00:00:12.100Z"),
+    ];
+    const settledRunMs = new Map();
+    const label = (id: string) =>
+      deriveMessagesTimelineRows({
+        timelineEntries,
+        latestRun: {
+          runId: id as never,
+          status: "completed",
+          startedAt: "2026-01-01T00:00:00.300Z",
+          completedAt: "2026-01-01T00:00:12.200Z",
+        },
+        isWorking: false,
+        settledRunMs,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      }).flatMap((row) => (row.kind === "turn-fold" ? [row.label] : []));
+    expect(label("turn-timed")).toEqual(["Worked for 11s"]);
+    expect(label("turn-after")).toEqual(["Worked for 11s"]);
+  });
+
   it("folds settled-turn commentary and work behind a Worked-for row", () => {
     const timelineEntries = [
       {

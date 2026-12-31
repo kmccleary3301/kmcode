@@ -2550,6 +2550,7 @@ function ComposerPromptEditorTiptapInner(
             <EditorContent
               editor={editor}
               className="col-start-1 row-start-1"
+              data-editor-pending={editor ? undefined : ""}
               onKeyDown={(event) => {
                 if (
                   event.key === "Control" ||

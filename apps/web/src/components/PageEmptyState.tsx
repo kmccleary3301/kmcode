@@ -45,11 +45,22 @@ export function PageEmptyTiles({
   children: ReactNode;
 }) {
   return (
-    <div className={cn("flex w-full flex-col gap-2 text-left", !wide && "max-w-105")}>
+    <div
+      className={cn("@container/tiles flex w-full flex-col gap-2 text-left", !wide && "max-w-105")}
+    >
       {title ? (
         <h3 className="flex min-h-7 items-center text-sm text-muted-foreground">{title}</h3>
       ) : null}
-      <div className="grid gap-3 sm:auto-cols-fr sm:grid-flow-col">{children}</div>
+      <div
+        className={cn(
+          "grid gap-3",
+          wide
+            ? "@min-[36rem]/tiles:auto-cols-fr @min-[36rem]/tiles:grid-flow-col"
+            : "@min-[24rem]/tiles:auto-cols-fr @min-[24rem]/tiles:grid-flow-col",
+        )}
+      >
+        {children}
+      </div>
     </div>
   );
 }

@@ -3339,6 +3339,13 @@ body[data-keyboard-action]
   position: relative;
 }
 
+/* The room of the two lines the editor comes with a frame later. */
+[data-editor-pending] {
+  font-size: var(--font-size-prompt, var(--text-sm));
+  line-height: var(--leading-relaxed);
+  min-height: calc(round(up, calc(2lh + var(--spacing) * 2), 1px) - var(--spacing) * 2);
+}
+
 /* Tiptap's injected base CSS disables ligatures; match sent messages.
    Chromium reshapes edited text from a reused prefix that assumes two
    characters of context, so long contextual runs (Fira Code's dots) vanish.

@@ -4253,6 +4253,13 @@
   "541664c4b6951120": "Fetched",
   "d2f1f49377d898f6": "Viewing",
   "fa327bfae95210d9": "Viewed",
+  "e1a0ce2e00552177": "Bevakar",
+  "e4da4dc1622fb1df": "Watched",
+  "ff40af9c4e8938af": "Listening to",
+  "8f05577b83d710ce": "Listened to",
+  "86b5e67f9555d34e": "an image",
+  "9b49c5ecb357e952": "a video",
+  "d791e23304868391": "a sound clip",
   "93222917228e794b": "Planning",
   "a9aa3cec035efa0b": "Planned",
   "70911945d26264a6": "Adding to plan",
@@ -4324,6 +4331,36 @@
   "f1a5c9265c6696b0": "Avböjt kommando",
   "0e2fac3a29f00795": "Stoppat kommando",
   "88a050751d858e0e": "Körde kommando",
+  "72e88e24852f7281": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Viewed ", ["count"], " image"],
+        "other": ["Viewed ", ["count"], " images"]
+      }
+    ]
+  ],
+  "7ddfa63cfae6487b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Watched ", ["count"], " video"],
+        "other": ["Watched ", ["count"], " videos"]
+      }
+    ]
+  ],
+  "38783b53f9812611": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listened to ", ["count"], " sound clip"],
+        "other": ["Listened to ", ["count"], " sound clips"]
+      }
+    ]
+  ],
   "c86bded629290a45": [
     [
       "count",
@@ -6331,6 +6368,18 @@
   "dc0e44a1bcde38ca": ["Sökte efter filer ", ["glob"]],
   "2decd7b55c7e3ff2": ["Sökte efter ", ["query"]],
   "e5019e8ccbb2fe6d": ["Sökte i ", ["target"]],
+  "ebc24f07f51c9a73": "Viewing an image",
+  "980f5e7356d41698": "Viewed an image",
+  "58f9f4aa44a4fb71": ["Viewing ", ["name"]],
+  "ceca1aedf474ea59": ["Viewed ", ["name"]],
+  "7a5ea070e0a6749e": "Watching a video",
+  "90bdd80e4b89cf53": "Watched a video",
+  "25242b16478ad9d5": ["Watching ", ["name"]],
+  "c3d0481ece82f820": ["Watched ", ["name"]],
+  "0b17e19bba198de8": "Listening to a sound clip",
+  "a456f50eb9148ab4": "Listened to a sound clip",
+  "970ecf9cde4750d6": ["Listening to ", ["name"]],
+  "7f58cccc0ca6cd7a": ["Listened to ", ["name"]],
   "68a6002c522ab033": ["Läste fil +", ["count"], " till"],
   "27b24e3e8eaada60": ["Läste ", ["path"], " +", ["count"], " till"],
   "1eda8f0046341481": ["Läste ", ["path"]],
@@ -10793,6 +10842,11 @@
     },
     " more"
   ],
+  "b5b1864402d7278a": "Still sending",
+  "e3ab2e2511c53475": "Sending",
+  "111d88d9520cdfb7": ["Waiting for ", ["agent"]],
+  "1140b60051e0bbf3": "The server has not confirmed this message. Check the connection before you send it again.",
+  "8a109f6db23f5ab5": ["Your message is saved. ", ["agent"], " has not picked it up yet."],
   "348af08b0abfeedd": "Lägg till ett projekt",
   "29bfe097d485e251": "KM Code Mascot",
   "4c363d865e9f082e": "Välj ett projekt",
@@ -11141,9 +11195,6 @@
   "95e434270986b514": "Läser in tidigare omgångar…",
   "f2e105ed82b1ed6f": "Läser in överhoppade objekt…",
   "6b499328e2821246": "Läs in överhoppade objekt",
-  "4be486730c28d884": "Receipt unconfirmed",
-  "d709f5b9ca38b7d9": "Skickar…",
-  "9b2c4fa142382ab3": "No receipt from the agent yet. Check the connection before resending.",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " token"],
   "be8f34b3eb795bd9": "Kunde inte läsa in arbetet. Klicka för att försöka igen.",
   "557ad530b49a32cc": "1 earlier update",
@@ -11317,8 +11368,17 @@
   "e85ae7e1fcbabe2b": ["Preview ", ["title"]],
   "e27ff622d4653ccf": "Search failed.",
   "73e0562de0444374": "Copy search answer",
-  "c40dd083ef2241c1": "Visa färre",
-  "53ae11ac35051433": ["+", ["count"], " more"],
+  "c60224a5ca1d29c7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used ", ["count"], " source"],
+        "other": ["Used ", ["count"], " sources"]
+      }
+    ]
+  ],
+  "72e8fc8d28dc80c7": [["count"], " completed"],
   "c9c3ff7bbc2a3c71": [
     "Plan ",
     {
@@ -11510,6 +11570,7 @@
   "36a859115a6595f4": "Redigera i inmatningsfältet",
   "d636ea8968d17cf4": "Redigera köat meddelande",
   "2dc9aa6d357cd5bd": "Ta bort köat meddelande",
+  "c40dd083ef2241c1": "Visa färre",
   "a65ef296dab81f1b": [
     [
       "count",
@@ -11576,8 +11637,8 @@
   "2b3277dfb1df94a4": "Appen eller inspelningsbackenden tillhandahöll ingen verifierad tillgänglighetsdata.",
   "fd7ec0819b7570e9": "Task",
   "0b5da43b5a664624": "Result",
-  "59f3855c065d32f0": "Hide activity details",
-  "091e9fb4d7d8d32d": "Show activity details",
+  "051acc34eaf9d1df": "Activity",
+  "53db1026e837adcd": ["Answer from ", ["title"]],
   "b94ed159225cde48": [
     [
       "count",
@@ -12430,6 +12491,7 @@
   "f10b3c4292c41962": "Väck nu",
   "ed41217140d59b44": "Snooza till återställning",
   "114274f13a0c0d40": "Kontexten är inte längre tillgänglig.",
+  "d709f5b9ca38b7d9": "Skickar…",
   "2209c5cc5fccb393": ["Videobilaga, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["Filbilaga, ", ["label"], ", ", ["size"]],
   "1856db128592c098": ["Webbläsarelement, ", ["label"]],
@@ -12462,7 +12524,7 @@
   "8a30892cbcdde512": "Konversationsfork",
   "d62145682f19ece0": "Öppna källkonversation",
   "576dfa37e05731fb": "Öppna fork",
-  "1e18736c5a0b0c8f": ["på ", ["environment"]],
+  "1933e426a651d270": "Resumed",
   "173bb3a942561a0e": "Ny session",
   "e068ab7312d3a55a": "Kontextöverlämning väntar",
   "50f167ba2a9765f4": "Kontextöverlämning",
@@ -12552,6 +12614,10 @@
   "ca5397d714dca11e": [["name"], ", zoombar bild"],
   "a94e7cc3467cdfec": "Klicka för att zooma in eller återgå till anpassad storlek. Nyp eller Ctrl+rulla för att zooma, rulla eller dra för att panorera. Använd Enter för att växla zoom, plus eller minus för att zooma och 0 för att anpassa.",
   "9cdd66bcf2496b9b": [["percent"], " % zoom"],
+  "62f98f3f5108206f": "Thinker, face and hand",
+  "929e962dbae52214": "Thinker, leaning",
+  "90f0d5cf6df795f5": "Thinker, whole statue",
+  "04e089ce24112062": "Brain",
   "79f4f5308329d5ec": "Den tidigare begäran kan ha startat. Öppna dess tråd och kontrollera innan du skickar igen.",
   "4cc80e7eebc431d7": ["Kunde inte starta ", ["model"]],
   "0c2408352fbf45df": "Det gick inte att skicka meddelandet.",
@@ -16802,7 +16868,6 @@
   "3b86a20ad2f01d95": "Hittad i stacken",
   "edd5611a96a67013": "Avfärdad",
   "3d6039f3e56f6448": "Väntar på värdens status",
-  "e1a0ce2e00552177": "Bevakar",
   "ec8cd2e1f02440f1": [
     ["host"],
     "-stack med ",
@@ -20977,6 +21042,7 @@
   "a31a6194d7041928": "Öppna subagenter och sidochattar i",
   "9ef3a733ac26bb62": "Verktygsanrop i chatten",
   "e5260b9ec6152c7a": "Transcript style",
+  "457663dd483c9cff": "Thinking icon",
   "025dcc42eb22e58a": "Öppna trådar vid ditt senaste meddelande",
   "a9790e6e86fd66cb": "Uppläsningar för skärmläsare",
   "b885cead8901c361": "Fönstertitel för skärmläsare",
@@ -22572,6 +22638,8 @@
   "ca8b75a7d7d7ce7e": "Duplicera tema",
   "f2043e87a10cb831": "Redigera tema",
   "595bdeefcdc9bf31": "Exportera temafil",
+  "bd0df08f41802dfc": "The mark beside an agent's thinking.",
+  "2f6213613137ebec": "Reset thinking icon to default",
   "fa7d4ad3c25e571f": "Välj vad kortet med tråddetaljer visar. På kortet högerklickar du för den här listan eller drar ett objekt för att flytta det.",
   "924e03e2b25540c1": "Återställ tråddetaljer till standard",
   "6376ba05eace0f70": ["Tråddetaljer: ", ["enabled"], " av ", ["total"], " på"],
@@ -23054,6 +23122,7 @@
   "07914c79319e0b00": "minimal terminal compact transcript timeline tool rows work log density",
   "5590449e7676e933": "Loaders",
   "360253e5bc667526": "spinner globe favicon search loading working animation preview",
+  "16befda8c178c6f0": "brain thinker statue face hand thought reasoning",
   "c79ce1501161c502": "Live steps kept open",
   "94b2c67caa59f52b": "minimal plus running latest edits commands subagents fold",
   "43641551d79f7e37": "bred full bredd inbäddad sida rendera diagram instrumentpanel artefakt centrerad",
@@ -23426,6 +23495,7 @@
   ],
   "5b43574dce682f85": "Ett fel uppstod",
   "f923e3ed6cf7fd31": "Snooza tråd",
+  "7ce0a27cdbac036b": "Starting",
   "915c92ecde05b381": "Väntar",
   "c44f94c59e5d5430": [
     [
@@ -24528,6 +24598,7 @@
   "3d1a88af11cc773c": "väntade",
   "fd9f4d3d3f64f954": "köade",
   "eb26df2cde78651e": ["har körts i ", ["duration"]],
+  "1e18736c5a0b0c8f": ["på ", ["environment"]],
   "5cf1711f75abaf49": "Följ live",
   "2a1ec0dca9cd50a0": "Transkript",
   "5c79467a48def53e": "kan inte fortsätta förrän dess arbetsflödesversion registreras igen",

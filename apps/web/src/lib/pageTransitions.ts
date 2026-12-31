@@ -22,6 +22,8 @@ const HOLD_MS = 600;
  * new one can be read. The phone app has the same times.
  */
 const LEAVE_MS = 220;
+/** A headline is large, and would stand over the first lines of the thread for that long. */
+const HEADLINE_LEAVE_MS = 120;
 const LEAVE_EASING = "cubic-bezier(0.4, 0, 0.2, 1)";
 const WAIT_MS = 80;
 const ENTER_MS = 360;
@@ -194,6 +196,8 @@ const LABELS = [
   "[data-draft-hero-headline]",
 ] as const;
 const COMPOSER = "[data-chat-composer-stack]";
+/** The box in it. What else is stacked there differs between a draft and a thread. */
+const COMPOSER_BOX = `${COMPOSER} [data-chat-composer-main-surface]`;
 /** Stands in the same place on every thread, at the height of what it lists. */
 const CARD = "[data-thread-details-panel='inline']";
 const CARD_FACE = "[data-thread-details-card]";
@@ -245,20 +249,20 @@ export function leavePage(
       return label ? captureGhost(label, [label]) : null;
     }),
     card: card ? captureGhost(card, [card]) : null,
-    composer: main?.querySelector(COMPOSER)?.getBoundingClientRect(),
+    composer: main?.querySelector(COMPOSER_BOX)?.getBoundingClientRect(),
   };
 }
 
-const leave = (node: HTMLElement) =>
+const leave = (node: HTMLElement, duration = LEAVE_MS) =>
   node.animate(FADES_OUT, {
     id: EFFECT,
-    duration: LEAVE_MS * lengthIn(node.ownerDocument),
+    duration: duration * lengthIn(node.ownerDocument),
     easing: LEAVE_EASING,
     fill: "forwards",
   });
 
-function fadeOut({ node }: PageGhost) {
-  const fade = leave(node);
+function fadeOut({ node }: PageGhost, duration?: number) {
+  const fade = leave(node, duration);
   fade.onfinish = fade.oncancel = () => node.remove();
 }
 
@@ -283,6 +287,25 @@ export function swapPages(from: HTMLElement, to: HTMLElement) {
   fadeIn(to, true);
 }
 
+function swapCards(left: PageGhost, card: HTMLElement) {
+  if (card.textContent === left.node.textContent) return;
+  left.cover(card);
+  left.node.style.zIndex = getComputedStyle(card).zIndex;
+  fadeOut(left);
+  // Both cards keep one edge while the old one goes, or what only one of them lists hangs out.
+  const edges = [left.node, card].flatMap(
+    (home) => home.querySelector<HTMLElement>(CARD_FACE) ?? [],
+  );
+  const [before, now] = edges.map((edge) => edge.offsetHeight);
+  if (before && now && before !== now)
+    for (const edge of edges)
+      edge.animate([{ height: `${before}px` }, { height: `${now}px` }], {
+        id: EFFECT,
+        duration: OPEN_MS,
+        easing: GLIDE_EASING,
+      });
+}
+
 /** Call after the next page is committed, before its first frame. */
 export function enterPage(
   doc: Document,
@@ -294,37 +317,40 @@ export function enterPage(
   if (!trip) return;
   const main = mainOf(doc);
   const region = regionOf(doc, pathname);
+  let covered = false;
   for (const [index, selector] of LABELS.entries()) {
     const old = left?.labels[index];
     const label = main?.querySelector<HTMLElement>(selector);
     const neighbour = label ?? region;
     if (!old || !neighbour || label?.textContent === old.node.textContent) continue;
     old.cover(neighbour);
-    fadeOut(old);
+    fadeOut(old, label ? undefined : HEADLINE_LEAVE_MS);
     if (label) fadeIn(label, true);
+    // It stood where the thread comes in.
+    else covered = true;
   }
-  const card = main?.querySelector<HTMLElement>(CARD);
-  if (card && left?.card && card.textContent !== left.card.node.textContent) {
-    left.card.cover(card);
-    left.card.node.style.zIndex = getComputedStyle(card).zIndex;
-    fadeOut(left.card);
-    // Both cards keep one edge while the old one goes, or what only one of them lists hangs out.
-    const edges = [left.card.node, card].flatMap(
-      (home) => home.querySelector<HTMLElement>(CARD_FACE) ?? [],
-    );
-    const [before, now] = edges.map((edge) => edge.offsetHeight);
-    if (before && now && before !== now)
-      for (const edge of edges)
-        edge.animate([{ height: `${before}px` }, { height: `${now}px` }], {
-          id: EFFECT,
-          duration: OPEN_MS,
-          easing: GLIDE_EASING,
-        });
+  const leftCard = left?.card;
+  if (leftCard && main) {
+    const card = main.querySelector<HTMLElement>(CARD);
+    if (card) swapCards(leftCard, card);
+    else {
+      // A page that is new to the window measures itself before it knows where the card goes.
+      const arrival = new MutationObserver(() => {
+        const late = main.querySelector<HTMLElement>(CARD);
+        if (!late) return;
+        arrival.disconnect();
+        swapCards(leftCard, late);
+      });
+      arrival.observe(main, { childList: true, subtree: true });
+      const stop = () => arrival.disconnect();
+      setTimeout(stop, HOLD_MS);
+      trip.abort.signal.addEventListener("abort", stop, { once: true });
+    }
   }
   // The composer is the same one on every thread. A new draft holds it in the middle.
   const composer = main?.querySelector<HTMLElement>(COMPOSER);
   if (composer && left?.composer) {
-    const now = composer.getBoundingClientRect();
+    const now = (main?.querySelector(COMPOSER_BOX) ?? composer).getBoundingClientRect();
     const x = left.composer.left - now.left;
     const y = left.composer.top - now.top;
     if (now.width && (Math.abs(x) >= 1 || Math.abs(y) >= 1))
@@ -336,7 +362,6 @@ export function enterPage(
   }
 
   const place = left?.whole ? main : region;
-  let covered = false;
   if (left?.ghost && place) {
     const { ghost } = left;
     covered = true;

@@ -39,6 +39,8 @@ import {
   summarizeToolGroup,
   toolGroupAction,
   toolGroupSummaryKind,
+  workEntryMedia,
+  workEntryMediaLabel,
   workEntryCoalesceCategory,
   type ToolCoalesceCategory,
   contextCompactionTokenCounts,
@@ -201,6 +203,8 @@ export function workEntryDisplayLabel(
         : formatSearchToolLabel(workEntryToolDataRecord(entry), resolve);
     if (searchLabel) return searchLabel;
   }
+  const mediaLabel = workEntryMediaLabel(entry, resolve);
+  if (mediaLabel) return mediaLabel;
   const readPaths = action === "read" ? workEntryReadPaths(entry, workspaceRoot) : [];
   if (action === "read" && readPaths[0]) {
     return formatReadToolLabel(readPaths[0], readPaths.length - 1, resolve);
@@ -651,6 +655,8 @@ type MessagesTimelineRowContent =
       agents?: TurnAgents & { groupId: string; expanded: boolean };
       status?: TimelineActivityStatus;
       workCompletedAt?: string | null;
+      /** Its run waits for an agent that is still starting. */
+      unstarted?: true;
       id: string;
       createdAt: string | null;
       /** A running compaction owns the working row, so its divider appears only once it ends. */
@@ -661,6 +667,8 @@ type MessagesTimelineRowContent =
       /** The room kept for the response while its message is on the way. */
       reserved?: number;
       deliveryStartedAt?: number;
+      /** The server has the message; its agent has not said that it does. */
+      deliverySaved?: true;
       id: string;
       createdAt: string | null;
       /** Replaces "Thinking" while the run has done nothing since launching children that still run. */
@@ -1990,6 +1998,7 @@ function deriveTurnFolds(input: {
   runlessWorkActive: boolean;
   liveSubagentEntryIds: ReadonlySet<string>;
   retainedAssistantReplyEntryIds: ReadonlySet<string>;
+  settledRunMs?: Map<RunId, number> | undefined;
   resolve: MessageResolver;
 }): ReadonlyMap<string, TurnFold> {
   const interruptedRunIds = new Set<RunId>();
@@ -2111,13 +2120,20 @@ function deriveTurnFolds(input: {
     const stoppedAt = stoppedAtByRunId.get(runId) ?? null;
     const lastWorkEnd = timelineEntryEnd(lastTurnEntry);
     const lastEntryEnd = maxIsoTimestamp(lastWorkEnd, stoppedAt) ?? lastWorkEnd;
+    if (
+      input.latestRun?.runId === runId &&
+      input.latestRun.startedAt &&
+      input.latestRun.completedAt
+    ) {
+      const tookMs = computeElapsedMs(input.latestRun.startedAt, input.latestRun.completedAt);
+      if (tookMs !== null) input.settledRunMs?.set(runId, tookMs);
+    }
     const elapsedMs =
-      input.latestRun?.runId === runId && input.latestRun.startedAt && input.latestRun.completedAt
-        ? computeElapsedMs(input.latestRun.startedAt, input.latestRun.completedAt)
-        : computeElapsedMs(
-            group.startBoundary ?? firstEntry.createdAt,
-            maxIsoTimestamp(terminalEntry?.message.updatedAt ?? null, lastEntryEnd) ?? lastEntryEnd,
-          );
+      input.settledRunMs?.get(runId) ??
+      computeElapsedMs(
+        group.startBoundary ?? firstEntry.createdAt,
+        maxIsoTimestamp(terminalEntry?.message.updatedAt ?? null, lastEntryEnd) ?? lastEntryEnd,
+      );
     const { resolve } = input;
     // Counted like the live line, which this one replaces: "7s" must not become "7.6s".
     const duration =
@@ -2634,6 +2650,8 @@ export function deriveMessagesTimelineRows(
     workingRowId?: string | undefined;
     holdThoughtClosed?: boolean;
     workCompletedAt?: string | null | undefined;
+    /** How long each run took by its own clock. Once another follows, only its entries are left. */
+    settledRunMs?: Map<RunId, number> | undefined;
     /** Native subagent work has no app run; runless entries form the live response. */
     runlessWorkActive?: boolean;
     activeTurnStartedAt?: string | null;
@@ -2726,6 +2744,7 @@ export function deriveMessagesTimelineRows(
             ...retainedAssistantReplyIds,
             ...deriveFoldRetainedAssistantEntryIds(input.timelineEntries, separateWakeRunIds),
           ]),
+          settledRunMs: input.settledRunMs,
           resolve,
         });
 
@@ -3168,17 +3187,29 @@ export function deriveMessagesTimelineRows(
     (runningCompactionRunId !== null && activeCompactionRunId === null);
   const appendWorkingRow = () => {
     if (workingRowSuppressed) return;
+    const createdAt =
+      (compactsOnReturn ? undefined : resumeCompactionEntry?.entry.createdAt) ??
+      input.activeTurnStartedAt ??
+      input.latestRun?.startedAt ??
+      null;
+    // Work that has yet to start is timed from the request, and its clock would fall back to zero
+    // when it does. It stands at zero until then.
+    const run = input.latestRun;
+    const unstarted =
+      executing &&
+      !input.runlessWorkActive &&
+      activeCompactionRunId === null &&
+      createdAt === input.activeTurnStartedAt &&
+      (run === null || (run !== undefined && (run.startedAt === null || run.completedAt !== null)));
+    const workCompletedAt = input.workCompletedAt ?? (unstarted ? createdAt : null);
     nextRows.push({
       kind: "working",
       id: input.workingRowId ?? "working-indicator-row",
       ...(workingAgents ? { agents: workingAgents } : {}),
       ...(input.activityStatus ? { status: input.activityStatus } : {}),
-      ...(input.workCompletedAt ? { workCompletedAt: input.workCompletedAt } : {}),
-      createdAt:
-        (compactsOnReturn ? undefined : resumeCompactionEntry?.entry.createdAt) ??
-        input.activeTurnStartedAt ??
-        input.latestRun?.startedAt ??
-        null,
+      ...(workCompletedAt ? { workCompletedAt } : {}),
+      ...(unstarted ? { unstarted: true as const } : {}),
+      createdAt,
       ...(activeCompactionRunId !== null ? { compacting: true as const } : {}),
     });
   };
@@ -3545,7 +3576,7 @@ export function deriveMessagesTimelineRows(
         } else {
           const summaryKind = toolGroupSummaryKind(visibleGroupedEntries);
           const primarySourceEntry = visibleGroupedEntries.find(
-            (entry) => entry.toolSource !== undefined,
+            (entry) => entry.toolSource !== undefined && workEntryMedia(entry) === undefined,
           );
           const primarySourceKey = primarySourceEntry?.toolSource?.key;
           const primarySourceIcon = primarySourceKey
@@ -4282,6 +4313,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         b.kind === "working" &&
         a.status === b.status &&
         a.workCompletedAt === b.workCompletedAt &&
+        a.unstarted === b.unstarted &&
         a.createdAt === b.createdAt &&
         a.compacting === b.compacting &&
         shallow(a.agents, b.agents)
@@ -4292,6 +4324,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.createdAt === bt.createdAt &&
         a.reserved === bt.reserved &&
         a.deliveryStartedAt === bt.deliveryStartedAt &&
+        a.deliverySaved === bt.deliverySaved &&
         a.groupId === bt.groupId &&
         a.expanded === bt.expanded &&
         a.waits === bt.waits &&

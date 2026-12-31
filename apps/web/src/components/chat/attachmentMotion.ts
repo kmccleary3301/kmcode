@@ -4,6 +4,7 @@ import {
   DISCLOSURE_EASING,
   FEEDBACK_MS,
   MOVE_EASING,
+  carryFrom,
   motionPreference,
 } from "~/lib/motion";
 
@@ -40,11 +41,12 @@ export function attachRemovalMotion(list: HTMLElement | null) {
         const x = from.left - to.left;
         const y = from.top - to.top;
         if (Math.abs(x) < 1 && Math.abs(y) < 1) continue;
-        tile.animate([{ translate: `${x}px ${y}px` }, { translate: "0px 0px" }], {
-          duration: ADJUST_MS,
-          easing: DISCLOSURE_EASING,
-          composite: "add",
-        });
+        carryFrom(
+          tile,
+          { translate: `${x}px ${y}px` },
+          { translate: "0px 0px" },
+          { duration: ADJUST_MS, easing: DISCLOSURE_EASING },
+        );
       }
     }
     const origin = list.getBoundingClientRect();

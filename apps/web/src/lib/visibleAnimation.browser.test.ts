@@ -50,24 +50,23 @@ class RestoreIntersectionObserver implements Disposable {
 }
 
 describe("observeVisibleAnimation", () => {
-  it("reports visibility immediately and when an offscreen element enters", () => {
+  it("runs at once and stops while the element is out of view", () => {
     using _restore = new RestoreIntersectionObserver(globalThis.IntersectionObserver);
     globalThis.IntersectionObserver = TestIntersectionObserver;
     TestIntersectionObserver.instances.length = 0;
 
     const element = document.createElement("div");
-    const rect = new DOMRect(0, 100_000, 10, 10);
-    Object.defineProperty(element, "getBoundingClientRect", { value: () => rect });
     const changes: boolean[] = [];
 
     const cleanup = observeVisibleAnimation(element, (running) => changes.push(running));
-    expect(changes).toEqual([false]);
+    expect(changes).toEqual([true]);
     const observer = TestIntersectionObserver.instances[0];
     if (!observer) throw new Error("Expected a shared intersection observer");
 
+    observer.report(element, false);
     observer.report(element, true);
 
-    expect(changes).toEqual([false, true]);
+    expect(changes).toEqual([true, false, true]);
     cleanup?.();
   });
 });

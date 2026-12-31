@@ -1,11 +1,11 @@
 import { useLayoutEffect, type RefObject } from "react";
 import { ADJUST_MS, DISCLOSURE_EASING, FEEDBACK_MS, motionPreference } from "~/lib/motion";
 import {
-  carriedPlaces,
   carryTranscript,
   FOLLOW_PROMPT,
   holdPromptRows,
   scrollEnd,
+  seePlaces,
   SEND_ADJUST_MS,
   SEND_SWAP_EASING,
   SEND_TIMING,
@@ -74,8 +74,8 @@ interface Lift {
   readonly words: readonly PlacedWord[];
   /** What the text covers, relative to the editor. A scrolled draft reaches outside it. */
   readonly text: Box;
-  readonly color: string;
-  readonly card?: { border: string; radius: string };
+  color: string;
+  card?: { border: string; radius: string };
 }
 
 /** A pop-out makes its nodes with the opener's document. An animation runs on the clock of the
@@ -237,7 +237,7 @@ function fly(
       : null;
   // Nothing is held while a queued card waits for the server: the reader can scroll, and a
   // refusal has nothing to put back. Its last frame says where everything was seen.
-  let places: Map<string, number> | undefined;
+  let places: ReturnType<typeof seePlaces> | undefined;
   const actions = item?.querySelector<HTMLElement>("[data-queue-actions]");
   let actionsAt:
     | { readonly box: DOMRect; readonly opacity: string; readonly hovered: readonly string[] }
@@ -247,6 +247,12 @@ function fly(
     if (!viewport || !origin.isConnected) return;
     source = origin.getBoundingClientRect();
     edge = host.getBoundingClientRect().top;
+    // The card brightens as it is pressed, and leaves the way it looks by then.
+    if (draft?.card && textSource) {
+      const { border, borderRadius } = getComputedStyle(origin);
+      draft.color = getComputedStyle(textSource).color;
+      draft.card = { border, radius: borderRadius };
+    }
     if (actions)
       actionsAt = {
         box: actions.getBoundingClientRect(),
@@ -256,7 +262,7 @@ function fly(
         ),
       };
     if (working?.isConnected) workingAt = working.getBoundingClientRect();
-    places = carriedPlaces(viewport);
+    places = seePlaces(viewport);
   };
   const key = CSS.escape(id);
   const selector = queued ? `[data-queued-message-id="${key}"]` : `[data-message-id="${key}"]`;
@@ -306,7 +312,7 @@ function fly(
     view.cancelAnimationFrame(frame);
     if (promote && viewport) {
       followPrompt(viewport, id, true);
-      rows = holdPromptRows(viewport, edge, id, true, false, places);
+      rows = holdPromptRows(viewport, edge, id, true, false, places?.());
       movedPromptImages(photos, source.left - pressed.left, source.top - pressed.top);
       view.clearTimeout(expiry);
       expiry = view.setTimeout(cancel, WAIT_MS);

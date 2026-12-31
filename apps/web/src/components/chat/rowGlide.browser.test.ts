@@ -325,6 +325,27 @@ describe("row glide", () => {
     },
   );
 
+  it("bends a move midway instead of adding another, which would leave the compositor", async () => {
+    using glided = list(five);
+    await seen();
+    glided.show([...five, "f"]);
+    await seen();
+    const line = glided.cells.get("b")!;
+    const moves = () => line.getAnimations().filter(({ id }) => id === "row-glide");
+    const first = moves()[0]!;
+    first.pause();
+    first.currentTime = 140;
+    const drawn = line.getBoundingClientRect().top;
+    glided.show([...five, "f", "g"]);
+    await seen();
+    const [move, ...others] = moves();
+    expect(others).toEqual([]);
+    expect((move!.effect as KeyframeEffect).composite).toBe("replace");
+    move!.pause();
+    move!.currentTime = 0;
+    expect(Math.abs(line.getBoundingClientRect().top - drawn)).toBeLessThan(0.5);
+  });
+
   it("keeps the outgoing wait above the new block gap even with another wait queued", async () => {
     const wait = "live-activity-row";
     using glided = list(["step", wait]);
@@ -894,6 +915,23 @@ describe("row glide", () => {
       move.currentTime = 0;
     }
     expect(Math.abs(cells.get("sent")!.getBoundingClientRect().top - from)).toBeLessThan(ROW / 2);
+  });
+
+  it("leaves the messages that wait where they are when a row over them shrinks", async () => {
+    using glided = list(five);
+    const { viewport, rows, cells } = glided;
+    const queue = document.createElement("div");
+    queue.innerHTML = `<div data-queued-message-id="next" style="height:30px"></div>`;
+    const end = document.createElement("div");
+    end.dataset.timelineEndSpace = "";
+    viewport.append(queue, end);
+    viewport.scrollTop = viewport.scrollHeight;
+    await seen();
+    const from = queue.firstElementChild!.getBoundingClientRect().top;
+    cells.get("e")!.style.height = `${ROW / 2}px`;
+    rows.style.height = `${4.5 * ROW}px`;
+    await seen();
+    expect(queue.firstElementChild!.getBoundingClientRect().top).toBe(from);
   });
 
   it("keeps the next wait below an automatically delivered message until it lands", async () => {

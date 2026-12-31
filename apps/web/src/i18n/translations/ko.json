@@ -3875,6 +3875,13 @@
   "541664c4b6951120": "Fetched",
   "d2f1f49377d898f6": "Viewing",
   "fa327bfae95210d9": "Viewed",
+  "e1a0ce2e00552177": "지켜보는 중",
+  "e4da4dc1622fb1df": "Watched",
+  "ff40af9c4e8938af": "Listening to",
+  "8f05577b83d710ce": "Listened to",
+  "86b5e67f9555d34e": "an image",
+  "9b49c5ecb357e952": "a video",
+  "d791e23304868391": "a sound clip",
   "93222917228e794b": "Planning",
   "a9aa3cec035efa0b": "Planned",
   "70911945d26264a6": "Adding to plan",
@@ -3946,6 +3953,36 @@
   "f1a5c9265c6696b0": "명령 거부됨",
   "0e2fac3a29f00795": "명령 중지됨",
   "88a050751d858e0e": "명령 실행함",
+  "72e88e24852f7281": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Viewed ", ["count"], " image"],
+        "other": ["Viewed ", ["count"], " images"]
+      }
+    ]
+  ],
+  "7ddfa63cfae6487b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Watched ", ["count"], " video"],
+        "other": ["Watched ", ["count"], " videos"]
+      }
+    ]
+  ],
+  "38783b53f9812611": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listened to ", ["count"], " sound clip"],
+        "other": ["Listened to ", ["count"], " sound clips"]
+      }
+    ]
+  ],
   "c86bded629290a45": [
     [
       "count",
@@ -5937,6 +5974,18 @@
   "dc0e44a1bcde38ca": ["파일 ", ["glob"], " 검색함"],
   "2decd7b55c7e3ff2": [["query"], " 검색함"],
   "e5019e8ccbb2fe6d": [["target"], "에서 검색함"],
+  "ebc24f07f51c9a73": "Viewing an image",
+  "980f5e7356d41698": "Viewed an image",
+  "58f9f4aa44a4fb71": ["Viewing ", ["name"]],
+  "ceca1aedf474ea59": ["Viewed ", ["name"]],
+  "7a5ea070e0a6749e": "Watching a video",
+  "90bdd80e4b89cf53": "Watched a video",
+  "25242b16478ad9d5": ["Watching ", ["name"]],
+  "c3d0481ece82f820": ["Watched ", ["name"]],
+  "0b17e19bba198de8": "Listening to a sound clip",
+  "a456f50eb9148ab4": "Listened to a sound clip",
+  "970ecf9cde4750d6": ["Listening to ", ["name"]],
+  "7f58cccc0ca6cd7a": ["Listened to ", ["name"]],
   "68a6002c522ab033": ["파일 읽음 외 ", ["count"], "개"],
   "27b24e3e8eaada60": [["path"], " 읽음 외 ", ["count"], "개"],
   "1eda8f0046341481": [["path"], " 읽음"],
@@ -10219,6 +10268,11 @@
     },
     " more"
   ],
+  "b5b1864402d7278a": "Still sending",
+  "e3ab2e2511c53475": "Sending",
+  "111d88d9520cdfb7": ["Waiting for ", ["agent"]],
+  "1140b60051e0bbf3": "The server has not confirmed this message. Check the connection before you send it again.",
+  "8a109f6db23f5ab5": ["Your message is saved. ", ["agent"], " has not picked it up yet."],
   "348af08b0abfeedd": "프로젝트 추가",
   "29bfe097d485e251": "KM Code Mascot",
   "4c363d865e9f082e": "프로젝트 선택",
@@ -10555,9 +10609,6 @@
   "95e434270986b514": "이전 턴을 불러오는 중…",
   "f2e105ed82b1ed6f": "건너뛴 항목을 불러오는 중…",
   "6b499328e2821246": "건너뛴 항목 불러오기",
-  "4be486730c28d884": "Receipt unconfirmed",
-  "d709f5b9ca38b7d9": "보내는 중…",
-  "9b2c4fa142382ab3": "No receipt from the agent yet. Check the connection before resending.",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " 토큰"],
   "be8f34b3eb795bd9": "작업을 불러올 수 없습니다. 클릭하여 다시 시도하세요.",
   "557ad530b49a32cc": "1 earlier update",
@@ -10729,8 +10780,17 @@
   "e85ae7e1fcbabe2b": ["Preview ", ["title"]],
   "e27ff622d4653ccf": "Search failed.",
   "73e0562de0444374": "Copy search answer",
-  "c40dd083ef2241c1": "간략히 보기",
-  "53ae11ac35051433": ["+", ["count"], " more"],
+  "c60224a5ca1d29c7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used ", ["count"], " source"],
+        "other": ["Used ", ["count"], " sources"]
+      }
+    ]
+  ],
+  "72e8fc8d28dc80c7": [["count"], " completed"],
   "c9c3ff7bbc2a3c71": [
     "Plan ",
     {
@@ -10909,6 +10969,7 @@
   "36a859115a6595f4": "입력창에서 편집",
   "d636ea8968d17cf4": "대기열 메시지 편집",
   "2dc9aa6d357cd5bd": "대기열 메시지 제거",
+  "c40dd083ef2241c1": "간략히 보기",
   "a65ef296dab81f1b": [
     [
       "count",
@@ -10974,8 +11035,8 @@
   "2b3277dfb1df94a4": "앱 또는 캡처 백엔드에서 확인된 접근성 데이터를 제공하지 않았습니다.",
   "fd7ec0819b7570e9": "Task",
   "0b5da43b5a664624": "Result",
-  "59f3855c065d32f0": "Hide activity details",
-  "091e9fb4d7d8d32d": "Show activity details",
+  "051acc34eaf9d1df": "Activity",
+  "53db1026e837adcd": ["Answer from ", ["title"]],
   "b94ed159225cde48": [
     [
       "count",
@@ -11799,6 +11860,7 @@
   "f10b3c4292c41962": "지금 깨우기",
   "ed41217140d59b44": "초기화될 때까지 다시 알림",
   "114274f13a0c0d40": "이 컨텍스트는 더 이상 사용할 수 없습니다.",
+  "d709f5b9ca38b7d9": "보내는 중…",
   "2209c5cc5fccb393": ["동영상 첨부 파일, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["파일 첨부, ", ["label"], ", ", ["size"]],
   "1856db128592c098": ["브라우저 요소, ", ["label"]],
@@ -11831,7 +11893,7 @@
   "8a30892cbcdde512": "대화 포크",
   "d62145682f19ece0": "원본 대화 열기",
   "576dfa37e05731fb": "포크 열기",
-  "1e18736c5a0b0c8f": [["environment"], "에서"],
+  "1933e426a651d270": "Resumed",
   "173bb3a942561a0e": "새 세션",
   "e068ab7312d3a55a": "컨텍스트 인계 대기 중",
   "50f167ba2a9765f4": "컨텍스트 인계",
@@ -11920,6 +11982,10 @@
   "ca5397d714dca11e": [["name"], ", 확대 가능한 이미지"],
   "a94e7cc3467cdfec": "클릭하면 확대하거나 화면에 맞춤으로 돌아갑니다. 핀치 또는 Ctrl+스크롤로 확대/축소하고, 스크롤 또는 드래그로 이동합니다. Enter로 확대 전환, 더하기 또는 빼기로 확대/축소, 0으로 화면에 맞춤.",
   "9cdd66bcf2496b9b": [["percent"], "% 확대"],
+  "62f98f3f5108206f": "Thinker, face and hand",
+  "929e962dbae52214": "Thinker, leaning",
+  "90f0d5cf6df795f5": "Thinker, whole statue",
+  "04e089ce24112062": "Brain",
   "79f4f5308329d5ec": "이전 요청이 시작되었을 수 있습니다. 다시 보내기 전에 해당 스레드를 열어 확인하세요.",
   "4cc80e7eebc431d7": [["model"], "을(를) 시작할 수 없습니다"],
   "0c2408352fbf45df": "메시지를 보내지 못했습니다.",
@@ -16003,7 +16069,6 @@
   "3b86a20ad2f01d95": "스택에서 발견됨",
   "edd5611a96a67013": "무시됨",
   "3d6039f3e56f6448": "호스트 상태 대기 중",
-  "e1a0ce2e00552177": "지켜보는 중",
   "ec8cd2e1f02440f1": [
     ["host"],
     " 스택(",
@@ -20053,6 +20118,7 @@
   "a31a6194d7041928": "서브에이전트와 사이드 채팅을 여는 위치",
   "9ef3a733ac26bb62": "채팅의 도구 호출",
   "e5260b9ec6152c7a": "Transcript style",
+  "457663dd483c9cff": "Thinking icon",
   "025dcc42eb22e58a": "마지막 메시지에서 스레드 열기",
   "a9790e6e86fd66cb": "화면 낭독기 알림",
   "b885cead8901c361": "화면 낭독기 창 제목",
@@ -21605,6 +21671,8 @@
   "ca8b75a7d7d7ce7e": "테마 복제",
   "f2043e87a10cb831": "테마 편집",
   "595bdeefcdc9bf31": "테마 파일 내보내기",
+  "bd0df08f41802dfc": "The mark beside an agent's thinking.",
+  "2f6213613137ebec": "Reset thinking icon to default",
   "fa7d4ad3c25e571f": "스레드 세부 정보 카드에 표시할 항목을 선택하세요. 카드에서 마우스 오른쪽 버튼을 클릭하면 이 목록이 열리고, 항목을 드래그해 옮길 수 있습니다.",
   "924e03e2b25540c1": "스레드 세부 정보 기본값으로 재설정",
   "6376ba05eace0f70": ["스레드 세부 정보: ", ["total"], "개 중 ", ["enabled"], "개 켜짐"],
@@ -22092,6 +22160,7 @@
   "07914c79319e0b00": "minimal terminal compact transcript timeline tool rows work log density",
   "5590449e7676e933": "Loaders",
   "360253e5bc667526": "spinner globe favicon search loading working animation preview",
+  "16befda8c178c6f0": "brain thinker statue face hand thought reasoning",
   "c79ce1501161c502": "Live steps kept open",
   "94b2c67caa59f52b": "minimal plus running latest edits commands subagents fold",
   "43641551d79f7e37": "넓게 전체 너비 인라인 페이지 렌더링 차트 대시보드 아티팩트 가운데",
@@ -22440,6 +22509,7 @@
   ],
   "5b43574dce682f85": "오류가 발생했습니다",
   "f923e3ed6cf7fd31": "스레드 다시 알림",
+  "7ce0a27cdbac036b": "Starting",
   "915c92ecde05b381": "대기 중",
   "c44f94c59e5d5430": [
     [
@@ -23495,6 +23565,7 @@
   "3d1a88af11cc773c": "대기",
   "fd9f4d3d3f64f954": "대기함",
   "eb26df2cde78651e": [["duration"], "째 실행 중"],
+  "1e18736c5a0b0c8f": [["environment"], "에서"],
   "5cf1711f75abaf49": "실시간 보기",
   "2a1ec0dca9cd50a0": "대화 기록",
   "5c79467a48def53e": "워크플로 버전이 다시 등록될 때까지 계속할 수 없음",

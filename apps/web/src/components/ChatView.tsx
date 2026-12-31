@@ -4382,6 +4382,14 @@ export default function ChatView(props: ChatViewProps) {
                       ? (providerStartingRun.providerStarting ?? null)
                       : null
                   }
+                  agent={
+                    dispatchedProviderEntry === undefined
+                      ? null
+                      : {
+                          instanceId: dispatchedProviderEntry.instanceId,
+                          driver: dispatchedProviderEntry.driverKind,
+                        }
+                  }
                   worktreeSetup={worktreeSetup}
                   onCancelWorktreeSetup={onCancelWorktreeSetupStable}
                   retryableWorkspacePreparationRunIds={retryableWorkspacePreparationRunIds}

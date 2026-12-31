@@ -31,10 +31,14 @@ function alignUnaligned() {
   unaligned.clear();
 }
 
+/** Animations that play once have no phase. Looking one up lays out the page, so each is asked once. */
+const playOnce = new Set<string>();
+
 function alignStartedAnimation(event: AnimationEvent) {
-  if (!(event.target instanceof Element)) return;
+  if (!(event.target instanceof Element) || playOnce.has(event.animationName)) return;
   for (const animation of event.target.getAnimations()) {
     if (animation instanceof CSSAnimation && animation.animationName === event.animationName) {
+      if (animation.effect?.getTiming().iterations !== Infinity) playOnce.add(event.animationName);
       alignPhase(animation);
     }
   }
@@ -89,16 +93,10 @@ export function observeVisibleAnimation(
     });
   }
 
-  const rect = element.getBoundingClientRect();
   const animation: ObservedAnimation = {
     element,
-    intersecting:
-      rect.width > 0 &&
-      rect.height > 0 &&
-      rect.bottom > 0 &&
-      rect.right > 0 &&
-      rect.top < window.innerHeight &&
-      rect.left < window.innerWidth,
+    // The observer says otherwise within a frame. Asking for the box here would lay out the page.
+    intersecting: true,
     running: false,
     onVisibilityChange,
   };

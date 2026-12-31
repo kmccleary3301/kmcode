@@ -4,6 +4,7 @@ import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { GlyphSwap } from "../chat/GlyphSwap";
+import { PackedDuration } from "./PackedDuration";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
@@ -12,6 +13,7 @@ import { projectIconTintClassName } from "../../projectIconColors";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
+import { useDebouncedValue } from "~/state/queries";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import { useDraggable } from "@dnd-kit/core";
@@ -221,6 +223,11 @@ export function JumpHintBadge(props: { label: string }) {
 export const JUMP_HINT_SLOT_CLASS_NAME =
   "grid justify-items-end [&>*]:col-start-1 [&>*]:row-start-1 [&>:not([data-jump-hint])]:invisible";
 
+/** How long an agent starts before the row says so. */
+const SLOW_START_MS = 900;
+/** How long a visit of the open thread takes to be recorded. */
+const VISIT_WAIT_MS = 600;
+
 function WorkingDuration(props: {
   environmentId: EnvironmentId;
   startedAt: string | null;
@@ -242,11 +249,8 @@ function FrozenWorkingDuration(props: { startedMs: number; endedAt: string }) {
   const messages = useMessages();
   const endedMs = Date.parse(endedAt);
   if (!Number.isFinite(endedMs)) return null;
-  return (
-    <span className="inline-block min-w-[6ch] whitespace-nowrap text-right tabular-nums">
-      {formatWorkingDurationLabel(workingDurationShownMs(endedMs - props.startedMs), messages)}
-    </span>
-  );
+  const shownMs = workingDurationShownMs(endedMs - props.startedMs);
+  return <PackedDuration text={formatWorkingDurationLabel(shownMs, messages)} still />;
 }
 
 // Self-ticking on the shared clock, keeping the snapshot stable until the displayed duration changes.
@@ -258,9 +262,7 @@ function WorkingDurationLabel(props: { environmentId: EnvironmentId; startedMs: 
   const shownMs = useSyncExternalStore(secondTick.subscribe, readShownMs, readShownMs);
   const messages = useMessages();
   return (
-    <span className="inline-block min-w-[6ch] whitespace-nowrap text-right tabular-nums">
-      {formatWorkingDurationLabel(shownMs, messages)}
-    </span>
+    <PackedDuration text={formatWorkingDurationLabel(shownMs, messages)} still={shownMs < 60_000} />
   );
 }
 
@@ -856,8 +858,10 @@ export function resolveSidebarThreadStatus(
   lastVisitedAt: string | undefined,
   wokeAt: string | null,
   gt: ReturnType<typeof useGT>,
+  /** It just finished in view, and the visit that says so is on its way. */
+  seen = false,
 ) {
-  const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
+  const isUnread = !seen && hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
   const wokeAtDate = wokeAt === null ? null : parseTimestampDate(wokeAt);
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
@@ -894,6 +898,7 @@ export function ThreadTopStatusLabel(props: {
   thread: Pick<SidebarThreadSummary, "environmentId" | "latestRun" | "runtime">;
 }) {
   const { topStatus, status, thread } = props;
+  const gt = useGT();
   const isWorking = topStatus.icon === "working";
   const isFinishing = topStatus.icon === "finishing";
   const durationStart =
@@ -906,14 +911,22 @@ export function ThreadTopStatusLabel(props: {
   // endpoint available when the Finishing row first appears.
   const durationEnd = isFinishing ? (thread.runtime?.updatedAt ?? null) : null;
   const durationRunId = isFinishing ? (thread.latestRun?.runId ?? null) : null;
+  // Most agents start sooner than the word can be read. The transcript waits as long to say so.
+  const isStarting = isWorking && status === "working" && thread.runtime?.status === "starting";
+  const startsSlowly = useDeadlinePassed(
+    isStarting && durationStart !== null ? Date.parse(durationStart) + SLOW_START_MS : null,
+  );
+  const label =
+    isStarting && startsSlowly ? gt({ context: "thread status" })`Starting` : topStatus.label;
   return (
     <span
       ref={isWorking ? observeVisibleAnimation : undefined}
+      data-packed-line=""
       className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}
     >
       <TopStatusIcon icon={topStatus.icon} className="size-4" />
       <span role="status" className={cn(isWorking && "minimal-text-shimmer")}>
-        <ShimmerLayers active={isWorking}>{topStatus.label}</ShimmerLayers>
+        <ShimmerLayers active={isWorking}>{label}</ShimmerLayers>
       </span>
       {durationStart !== null ? (
         <span aria-hidden>
@@ -1175,11 +1188,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;
 
+  const unseen = hasUnseenCompletion({ ...thread, lastVisitedAt });
+  const staysUnseen = useDebouncedValue(unseen, VISIT_WAIT_MS);
   const { isUnread, status, isWoke, topStatus } = resolveSidebarThreadStatus(
     thread,
     lastVisitedAt,
     props.wokeAt,
     gt,
+    props.isActive && unseen && !staysUnseen,
   );
   const shouldRecede = shouldRecedeThreadListRow({
     status,

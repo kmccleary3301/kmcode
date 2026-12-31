@@ -27,6 +27,21 @@ export const ADJUST_MS = 220;
 export const FEEDBACK_MS = 140;
 export const MOVE_MS = 280;
 export const MOVE_EASING = "cubic-bezier(0.65, 0, 0.35, 1)";
+/** How far along the move curve is, from 0 to 1, that part of its time in. */
+export function moveAt(part: number) {
+  if (part <= 0) return 0;
+  if (part >= 1) return 1;
+  let low = 0;
+  let high = 1;
+  for (let step = 0; step < 16; step++) {
+    const at = (low + high) / 2;
+    const x = 3 * 0.65 * at * (1 - at) ** 2 + 3 * 0.35 * at ** 2 * (1 - at) + at ** 3;
+    if (x < part) low = at;
+    else high = at;
+  }
+  const at = (low + high) / 2;
+  return at * at * (3 - 2 * at);
+}
 
 /**
  * The house spring, shared with the phone app: critically damped, at rest after GLIDE_MS. Shorter
@@ -44,6 +59,25 @@ export const GLIDE_EASING = `linear(${Array.from({ length: 49 }, (_, index) =>
   glideAt(index / 48).toFixed(4),
 ).join(", ")})`;
 export const DISCLOSURE_EASING = GLIDE_EASING;
+
+const carried = new WeakMap<Element, Animation>();
+
+/**
+ * Carries an element from where it was seen to where layout has put it. A second change adds to
+ * the first and bends it. One alone runs on the compositor. What is added to something runs on
+ * the page, and stalls whenever the page is busy.
+ */
+export function carryFrom(
+  element: Element,
+  from: Keyframe,
+  to: Keyframe,
+  timing: KeyframeAnimationOptions,
+) {
+  const bends = carried.get(element)?.playState === "running";
+  const carry = element.animate([from, to], { ...timing, composite: bends ? "add" : "replace" });
+  carried.set(element, carry);
+  return carry;
+}
 
 export function motionPreference(element: HTMLElement) {
   const view = element.ownerDocument.defaultView;

@@ -1,6 +1,6 @@
 import { createContext, use, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import type { TimelineEntry } from "../../session-logic";
-import { ARRIVE_MS, MAX_ROW_DELAY_MS, ROW_STAGGER_MS } from "~/lib/motion";
+import { ARRIVE_MS, FADE_WAIT_MS, MAX_ROW_DELAY_MS, ROW_STAGGER_MS } from "~/lib/motion";
 import { useStreamingReveal } from "~/lib/useStreamingReveal";
 import { TimelineRowCtx } from "./timelineRowContext";
 import type { RunId } from "@t3tools/contracts";
@@ -76,12 +76,16 @@ export function useSentWait(prompt: Prompt, own: boolean) {
   return waiting ? "waiting" : shown ? "clear" : undefined;
 }
 
-/** Puts every copy of the grey at the same point of its drift, so one can stand in for another. */
-export function joinDrift(smoke: Element | null) {
-  const now = Number(document.timeline.currentTime);
-  for (const drift of smoke?.getAnimations({ subtree: true }) ?? [])
-    if (drift instanceof CSSAnimation)
-      drift.startTime = now - (now % Number(drift.effect?.getTiming().duration));
+/**
+ * Puts every copy of the grey at the same point of its drift, so one can stand in for another. CSS
+ * works it out from the time. Asking for the animations here would lay out the page mid-flight.
+ */
+export function joinDrift(within: HTMLElement | null) {
+  if (!within) return;
+  const now = `${Number(document.timeline.currentTime)}ms`;
+  within.style.setProperty("--drift-at", now);
+  for (const smoke of within.querySelectorAll<HTMLElement>("[data-sent-smoke]"))
+    smoke.style.setProperty("--drift-at", now);
 }
 
 const listeners = new Set<() => void>();
@@ -175,10 +179,15 @@ export function usePresentedRows(
   );
   if (id && held.has(id)) return rows;
   if (!current || !working || prompt?.kind !== "message") return rows;
-  // Once its run is under way the ordinary working line says more than a delivery status.
-  const runId = prompt.projectedItem?.item.runId;
-  if (agentAccepted(prompt) || (runId != null && runId === runningRunId)) return rows;
+  // Once its run is under way the ordinary working line says more than a delivery status. While its
+  // agent starts, that line could only stand at zero.
   const tail = rows.slice(index + 1);
+  const runId = prompt.projectedItem?.item.runId;
+  if (
+    (agentAccepted(prompt) || (runId != null && runId === runningRunId)) &&
+    !tail.some((row) => row.kind === "working" && row.unstarted)
+  )
+    return rows;
   if (
     !tail.every(
       (row) =>
@@ -192,6 +201,7 @@ export function usePresentedRows(
     id: "delivery:" + id,
     createdAt: null,
     deliveryStartedAt: current.started,
+    ...(prompt.projectedItem === undefined ? {} : { deliverySaved: true as const }),
   };
   return [...rows.slice(0, index + 1), status];
 }
@@ -394,6 +404,10 @@ export function createTimelineArrivals() {
         !nextWait.groupId &&
         rows.at(-2)?.kind !== "message" &&
         (rows.at(-2)?.id !== source.at(-2)?.id || arrivals.get(nextWait.id)?.continuingWait);
+      // The line that said where the message was hands its place over. It fades out right there.
+      const delivered =
+        samePrompt && wait?.kind === "thinking" && wait.deliveryStartedAt !== undefined;
+      const headerDelay = delivered ? FADE_WAIT_MS : HEADER_DELAY_MS;
       let index = 0;
       let opened = false;
       for (const row of rows.slice(lastPrompt + 1)) {
@@ -412,7 +426,7 @@ export function createTimelineArrivals() {
         else if (row.kind === "thinking") {
           // After a step it waits by its own rule, and a group's disclosure is on the page already.
           if (row.waits || row.groupId) continue;
-          next.set(row.id, { delay: opened ? HEADER_DELAY_MS + ROW_STAGGER_MS : LONE_WAIT_MS });
+          next.set(row.id, { delay: opened ? headerDelay + ROW_STAGGER_MS : LONE_WAIT_MS });
         } else {
           const settled = steps.find((step) => standsFor(row, step));
           if (settled) next.set(row.id, { delay: 0, settled });
@@ -420,7 +434,7 @@ export function createTimelineArrivals() {
           // announce it. It shows once there is room.
           else if (row.kind === "working") {
             opened = true;
-            next.set(row.id, { delay: HEADER_DELAY_MS });
+            next.set(row.id, { delay: headerDelay });
           } else if (appended || working !== live) {
             const replacesWait =
               ((row.kind === "message" && row.message.role === "assistant") ||

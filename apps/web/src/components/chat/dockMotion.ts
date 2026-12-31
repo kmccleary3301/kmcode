@@ -8,6 +8,7 @@ import {
   MOTION_MS,
   MOVE_EASING,
   MOVE_MS,
+  carryFrom,
   motionPreference,
 } from "~/lib/motion";
 
@@ -51,15 +52,8 @@ function offsetFrom(node: HTMLElement, origin: Element) {
   return { top, left };
 }
 
-/**
- * Carries a node from where it was seen to where layout has put it. Shifts add up, so a second
- * change bends the first instead of restarting it.
- */
 function carry(node: Element, by: number, timing: DockTiming) {
-  node.animate([{ translate: `0px ${by}px` }, { translate: "0px 0px" }], {
-    ...timing,
-    composite: "add",
-  });
+  carryFrom(node, { translate: `0px ${by}px` }, { translate: "0px 0px" }, { ...timing });
 }
 
 /**
@@ -219,10 +213,7 @@ export function createDockMotion(overlay: HTMLElement): DockMotion {
       node.remove();
     };
     if (travel > 0)
-      node.animate([{ translate: "0px 0px" }, { translate: `0px ${travel}px` }], {
-        ...LEAVE,
-        composite: "add",
-      });
+      carryFrom(node, { translate: "0px 0px" }, { translate: `0px ${travel}px` }, { ...LEAVE });
     node
       .animate([{ opacity: 1 }, { opacity: 0 }], {
         duration: FEEDBACK_MS,

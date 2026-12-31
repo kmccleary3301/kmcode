@@ -15,7 +15,9 @@ import {
   OPEN_MS,
   MOVE_EASING,
   MOVE_MS,
+  glideAt,
   motionPreference,
+  moveAt,
 } from "~/lib/motion";
 import { captureGhost } from "~/lib/pageGhost";
 import { LIVE_ACTIVITY_ROW_ID } from "./MessagesTimeline.logic";
@@ -51,6 +53,47 @@ export function shareClock(follower: Animation, clock: Animation) {
 
 export function historyCut(distance: number, visible: number) {
   return distance > Math.min(240, Math.floor(visible / 2)) ? distance : 0;
+}
+
+/** How far a glide holds its cell from its place at a point of its own clock. */
+function glideAtTime(effect: KeyframeEffect, time: number) {
+  const frames = effect.getKeyframes();
+  const at = (time / Number(effect.getTiming().duration)) * (frames.length - 1);
+  if (at >= frames.length - 1) return 0;
+  const y = (index: number) => Number.parseFloat(String(frames[index]?.translate).split(" ")[1]!);
+  const before = Math.max(0, Math.floor(at));
+  return y(before) + (y(before + 1) - y(before)) * Math.max(0, at - before) || 0;
+}
+
+/**
+ * Sees where the rows are, and tells later where they have come since. The compositor goes on
+ * with what it moves while the page is too busy to look again.
+ */
+export function seePlaces(viewport: HTMLElement) {
+  const seen = carriedCells(viewport).flatMap(({ key, cell }) => {
+    if (!cell) return [];
+    const glides = cell
+      .getAnimations()
+      .flatMap(({ id, effect, startTime, currentTime }) =>
+        id === GLIDE_ID && effect instanceof KeyframeEffect && startTime !== null
+          ? [{ effect, began: Number(startTime), at: Number(currentTime) }]
+          : [],
+      );
+    return [{ key, top: cell.getBoundingClientRect().top, glides }];
+  });
+  return () => {
+    const now = performance.now();
+    return new Map(
+      seen.map(({ key, top, glides }) => [
+        key,
+        glides.reduce(
+          (place, { effect, began, at }) =>
+            place + glideAtTime(effect, Math.max(at, now - began)) - glideAtTime(effect, at),
+          top,
+        ),
+      ]),
+    );
+  };
 }
 
 /** Where the rows were seen in the last frame before a flight took them over. */
@@ -189,7 +232,8 @@ export function holdPromptRows(
         part.animate([{ translate: `0px ${by}px` }, { translate: "0px 0px" }], {
           duration: MOVE_MS,
           easing: MOVE_EASING,
-          composite: "add",
+          // What is added to another move runs on the page, and stalls whenever it does.
+          composite: lateLeft() === 0 ? "replace" : "add",
         }),
       ),
     });
@@ -356,6 +400,9 @@ function scrollsPage({ key, target }: KeyboardEvent, viewport: Element) {
 /** How far a hand moves the pointer between two presses in one place. */
 const SAME_PLACE_PX = 3;
 const FRAME_MS = 17;
+/** From a change to the frame that shows it, once the page is done with the change. */
+const NEXT_PAINT_MS = 8;
+const LONGEST_STALL_MS = 250;
 const PROBE_DEPTH = 64;
 /** Room a row keeps under what it holds. */
 const ROW_PADDING = 24;
@@ -384,6 +431,31 @@ interface Placed {
 
 const isSamePlace = ({ clientX, clientY }: MouseEvent, { x, y }: Point) =>
   Math.hypot(clientX - x, clientY - y) <= SAME_PLACE_PX;
+
+/** One stretch of a row's way. A way that bends midway holds what is left of the earlier ones. */
+interface Stretch {
+  readonly from: number;
+  readonly to: number;
+  /** When it set off, by the clock of the animation that draws it. */
+  readonly began: number;
+  readonly duration: number;
+  readonly eased: (part: number) => number;
+}
+
+const offsetAt = (way: readonly Stretch[], time: number) =>
+  way.reduce((sum, { from, to, began, duration, eased }) => {
+    const part = (time - began) / duration;
+    return part >= 1 ? sum : sum + from + (to - from) * eased(part);
+  }, 0);
+
+/** What is left of a way, by a clock that starts at `time`. */
+const restOf = (way: readonly Stretch[], time: number) =>
+  way.flatMap((stretch) =>
+    time - stretch.began < stretch.duration ? { ...stretch, began: stretch.began - time } : [],
+  );
+
+/** Fine enough that a bent way is drawn as smoothly as an eased one, at 120 frames a second. */
+const STRETCH_FRAME_MS = 8;
 
 /** Lets everything that waits go in the same frame. */
 const startPaused = (moves: readonly Animation[]) => {
@@ -445,22 +517,62 @@ export function createRowGlide(
   let queued: ReadonlyMap<string, number> = new Map();
   const shown = new WeakMap<HTMLElement, string>();
   // Querying every cell's animations between writes forces layout on long tool panels.
-  type Travel = { from: number; to: number };
+  type Travel = { readonly way: readonly Stretch[]; readonly laid: boolean };
   const glides = new WeakMap<HTMLElement, Map<Animation, Travel>>();
-  const track = (cell: HTMLElement, glide: Animation, distance: Travel) => {
+  const track = (cell: HTMLElement, glide: Animation, travel: Travel) => {
     const active = glides.get(cell) ?? new Map<Animation, Travel>();
-    active.set(glide, distance);
+    active.set(glide, travel);
     glides.set(cell, active);
     const remove = () => active.delete(glide);
     glide.oncancel = remove;
     glide.onfinish = remove;
   };
+  /**
+   * How far a glide is by the time what is laid out now shows. The compositor draws it, and goes on
+   * while the page works. By the page's clock each new line would hold the rows still for a frame.
+   */
+  let late = 0;
+  const drawnTime = (glide: Animation, { laid }: Travel) =>
+    Number(glide.currentTime) + (laid || glide.startTime === null ? 0 : late);
+  /**
+   * Sends a cell on its way, along with what is left of the one it is on. Both are drawn as one
+   * animation. Added to each other they would run on the page, and stall whenever it is busy.
+   */
+  const slide = (cell: HTMLElement, added: readonly Stretch[]) => {
+    const way = [...added];
+    for (const [glide, travel] of glides.get(cell) ?? []) {
+      if (travel.laid) continue;
+      if (glide.currentTime !== null) way.push(...restOf(travel.way, drawnTime(glide, travel)));
+      glides.get(cell)!.delete(glide);
+      glide.cancel();
+    }
+    const duration = Math.max(...way.map((stretch) => stretch.began + stretch.duration));
+    const steps = Math.ceil(duration / STRETCH_FRAME_MS);
+    const glide = cell.animate(
+      Array.from({ length: steps + 1 }, (_, step) => ({
+        // Its end belongs to it: past that, nothing holds the cell from its place.
+        translate: `0px ${offsetAt(way, step < steps ? (duration * step) / steps : duration - 0.01)}px`,
+      })),
+      { duration, id: GLIDE_ID },
+    );
+    track(cell, glide, { way, laid: false });
+    return glide;
+  };
   // A fold can take space from the end, but never from the reader's scroll position.
   let endSpace: HTMLElement | null = null;
+  // Messages that wait under the rows stay where they are when a row shrinks: the room is over them.
+  let queueBox: HTMLElement | null = null;
   let slack = 0;
   const reserve = (amount: number) => {
     if (!endSpace || amount === slack) return;
-    endSpace.style.paddingBottom = amount ? `${amount}px` : "";
+    if (!slack)
+      queueBox =
+        toggle || !viewport.querySelector("[data-queued-message-id]")
+          ? null
+          : (endSpace.previousElementSibling as HTMLElement | null);
+    const room = amount ? `${amount}px` : "";
+    if (queueBox) queueBox.style.marginTop = room;
+    else endSpace.style.paddingBottom = room;
     slack = amount;
   };
   const trim = () => {
@@ -566,16 +678,15 @@ export function createRowGlide(
     let by = 0;
     const active = glides.get(cell);
     if (!active) return 0;
-    for (const [glide, { from, to }] of active) {
-      const progress = glide.effect?.getComputedTiming().progress;
-      if (progress != null) by += from + (to - from) * progress;
-    }
+    for (const [glide, travel] of active)
+      if (glide.currentTime !== null) by += offsetAt(travel.way, drawnTime(glide, travel));
     return by;
   };
 
   // A panel can grow again before the row below it has finished making room. Follow
   // the sum of that row's glides instead of starting a second, slower reveal.
   const openings = new Map<HTMLElement, { edge: HTMLElement; gap: number }>();
+  const uncovers = new WeakMap<HTMLElement, Animation>();
   let openingFrame: number | undefined;
   const revealOpenings = () => {
     openingFrame = undefined;
@@ -731,6 +842,16 @@ export function createRowGlide(
   };
 
   const settle = () => {
+    late =
+      NEXT_PAINT_MS +
+      Math.min(
+        LONGEST_STALL_MS,
+        Math.max(0, view.performance.now() - Number(doc.timeline.currentTime)),
+      );
+    settleRows();
+    late = 0;
+  };
+  const settleRows = () => {
     startOver();
     const now = view.performance.now();
     const rows = read();
@@ -1082,16 +1203,21 @@ export function createRowGlide(
       if (own !== undefined) previous = row.cell;
       if (source && source !== row.cell && !toggled) {
         // An arrival shares earlier glides too, or it clips the line above until they land.
-        for (const [glide, distance] of glides.get(source) ?? []) {
+        for (const [glide, { way, laid }] of glides.get(source) ?? []) {
           const effect = glide.effect;
-          if (!(effect instanceof KeyframeEffect) || glide.playState === "idle") continue;
+          if (!(effect instanceof KeyframeEffect) || glide.currentTime === null) continue;
+          if (!laid) {
+            const rest = restOf(way, drawnTime(glide, { way, laid }));
+            if (rest.length) slide(row.cell, rest);
+            continue;
+          }
           const carried = row.cell.animate(effect.getKeyframes(), {
             ...effect.getTiming(),
             id: GLIDE_ID,
             composite: "add",
           });
           if (glide.startTime !== null) carried.startTime = glide.startTime;
-          track(row.cell, carried, distance);
+          track(row.cell, carried, { way, laid });
         }
       }
       by = own ?? by;
@@ -1107,11 +1233,28 @@ export function createRowGlide(
         edge: undefined as HTMLElement | undefined,
       };
     });
-    const moves = lanes.some((lane) => Math.abs(lane.by) >= 1);
+    // The messages under the rows go with them. Among themselves they move on their own.
+    const cards =
+      queued.size > 0 &&
+      queued.size === waited.size &&
+      [...queued.keys()].every((id) => waited.has(id))
+        ? [...viewport.querySelectorAll<HTMLElement>("[data-queued-message-id]")]
+        : [];
+    const [firstCard] = cards;
+    const cardsBy = firstCard
+      ? Math.min(
+          waited.get(firstCard.dataset.queuedMessageId!)! -
+            queued.get(firstCard.dataset.queuedMessageId!)! +
+            follow -
+            held,
+          viewHeight,
+        )
+      : 0;
+    const moves = Math.abs(cardsBy) >= 1 || lanes.some((lane) => Math.abs(lane.by) >= 1);
     // A row never paints over the ones below: what they still cover shows as they clear it.
-    let floor = Math.min(...queued.values()) - nextScroll;
-    let floorRest = floor;
-    let edge: HTMLElement | undefined;
+    let floorRest = Math.min(...queued.values()) - nextScroll;
+    let floor = floorRest + (firstCard ? cardsBy + underway(firstCard) : 0);
+    let edge: HTMLElement | undefined = firstCard;
     // A row can also come in while the ones below it are still on their way. What takes over
     // a wait mid-glide covers the steps above it for the rest of the way.
     if (moves || ways.includes(undefined) || takesOver)
@@ -1151,6 +1294,8 @@ export function createRowGlide(
     const vacated = [LIVE_ACTIVITY_ROW_ID, ...gone.map(({ row }) => row.dataset.timelineRowId!)]
       .map((id) => before.get(id))
       .filter((top) => top !== undefined);
+    // "Working for" comes in over the line it takes the place of, not out from under what follows.
+    const takesLine = gone.some(({ row }) => row.dataset.delivery === "shown");
     // Over this much of a screen the compositor can be a paint off the clips.
     // Move that edge with layout so it and the uncovered rows paint together.
     const laid = revealing || (toggled && lanes.some(({ by }) => Math.abs(by) > viewHeight / 4));
@@ -1162,7 +1307,32 @@ export function createRowGlide(
     const together = laid ? ["0px", "1px"].map((outlineOffset) => ({ outlineOffset })) : [];
     const reveals: Animation[] = [];
     let lead: Animation | undefined;
+    const travel = (cell: HTMLElement, by: number, to: number) => {
+      const stretch: Stretch = {
+        from: by,
+        to,
+        began: 0,
+        duration: timing.duration,
+        eased: timing.easing === MOVE_EASING ? moveAt : glideAt,
+      };
+      if (!laid) {
+        const glide = slide(cell, [stretch]);
+        lead ??= glide;
+        return;
+      }
+      const positioned = view.getComputedStyle(cell).position !== "static";
+      const glide = cell.animate(
+        [by, to].map((y, index) =>
+          positioned ? { top: `${y}px` } : { ...together[index], translate: `0px ${y}px` },
+        ),
+        { ...timing, id: GLIDE_ID, composite: "add" },
+      );
+      waiting.push(glide);
+      track(cell, glide, { way: [stretch], laid });
+      lead ??= glide;
+    };
     const uncover = (cell: HTMLElement, from: string, to?: string) => {
+      uncovers.get(cell)?.cancel();
       const clip = cell.animate(
         [
           { ...together[0], clipPath: from },
@@ -1170,6 +1340,7 @@ export function createRowGlide(
         ],
         { ...timing, id: GLIDE_ID, fill: "backwards" },
       );
+      uncovers.set(cell, clip);
       if (laid) waiting.push(clip);
       return clip;
     };
@@ -1178,7 +1349,7 @@ export function createRowGlide(
     // The list goes on measuring what opened. A row on its way out of view keeps that way, or it
     // would come to rest short of the edge and vanish from there.
     const leavesView = (cell: HTMLElement) =>
-      [...(glides.get(cell)?.values() ?? [])].some(({ to }) => to <= -1);
+      [...(glides.get(cell)?.values() ?? [])].some(({ way }) => way.some(({ to }) => to <= -1));
     lanes.forEach(({ row, own, by, start, end, covered, clear, edge }, index) => {
       // The replay can reach the next screen before the glide ends. Its rows must already
       // be travelling together or the incoming rows cover the ones still on screen.
@@ -1217,11 +1388,18 @@ export function createRowGlide(
           // A long fold moves the rows below it with layout, which starts at once.
           if (opened > 0 || largeFold) reveals.push(clip);
         }
-      } else if (index !== delivered && covered >= 1 && (moves || own === undefined || takesOver)) {
+      } else if (
+        index !== delivered &&
+        covered >= 1 &&
+        (moves || own === undefined || takesOver) &&
+        !(takesLine && row.cell.querySelector('[data-timeline-row-kind="working"]'))
+      ) {
         // For a long answer only the visible stretch travels, and a fold that turned around
         // still has the other way in its edge. The actual edge tells each step when to show,
         // even if measurement changes that gap.
         if (edge && (!toggled || covered - clear > viewHeight || underway(edge) !== 0)) {
+          // An earlier clip of its own would go on over this one.
+          uncovers.get(row.cell)?.cancel();
           openings.set(row.cell, { edge, gap: -clear });
           row.cell.style.clipPath = coveredBy(covered);
         } else reveals.push(uncover(row.cell, coveredBy(covered), coveredBy(clear)));
@@ -1252,19 +1430,9 @@ export function createRowGlide(
         });
       }
       if (Math.abs(by) < 1) return;
-      const to = toggled && leavesView(row.cell) ? by : landing(by);
-      const frames = laid
-        ? [{ top: `${by}px` }, { top: `${to}px` }]
-        : [{ translate: `0px ${by}px` }, { translate: `0px ${to}px` }];
-      const glide = row.cell.animate(frames, {
-        ...timing,
-        id: GLIDE_ID,
-        composite: "add",
-      });
-      if (laid) waiting.push(glide);
-      track(row.cell, glide, { from: by, to });
-      lead ??= glide;
+      travel(row.cell, by, toggled && leavesView(row.cell) ? by : landing(by));
     });
+    if (Math.abs(cardsBy) >= 1) for (const card of cards) travel(card, cardsBy, landing(cardsBy));
 
     if (openings.size && openingFrame === undefined)
       openingFrame = view.requestAnimationFrame(revealOpenings);
@@ -1307,6 +1475,14 @@ export function createRowGlide(
           // Nothing of it shows before it has waited.
           !lane.row.cell.querySelector("[data-timeline-row-id][data-waits]"),
       );
+      // The line that said where a message was turns into the one that says its turn is under way.
+      if (inWay && row.dataset.delivery === "shown") {
+        row.style.animation = "none";
+        putBack(list, { row, cell }, place - inWay.by);
+        if (Math.abs(inWay.by) >= 1) travel(cell, inWay.by, 0);
+        fadeOut(cell, FADE_OUT_MS, FADE_EASING);
+        continue;
+      }
       const moved = (lane: (typeof lanes)[number]) => turned.get(lane.row) ?? lane.by;
       // The first row below can come up from the composer's edge, over the foot of the last step.
       const below = lanes.find(
@@ -1334,7 +1510,7 @@ export function createRowGlide(
           laid
             ? [{ top: "0px" }, { top: `${way}px` }]
             : [{ translate: "0px 0px" }, { translate: `0px ${way}px` }],
-          { ...timing, id: GLIDE_ID, composite: "add", fill: "both" },
+          { ...timing, id: GLIDE_ID, composite: laid ? "add" : "replace", fill: "both" },
         );
         if (laid) waiting.push(exit);
         exit.onfinish = exit.oncancel = () => cell.remove();

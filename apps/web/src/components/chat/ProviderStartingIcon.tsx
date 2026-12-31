@@ -45,7 +45,24 @@ const providerStartingPresentationAtom = Atom.family((key: string) =>
   }).pipe(Atom.withLabel("provider-starting-presentation")),
 );
 
-/** The logo of the provider a run is waiting on, shown in place of the thinking icon. */
+interface StartingProvider {
+  readonly instanceId: ProviderInstanceId;
+  readonly driver: ProviderDriverKind;
+}
+
+/** What the provider a run or a message is waiting on calls itself. */
+export function useProviderName(
+  environmentId: EnvironmentId | null,
+  provider: StartingProvider | null,
+): string {
+  const presentation = useAtomValue(
+    providerStartingPresentationAtom(`${environmentId ?? ""}\u0000${provider?.instanceId ?? ""}`),
+  );
+  if (provider === null) return "";
+  return presentation?.displayName ?? PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
+}
+
+/** The logo of the provider a run is waiting on, shown in place of the thinking icon while it starts. */
 export function ProviderStartingIcon(props: {
   readonly environmentId: EnvironmentId | null;
   readonly instanceId: ProviderInstanceId;
@@ -55,13 +72,23 @@ export function ProviderStartingIcon(props: {
     providerStartingPresentationAtom(`${props.environmentId ?? ""}\u0000${props.instanceId}`),
   );
   return (
-    <ProviderInstanceIcon
-      driverKind={props.driver}
-      displayName={presentation?.displayName ?? PROVIDER_DISPLAY_NAMES[props.driver] ?? ""}
-      acpRegistryAgentId={presentation?.acpRegistryAgentId}
-      acpRegistryIconUrl={presentation?.acpRegistryIconUrl}
-      className="z-auto"
-      iconClassName="size-4"
-    />
+    <span className="relative flex size-4 items-center justify-center">
+      <span
+        aria-hidden
+        className="absolute inset-0 rounded-full border border-current opacity-30"
+      />
+      <span
+        aria-hidden
+        className="absolute inset-0 animate-spin rounded-full border border-transparent border-t-current motion-reduce:animate-none"
+      />
+      <ProviderInstanceIcon
+        driverKind={props.driver}
+        displayName={presentation?.displayName ?? PROVIDER_DISPLAY_NAMES[props.driver] ?? ""}
+        acpRegistryAgentId={presentation?.acpRegistryAgentId}
+        acpRegistryIconUrl={presentation?.acpRegistryIconUrl}
+        className="z-auto size-3 overflow-hidden rounded-full"
+        iconClassName="size-3"
+      />
+    </span>
   );
 }

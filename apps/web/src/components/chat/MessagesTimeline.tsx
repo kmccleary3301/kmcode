@@ -1,4 +1,4 @@
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { DeliveryRow } from "./DeliveryRow";
 import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
@@ -102,7 +102,6 @@ import {
   ArrowRightIcon,
   BotIcon,
   CircleAlertIcon,
-  Clock3Icon,
   MessageSquareIcon,
   MessagesSquareIcon,
   Minimize2Icon,
@@ -252,7 +251,7 @@ function TimelineListFooter({
     });
   }, [onGrow]);
   return (
-    <div>
+    <div className="flow-root">
       <div ref={contentRef}>{children}</div>
       <div className="relative min-h-4 overflow-clip" data-timeline-end-space="">
         {status === null ? null : (
@@ -318,6 +317,8 @@ interface MessagesTimelineProps {
   /** Replaces "Thinking" while the active run's provider has not started a turn. */
   providerStartingLabel?: string | null;
   providerStarting?: NonNullable<ThreadRunSummary["providerStarting"]> | null;
+  /** The provider a message sent now goes to. */
+  agent?: NonNullable<ThreadRunSummary["providerStarting"]> | null;
   worktreeSetup?: WorktreeSetupSnapshot | null;
   onCancelWorktreeSetup?: () => void;
   retryableWorkspacePreparationRunIds?: ReadonlySet<RunId>;
@@ -422,6 +423,9 @@ interface MessagesTimelineProps {
   findNavigationId?: number;
 }
 
+/** Kept across visits, or a turn would take a second longer once the next one follows it. */
+const settledRunMs = new Map<RunId, number>();
+
 export function MessagesTimeline(props: MessagesTimelineProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Speech follows the displayed thread rather than the lifetime of virtualized message rows.
   useEffect(
@@ -468,6 +472,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   activeTurnStartedAt: newestTurnStartedAt = null,
   providerStartingLabel = null,
   providerStarting = null,
+  agent = null,
   worktreeSetup = null,
   footer = null,
   footerStatus = null,
@@ -942,6 +947,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     // A replay can cross a turn boundary without a frame between the two headers.
     workingRowId: replaySpeed && latestRun ? `working:${latestRun.runId}` : undefined,
     workCompletedAt: activity?.workCompletedAt,
+    settledRunMs,
     expandedRunIds: visibleExpandedRunIds,
     subagentRequests,
     expandedAttemptIds: visibleExpandedAttemptIds,
@@ -1807,6 +1813,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     isPreparingWorktree,
     providerStartingLabel,
     providerStarting,
+    agent,
     latestRunId: latestRun?.runId ?? null,
     liveAnswerPreview:
       !inFlight && isWorking && toolCallVisibility === "zen"
@@ -2453,59 +2460,6 @@ function getItemType(item: MessagesTimelineRow) {
     : `message:${item.message.id}`;
 }
 
-// The message can finish before its run. During that interval the trailing
-// thinking indicator occupies the same slot as the eventual reply controls.
-const SLOW_DELIVERY_MS = 900;
-function DeliveryLine({
-  rowId,
-  startedAt,
-  delay,
-}: {
-  rowId: string;
-  startedAt: number;
-  delay: number;
-}) {
-  const gt = useGT();
-  const [unconfirmed, setUnconfirmed] = useState(false);
-  // Most agents answer sooner than this can be read.
-  const [wait] = useState(() => Math.max(delay, startedAt + SLOW_DELIVERY_MS - Date.now()));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Timeout changes only the label. Sending is never retried here.
-  useEffect(() => {
-    const timer = window.setTimeout(
-      () => setUnconfirmed(true),
-      Math.max(0, startedAt + 8000 - Date.now()),
-    );
-    return () => window.clearTimeout(timer);
-  }, [startedAt]);
-  const label = unconfirmed ? gt`Receipt unconfirmed` : gt`Sending…`;
-  return (
-    <div
-      className="delivery-line response-enter flex h-9 items-start gap-1.75 leading-5 text-muted-foreground"
-      style={{ animationDelay: `${wait}ms` }}
-      data-timeline-row-id={rowId}
-      data-timeline-row-kind="thinking"
-      role="status"
-    >
-      <Clock3Icon aria-hidden className="mt-[3px] size-3.5" />
-      {unconfirmed ? (
-        <SharedTooltipTrigger
-          render={
-            <button
-              type="button"
-              className="cursor-help underline decoration-dotted underline-offset-2"
-            />
-          }
-          label={gt`No receipt from the agent yet. Check the connection before resending.`}
-        >
-          {label}
-        </SharedTooltipTrigger>
-      ) : (
-        <span key={label}>{label}</span>
-      )}
-    </div>
-  );
-}
-
 function isLiveReply(row: TimelineRow | undefined) {
   return row?.kind === "message" && row.message.role === "assistant" && row.assistantCopyStreaming;
 }
@@ -2559,9 +2513,10 @@ const TimelineRowContent = memo(function TimelineRowContent({
     return <div aria-hidden style={{ height: row.reserved }} data-response-reserved="" />;
   if (row.kind === "thinking" && row.deliveryStartedAt !== undefined)
     return (
-      <DeliveryLine
+      <DeliveryRow
         rowId={row.id}
         startedAt={row.deliveryStartedAt}
+        saved={row.deliverySaved === true}
         delay={first?.afterLanding ? first.delay : 0}
       />
     );

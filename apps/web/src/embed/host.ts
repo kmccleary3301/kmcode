@@ -25,6 +25,8 @@ export interface EmbedHost extends EmbedElements {
   readonly rootOf: (doc: Document) => HTMLElement;
   /** Gives the app's window listeners a key before the page's own. */
   readonly handleKey: (event: Event) => void;
+  /** Lets go of the page's window, for a start that failed. */
+  readonly dispose: () => void;
 }
 
 declare global {
@@ -58,62 +60,78 @@ function ownsKey({ target }: Event): boolean {
   return (node.ownerDocument ?? node) !== document || placeOf(host, node) !== null;
 }
 
-export function createEmbedHost(elements: EmbedElements): EmbedHost {
-  type Gate = (this: unknown, event: Event) => void;
-  const gates = new WeakMap<object, Gate>();
-  const gateFor = (listener: EventListenerOrEventListenerObject): Gate => {
-    let gate = gates.get(listener);
-    if (gate === undefined) {
-      gate = function (event) {
-        if (!ownsKey(event)) return;
-        if (typeof listener === "function") listener.call(this as EventTarget, event);
-        else listener.handleEvent(event);
-      };
-      gates.set(listener, gate);
-    }
-    return gate;
-  };
+interface KeyListener {
+  readonly type: string;
+  readonly listener: EventListenerOrEventListenerObject;
+  readonly capture: boolean;
+  /** Passes on what is meant for the app. */
+  readonly gate: (event: Event) => void;
+}
 
-  // The page listens on the window too, and got there first. These run when the page asks, or else
-  // in their turn, so the app has a key before the page while a popup still has it before both.
-  const onWindow: Array<{ readonly type: string; readonly gate: Gate }> = [];
+const isCapture = (options?: boolean | AddEventListenerOptions) =>
+  typeof options === "object" ? options.capture === true : options === true;
+
+export function createEmbedHost(elements: EmbedElements): EmbedHost {
+  const heard = new WeakMap<EventTarget, KeyListener[]>();
+  const life = new AbortController();
+  const { signal } = life;
+
+  // The page listens on the window too, and got there first. The app's window listeners run when the
+  // page asks, or else in their turn, so the app has a key before the page while a popup still has
+  // it before both.
+  const waitsForPage = (target: EventTarget, capture: boolean) => target === window && !capture;
+  const pageTypes = new Set<string>();
   const handled = new WeakSet<Event>();
   const handleKey = (event: Event) => {
     if (handled.has(event)) return;
     handled.add(event);
-    const heard = onWindow.filter(({ type }) => type === event.type);
-    for (const { gate } of heard) gate.call(window, event);
+    for (const entry of heard.get(window) ?? []) {
+      if (entry.type === event.type && !entry.capture) entry.gate(event);
+    }
   };
-  const heardTypes = new Set<string>();
-  const waitsForPage = (target: EventTarget, options?: boolean | AddEventListenerOptions) =>
-    target === window && !(typeof options === "object" ? options.capture : options);
 
-  const unlisten: EmbedHost["listen"] = (target, type, listener, options) => {
-    const gate = gates.get(listener);
-    if (!target || gate === undefined) return;
-    if (!waitsForPage(target, options)) return target.removeEventListener(type, gate, options);
-    const index = onWindow.findIndex((entry) => entry.type === type && entry.gate === gate);
-    if (index !== -1) onWindow.splice(index, 1);
+  const find = (target: EventTarget, type: string, listener: unknown, capture: boolean) =>
+    heard
+      .get(target)
+      ?.find(
+        (entry) => entry.type === type && entry.listener === listener && entry.capture === capture,
+      );
+
+  const unlisten: EmbedHost["unlisten"] = (target, type, listener, options) => {
+    if (!target) return;
+    const capture = isCapture(options);
+    const entry = find(target, type, listener, capture);
+    if (entry === undefined) return;
+    heard.set(target, heard.get(target)?.filter((other) => other !== entry) ?? []);
+    if (!waitsForPage(target, capture)) target.removeEventListener(type, entry.gate, capture);
   };
+
   const listen: EmbedHost["listen"] = (target, type, listener, options) => {
     if (!target) return;
-    const gate = gateFor(listener);
-    if (!waitsForPage(target, options)) return target.addEventListener(type, gate, options);
-    if (!heardTypes.has(type)) {
-      heardTypes.add(type);
-      window.addEventListener(type, handleKey);
-    }
-    onWindow.push({ type, gate });
-    if (typeof options === "object") {
-      options.signal?.addEventListener("abort", () => unlisten(target, type, listener, options));
-    }
+    const capture = isCapture(options);
+    const { once = false, signal: until } = typeof options === "object" ? options : {};
+    if (until?.aborted || find(target, type, listener, capture)) return;
+    const stop = () => unlisten(target, type, listener, capture);
+    const gate = (event: Event) => {
+      if (!ownsKey(event)) return;
+      // Only a key of the app's uses up a listener that runs once.
+      if (once) stop();
+      if (typeof listener === "function") listener.call(target, event);
+      else listener.handleEvent(event);
+    };
+    heard.set(target, [...(heard.get(target) ?? []), { type, listener, capture, gate }]);
+    until?.addEventListener("abort", stop, { once: true });
+    if (!waitsForPage(target, capture)) return target.addEventListener(type, gate, capture);
+    if (pageTypes.has(type)) return;
+    pageTypes.add(type);
+    window.addEventListener(type, handleKey, { signal });
   };
 
   const note = ({ target }: Event) => {
     if (target instanceof Node) lastPlace = placeOf(elements, target);
   };
-  window.addEventListener("pointerdown", note, true);
-  window.addEventListener("focusin", note, true);
+  window.addEventListener("pointerdown", note, { capture: true, signal });
+  window.addEventListener("focusin", note, { capture: true, signal });
 
   return {
     ...elements,
@@ -121,5 +139,6 @@ export function createEmbedHost(elements: EmbedElements): EmbedHost {
     unlisten,
     handleKey,
     rootOf: (doc) => (doc === document ? elements.root : doc.documentElement),
+    dispose: () => life.abort(),
   };
 }

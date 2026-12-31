@@ -10,10 +10,16 @@ import { overlayModeForCommand } from "../components/CommandPalette.logic";
 import { APPEARANCE_OPTIONS, notifyThemeSaveFailure } from "../components/CommandPaletteThemeItems";
 import { toggleThemeEditorForTheme } from "../components/settings/themeEditorStore";
 import { toastManager } from "../components/ui/toast";
+import { embedHost } from "../embed/host";
 import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
 import { m } from "../i18n/messages";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
-import { type CommandHandler, type CommandScopeOptions, registerCommands } from "./dispatcher";
+import {
+  type CommandHandler,
+  type CommandHandlers,
+  type CommandScopeOptions,
+  registerCommands,
+} from "./dispatcher";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 
@@ -68,44 +74,52 @@ export function installCommandPaletteCommands(
     },
   );
 
+  // A page that shows the app gives it its theme, so there is none to choose.
+  const themeCommands: CommandHandlers =
+    embedHost() !== undefined
+      ? {}
+      : {
+          "appearance.cycle": (event) => {
+            consume(event);
+            if (event.repeat) return;
+            const { appearanceMode } = getThemeSnapshot();
+            const index = APPEARANCE_OPTIONS.findIndex((option) => option.mode === appearanceMode);
+            const nextMode = APPEARANCE_OPTIONS[(index + 1) % APPEARANCE_OPTIONS.length]!.mode;
+            if (!setAppearanceMode(nextMode)) {
+              notifyThemeSaveFailure();
+              return;
+            }
+            toastManager.add({
+              id: "appearance-cycle",
+              title: m(
+                msg`${select(
+                  { mode: nextMode },
+                  {
+                    system: "Appearance: System",
+                    light: "Appearance: Light",
+                    other: "Appearance: Dark",
+                  },
+                )}`,
+              ),
+              timeout: 1500,
+            });
+          },
+          "theme.select": (event) => {
+            consume(event);
+            if (event.repeat) return;
+            dispatchCommandPalette({ _tag: "OpenChangeTheme" });
+          },
+          "themeEditor.toggle": (event) => {
+            consume(event);
+            if (event.repeat) return;
+            const { theme, themeHalves, resolvedTheme } = getThemeSnapshot();
+            toggleThemeEditorForTheme({ theme, themeHalves, initialAppearance: resolvedTheme });
+          },
+        };
+
   const disposeCommands = registerCommands(
     {
-      "appearance.cycle": (event) => {
-        consume(event);
-        if (event.repeat) return;
-        const { appearanceMode } = getThemeSnapshot();
-        const index = APPEARANCE_OPTIONS.findIndex((option) => option.mode === appearanceMode);
-        const nextMode = APPEARANCE_OPTIONS[(index + 1) % APPEARANCE_OPTIONS.length]!.mode;
-        if (!setAppearanceMode(nextMode)) {
-          notifyThemeSaveFailure();
-          return;
-        }
-        toastManager.add({
-          id: "appearance-cycle",
-          title: m(
-            msg`${select(
-              { mode: nextMode },
-              {
-                system: "Appearance: System",
-                light: "Appearance: Light",
-                other: "Appearance: Dark",
-              },
-            )}`,
-          ),
-          timeout: 1500,
-        });
-      },
-      "theme.select": (event) => {
-        consume(event);
-        if (event.repeat) return;
-        dispatchCommandPalette({ _tag: "OpenChangeTheme" });
-      },
-      "themeEditor.toggle": (event) => {
-        consume(event);
-        if (event.repeat) return;
-        const { theme, themeHalves, resolvedTheme } = getThemeSnapshot();
-        toggleThemeEditorForTheme({ theme, themeHalves, initialAppearance: resolvedTheme });
-      },
+      ...themeCommands,
       "usage.open": (event) => {
         consume(event);
         if (event.repeat) return;

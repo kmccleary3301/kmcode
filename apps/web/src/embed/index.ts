@@ -86,6 +86,7 @@ async function start(options: EmbedOptions): Promise<EmbeddedApp> {
     const [app] = await Promise.all([import("./start"), loadStyles(styles)]);
     return await app.startEmbeddedApp(host, options);
   } catch (error) {
+    host.dispose();
     mirror.disconnect();
     root.remove();
     styles.remove();

@@ -259,10 +259,10 @@ export function QueuedRunsControl({
     window.clearTimeout(slow);
     setSlowRunId(null);
     setBusyRunId(null);
-    if (!result || result._tag === "Failure") {
-      if (item) delete item.dataset.sending;
-      cancelFlight?.();
-    }
+    const refused = !result || result._tag === "Failure";
+    // A command that only moved to the front is still queued, so it looks queued again.
+    if (item && (refused || (startsOwnTurn && !workflow?.canSendNow))) delete item.dataset.sending;
+    if (refused) cancelFlight?.();
     if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add({

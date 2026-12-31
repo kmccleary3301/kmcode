@@ -2601,6 +2601,7 @@ const TimelineRowContent = memo(function TimelineRowContent({
             aria-hidden
             inert
             className="timeline-reply-wait pointer-events-none absolute inset-x-0 top-0"
+            style={{ opacity: first?.waitShown }}
             onAnimationEnd={(event) => {
               if (event.currentTarget === event.target) setWait(undefined);
             }}

@@ -662,6 +662,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.transcriptStyle !== DEFAULT_UNIFIED_SETTINGS.transcriptStyle
       ? [gt`Transcript style`]
       : []),
+    ...(settings.thinkingIcon !== DEFAULT_UNIFIED_SETTINGS.thinkingIcon ? [gt`Thinking icon`] : []),
     ...(settings.liveStepsKeptOpen !== DEFAULT_UNIFIED_SETTINGS.liveStepsKeptOpen
       ? [gt`Steps kept open`]
       : []),
@@ -803,6 +804,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
       toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
       transcriptStyle: DEFAULT_UNIFIED_SETTINGS.transcriptStyle,
+      thinkingIcon: DEFAULT_UNIFIED_SETTINGS.thinkingIcon,
       liveStepsKeptOpen: DEFAULT_UNIFIED_SETTINGS.liveStepsKeptOpen,
       openThreadsAtLastUserMessage: DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage,
       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,

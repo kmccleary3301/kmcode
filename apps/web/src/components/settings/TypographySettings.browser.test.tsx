@@ -96,6 +96,23 @@ describe("TypographySection", () => {
       .not.toBeInTheDocument();
   });
 
+  it.each([760, 560, 340])("keeps its controls inside a card %ipx wide", async (width) => {
+    using _storage = setup("terminal-font");
+    await using screen = await render(
+      <div data-testid="column" style={{ width }}>
+        <TypographySection />
+      </div>,
+    );
+    const edge = screen.getByTestId("column").element().getBoundingClientRect().right;
+    const controls = [
+      ...screen.getByRole("combobox").elements(),
+      ...screen.getByRole("textbox").elements(),
+    ];
+    expect(controls.length).toBeGreaterThan(4);
+    for (const control of controls)
+      expect(control.getBoundingClientRect().right).toBeLessThan(edge);
+  });
+
   it("keeps the separate terminal font active after a search jump", async () => {
     using _storage = setup("terminal-font");
     await using screen = await render(<TypographySection />);

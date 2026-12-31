@@ -3,13 +3,16 @@
  * its thread list, its main view and its settings into elements the page can move, and its popups,
  * dialogs and toasts into `popups`. Set before the app's modules load, since some paint as they load.
  */
-export interface EmbedElements {
-  /** Stands in for the document root: carries the theme's classes, attributes and variables. */
-  readonly root: HTMLElement;
-  readonly popups: HTMLElement;
+export interface EmbedPlaces {
   readonly sidebar: HTMLElement;
   readonly main: HTMLElement;
   readonly settings: HTMLElement;
+}
+
+export interface EmbedElements extends EmbedPlaces {
+  /** Stands in for the document root: carries the theme's classes, attributes and variables. */
+  readonly root: HTMLElement;
+  readonly popups: HTMLElement;
 }
 
 export interface EmbedHost extends EmbedElements {
@@ -25,6 +28,9 @@ export interface EmbedHost extends EmbedElements {
   readonly rootOf: (doc: Document) => HTMLElement;
   /** Gives the app's window listeners a key before the page's own. */
   readonly handleKey: (event: Event) => void;
+  /** Gives the app its places. Until then the page shows transcripts alone. */
+  readonly settle: (places: EmbedPlaces) => void;
+  readonly hasApp: () => boolean;
   /** Lets go of the page's window, for a start that failed. */
   readonly dispose: () => void;
 }
@@ -71,7 +77,9 @@ interface KeyListener {
 const isCapture = (options?: boolean | AddEventListenerOptions) =>
   typeof options === "object" ? options.capture === true : options === true;
 
-export function createEmbedHost(elements: EmbedElements): EmbedHost {
+export function createEmbedHost(root: HTMLElement, popups: HTMLElement): EmbedHost {
+  const nowhere = document.createElement("div");
+  const elements = { root, popups, sidebar: nowhere, main: nowhere, settings: nowhere };
   const heard = new WeakMap<EventTarget, KeyListener[]>();
   const life = new AbortController();
   const { signal } = life;
@@ -133,12 +141,13 @@ export function createEmbedHost(elements: EmbedElements): EmbedHost {
   window.addEventListener("pointerdown", note, { capture: true, signal });
   window.addEventListener("focusin", note, { capture: true, signal });
 
-  return {
-    ...elements,
+  return Object.assign(elements, {
     listen,
     unlisten,
     handleKey,
-    rootOf: (doc) => (doc === document ? elements.root : doc.documentElement),
+    rootOf: (doc: Document) => (doc === document ? root : doc.documentElement),
+    settle: (places: EmbedPlaces) => void Object.assign(elements, places),
+    hasApp: () => elements.main !== nowhere,
     dispose: () => life.abort(),
-  };
+  });
 }

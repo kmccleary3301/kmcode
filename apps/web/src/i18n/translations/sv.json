@@ -9481,6 +9481,7 @@
   "95f022c48452dc26": "Okänt borttagningsfel i IndexedDB",
   "209af684ae725118": "Okänt markörfel i IndexedDB",
   "3d972ff4e82a7a4a": "Skrivbordsappens säkra lagring är inte tillgänglig i den här systemkontexten.",
+  "80afd51ecfdcce2f": ["Never ran ", ["tool"]],
   "fc37d0dc21caa8aa": [
     "Markerade ",
     [
@@ -12646,6 +12647,7 @@
   "3b1f8fa96c8eb400": "Tiny",
   "dc29a21998598b43": "Classifiers, titles, memory",
   "c1a07f59c7c5db2e": "Försök igen eller ta bort misslyckade uppladdningar innan du sparar.",
+  "8b320d8639d0cf4c": "Cut off here",
   "bd992b8d589981a8": "Övervakat",
   "112aa42155af0019": "Fråga före kommandon och filändringar.",
   "1d90e83ff6260ec8": "Godkänn ändringar automatiskt",

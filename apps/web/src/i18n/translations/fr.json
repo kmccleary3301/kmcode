@@ -9580,6 +9580,7 @@
   "95f022c48452dc26": "Erreur de suppression IndexedDB inconnue",
   "209af684ae725118": "Erreur de curseur IndexedDB inconnue",
   "3d972ff4e82a7a4a": "Le stockage sécurisé de l’app desktop n’est pas disponible dans ce contexte système.",
+  "80afd51ecfdcce2f": ["Never ran ", ["tool"]],
   "fc37d0dc21caa8aa": [
     [
       "count",
@@ -12756,6 +12757,7 @@
   "3b1f8fa96c8eb400": "Tiny",
   "dc29a21998598b43": "Classifiers, titles, memory",
   "c1a07f59c7c5db2e": "Relancez ou retirez les envois en échec avant d’enregistrer.",
+  "8b320d8639d0cf4c": "Cut off here",
   "bd992b8d589981a8": "Supervisé",
   "112aa42155af0019": "Demander avant les commandes et les modifications de fichiers.",
   "1d90e83ff6260ec8": "Accepter les modifications automatiquement",

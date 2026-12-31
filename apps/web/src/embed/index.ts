@@ -1,9 +1,13 @@
-import { createEmbedHost } from "./host";
+import { createEmbedHost, type EmbedHost } from "./host";
 import type { EmbeddedApp, EmbedOptions } from "./start";
+import type { EmbeddedTranscript, TranscriptOptions } from "./transcript";
 
-export type { EmbeddedApp, EmbedOptions, EmbedTheme } from "./start";
 export type { EmbedPage } from "./page";
 export type { EmbedSettingsIndex, EmbedSettingsLink } from "./settings";
+export type { EmbeddedApp, EmbedOptions } from "./start";
+export type { EmbedTheme } from "./theme";
+export type { EmbeddedTranscript, TranscriptOptions } from "./transcript";
+export type { TranscriptStep, TranscriptTurn } from "./transcriptItems";
 
 const ROOT_CLASS = "t3-embed";
 
@@ -15,27 +19,38 @@ function element(className: string, parent?: HTMLElement): HTMLElement {
 }
 
 /** Keeps the root's theme on the elements the page places elsewhere, beside what the page gave them. */
-function mirrorRoot(root: HTMLElement, slots: readonly HTMLElement[]): MutationObserver {
+function mirrorRoot(root: HTMLElement) {
+  const slots = new Set<HTMLElement>();
   let names = new Set<string>();
   let classes: readonly string[] = [];
-  const sync = () => {
+  const read = () => {
     const nextNames = new Set(root.getAttributeNames());
     nextNames.delete("class");
     nextNames.delete("data-t3-embed-root");
-    const nextClasses = [...root.classList];
-    for (const slot of slots) {
-      for (const name of names) if (!nextNames.has(name)) slot.removeAttribute(name);
-      for (const name of nextNames) slot.setAttribute(name, root.getAttribute(name) ?? "");
-      slot.classList.remove(...classes.filter((name) => !nextClasses.includes(name)));
-      slot.classList.add(...nextClasses);
-    }
+    return { nextNames, nextClasses: [...root.classList] };
+  };
+  const dress = (slot: HTMLElement) => {
+    const { nextNames, nextClasses } = read();
+    for (const name of names) if (!nextNames.has(name)) slot.removeAttribute(name);
+    for (const name of nextNames) slot.setAttribute(name, root.getAttribute(name) ?? "");
+    slot.classList.remove(...classes.filter((name) => !nextClasses.includes(name)));
+    slot.classList.add(...nextClasses);
+  };
+  const observer = new MutationObserver(() => {
+    slots.forEach(dress);
+    const { nextNames, nextClasses } = read();
     names = nextNames;
     classes = nextClasses;
-  };
-  sync();
-  const observer = new MutationObserver(sync);
+  });
   observer.observe(root, { attributes: true });
-  return observer;
+  return {
+    add: (slot: HTMLElement) => {
+      dress(slot);
+      slots.add(slot);
+    },
+    remove: (slot: HTMLElement) => slots.delete(slot),
+    disconnect: () => observer.disconnect(),
+  };
 }
 
 function loadStyles(link: HTMLLinkElement): Promise<void> {
@@ -51,47 +66,97 @@ function loadStyles(link: HTMLLinkElement): Promise<void> {
   });
 }
 
+interface OpenPage {
+  readonly host: EmbedHost;
+  readonly mirror: ReturnType<typeof mirrorRoot>;
+  readonly styled: Promise<void>;
+  readonly close: () => void;
+  /** The app and the transcripts that use it. */
+  users: number;
+}
+
+let openPage: OpenPage | undefined;
+
+/** The root, the popups and the styles that the app and every transcript on the page share. */
+function sharedPage(): OpenPage {
+  if (openPage) return openPage;
+  const root = element(ROOT_CLASS);
+  root.setAttribute("data-t3-embed-root", "");
+  const host = createEmbedHost(root, element("t3-embed-popups", root));
+  const mirror = mirrorRoot(root);
+  const link = document.createElement("link");
+  globalThis.__T3_EMBED__ = host;
+  document.body.append(root);
+  openPage = {
+    host,
+    mirror,
+    styled: loadStyles(link),
+    users: 0,
+    close: () => {
+      host.dispose();
+      mirror.disconnect();
+      root.remove();
+      link.remove();
+      globalThis.__T3_EMBED__ = undefined;
+      openPage = undefined;
+    },
+  };
+  return openPage;
+}
+
+/** Runs one of the page's users. One that fails leaves nothing behind, and the next call tries again. */
+async function withPage<T>(
+  slots: Readonly<Record<string, HTMLElement>>,
+  load: (page: OpenPage) => Promise<T>,
+): Promise<T> {
+  const page = sharedPage();
+  page.users += 1;
+  for (const [name, slot] of Object.entries(slots)) {
+    slot.setAttribute("data-t3-embed-slot", name);
+    page.mirror.add(slot);
+  }
+  try {
+    const [result] = await Promise.all([load(page), page.styled]);
+    return result;
+  } catch (error) {
+    for (const slot of Object.values(slots)) page.mirror.remove(slot);
+    page.users -= 1;
+    if (page.users === 0) page.close();
+    throw error;
+  }
+}
+
 let mounted: Promise<EmbeddedApp> | undefined;
 
-/**
- * Starts the app inside the page. A page has one app, so a second call returns the first. A start
- * that failed to load leaves nothing behind, and the next call tries again.
- */
+/** Starts the app inside the page. A page has one app, so a second call returns the first. */
 export function mount(options: EmbedOptions): Promise<EmbeddedApp> {
-  mounted ??= start(options).catch((error: unknown) => {
+  const { sidebar, main, settings } = options;
+  mounted ??= withPage({ sidebar, main, settings }, async ({ host, styled }) => {
+    host.settle({ sidebar, main, settings });
+    const [app] = await Promise.all([import("./start"), styled]);
+    return app.startEmbeddedApp(host, options);
+  }).catch((error: unknown) => {
     mounted = undefined;
     throw error;
   });
   return mounted;
 }
 
-async function start(options: EmbedOptions): Promise<EmbeddedApp> {
-  const root = element(ROOT_CLASS);
-  root.setAttribute("data-t3-embed-root", "");
-  const { sidebar, main, settings } = options;
-  const host = createEmbedHost({
-    root,
-    popups: element("t3-embed-popups", root),
-    sidebar,
-    main,
-    settings,
+/**
+ * Shows a recorded agent in the app's own timeline, in an element of the page. It needs no server
+ * and no session, and a page can show several.
+ */
+export async function mountTranscript(options: TranscriptOptions): Promise<EmbeddedTranscript> {
+  const page = sharedPage();
+  const transcript = await withPage({ transcript: options.element }, async ({ styled }) => {
+    const [{ startTranscript }] = await Promise.all([import("./transcript"), styled]);
+    return startTranscript(options);
   });
-  sidebar.setAttribute("data-t3-embed-slot", "sidebar");
-  main.setAttribute("data-t3-embed-slot", "main");
-  settings.setAttribute("data-t3-embed-slot", "settings");
-  globalThis.__T3_EMBED__ = host;
-  const mirror = mirrorRoot(root, [sidebar, main, settings]);
-  const styles = document.createElement("link");
-  document.body.append(root);
-  try {
-    const [app] = await Promise.all([import("./start"), loadStyles(styles)]);
-    return await app.startEmbeddedApp(host, options);
-  } catch (error) {
-    host.dispose();
-    mirror.disconnect();
-    root.remove();
-    styles.remove();
-    globalThis.__T3_EMBED__ = undefined;
-    throw error;
-  }
+  return {
+    ...transcript,
+    dispose: () => {
+      transcript.dispose();
+      page.mirror.remove(options.element);
+    },
+  };
 }

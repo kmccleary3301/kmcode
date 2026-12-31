@@ -101,6 +101,7 @@ import {
   resolvePreviewAnnotationImage,
   userMessageFileLabel,
 } from "./TimelineUserMessageRow.logic";
+import { RecordedTranscriptCtx, WrittenText } from "./recordedTranscript";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { usePresence } from "~/lib/motion";
 import { ActivityDisclosurePanel, useActivityDisclosure } from "./ActivityDisclosure";
@@ -620,6 +621,7 @@ function UserTimelineRow({
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
   const folded = userMessage.attribution === "agent";
   const accepted = agentAccepted(row);
+  const recorded = use(RecordedTranscriptCtx) !== null;
   const sent = useSentWait(row, !folded && userMessage.attribution !== "guest");
   const terminal = use(TranscriptStyleCtx) === "terminal";
   const senderShell = useQuietThreadShell(folded ? senderRef : null);
@@ -1039,22 +1041,24 @@ function UserTimelineRow({
       data-terminal-user-actions={terminal || undefined}
     >
       <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5">
-        <SharedTooltipTrigger
-          render={<p className="text-muted-foreground text-xs tabular-nums" />}
-          label={
-            accepted
-              ? gt`${{ time: formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat, m) }} · Received by agent`
-              : formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat, m)
-          }
-        >
-          {formatDayAwareTimestamp(
-            row.message.createdAt,
-            ctx.timestampFormat,
-            undefined,
-            undefined,
-            m,
-          )}
-        </SharedTooltipTrigger>
+        {recorded ? null : (
+          <SharedTooltipTrigger
+            render={<p className="text-muted-foreground text-xs tabular-nums" />}
+            label={
+              accepted
+                ? gt`${{ time: formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat, m) }} · Received by agent`
+                : formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat, m)
+            }
+          >
+            {formatDayAwareTimestamp(
+              row.message.createdAt,
+              ctx.timestampFormat,
+              undefined,
+              undefined,
+              m,
+            )}
+          </SharedTooltipTrigger>
+        )}
         {messageButtons}
       </div>
     </div>
@@ -1502,9 +1506,11 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   markdownCwd: string | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
+  const recorded = use(RecordedTranscriptCtx) !== null;
   if (props.text.length === 0) {
     return null;
   }
+  if (recorded) return <WrittenText text={props.text} />;
   return (
     <ChatMarkdown
       text={props.text}

@@ -1,9 +1,10 @@
 import { useMessages } from "gt-react";
-import { type ReactNode } from "react";
+import { type ReactNode, use } from "react";
 import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { RecordedTranscriptCtx } from "./recordedTranscript";
 
 export const MESSAGE_HEADING_LEVEL = 3;
 
@@ -23,6 +24,7 @@ export function TimelineRowTimestamp({
   alwaysVisible?: boolean;
 }) {
   const m = useMessages();
+  if (use(RecordedTranscriptCtx)) return null;
   return (
     <SharedTooltipTrigger
       holdPositionOnExit={!alwaysVisible}

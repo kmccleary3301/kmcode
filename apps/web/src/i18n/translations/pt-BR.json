@@ -9553,6 +9553,7 @@
   "95f022c48452dc26": "Erro desconhecido de remoção do IndexedDB",
   "209af684ae725118": "Erro desconhecido de cursor do IndexedDB",
   "3d972ff4e82a7a4a": "O armazenamento seguro do desktop não está disponível neste contexto do sistema.",
+  "80afd51ecfdcce2f": ["Never ran ", ["tool"]],
   "fc37d0dc21caa8aa": [
     [
       "count",
@@ -12715,6 +12716,7 @@
   "3b1f8fa96c8eb400": "Tiny",
   "dc29a21998598b43": "Classifiers, titles, memory",
   "c1a07f59c7c5db2e": "Tente novamente ou remova os uploads com falha antes de salvar.",
+  "8b320d8639d0cf4c": "Cut off here",
   "bd992b8d589981a8": "Supervisionado",
   "112aa42155af0019": "Pergunta antes de comandos e alterações de arquivos.",
   "1d90e83ff6260ec8": "Aceitar edições automaticamente",

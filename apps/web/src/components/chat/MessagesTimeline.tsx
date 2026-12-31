@@ -160,6 +160,7 @@ import {
 } from "./timelineRowContext";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
+import { RecordedTranscriptCtx } from "./recordedTranscript";
 import {
   WorkGroupSection,
   WorkingTimelineRow,
@@ -560,6 +561,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // LegendList keys its WeakMap size cache by keyExtractor; a per-mount instance lets
   // unmounted timelines and their detached DOM be collected.
   const [keyExtractor] = useState(createTimelineKeyExtractor);
+  const recorded = use(RecordedTranscriptCtx);
   const openAtLastUserMessage = useClientSettings(
     (settings) => settings.openThreadsAtLastUserMessage,
   );
@@ -1783,6 +1785,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onOpenWorktreeSetupTerminal: onOpenWorktreeSetupTerminal ?? null,
     ...(onOpenNativeTerminal === undefined ? {} : { onOpenNativeTerminal }),
     workGroupViewState,
+    runStarts: recorded === null ? undefined : timelineRunStarts(rows),
   };
   const compactionAwaitingRow =
     isCompacting &&
@@ -2086,6 +2089,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         onPauseCapture={(event) => onAudioPlaybackChange(item.id, event)}
         onEndedCapture={(event) => onAudioPlaybackChange(item.id, event)}
       >
+        {recorded === null ? null : <RecordedRunAside rowId={item.id} />}
         <div
           ref={observeLaneWidth}
           // An HTML preview can run wider than this lane, which stays the chat column's width.
@@ -2381,6 +2385,51 @@ function TimelineHistoryDivider({
       <span aria-hidden="true" className={rule} />
     </button>
   );
+}
+
+function timelineRowRunId(row: MessagesTimelineRow): RunId | null {
+  switch (row.kind) {
+    case "message":
+    case "assistant-meta":
+      return row.message.runId;
+    case "work":
+    case "work-live":
+      return row.groupedEntries[0]?.projectedItem?.item.runId ?? null;
+    case "event":
+      return row.projectedItem.item.runId;
+    case "turn-fold":
+    case "work-toggle":
+      return row.runId ?? null;
+    default:
+      return null;
+  }
+}
+
+/** The row each run starts at. */
+function timelineRunStarts(rows: ReadonlyArray<MessagesTimelineRow>): ReadonlyMap<string, RunId> {
+  const starts = new Map<string, RunId>();
+  const seen = new Set<RunId>();
+  for (const row of rows) {
+    const runId = timelineRowRunId(row);
+    if (runId === null || seen.has(runId)) continue;
+    seen.add(runId);
+    starts.set(row.id, runId);
+  }
+  return starts;
+}
+
+/** What a recording draws beside a run, in the margin of its first row. */
+function RecordedRunAside({ rowId }: { readonly rowId: string }) {
+  const runs = use(RecordedTranscriptCtx);
+  const runId = use(TimelineRowCtx).runStarts?.get(rowId);
+  const aside = runId === undefined ? null : runs?.get(runId)?.aside;
+  return aside ? (
+    <div className="chat-content-lane relative h-0">
+      <div className="absolute end-full top-0 pe-2" data-t3-part="timeline-run-aside">
+        {aside}
+      </div>
+    </div>
+  ) : null;
 }
 
 function isMessageRow(row: MessagesTimelineRow) {
@@ -2853,6 +2902,7 @@ function useDeferredWorkLoading(
 
 function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-fold" }> }) {
   const ctx = use(TimelineRowCtx);
+  const label = use(RecordedTranscriptCtx)?.get(row.runId)?.label ?? row.label;
   const { loading, error, toggle, prepare } = useDeferredWorkLoading(row, () =>
     ctx.onToggleTurnFold(row.runId),
   );
@@ -2869,7 +2919,7 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
           onToggle={toggle}
           onPrepare={prepare}
           agents={row.agents}
-          label={error ? `${row.label} · ${error}` : row.label}
+          label={error ? `${label} · ${error}` : label}
         />
         <TimelineRowTimestamp
           createdAt={row.createdAt}

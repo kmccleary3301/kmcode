@@ -1,4 +1,3 @@
-import type { ThemeAppearance, ThemeColors, ThemeDefinition } from "@t3tools/shared/themePalettes";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
@@ -7,9 +6,10 @@ import "./page.css";
 
 import { startAppServices } from "../appInit";
 import { AppRoot } from "../AppRoot";
+import { connectionAtomRuntime } from "../connection/runtime";
 import { whenLocaleReady } from "../i18n/runtime";
 import { trackKeyboardLayout } from "../keyboardLayout";
-import { applyThemeColorPreview } from "../themePalette";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import type { EmbedHost } from "./host";
 import { type EmbedPage, offerPage } from "./page";
 import {
@@ -19,13 +19,7 @@ import {
   mainHistory,
   showSettings,
 } from "./settings";
-
-export interface EmbedTheme {
-  readonly appearance: ThemeAppearance;
-  readonly colors: ThemeColors;
-  readonly syntax?: ThemeDefinition["syntax"];
-  readonly css?: string;
-}
+import { applyEmbedTheme, type EmbedTheme } from "./theme";
 
 export interface EmbedOptions {
   readonly sidebar: HTMLElement;
@@ -60,12 +54,10 @@ export async function startEmbeddedApp(
   host: EmbedHost,
   options: EmbedOptions,
 ): Promise<EmbeddedApp> {
-  // The page's theme is applied the way the theme editor shows a draft: over the stored theme,
-  // which then leaves it alone.
-  const setTheme = ({ appearance, colors, css, syntax }: EmbedTheme) =>
-    applyThemeColorPreview(colors, appearance, syntax, css);
-  setTheme(options.theme);
+  applyEmbedTheme(options.theme);
   offerPage(options.page);
+  // A transcript shown first left the connections off.
+  appAtomRegistry.refresh(connectionAtomRuntime);
   trackKeyboardLayout();
   const navigation: EmbedNavigation = {
     onOpenMain: () => options.onOpenMain?.(),
@@ -88,7 +80,7 @@ export async function startEmbeddedApp(
     </StrictMode>,
   );
   return {
-    setTheme,
+    setTheme: applyEmbedTheme,
     open: (path) => router.history.push(path),
     openSettings: (path) => showSettings(path, navigation),
     handleKey: host.handleKey,

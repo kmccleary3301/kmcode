@@ -43,6 +43,7 @@ import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../times
 import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
+import { RecordedTranscriptCtx, WrittenText } from "./recordedTranscript";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function AssistantTimelineRow({
@@ -53,6 +54,7 @@ export function AssistantTimelineRow({
   atEnd: boolean;
 }) {
   const ctx = use(TimelineRowCtx);
+  const recorded = use(RecordedTranscriptCtx) !== null;
   const gt = useGT();
   // The timeline holds a streaming message's row while only its text grows.
   const liveText = useAssistantMessageText(
@@ -90,20 +92,27 @@ export function AssistantTimelineRow({
           request={ctx.citationRequest}
           listRef={ctx.listRef}
         >
-          <ChatMarkdownStream
-            {...reveal}
-            className={reveal.isStreaming ? "min-h-lh" : ""}
-            previewMarkdownFences
-            cwd={ctx.markdownCwd}
-            threadRef={ctx.threadRef ?? undefined}
-            onDrawn={() => ctx.onReplyDrawn(row.message.id)}
-            lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
-            skills={ctx.skills}
-            headingLevelOffset={MESSAGE_HEADING_LEVEL}
-            onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-            onRunShellCommand={ctx.onRunShellCommand}
-            onImageExpand={ctx.onImageExpand}
-          />
+          {recorded ? (
+            <WrittenText
+              text={messageText}
+              cut={row.projectedItem?.item.status === "interrupted"}
+            />
+          ) : (
+            <ChatMarkdownStream
+              {...reveal}
+              className={reveal.isStreaming ? "min-h-lh" : ""}
+              previewMarkdownFences
+              cwd={ctx.markdownCwd}
+              threadRef={ctx.threadRef ?? undefined}
+              onDrawn={() => ctx.onReplyDrawn(row.message.id)}
+              lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
+              skills={ctx.skills}
+              headingLevelOffset={MESSAGE_HEADING_LEVEL}
+              onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+              onRunShellCommand={ctx.onRunShellCommand}
+              onImageExpand={ctx.onImageExpand}
+            />
+          )}
         </AssistantCitationSource>
         {row.turnRecap ? (
           <AssistantTurnRecap recap={row.turnRecap} entering={!recapAtMount} />
@@ -303,6 +312,7 @@ function AssistantMessageMeta({
 }) {
   const ctx = use(TimelineRowCtx);
   const m = useMessages();
+  const recorded = use(RecordedTranscriptCtx) !== null;
 
   return (
     <div
@@ -331,7 +341,7 @@ function AssistantMessageMeta({
       {!copyStreaming && message.text?.trim() && (
         <ReadAloudButton id={`${ctx.routeThreadKey}:${message.id}`} text={message.text} />
       )}
-      {!message.streaming && (
+      {!message.streaming && !recorded && (
         <SharedTooltipTrigger
           render={<p className="text-muted-foreground text-xs tabular-nums" />}
           label={formatChatTimestampTooltip(message.updatedAt, ctx.timestampFormat, m)}

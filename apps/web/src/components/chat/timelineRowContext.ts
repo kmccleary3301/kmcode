@@ -117,6 +117,8 @@ export interface TimelineRowSharedState {
   onOpenWorktreeSetupTerminal: ((terminalId: string) => void) | null;
   onOpenNativeTerminal?: (fallback: NonNullable<WorkLogEntry["nativeTerminalFallback"]>) => void;
   workGroupViewState: WorkGroupViewState;
+  /** In a recording, the run each row starts. */
+  runStarts?: ReadonlyMap<string, RunId> | undefined;
 }
 
 export interface TimelineRowActivityState {

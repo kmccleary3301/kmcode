@@ -58,3 +58,8 @@
       calc(0.75rem + var(--chat-lane-inset-end, 0px) - var(--chat-timeline-gutter, 0px));
   }
 }
+
+/* A recording's turns are marked beside the text, so there is always room there. */
+.t3-embed [data-t3-recorded-transcript] .messages-timeline-scroll {
+  padding-inline: 3rem 1rem;
+}

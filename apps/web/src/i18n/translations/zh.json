@@ -8766,6 +8766,7 @@
   "95f022c48452dc26": "未知的 IndexedDB 移除错误",
   "209af684ae725118": "未知的 IndexedDB 游标错误",
   "3d972ff4e82a7a4a": "此系统环境下无法使用桌面安全存储。",
+  "80afd51ecfdcce2f": ["Never ran ", ["tool"]],
   "fc37d0dc21caa8aa": [
     "已搞定 ",
     [
@@ -11794,6 +11795,7 @@
   "3b1f8fa96c8eb400": "Tiny",
   "dc29a21998598b43": "Classifiers, titles, memory",
   "c1a07f59c7c5db2e": "保存前请重试或移除上传失败的附件。",
+  "8b320d8639d0cf4c": "Cut off here",
   "bd992b8d589981a8": "需审批",
   "112aa42155af0019": "执行命令和修改文件前询问。",
   "1d90e83ff6260ec8": "自动接受编辑",

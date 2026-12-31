@@ -120,6 +120,9 @@ internal class SpaceEase(private val rows: Rows) {
       // A widget or a table that lands whole. The spring's speed would take a second for it.
       offset = 0f
       lift.start(leap.roundToInt(), LEAP_MS)
+    } else if (jump < -1 && abs(offset + jump) <= 1f) {
+      // A measurement withdrew the whole estimate. No frame of it needs to move.
+      offset = 0f
     } else {
       if (offset != 0f) glide(density)
       if (abs(jump) > 1) hold(jump.toFloat())
@@ -165,7 +168,8 @@ internal class SpaceEase(private val rows: Rows) {
       val move = row.move ?: continue
       val before = row.top + move
       if (before >= first || before + row.previousHeight <= top || before >= top + height) continue
-      if (abs(move) >= height) continue
+      // History can move the cell and the scroll range by many screens together.
+      if (abs(move) >= height && abs(move + rows.scrolled) >= height) continue
       first = before
       jump = move
     }

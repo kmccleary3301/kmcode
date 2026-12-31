@@ -211,6 +211,8 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   var replacements = 0
     set(value) {
       if (value > field && before == null) {
+        // A missing cell on the saved page cannot expire the incoming page's layout.
+        clearHoldDeadline()
         turning = true
         invalidate()
       }
@@ -389,6 +391,11 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     presentPage()
   }
 
+  private fun clearHoldDeadline() {
+    if (heldSince != 0L) removeCallbacks(letGo)
+    heldSince = 0L
+  }
+
   // All paths, including IME changes and flights, hand off here. Never
   // replace a complete conversation with a partial window or a status row.
   private fun presentPage(): Boolean {
@@ -403,17 +410,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     }
     // Scale placement shares the first incomplete frame’s deadline.
     val now = SystemClock.uptimeMillis()
-    // A late measurement can put the whole window outside the held glide.
-    // Finish placement under the copy rather than exposing empty cells.
-    val overdue = heldSince != 0L && now - heldSince >= HOLD_LIMIT_MS
-    val recovering = overdue && lastPage != null && before == null && !changingScale && !jumping &&
-      following && !dragging && disclosure == null && flights.isEmpty() && leaving == null &&
-      ValueAnimator.areAnimatorsEnabled()
-    if (recovering && !turning) {
-      turning = true
-      postInvalidateOnAnimation()
-    }
-    val expired = overdue && (!recovering || now - heldSince >= 2 * HOLD_LIMIT_MS)
+    val expired = heldSince != 0L && now - heldSince >= HOLD_LIMIT_MS
     // Zero means JS has an actual scroll to place. Its first laid-out
     // row can still be screens away from the requested one. Expire the
     // picture on time, then keep feedback until that scroll completes.
@@ -422,15 +419,16 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     val returning = disclosure?.returning == true
     // A card over the keyboard leaves a line of the page, too little to tell a whole one by.
     val strip = end - inset < height / STRIP_PART
-    val ready = content != null && (strip || rows.pageReady(content, end, inset)) && !changingScale && !jumping &&
+    if (turning && (pageBounds.isEmpty || dragging || reading || !following || leaving != null ||
+        flights.isNotEmpty() || !ValueAnimator.areAnimatorsEnabled())) turning = false
+    val ready = content != null && (!turning || rows.replacedEnd()) &&
+      (strip || rows.pageReady(content, end, inset)) && !changingScale && !jumping &&
       !(returning && !rows.endIsMeasured())
     if (ready) {
-      if (heldSince != 0L) removeCallbacks(letGo)
-      heldSince = 0L
+      clearHoldDeadline()
     } else if (heldSince == 0L && (!pageBounds.isEmpty || changingScale)) {
       heldSince = now
       postDelayed(letGo, HOLD_LIMIT_MS)
-      postDelayed(letGo, 2 * HOLD_LIMIT_MS)
     }
     val cover = getChildAt(childCount - 1)?.takeIf {
       it.getTag(com.facebook.react.R.id.view_tag_native_id) == "thread-opening-bars"
@@ -459,8 +457,6 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     gap.setEmpty()
     val folding = disclosure?.tall == true && glides()
     val stale = holdPage && !crop
-    if (turning && (pageBounds.isEmpty || dragging || !following || leaving != null ||
-        flights.isNotEmpty() || !ValueAnimator.areAnimatorsEnabled())) turning = false
     val waiting = (!ready || (turning && lastPage == null)) && !dragging && !expired && !pageBounds.isEmpty && leaving == null &&
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && appContext.currentActivity?.window != null
     // A send can already be painting above an initially empty list. Once
@@ -830,9 +826,10 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       stepLeaving(list, content, now)
       return
     }
-    // A page turn already covers the change in position. Starting a second
-    // glide under it can send the new cells out of the measured window.
-    if (turning && following && !reading && !dragging && disclosure == null && !keyboard.running) {
+    // Until a full page has been drawn, estimated positions aren't scroll anchors.
+    // A page turn already covers the change in position.
+    if ((turning || !hasTranscript) && following && !reading && !dragging &&
+        disclosure == null && !keyboard.running && held == null && !list.heldAtTop()) {
       list.toEnd()
       rows.note(content, list.scrollY)
       spaceEase.reset(content)
@@ -991,8 +988,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     turning = false
     arriving = NOT_ARRIVING
     pageBounds.setEmpty()
-    removeCallbacks(letGo)
-    heldSince = 0L
+    clearHoldDeadline()
     super.onDetachedFromWindow()
   }
 

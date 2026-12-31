@@ -76,6 +76,66 @@ class ListEaseTest {
     }
 
   @Test
+  fun aPageTurnNeedsTheNewKeyedChildAtTheMeasuredEnd() {
+    containers.removeView(reply)
+    val cell = FrameLayout(context)
+    containers.addView(cell)
+    cell.layout(0, 100, 300, 800)
+    cell.addView(View(context).apply { id = 1 })
+    rows.note(content, 0)
+    rows.notePage(content, null)
+    rows.rest()
+    rows.note(content, 0)
+    assertFalse(rows.replacedEnd())
+    cell.removeAllViews()
+    cell.addView(View(context).apply { id = 2 })
+    containers.bottom += 90
+    rows.note(content, 90)
+    assertFalse(rows.replacedEnd())
+    cell.bottom += 90
+    rows.note(content, 90)
+    assertTrue(rows.replacedEnd())
+  }
+
+  @Test
+  fun aShortReplyDoesNotStartToScrollOnItsEstimatedHeight() {
+    containers.removeAllViews()
+    line(0, 500)
+    line(500, 800)
+    rows.note(content, 0)
+    containers.bottom += 220
+    content.bottom += 220
+    rows.note(content, 220)
+    space.step(content, 2.625f)
+    rows.waiting = true
+    assertFalse(rows.pageReady(content, 800))
+    ShadowSystemClock.advanceBy(Duration.ofMillis(20))
+    containers.bottom -= 220
+    content.bottom -= 220
+    rows.note(content, 0)
+    assertFalse(space.step(content, 2.625f))
+    assertTrue(rows.pageReady(content, 800))
+    assertEquals(0f, content.translationY)
+  }
+
+  @Test
+  fun anExpandingStepCanReplaceTheHeldPageBeforeTheListCatchesUp() {
+    containers.removeAllViews()
+    line(0, 500)
+    val step = line(500, 800)
+    rows.note(content, 0)
+    containers.bottom += 90
+    content.bottom += 90
+    rows.note(content, 90)
+    space.step(content, 2.625f)
+    rows.waiting = true
+    assertFalse(rows.pageReady(content, 800))
+    step.bottom += 120
+    rows.note(content, 90)
+    assertTrue(rows.pageReady(content, 800))
+  }
+
+  @Test
   fun aPageNeedsContiguousCellsAndConversationInkAtTheActualEdge() {
     containers.removeAllViews()
     line(0, 100, "thread-status")
@@ -1143,6 +1203,26 @@ class ListEaseTest {
     rows.note(content, 70)
     assertTrue(space.step(content, 1f))
     assertEquals(20f, content.translationY)
+  }
+
+  @Test
+  fun measuringHistoryAboveTheSameRowsOnlyMovesTheNewStep() {
+    val list = ScrollView(context)
+    list.layout(0, 0, 300, 800)
+    list.addView(content)
+    area.offsetTopAndBottom(3000)
+    content.bottom = 3800
+    rows.note(content, 3000)
+    area.offsetTopAndBottom(-2911)
+    content.bottom -= 2911
+    rows.note(content, 89)
+    assertFalse(space.step(content, 2.625f))
+    assertEquals(0f, content.translationY)
+    area.offsetTopAndBottom(2911)
+    content.bottom += 2911 + 90
+    rows.note(content, 3090)
+    assertTrue(space.step(content, 2.625f))
+    assertEquals(90f, content.translationY)
   }
 
   @Test

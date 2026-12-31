@@ -114,6 +114,22 @@ describe("transcript insertions", () => {
     expect(feed.index(replies, 1)).toBeNull();
   });
 
+  it("hands the displayed delivery line to the next heading only under its own prompt", () => {
+    const feed = new TranscriptArrivals(true);
+    const [prompt] = appendPendingThreadMessages([], [], [pending("mine")]);
+    if (!prompt) throw new Error("Missing prompt");
+    const initial = group([prompt], {});
+    const working = [...initial, ...rows(2)];
+    feed.commit(initial, true);
+    feed.showDelivery(prompt.id, "Still sending", "", 123);
+    expect(feed.replacesDelivery(rows(1, 2), 1)).toBeNull();
+    expect(feed.replacesDelivery(working, 1)?.label).toBe("Still sending");
+    feed.commit(working, true);
+    expect(feed.replacesDelivery(working, 1)?.since).toBe(123);
+    feed.mounted("2");
+    expect(feed.replacesDelivery(working, 1)).toBeNull();
+  });
+
   it("hands off a visible wait once, even if the list mounts the step a commit later", () => {
     const feed = new TranscriptArrivals();
     const runId = RunId.make("run");

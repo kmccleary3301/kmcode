@@ -242,6 +242,10 @@ internal class Rows {
     val area = layer.parent as? ViewGroup ?: return false
     if (layer.alpha <= 0f || area.alpha <= 0f || content.alpha <= 0f) return false
     val offset = content.translationY.roundToInt() - scroll
+    // A glide can hide an empty estimate just below the clip. A row growing
+    // past that edge already fills it: don't hold the picture as it opens.
+    if (waiting && content.translationY > 0 && area.top + layer.bottom - scroll <= viewport &&
+        layer.height - views.last().bottom > AT_END_PX) return false
     val start = maxOf(0, area.top + layer.top + offset)
     val end = minOf(viewport, area.top + layer.bottom + offset + this[views.last()].lag)
     if (start >= end) return false
@@ -331,13 +335,19 @@ internal class Rows {
     return abs(layer.height - last.bottom) <= AT_END_PX
   }
 
-  // A cell can be recycled at the very same coordinates. Its keyed child cannot.
+  // The list gets the new data before it replaces the keyed child in the last cell.
+  private var paintedEnd = View.NO_ID
+  private fun View.childId() = (this as? ViewGroup)?.getChildAt(0)?.id ?: id
+
+  fun replacedEnd() = endIsMeasured() && (paintedEnd == View.NO_ID || views.last().childId() != paintedEnd)
+
   fun notePage(content: View, shared: Path?) {
+    paintedEnd = views.lastOrNull()?.childId() ?: View.NO_ID
     val offset = content.translationY.roundToInt() - scroll
     for (view in views) {
       val row = this[view]
       val top = row.top + view.translationY.roundToInt() + offset
-      val child = (view as? ViewGroup)?.getChildAt(0)?.id ?: View.NO_ID
+      val child = view.childId()
       if (shared != null && child != View.NO_ID && child == row.paintedChild &&
           top == row.paintedTop && view.height == row.paintedHeight) {
         shared.addRect(0f, top.toFloat(), content.width.toFloat(), (top + view.height).toFloat(), Path.Direction.CW)

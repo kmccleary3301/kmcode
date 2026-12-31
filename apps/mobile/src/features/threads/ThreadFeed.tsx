@@ -2802,6 +2802,8 @@ function renderFeedEntry(
           <Animated.View entering={FADE_IN}>
             <ThreadDeliveryRow
               rowSizing={props.workRowSizing}
+              arrivals={props.arrivals}
+              messageId={entry.messageId}
               label={entry.label}
               driver={entry.driver}
               starting={entry.starting === true}
@@ -4254,6 +4256,11 @@ function DisclosureRow(props: {
   const [said] = useState(() => ({ label: arrivals.said, level: arrivals.waited }));
   const [behind] = useState(() => arrivals.followsWait(props.index));
   const [launch] = useState(() => arrivals.launching(props.rows, props.index));
+  const [delivery] = useState(() =>
+    EASES_ROWS && !props.reduced && row.type === "run-fold" && row.workingSince && burst === null
+      ? arrivals.replacesDelivery(props.rows, props.index)
+      : null,
+  );
   // A reply mounted as history must not fade its first line in from a wait either.
   const [wait] = useState(() =>
     burst !== null || (EASES_ROWS && props.kind === "reply" && insertion === null)
@@ -4378,7 +4385,17 @@ function DisclosureRow(props: {
               : undefined
         }
       >
-        {block ? (
+        {delivery && !props.reduced ? (
+          <MotionSwap from="delivery" value="working" pressable>
+            {(phase) =>
+              phase === "working" ? (
+                body
+              ) : (
+                <ThreadDeliveryRow {...delivery} rowSizing={props.workRowSizing} starting={false} />
+              )
+            }
+          </MotionSwap>
+        ) : block ? (
           body
         ) : burst !== null && burst >= 0 && !props.reduced ? (
           <Arrive index={burst}>{body}</Arrive>
@@ -4464,16 +4481,12 @@ function useStatusHandoff(rows: readonly ThreadFeedRow[], enabled: boolean, redu
   const leaving =
     previous &&
     at >= 0 &&
-    ((direct && at === index - 2) ||
-      !next ||
-      isReply(next) ||
-      next.type === "thinking" ||
-      (previous.row.type === "pending-fold" && next.type === "run-fold"))
+    ((direct && at === index - 2) || !next || isReply(next) || next.type === "thinking")
       ? previous
       : null;
   const changed = held?.row.id !== status?.id;
   const relabeled = status?.type === "pending-fold" && held?.row.label !== status.label;
-  const waitChanged = status !== null && held?.thinking?.id !== thinking?.id;
+  const waitChanged = status !== null && thinking && held?.thinking?.id !== thinking.id;
   if (!leaving && (changed || relabeled || waitChanged)) {
     setHeld(status && prior ? { prompt: prior.id, row: status, thinking } : null);
   }
@@ -4499,6 +4512,10 @@ function useStatusHandoff(rows: readonly ThreadFeedRow[], enabled: boolean, redu
     heldRows.push(leaving.row);
     if (leaving.thinking) heldRows.push(leaving.thinking);
     shown = heldRows;
+  } else if (status?.type === "run-fold" && held?.thinking && !thinking) {
+    // The wait can leave one commit before the answer. Keep its slot until
+    // the handoff so the footer and the list never both reserve its height.
+    shown = [...rows, held.thinking];
   } else if (direct) {
     const answer = rows.slice(0, index - 1);
     answer.push(last);
@@ -4608,7 +4625,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const copyFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const workRowCopyRef = useRef<WorkRowCopyCoordinator | null>(null);
   const headerMaterialVisibleRef = useRef(false);
-  const { width: windowWidth, fontScale, scale } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight, fontScale, scale } = useWindowDimensions();
   const minimal = transcriptStyle === "minimal";
   const workRowSizing = deriveThreadWorkLogSizing({
     baseFontSize: appearance.baseFontSize,
@@ -5481,7 +5498,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // A routine cache check can start and finish within the push. Keep the
   // header status, but don't dim and brighten the very first page.
   const [startedEmpty] = useState(EASES_ROWS && !props.draft && props.feed.length === 0);
-  const [openingSync, setOpeningSync] = useState(EASES_ROWS && !props.draft);
   const dimCachedRows = !EASES_ROWS && props.syncing === true;
   const listAppearanceData = {
     presentSends,
@@ -5615,9 +5631,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [resuming, setResuming] = useState(paused && !EASES_ROWS);
   if (paused && !resuming && !EASES_ROWS) setResuming(true);
   const live = !settling && !paused && !resuming;
-  if (openingSync && live && !props.catchingUp && !props.syncing && props.feed.length > 0) {
-    setOpeningSync(false);
-  }
   // Android places the list synchronously and animates only the displayed rows.
   const animateFollow = !EASES_ROWS && live && !reduceMotion && !props.sendingWithKeyboard;
   const holdsSentRow = Platform.OS === "ios" && props.sendingWithKeyboard === true;
@@ -5774,26 +5787,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       failedRunIds,
     ],
   );
-  // One catch-up can deliver many live updates. Only the first replaces the saved page.
-  const cached = EASES_ROWS && !reduceMotion && (openingSync || paused || props.syncing === true);
-  const [replaced, setReplaced] = useState({ cached, rows: cached ? props.feed : null, count: 0 });
-  if (replaced.cached !== cached || (replaced.rows && replaced.rows !== props.feed)) {
-    const saved = replaced.rows?.at(-1);
-    const current = props.feed.at(-1);
-    const fades =
-      saved &&
-      current &&
-      (replaced.rows?.length !== props.feed.length ||
-        saved.id !== current.id ||
-        (saved.type === "message" &&
-          current.type === "message" &&
-          saved.message.text !== current.message.text));
-    setReplaced({
-      cached,
-      rows: cached && !fades ? props.feed : null,
-      count: fades ? replaced.count + 1 : replaced.count,
-    });
-  }
+  // A prepend keeps the same end. Once the end changes, consume the saved
+  // key until this catch-up ends; the next tool is a live insertion.
+  const cached = EASES_ROWS && !reduceMotion && (settling || paused || props.syncing === true);
+  const tail = props.feed.at(-1)?.id;
+  const [page, setPage] = useState<{ saved: string | null | undefined; count: number }>({
+    saved: cached ? tail : undefined,
+    count: 0,
+  });
+  const replaces = page.saved != null && tail !== undefined && page.saved !== tail;
+  const saved = !cached ? undefined : replaces || page.saved === null ? null : tail;
+  if (saved !== page.saved) setPage({ saved, count: page.count + (replaces ? 1 : 0) });
   const [arrivals] = useState(() => new TranscriptArrivals(EASES_ROWS));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Note only live changes to the data, independent of the virtualized render window.
   useLayoutEffect(() => {
@@ -5870,20 +5874,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     EASES_ROWS && landedListKey !== feedThreadKey && jumpIndex !== null && jumpIndex >= 0
       ? jumpIndex
       : null;
-  // A disk page can finish measuring before the subscription replaces it.
-  // Keep its visible cells through the change to normal overscan and the
-  // first live layout. A later reconnect never re-enters opening.
-  const openingCache =
-    startedEmpty &&
-    openingSync &&
-    replaced.rows !== null &&
-    !opensOnSentMessage &&
-    props.followingEnd &&
-    !presentSends.flying;
-  // The live page can beat the virtual list's onLoad. Once it replaces
-  // the saved one, subsequent tool rows belong to the live follow.
-  const placingInitialPage = settling && replaced.count === 0;
-  const pinOpeningRows = EASES_ROWS && (placingInitialPage || openingCache) && !jumpToMessageId;
+  // The live page can beat onReady. Its first step already belongs to native follow.
+  const placingInitialPage = settling && page.count === 0;
+  // Native follows before LegendList sees the scroll. Short steps can fill
+  // the whole window while it still has the old page's height estimates.
+  const pinTail =
+    EASES_ROWS && !jumpToMessageId && (settling || (props.followingEnd && (cached || runShown)));
+  const tailRows = pinTail ? Math.ceil((viewportHeight || windowHeight) / waitHeight) : 0;
   // A short answer clamps the target to the end. Keep the preceding rows
   // on that page too, even as the list corrects its initial index estimate.
   const openingWindow =
@@ -6178,21 +6175,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }
     }
   };
-  const dispatchHistoryAutoLoadEvent = useEffectEvent((type: "sync" | "layout-settled") =>
-    dispatchHistoryAutoLoad(type),
-  );
-  const scheduleHistoryAutoLoadSettle = useEffectEvent(() => {
+  const settleHistory = useStableCallback(() => {
+    autoLoadSettleFrameRef.current = null;
+    if (historyAutoLoadRef.current.phase === "settling") dispatchHistoryAutoLoad("layout-settled");
+  });
+  // LegendList can publish totalSize during render. Only schedule the frame
+  // here; it reads the committed layout and history boundary.
+  const scheduleHistoryAutoLoadSettle = () => {
     if (historyAutoLoadRef.current.phase !== "settling") return;
     if (autoLoadSettleFrameRef.current !== null) {
       cancelAnimationFrame(autoLoadSettleFrameRef.current);
     }
-    autoLoadSettleFrameRef.current = requestAnimationFrame(() => {
-      autoLoadSettleFrameRef.current = null;
-      if (historyAutoLoadRef.current.phase === "settling") {
-        dispatchHistoryAutoLoadEvent("layout-settled");
-      }
-    });
-  });
+    autoLoadSettleFrameRef.current = requestAnimationFrame(settleHistory);
+  };
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { nativeEvent } = event;
     reportHeaderMaterialVisibility(
@@ -7174,9 +7169,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             }
             reservingReply={runShown || pendingFoldMessageId !== null}
             pinned={anchoredEndSpace !== undefined}
-            openingInset={pinOpeningRows || openingIndex !== null ? bottomContentInset : -1}
+            openingInset={
+              (placingInitialPage && !jumpToMessageId) || openingIndex !== null
+                ? bottomContentInset
+                : -1
+            }
             openingOffset={jumpPlacement.viewOffset ?? -1}
-            replacements={replaced.count}
+            replacements={page.count}
             jumping={!!sourceId && openingIndex === null && jumpIndex !== null && jumpIndex >= 0}
             feedEdge={props.feedEdge}
             launchSend={props.launchSend}
@@ -7239,12 +7238,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               // A cold process has no rendered Markdown yet. Prioritise the
               // first window over parsing another screen of offscreen history.
               drawDistance={startedEmpty && settling ? 144 : 500}
-              // Size corrections can evict the penultimate cell for a frame.
-              // Pin the end while opening and keep the send's own pins in flight.
-              {...(pinOpeningRows ||
-              openingIndex !== null ||
-              retainedMediaRowId ||
-              presentSends.flying
+              {...(pinTail || openingIndex !== null || retainedMediaRowId || presentSends.flying
                 ? {
                     alwaysRender: {
                       keys: [
@@ -7252,7 +7246,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                         ...(presentSends.flying ? presentSends.retained : []),
                       ],
                       indices: openingWindow,
-                      bottom: presentSends.flying ? 2 : pinOpeningRows ? (startedEmpty ? 8 : 6) : 0,
+                      bottom: presentSends.flying ? 2 : tailRows,
                     },
                   }
                 : {})}
@@ -7268,9 +7262,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               estimatedItemSize={144}
               // The anchor's own space fills a short feed. Both at once disagree while a row measures.
               alignItemsAtEnd={!anchoredEndSpace}
-              // A new thread already starts at the first prompt. End bootstrap
-              // hides the mounted layer each time its footer is measured.
-              initialScrollAtEnd={!EASES_ROWS || (!opensOnSentMessage && openingIndex === null)}
+              // Don't let a later measurement restart the initial end scroll.
+              initialScrollAtEnd={!EASES_ROWS || (placingInitialPage && openingIndex === null)}
               {...(openingIndex !== null
                 ? { initialScrollIndex: { index: openingIndex, ...jumpPlacement } }
                 : {})}

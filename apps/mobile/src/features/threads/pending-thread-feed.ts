@@ -207,6 +207,8 @@ export class TranscriptArrivals {
   /** What the live row says, and what it said before that. */
   private words: { now: string; before: string; since: number; grows: boolean } | undefined;
   private waiting: { index: number; row: WaitRow; since: number } | null = null;
+  private delivery: { messageId: string; label: string; driver: string; since: number } | null =
+    null;
   /** The slot a wait gave up in the last commit. The steps below it come in after its own. */
   private handed: { index: number; at: number } | null = null;
   private launch: { id: string; step: LaunchStep; level: number; at: number } | null = null;
@@ -240,6 +242,20 @@ export class TranscriptArrivals {
     if (now === this.words?.now) return;
     if (grows && this.words?.grows) this.words.now = now;
     else this.words = { now, before: this.said ?? now, since: performance.now(), grows };
+  }
+
+  // Capture the line actually on screen, not a provider update still being debounced.
+  showDelivery(messageId: string, label: string, driver: string, since: number) {
+    this.delivery = { messageId, label, driver, since };
+  }
+
+  replacesDelivery(rows: readonly GroupedThreadFeedRow[], index: number) {
+    return this.delivery &&
+      this.live &&
+      this.delivery.messageId === rows[index - 1]?.id &&
+      this.index(rows, index) !== null
+      ? this.delivery
+      : null;
   }
 
   showWait(index: number, row: WaitRow) {
@@ -309,6 +325,7 @@ export class TranscriptArrivals {
 
   commit(rows: readonly GroupedThreadFeedRow[], live: boolean) {
     const now = performance.now();
+    if (!live) this.delivery = null;
     if (this.waiting) {
       const slot = this.waiting.index;
       const next = rows[slot];

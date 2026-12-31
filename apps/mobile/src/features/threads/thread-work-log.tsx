@@ -2391,6 +2391,8 @@ const STARTED_STEP_MS = 1_500;
 
 /** Where a sent message is until its agent has it: on its way, or with an agent that starts. */
 export function ThreadDeliveryRow(props: {
+  readonly arrivals?: TranscriptArrivals;
+  readonly messageId: string;
   readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   readonly label: string;
   readonly driver: string | undefined;
@@ -2406,6 +2408,12 @@ export function ThreadDeliveryRow(props: {
     `${props.driver ?? ""}\n${props.label}`,
     props.driver !== undefined && !props.starting ? STARTED_STEP_MS : PASSING_STEP_MS,
   ).split("\n");
+  const { arrivals, messageId, since } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the next keyed row fades out the words this one painted
+  useLayoutEffect(
+    () => arrivals?.showDelivery(messageId, label, driver, since),
+    [arrivals, messageId, label, driver, since],
+  );
   const counted = useDeadlinePassed(props.since + COUNTED_WAIT_MS);
   const nowMs = useVisibleSecondClock(counted);
   // The last tick can be from before the count began, and would show the second before it.
@@ -2451,7 +2459,7 @@ export function ThreadDeliveryRow(props: {
               {fixed}
             </Text>
             {counted ? (
-              <Animated.View entering={FADE_IN}>
+              <Animated.View entering={arrivals ? FADE_IN : undefined}>
                 <Text className="text-sm leading-[21px] tabular-nums text-step" style={textStyle}>
                   {formatDuration(seconds * 1_000, messages)}
                 </Text>

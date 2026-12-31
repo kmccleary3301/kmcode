@@ -59,7 +59,8 @@
   }
 }
 
-/* A recording's turns are marked beside the text, so there is always room there. */
-.t3-embed [data-t3-recorded-transcript] .messages-timeline-scroll {
+/* A recording's turns are marked beside the text, so every row keeps room there. A row clips what is
+   outside it. */
+.t3-embed [data-t3-recorded-transcript] .messages-timeline-row-frame {
   padding-inline: 3rem 1rem;
 }

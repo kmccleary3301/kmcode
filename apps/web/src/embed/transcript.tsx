@@ -86,32 +86,37 @@ function Transcript({
     ]),
   );
   // A timeline starts from what it remembers of its thread, so opening or folding every step starts
-  // one over: with everything remembered as open, or with nothing remembered.
-  const [timeline, setTimeline] = useState({ open: false, key: `${name}:0`, count: 0 });
+  // one over, at the top.
+  const [timeline, setTimeline] = useState<{ readonly open?: boolean; readonly count: number }>({
+    count: 0,
+  });
+  const key = `${name}:${timeline.count}`;
   if (timeline.open !== open) {
     const count = timeline.count + 1;
-    const key = `${name}:${count}`;
-    if (open) {
-      const disclosures = everythingOpen(entries);
-      rememberTimelinePosition(
-        key,
-        { rowId: "", offsetWithinRow: 0, scrollOffset: 0, atEnd: false, disclosures },
-        false,
-      );
-    }
-    setTimeline({ open, key, count });
+    rememberTimelinePosition(
+      `${name}:${count}`,
+      {
+        rowId: "",
+        offsetWithinRow: 0,
+        scrollOffset: 0,
+        atEnd: false,
+        ...(open && { disclosures: everythingOpen(entries) }),
+      },
+      false,
+    );
+    setTimeline({ open, count });
   }
   return (
     <RecordedTranscriptCtx value={runs}>
       <MessagesTimeline
-        key={timeline.key}
+        key={key}
         listRef={listRef}
         timelineEntries={entries}
         isWorking={false}
         latestRun={null}
         runs={NONE}
         turnDiffSummaries={NONE}
-        routeThreadKey={timeline.key}
+        routeThreadKey={key}
         activeThreadEnvironmentId={NO_ENVIRONMENT}
         resolvedTheme={resolvedTheme}
         timestampFormat="locale"

@@ -2336,17 +2336,8 @@ export function threadFeedPlans(
   const finish = (last: boolean) => {
     if (!prompt) return;
     const live = last && (run === null ? runlessActive : run === activeRunId);
-    const carried = live && run !== null ? reported.get(run) : undefined;
-    const plan =
-      snapshot ??
-      (carried &&
-      nativeTodoPlanTasks(carried).some(
-        (task) => task.status !== "completed" && task.status !== "abandoned",
-      )
-        ? carried
-        : undefined);
-    if (!plan || nativeTodoPlanTasks(plan).length === 0) return;
-    prompts.set(prompt, { plan, live });
+    if (!snapshot || nativeTodoPlanTasks(snapshot).length === 0) return;
+    prompts.set(prompt, { plan: snapshot, live });
     if (run !== null) shown.add(run);
   };
   for (const [index, entry] of feed.entries()) {

@@ -4941,10 +4941,8 @@ it("freezes a prompt's own list at a steer and never lends it to another run", (
   );
   const live = threadFeedPlans(buildThreadFeed([...first, steer]), runId, false);
   expect(live.prompts.get("message-user")?.live).toBe(false);
-  expect(live.prompts.get("steer")).toMatchObject({
-    live: true,
-    plan: { tasks: [{ status: "current" }] },
-  });
+  expect(live.prompts.has("steer")).toBe(false);
+  expect(live.recaps.has(runId)).toBe(false);
   const other = RunId.make("no-list");
   const feed = buildThreadFeed([
     ...first,

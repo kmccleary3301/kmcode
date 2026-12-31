@@ -89,12 +89,13 @@ import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import type { DraftAttachment } from "../../state/composerAttachments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useScheduledTaskTitle } from "../../state/server.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
-import { Icon } from "../../ui/Icon.tsx";
+import { activityIconName, Icon } from "../../ui/Icon.tsx";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Shimmer } from "../../ui/Shimmer.tsx";
@@ -219,6 +220,8 @@ export function formatMessageTime(iso: string): string {
   return formatMessageTimestamp(iso);
 }
 
+const thinkingIconAtom = Atom.make((get) => activityIconName(get(preferencesAtom).thinkingIcon));
+
 // apps/mobile's workRowSymbolName.
 const ACTIVITY_SYMBOL: Record<ThreadFeedActivity["icon"], string> = {
   agent: "robot",
@@ -228,9 +231,9 @@ const ACTIVITY_SYMBOL: Record<ThreadFeedActivity["icon"], string> = {
   command: "terminal",
   clock: "clock",
   document: "doc.text",
-  image: "eye",
-  video: "film",
-  audio: "headphones",
+  image: activityIconName("image"),
+  video: activityIconName("video"),
+  audio: activityIconName("audio"),
   plan: "list.number",
   computer: "browser.app",
   code: "chevron.left.forwardslash.chevron.right",
@@ -255,7 +258,7 @@ const SUMMARY_TOOL_SYMBOL = {
 } as const;
 
 // apps/mobile's toolGroupSummarySymbolName.
-function summarySymbol(kind: ToolGroupSummaryKind): string {
+function summarySymbol(kind: ToolGroupSummaryKind, thinkingIcon: string): string {
   switch (kind) {
     case "pull-request":
     case "link-pr":
@@ -286,7 +289,7 @@ function summarySymbol(kind: ToolGroupSummaryKind): string {
     case "other":
       return "wrench";
     case "reasoning":
-      return "brain";
+      return thinkingIcon;
     case "agent-tool":
       return "robot";
     case "tone-tool":
@@ -1263,6 +1266,7 @@ const ThinkingRow = memo(function ThinkingRow(props: {
 }) {
   const m = useMessages();
   const { threadRef } = useActions();
+  const thinkingIcon = useAtomValue(thinkingIconAtom);
   const { streamingSource } = props.entry;
   const liveText = useAtomValue(
     streamingSource !== undefined
@@ -1288,7 +1292,7 @@ const ThinkingRow = memo(function ThinkingRow(props: {
       <ShimmerWorkContent
         active
         label={label}
-        icon={props.entry.waitingOnSubagents ? "robot" : "brain"}
+        icon={props.entry.waitingOnSubagents ? "robot" : thinkingIcon}
       />
     </View>
   );
@@ -1309,16 +1313,16 @@ const WorkToggle = memo(function WorkToggle(props: {
     liveReasoningText !== null
       ? formatLiveThoughtPreview(liveReasoningText) || entry.thought
       : entry.thought;
+  const thinkingIcon = useAtomValue(thinkingIconAtom);
   const icon = entry.toolSurface
-    ? (ACTIVITY_SYMBOL[entry.toolSurface as ThreadFeedActivity["icon"]] ??
-      summarySymbol(entry.summaryKind))
-    : summarySymbol(entry.summaryKind);
+    ? ACTIVITY_SYMBOL[entry.toolSurface]
+    : summarySymbol(entry.summaryKind, thinkingIcon);
   return (
     <View layout={WORK_TOGGLE_OUTER}>
       {thought ? (
         <Pressable onPress={() => toggleGroup(entry.groupId)} layout={WORK_TOGGLE_THOUGHT}>
           <View layout={ICON_SLOT_TOP}>
-            <Icon name="brain" size={14} color={theme.iconSubtle} />
+            <Icon name={thinkingIcon} size={14} color={theme.iconSubtle} />
           </View>
           <Text fontSize={14} color={theme.muted} numberOfLines={4} layout={FLEX_ONE}>
             {thought}
@@ -1712,6 +1716,7 @@ const WorkRow = memo(function WorkRow(props: {
   }, []);
   const copied = copiedRowId === row.id;
   const item = row.projectedItem.item;
+  const thinkingIcon = useAtomValue(thinkingIconAtom);
   const liveReasoningText = useAtomValue(
     row.lifecycleStatus === "inProgress" && item.type === "reasoning" && item.streaming
       ? environmentThreadDetails.reasoningTextAtom(threadRef, item.id)
@@ -1777,7 +1782,7 @@ const WorkRow = memo(function WorkRow(props: {
   const icon = step?.failed
     ? "xmark"
     : item.type === "reasoning"
-      ? "brain"
+      ? thinkingIcon
       : step?.work
         ? ACTIVITY_SYMBOL[row.icon]
         : (toolIcon ?? ACTIVITY_SYMBOL[row.icon]);

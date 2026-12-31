@@ -18,7 +18,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
-import { readThinkingIcon, type ThinkingIconStyle } from "../lib/thinkingIcon";
+import { readThinkingIcon, type ThinkingIconStyle } from "@t3tools/client-runtime/activityIcons";
 import { readTranscriptStyle, type TranscriptStyle } from "../lib/transcriptStyle";
 import {
   Density,

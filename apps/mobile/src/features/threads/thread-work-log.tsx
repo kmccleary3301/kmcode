@@ -203,7 +203,12 @@ function WorkLogIcon(props: {
       <T3Wordmark height={7} {...(colorClassName ? { colorClassName } : { color: props.color })} />
     );
   }
-  if (props.icon === "thinking" || props.icon === "video" || props.icon === "audio") {
+  if (
+    props.icon === "thinking" ||
+    props.icon === "image" ||
+    props.icon === "video" ||
+    props.icon === "audio"
+  ) {
     return (
       <AgentStepIcon
         glyph={props.icon}
@@ -390,9 +395,9 @@ function workRowSymbolName(icon: ThreadFeedActivity["icon"]): WorkContentIcon {
       return "list.number";
     case "document":
       return "doc.text";
-    case "image":
     case "eye":
-      return { ios: "eye", android: "visibility" };
+    case "image":
+      return "image";
     case "video":
     case "audio":
       return icon;
@@ -2592,7 +2597,7 @@ function toolGroupSummarySymbolName(kind: ToolGroupSummaryKind): WorkContentIcon
       return PullRequestGlyph.pullRequest;
     case "read":
     case "image":
-      return { ios: "eye", android: "visibility" };
+      return "image";
     case "video":
     case "audio":
       return kind;

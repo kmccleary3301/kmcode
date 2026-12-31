@@ -1,3 +1,8 @@
+import {
+  ACTIVITY_ICON_PATHS,
+  activityIconStrokeWidth,
+  THINKING_ICONS,
+} from "@t3tools/client-runtime/activityIcons";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import { SymbolIconView } from "app-t3uikit";
 import { memo } from "react";
@@ -10,12 +15,12 @@ import {
   type SharedViewProps,
   viewPropsSetters,
 } from "nitro-ui-renderer";
-import type { ImageLoader } from "nitro-ui-renderer/hybrids";
+import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { sourceControlMarks } from "../features/settings/sourceControlIcons/index.ts";
 import { fileIcons, glyphIcons } from "./icons/index.ts";
 import { PIERRE_ICON_PAD, pierreSymbolIcons } from "./icons/pierreSymbols.ts";
-import { preloadSymbols } from "./uikit.ts";
+import { preloadSymbols, rasterizeSvg } from "./uikit.ts";
 
 interface NativeSymbolIconProps extends SharedViewProps {
   name?: string;
@@ -126,6 +131,23 @@ const ALIASES: Record<string, string> = {
 const FILE_ICON_PREFIX = "filetype.";
 const MARK_PREFIX = "sourcecontrol.";
 
+export function activityIconName(id: keyof typeof ACTIVITY_ICON_PATHS): string {
+  return `activity.${id}`;
+}
+
+const activityIcons = new Map<string, ImageLoader>();
+function registerActivityIcon(id: keyof typeof ACTIVITY_ICON_PATHS) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="${ACTIVITY_ICON_PATHS[id]}" fill="none" stroke="black" stroke-width="${activityIconStrokeWidth(id)}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  activityIcons.set(
+    activityIconName(id),
+    new ImageLoader(() => rasterizeSvg(svg, 72), { allowCaching: true }),
+  );
+}
+for (const { id } of THINKING_ICONS) registerActivityIcon(id);
+registerActivityIcon("image");
+registerActivityIcon("video");
+registerActivityIcon("audio");
+
 /** The `Icon` name of the Pierre file icon apps/mobile shows for `path` in trees and file links. */
 export function fileIconName(path: string): string {
   return FILE_ICON_PREFIX + resolveMarkdownFileIcon(path);
@@ -183,7 +205,7 @@ function IconView(props: {
       />
     );
   }
-  const customImage: ImageLoader | undefined = mark?.image ?? glyphIcons[name];
+  const customImage = mark?.image ?? glyphIcons[name] ?? activityIcons.get(name);
   if (customImage === undefined) {
     return (
       <NativeSymbolIcon
@@ -222,7 +244,7 @@ export function preloadIcons(
   const symbols = icons.flatMap((icon) => {
     if (icon.name.startsWith(FILE_ICON_PREFIX) || icon.name.startsWith(MARK_PREFIX)) return [];
     const name = ALIASES[icon.name] ?? icon.name;
-    return glyphIcons[name] === undefined
+    return glyphIcons[name] === undefined && !activityIcons.has(name)
       ? [{ name, size: icon.size, color: toCssColor(icon.color) }]
       : [];
   });

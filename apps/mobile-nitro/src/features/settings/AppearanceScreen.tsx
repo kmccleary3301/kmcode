@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { THINKING_ICONS } from "@t3tools/client-runtime/activityIcons";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
   getMobileThemePreviewColors,
@@ -34,7 +35,7 @@ import {
 } from "../../state/preferences.logic.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
-import { Icon } from "../../ui/Icon.tsx";
+import { activityIconName, Icon } from "../../ui/Icon.tsx";
 import {
   isSystemColorsAvailable,
   readSystemColorPalettes,
@@ -652,6 +653,18 @@ export function AppearanceScreen() {
               )}
             </Note>
           </View>
+
+          <GroupedSection key="thinking-icon" title={m(msg("Thinking icon"))}>
+            {THINKING_ICONS.map(({ id, label }) => (
+              <ChoiceRow
+                key={id}
+                icon={activityIconName(id)}
+                title={m(label)}
+                selected={preferences.thinkingIcon === id}
+                onPress={() => void savePreferences({ thinkingIcon: id })}
+              />
+            ))}
+          </GroupedSection>
 
           <GroupedSection
             key="text"

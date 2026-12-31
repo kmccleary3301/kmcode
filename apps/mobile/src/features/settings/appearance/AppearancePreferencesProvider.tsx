@@ -50,7 +50,10 @@ import { appAtomRegistry } from "../../../state/atom-registry";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import type { Preferences } from "../../../persistence/mobile-preferences";
-import type { ThinkingIconStyle } from "../../../lib/thinkingIcon";
+import {
+  DEFAULT_THINKING_ICON,
+  type ThinkingIconStyle,
+} from "@t3tools/client-runtime/activityIcons";
 import type { TranscriptStyle } from "../../../lib/transcriptStyle";
 import type { MessageFont, Density, InterfaceMotion } from "../../../lib/appearancePresets";
 import { mobileDesign } from "../../../lib/mobileDesign";
@@ -447,7 +450,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     updatePreferences({ mathRenderingEnabled: value });
   const setTranscriptStyle = (value: TranscriptStyle) =>
     updatePreferences({ transcriptStyle: value });
-  const thinkingIcon = storedPreferences?.thinkingIcon ?? "face";
+  const thinkingIcon = storedPreferences?.thinkingIcon ?? DEFAULT_THINKING_ICON;
   const setThinkingIcon = (value: ThinkingIconStyle) => updatePreferences({ thinkingIcon: value });
 
   const value = useMemo(

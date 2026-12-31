@@ -2,6 +2,11 @@ import {
   DEFAULT_THREAD_SWIPES,
   ThreadSwipePreferences,
 } from "@t3tools/client-runtime/state/thread-list";
+import {
+  DEFAULT_THINKING_ICON,
+  readThinkingIcon,
+  THINKING_ICONS,
+} from "@t3tools/client-runtime/activityIcons";
 import { ReviewPromptHistory } from "@t3tools/client-runtime/app-store";
 import { HostPressureDismissal } from "@t3tools/client-runtime/host-pressure-dismissals";
 import {
@@ -241,6 +246,7 @@ const Preferences = Schema.Struct({
   theme: ThemePreference,
   lightThemeId: ThemeId,
   darkThemeId: ThemeId,
+  thinkingIcon: Schema.Literals(THINKING_ICONS.map((option) => option.id)),
   toolCallVisibility: ToolCallVisibility,
   /** `null` follows the platform default (`system` on iOS, `dm-sans` on Android). */
   fontId: Schema.NullOr(MobileFontId),
@@ -319,6 +325,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   theme: "auto",
   lightThemeId: "t3-code",
   darkThemeId: "t3-code",
+  thinkingIcon: DEFAULT_THINKING_ICON,
   toolCallVisibility: "showAll",
   fontId: null,
   monoFontId: "system",
@@ -452,6 +459,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
     theme: fieldOr(ThemePreference, record.theme, DEFAULT_PREFERENCES.theme),
     lightThemeId: fieldOr(ThemeId, record.lightThemeId, DEFAULT_PREFERENCES.lightThemeId),
     darkThemeId: fieldOr(ThemeId, record.darkThemeId, DEFAULT_PREFERENCES.darkThemeId),
+    thinkingIcon: readThinkingIcon(record.thinkingIcon) ?? DEFAULT_THINKING_ICON,
     toolCallVisibility: fieldOr(
       ToolCallVisibility,
       record.toolCallVisibility,

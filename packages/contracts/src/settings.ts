@@ -416,8 +416,16 @@ const TranscriptStyleSetting = Schema.Union([TranscriptStyle, LegacyDefaultTrans
 /** How many of a running turn's latest edits, commands and subagents Minimal+ keeps open. */
 export const MIN_LIVE_STEPS_KEPT_OPEN = 0;
 export const MAX_LIVE_STEPS_KEPT_OPEN = 8;
-/** The mark beside an agent's thinking: Rodin's Thinker at three distances, or a brain. */
-export const ThinkingIconStyle = Schema.Literals(["face", "bust", "statue", "brain"]);
+/** In Appearance picker order. Keep the original Thinker IDs for saved choices. */
+export const ThinkingIconStyle = Schema.Literals([
+  "tilted",
+  "skeptical",
+  "raised-brow",
+  "face",
+  "bust",
+  "statue",
+  "brain",
+]);
 export type ThinkingIconStyle = typeof ThinkingIconStyle.Type;
 
 export const LiveStepsKeptOpen = Schema.Int.check(
@@ -525,8 +533,8 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("minimal" as const)),
   ),
   thinkingIcon: ThinkingIconStyle.pipe(
-    Schema.catchDecoding(() => Effect.succeedSome("face" as const)),
-    Schema.withDecodingDefault(Effect.succeed("face" as const)),
+    Schema.catchDecoding(() => Effect.succeedSome("tilted" as const)),
+    Schema.withDecodingDefault(Effect.succeed("tilted" as const)),
   ),
   liveStepsKeptOpen: LiveStepsKeptOpen.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_LIVE_STEPS_KEPT_OPEN)),

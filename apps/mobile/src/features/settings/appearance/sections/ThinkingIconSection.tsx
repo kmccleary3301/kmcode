@@ -1,7 +1,8 @@
 import { useGT, useMessages } from "gt-react-native";
 
 import { ListChoiceRow } from "../../../../components/ui/ListChoiceRow";
-import { THINKING_ICONS, ThinkingIcon } from "../../../threads/AgentStepIcon";
+import { THINKING_ICONS } from "@t3tools/client-runtime/activityIcons";
+import { ThinkingIcon } from "../../../threads/AgentStepIcon";
 import { SettingsSection } from "../../components/SettingsSection";
 import { useAppearancePreferences } from "../AppearancePreferencesProvider";
 

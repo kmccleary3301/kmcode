@@ -3,8 +3,42 @@ import { expect, it } from "vite-plus/test";
 import "~/index.css";
 import { render } from "../../../test/render";
 import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
+import { ThinkingIcon } from "../chat/activityIcons";
 import { AppearanceSettingsPanel } from "./AppearanceSettingsPanel";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
+
+it("updates the transcript mark when the thinking icon changes and resets to the tilted face", async () => {
+  using cleanup = new DisposableStack();
+  const previous = getClientSettings();
+  cleanup.defer(() => __setClientSettingsForTests(previous));
+  __setClientSettingsForTests({ ...previous, thinkingIcon: "face" });
+  await using screen = await render(
+    <SettingsScopeProvider deviceOnly search={{}} onChange={() => {}}>
+      <ThinkingIcon aria-label="Transcript mark" role="img" />
+      <AppearanceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+  const mark = screen.getByRole("img", { name: "Transcript mark" });
+  const pick = (name: string) => screen.getByRole("button", { name, exact: true });
+  await expect.element(pick("Thinker, face and hand")).toHaveAttribute("aria-pressed", "true");
+  for (const label of [
+    "Tilted square face",
+    "Skeptical face",
+    "Raised eyebrow",
+    "Thinker, leaning",
+    "Thinker, whole statue",
+    "Brain",
+    "Thinker, face and hand",
+  ]) {
+    const option = pick(label);
+    const before = mark.element().innerHTML;
+    await option.click();
+    await expect.element(option).toHaveAttribute("aria-pressed", "true");
+    expect(mark.element().innerHTML).not.toBe(before);
+  }
+  await pick("Reset thinking icon to default").click();
+  await expect.element(pick("Tilted square face")).toHaveAttribute("aria-pressed", "true");
+});
 
 it("describes the selected transcript style and enables live step count only for Minimal+", async () => {
   using cleanup = new DisposableStack();

@@ -28,7 +28,7 @@ export function toolGroupSummaryIconName(
     case "image":
       return "eye";
     case "video":
-      return "projector";
+      return "video-viewer";
     case "audio":
       return "ear";
     case "edit":

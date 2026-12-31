@@ -23,6 +23,7 @@ describe("decodePreferences", () => {
       decodePreferences(
         JSON.stringify({
           theme: "dark",
+          thinkingIcon: "unknown",
           followUpBehavior: "later",
           projectGroupingMode: "separate",
           toolCallVisibility: "zen",
@@ -49,6 +50,7 @@ describe("decodePreferences", () => {
       theme: "light",
       lightThemeId: "grove",
       darkThemeId: "material-you",
+      thinkingIcon: "raised-brow",
       toolCallVisibility: "hideSuccessful",
       fontId: "dm-sans",
       monoFontId: "meslo",

@@ -58,6 +58,26 @@ it("keeps other client preferences when the page motion setting is missing or un
   expect(decodeClientSettings(encodeClientSettings(instant)).pageTransitions).toBe("instant");
 });
 
+it("keeps a chosen thinking icon across upgrades and falls back only for missing or unknown choices", () => {
+  expect(decodeClientSettings({}).thinkingIcon).toBe("tilted");
+  expect(decodeClientSettings({ thinkingIcon: "future", pageSpeed: 120 })).toMatchObject({
+    thinkingIcon: "tilted",
+    pageSpeed: 120,
+  });
+  for (const thinkingIcon of [
+    "face",
+    "bust",
+    "statue",
+    "brain",
+    "tilted",
+    "skeptical",
+    "raised-brow",
+  ]) {
+    const settings = decodeClientSettings({ thinkingIcon });
+    expect(decodeClientSettings(encodeClientSettings(settings)).thinkingIcon).toBe(thinkingIcon);
+  }
+});
+
 describe("ClientSettings transcript style", () => {
   it("defaults to Minimal for existing clients", () => {
     expect(decodeClientSettings({}).transcriptStyle).toBe("minimal");

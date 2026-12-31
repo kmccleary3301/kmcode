@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { useAssetUrlState } from "../../assets/assetUrls";
 import { cn } from "~/lib/utils";
-import { ProjectorReelsIcon, ThinkingIcon } from "./activityIcons";
+import { ThinkingIcon, VideoViewerIcon } from "./activityIcons";
 import { TimelineRowCtx } from "./timelineRowContext";
 
 export const failedToolIconClassName = "text-tool-error-icon/40";
@@ -49,7 +49,7 @@ export type WorkEntryIconName =
   | "globe"
   | "hammer"
   | "message-circle"
-  | "projector"
+  | "video-viewer"
   | "search"
   | "square-pen"
   | "terminal"
@@ -260,8 +260,8 @@ function WorkEntryIcon({ name, className }: { name: WorkEntryIconName; className
       return <EarIcon className={className} aria-hidden />;
     case "eye":
       return <EyeIcon className={className} aria-hidden />;
-    case "projector":
-      return <ProjectorReelsIcon className={className} aria-hidden />;
+    case "video-viewer":
+      return <VideoViewerIcon className={className} aria-hidden />;
     case "globe":
       return <GlobeIcon className={className} aria-hidden />;
     case "hammer":

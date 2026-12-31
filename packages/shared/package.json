@@ -8,6 +8,7 @@
       "import": "./src/appearance/index.ts"
     },
     "./read-aloud": "./src/readAloud.ts",
+    "./activityIcons": "./src/activityIcons.ts",
     "./formatBytes": {
       "types": "./src/formatBytes.ts",
       "import": "./src/formatBytes.ts"

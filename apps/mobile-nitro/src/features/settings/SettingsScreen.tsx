@@ -299,6 +299,7 @@ function settingsSections(input: {
           terms: [
             msg("Color scheme"),
             msg("Themes"),
+            msg("Thinking icon"),
             msg({ context: "settings search keyword" })`show usage consumed`,
             msg({ context: "settings search keyword" })`usage limits`,
             msg({ context: "settings search keyword" })`usage bars`,

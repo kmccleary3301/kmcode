@@ -452,13 +452,18 @@ it("crossfades a finished agent's mark and detail without fading its name", asyn
   for (let el: Element | null = initial; el && !el.matches(agent); el = el.parentElement) {
     expect(getComputedStyle(el).opacity).toBe("1");
   }
-  const enters = (id: string) =>
-    screen.container
-      .querySelector(`[data-subagent-id="${id}"]`)
-      ?.classList.contains("motion-enter");
   await screen.rerender(timeline("completed", ["first", "second", "third"]));
-  await expect.poll(() => enters("third")).toBe(true);
-  expect(enters("first")).toBe(false);
+  const third = screen.container.querySelector<HTMLElement>('[data-subagent-id="third"]')!;
+  const [arrival] = third.getAnimations();
+  arrival!.pause();
+  // The growing disclosure still crosses the new line in these early frames.
+  for (let frame = 0; frame < 10; frame++) {
+    arrival!.currentTime = (frame * 1000) / 60;
+    expect(getComputedStyle(third).opacity).toBe("0");
+    expect(getComputedStyle(initial.closest(agent)!).opacity).toBe("1");
+  }
+  arrival!.finish();
+  expect(getComputedStyle(third).opacity).toBe("1");
 });
 
 it("shows a fleeting thought once as a closed step, even as the next one starts", async () => {

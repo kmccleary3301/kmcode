@@ -39,7 +39,8 @@ export function useComposerRestingTransition(
       const node = getTimelineScrollableNode();
       if (!node || event.target !== node) return;
       // A fold moves the list while the reader stays put. Resizing the composer would move the pressed control.
-      if (node.hasAttribute("data-fold-anchored")) return;
+      if (node.hasAttribute("data-fold-anchored") || surface.closest("[data-composer-arriving]"))
+        return;
       const gap = scrollEnd(node) - node.scrollTop;
       const collapsed = surface.hasAttribute("data-scroll-collapsed");
       // It opens as a ride to the end sets off, or the page would come to rest twice.

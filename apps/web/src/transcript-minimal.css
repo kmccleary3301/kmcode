@@ -326,8 +326,26 @@
     text-overflow: ellipsis;
     color: color-mix(in srgb, currentColor 80%, transparent);
   }
-  .minimal-agent-activity-failed {
+  [data-settled] .minimal-agent-activity:not(.minimal-agent-activity-failed) {
+    color: color-mix(in srgb, var(--foreground) 85%, transparent);
+  }
+  .minimal-agent-activity-failed,
+  [data-failed] .minimal-agent-glyph {
     color: var(--destructive);
+  }
+  @supports (anchor-scope: --agent-name) {
+    .minimal-agent-line {
+      anchor-scope: --agent-name;
+    }
+    .minimal-agent-title {
+      anchor-name: --agent-name;
+      margin-inline-end: 1.25rem;
+    }
+    .minimal-agent-details-toggle {
+      position: absolute;
+      position-anchor: --agent-name;
+      inset-inline-start: calc(anchor(end) + 0.25rem);
+    }
   }
   :is(.minimal-agent-elapsed, .minimal-agent-details-toggle) {
     transition: opacity var(--motion-adjust) var(--ease-disclosure);
@@ -347,7 +365,7 @@
     justify-content: center;
     padding: 0;
     color: var(--muted-foreground);
-    opacity: 0.56;
+    opacity: 0.72;
   }
   .minimal-agent-details-toggle svg {
     width: 0.75rem;
@@ -522,11 +540,17 @@
   .step-row-enter.launching.after-wait > [data-work-log-block] {
     animation-delay: calc(var(--motion-arrive) + var(--motion-swap-lead));
   }
-  /* The rows of a new group come into focus as it opens, not under its closed edge. */
-  .step-row-enter .minimal-agent-row {
-    animation: motion-enter var(--motion-arrive) var(--ease-appear)
-      min(calc(sibling-index() * var(--motion-row-stagger)), var(--motion-row-delay-limit))
-      backwards;
+  .step-row-enter[data-timeline-row-kind="thinking"] {
+    animation-name: motion-fade;
+    animation-duration: 100ms;
+  }
+  .step-row-enter[data-subagent-group] {
+    animation-name: motion-fade;
+    animation-duration: 100ms;
+  }
+  /* A later agent joins inside the growing disclosure, beneath the first measured rows. */
+  .minimal-agent-row.motion-enter {
+    animation: motion-fade 75ms var(--ease-appear) var(--motion-adjust) backwards;
   }
   [data-revealing] :is(.stream-word, tr, hr) {
     animation: stream-word-in var(--motion-arrive) var(--ease-arrive) var(--sm-anim-delay, 0ms)
@@ -776,10 +800,13 @@
     [data-transcript-style="km"]
   ) {
     .step-row-enter,
-    .step-row-enter .minimal-agent-row,
     :is(.motion-enter, .motion-swap, .motion-swap-text, [data-revealing] :is(.stream-word, tr, hr)),
     [data-revealing] li::marker {
       animation: motion-fade var(--motion-exit) var(--ease-disclosure) !important;
+    }
+    .step-row-enter:is([data-subagent-group], [data-timeline-row-kind="thinking"]),
+    .minimal-agent-row.motion-enter {
+      animation: none !important;
     }
     .minimal-agents-card {
       filter: none !important;

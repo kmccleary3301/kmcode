@@ -116,6 +116,7 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
   return (
     <div
       inert={!error}
+      data-thread-error-banner=""
       data-shown={banner.shown || undefined}
       className="pointer-events-auto mx-auto w-fit max-w-[min(48rem,calc(100%-2rem))] pt-3 opacity-0 transition-opacity duration-(--motion-adjust) ease-disclosure data-shown:opacity-100"
     >

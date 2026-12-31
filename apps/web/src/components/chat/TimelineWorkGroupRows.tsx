@@ -562,6 +562,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
         ) : (
           <span
             ref={shimmer ? observeVisibleAnimation : undefined}
+            data-working-label=""
             className="relative shrink-0 overflow-hidden whitespace-nowrap"
           >
             {label}

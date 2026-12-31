@@ -1,5 +1,5 @@
 import { MessageId, RunId } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import type { TimelineEntry } from "../../session-logic";
 import type { MessagesTimelineRow, TimelineLatestRun } from "./MessagesTimeline.logic";
@@ -67,7 +67,9 @@ it("fades the first line in below its header, and never fades one out that was n
 
   const seen = createTimelineArrivals();
   seen([ask, sending], "one", true, true, "ask");
+  using clock = vi.spyOn(performance, "now").mockReturnValue(0);
   beginArrival(seen(shown, "one", true, true, "ask").get("wait")!);
+  clock.mockReturnValue(100);
   expect(seen(next, "one", true, true, "step").get("step")?.wait).toBe(wait);
 });
 

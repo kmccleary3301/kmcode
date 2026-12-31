@@ -8,6 +8,7 @@ import {
   FADE_EASING,
   GLIDE_EASING,
   GLIDE_MS,
+  MOTION_MS,
   motionPreference,
   OPEN_MS,
 } from "./motion";
@@ -24,7 +25,8 @@ const HOLD_MS = 600;
  */
 const LEAVE_MS = 220;
 /** A headline is large, and would stand over the first lines of the thread for that long. */
-const HEADLINE_LEAVE_MS = 120;
+const HEADLINE_LEAVE_MS = 80;
+const HISTORY_ENTER_MS = 120;
 const LEAVE_EASING = "cubic-bezier(0.4, 0, 0.2, 1)";
 const WAIT_MS = 80;
 const ENTER_MS = 360;
@@ -270,12 +272,12 @@ function fadeOut({ node }: PageGhost, duration?: number, easing?: string) {
 }
 
 /** `after` something that fades out in the same place, `gone` ms into it. */
-function fadeIn(node: HTMLElement, after = false, gone = 0) {
+function fadeIn(node: HTMLElement, after = false, gone = 0, duration = ENTER_MS) {
   const length = lengthIn(node.ownerDocument);
   for (const effect of node.getAnimations()) if (effect.id === EFFECT) effect.cancel();
   node.animate(FADES_IN, {
     id: EFFECT,
-    duration: ENTER_MS * length,
+    duration: duration * length,
     delay: after ? Math.max(0, WAIT_MS * length - gone) : 0,
     easing: ARRIVE_EASING,
     fill: "backwards",
@@ -325,16 +327,22 @@ export function enterPage(
   for (const [index, selector] of LABELS.entries()) {
     const old = left?.labels[index];
     const label = main?.querySelector<HTMLElement>(selector);
-    const neighbour = label ?? region;
+    const footer = selector === '[data-slot="composer-context-strip"]';
+    const neighbour =
+      label ?? (footer ? main?.querySelector<HTMLElement>('[data-slot="composer-host"]') : region);
     if (!old || !neighbour || label?.textContent === old.node.textContent) continue;
     old.cover(neighbour);
+    if (footer && !label) old.node.style.top = `${neighbour.offsetTop + neighbour.offsetHeight}px`;
     if (label) {
       fadeOut(old);
       fadeIn(label, true);
       continue;
     }
-    // It stood where the thread comes in.
-    headline = fadeOut(old, HEADLINE_LEAVE_MS, FADE_EASING);
+    if (selector === "[data-draft-hero-headline]") {
+      headline = fadeOut(old, HEADLINE_LEAVE_MS, FADE_EASING);
+    } else {
+      fadeOut(old, 90, FADE_EASING);
+    }
   }
   const leftCard = left?.card;
   if (leftCard && main) {
@@ -360,12 +368,17 @@ export function enterPage(
     const now = (main?.querySelector(COMPOSER_BOX) ?? composer).getBoundingClientRect();
     const x = left.composer.left - now.left;
     const y = left.composer.top - now.top;
-    if (now.width && (Math.abs(x) >= 1 || Math.abs(y) >= 1))
-      composer.animate([{ translate: `${x}px ${y}px` }, { translate: "0px 0px" }], {
+    if (now.width && (Math.abs(x) >= 1 || Math.abs(y) >= 1)) {
+      const ride = composer.animate([{ translate: `${x}px ${y}px` }, { translate: "0px 0px" }], {
         id: EFFECT,
-        duration: GLIDE_MS,
+        duration: headline ? MOTION_MS : GLIDE_MS,
         easing: GLIDE_EASING,
       });
+      if (headline) {
+        composer.dataset.composerArriving = "";
+        ride.onfinish = ride.oncancel = () => delete composer.dataset.composerArriving;
+      }
+    }
   }
 
   const place = left?.whole ? main : region;
@@ -397,8 +410,17 @@ export function enterPage(
     const after = covered || standing !== null;
     standing?.leave();
     // A whole page brings its body in with it.
-    if (!after || !left?.whole)
-      fadeIn(body, after || headline !== null, after ? 0 : Number(headline?.currentTime ?? 0));
+    if (headline) {
+      const gone = Number(headline.currentTime ?? 0);
+      fadeIn(
+        body.closest<HTMLElement>("[data-assistant-citation-viewport]") ?? body,
+        true,
+        gone,
+        HISTORY_ENTER_MS,
+      );
+      const error = main?.querySelector<HTMLElement>("[data-thread-error-banner]");
+      if (error) fadeIn(error, true, gone, HISTORY_ENTER_MS);
+    } else if (!after || !left?.whole) fadeIn(body, after);
     return true;
   };
   if (show()) return;

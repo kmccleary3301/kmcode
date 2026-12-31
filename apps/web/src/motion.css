@@ -32,6 +32,20 @@
   }
 }
 
+.thread-phase-out {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .thread-phase-out {
+    opacity: 1;
+    animation: motion-swap-out 70ms var(--ease-arrive) forwards;
+  }
+  .thread-phase-in {
+    animation: motion-fade 80ms var(--ease-appear) 70ms backwards;
+  }
+}
+
 /* GlyphSwap: a status glyph that changed crossfades in place. The old glyph
  * fades out quickly while the new one comes in behind it, so a loader never
  * blinks off before its check appears. */
@@ -84,7 +98,7 @@
 }
 /* A model takes longer than a query to answer. */
 [data-timeline-row-kind="thinking"][data-waits] {
-  animation-delay: 400ms;
+  animation: motion-fade 100ms var(--ease-appear) 400ms backwards;
 }
 
 /* A row the transcript took out fades where it was (createRowGlide). Its own arrival
@@ -533,6 +547,7 @@
 }
 [data-t3-part="stop-button"][data-from="lit"] {
   animation-name: fill-from-lit;
+  animation-duration: 120ms;
 }
 @keyframes fill-from-send {
   from {
@@ -557,16 +572,16 @@
 /* A press on Send now is answered at once: the card lights up and fills, the controls clear away, and the
  * card is all that is left to go. They come back when the server takes its time, to say so, or
  * when it refuses. */
-[data-queued-message-bubble] {
-  transition:
-    color var(--motion-exit) var(--ease-disclosure),
-    background-color var(--motion-exit) var(--ease-disclosure),
-    border-color var(--motion-exit) var(--ease-disclosure);
+@media (prefers-reduced-motion: no-preference) {
+  [data-queued-message-bubble] {
+    transition:
+      background-color 90ms var(--ease-disclosure),
+      border-color 90ms var(--ease-disclosure);
+  }
 }
-[data-sending] [data-queued-message-bubble] {
-  background-color: color-mix(in srgb, var(--message) 60%, transparent);
-  border-color: color-mix(in srgb, var(--foreground) 45%, transparent);
-  color: var(--foreground);
+[data-queued-message-id][data-sending] [data-queued-message-bubble] {
+  background-color: var(--message-surface);
+  border-color: transparent;
 }
 [data-queue-actions] {
   transition: opacity var(--motion-duration) var(--ease-disclosure) 100ms;

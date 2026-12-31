@@ -4,7 +4,7 @@ import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { GlyphSwap } from "../chat/GlyphSwap";
-import { RollingText } from "../chat/RollingText";
+import { useAwaitingAgent } from "../chat/timelineArrival";
 import { PackedDuration } from "./PackedDuration";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
@@ -16,6 +16,7 @@ import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { useDebouncedValue } from "~/state/queries";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import { useDraggable } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
@@ -226,7 +227,6 @@ export const JUMP_HINT_SLOT_CLASS_NAME =
 
 /** How long an agent starts before the row says so. Most take less than the word takes to read. */
 const SLOW_START_MS = 900;
-const CLOCK_WAIT_MS = 1000;
 /** How long a visit of the open thread takes to be recorded. */
 const VISIT_WAIT_MS = 600;
 
@@ -894,50 +894,88 @@ export function resolveSidebarThreadStatus(
   return { status, topStatus, isWoke, isUnread };
 }
 
-/**
- * A row's status, or its time while there is none. A run that is not known to work yet keeps the
- * time, because "Working" would have to turn into "Starting". What takes the place fades in.
- */
 export function ThreadStatusOrTime(props: {
   topStatus: ReturnType<typeof resolveSidebarThreadStatus>["topStatus"];
   status: ThreadListStatus;
-  thread: Pick<SidebarThreadSummary, "environmentId" | "latestRun" | "runtime">;
+  thread: Pick<SidebarThreadSummary, "id" | "environmentId" | "latestRun" | "runtime">;
   time: ReactNode;
 }) {
   const { topStatus, status, thread } = props;
-  const startedAt =
-    topStatus?.icon === "working" && status === "working" && thread.runtime?.status === "starting"
-      ? resolveWorkingStartedAt(thread)
-      : null;
+  const gt = useGT();
+  const starting =
+    topStatus?.icon === "working" && status === "working" && thread.runtime?.status === "starting";
+  const startedAt = starting ? resolveWorkingStartedAt(thread) : null;
   const startsSlowly = useDeadlinePassed(
     startedAt === null ? null : Date.parse(startedAt) + SLOW_START_MS,
   );
-  const known = startedAt !== null && !startsSlowly ? null : topStatus;
-  const shows = known?.icon ?? "time";
-  const [shown, setShown] = useState({ shows, fades: false });
-  if (shown.shows !== shows) setShown({ shows, fades: true });
-  return (
-    <span
-      key={shows}
-      data-rolling-text=""
-      className={cn("inline-flex items-center", shown.fades && "minimal-word-in")}
-    >
-      {known === null ? (
+  const awaiting = useAwaitingAgent(
+    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+  );
+  // The latest run can be a queued follow-up. Only the active delivery owns the label.
+  const pending = starting || (topStatus?.icon === "working" && status === "working" && awaiting);
+  const label = pending
+    ? startsSlowly
+      ? gt({ context: "thread status" })`Starting`
+      : gt({ context: "thread status" })`Waiting`
+    : topStatus?.label;
+  const phase = {
+    key: label ?? "time",
+    content:
+      topStatus === null ? (
         props.time
       ) : (
-        <ThreadTopStatusLabel topStatus={known} status={status} thread={thread} />
+        <ThreadTopStatusLabel
+          topStatus={topStatus}
+          status={status}
+          thread={thread}
+          label={label ?? topStatus.label}
+        />
+      ),
+  };
+  // A fast launch can cross two phases in one fade. Retire only the last one.
+  const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const [swap, setSwap] = useState<{ current: typeof phase; previous: typeof phase | null }>({
+    current: phase,
+    previous: null,
+  });
+  if (swap.current.key !== phase.key)
+    setSwap({ current: phase, previous: reduced ? null : swap.current });
+  return (
+    <span className="relative inline-flex items-center" data-rolling-text="">
+      {swap.previous && (
+        <span
+          key={swap.previous.key}
+          aria-hidden="true"
+          className="thread-phase-out absolute end-0 inline-flex w-max items-center"
+        >
+          {swap.previous.content}
+        </span>
       )}
+      <span
+        key={phase.key}
+        className={cn("inline-flex items-center", swap.previous && "thread-phase-in")}
+        onAnimationEnd={
+          swap.previous
+            ? (event) => {
+                if (event.target === event.currentTarget)
+                  setSwap({ current: phase, previous: null });
+              }
+            : undefined
+        }
+      >
+        {phase.content}
+      </span>
     </span>
   );
 }
 
 function ThreadTopStatusLabel(props: {
+  label: string;
   topStatus: NonNullable<ReturnType<typeof resolveSidebarThreadStatus>["topStatus"]>;
   status: ThreadListStatus;
   thread: Pick<SidebarThreadSummary, "environmentId" | "latestRun" | "runtime">;
 }) {
   const { topStatus, status, thread } = props;
-  const gt = useGT();
   const isWorking = topStatus.icon === "working";
   const isFinishing = topStatus.icon === "finishing";
   const durationStart =
@@ -950,16 +988,6 @@ function ThreadTopStatusLabel(props: {
   // endpoint available when the Finishing row first appears.
   const durationEnd = isFinishing ? (thread.runtime?.updatedAt ?? null) : null;
   const durationRunId = isFinishing ? (thread.latestRun?.runId ?? null) : null;
-  const isStarting = isWorking && status === "working" && thread.runtime?.status === "starting";
-  // The clock starts over with the work, a moment after the status says so. Until then the time is
-  // still that of the start.
-  const [startingSince, setStartingSince] = useState<string | null>(null);
-  if (isStarting && startingSince !== durationStart) setStartingSince(durationStart);
-  const wasStarting = useDebouncedValue(isStarting, CLOCK_WAIT_MS);
-  const label =
-    isWorking && startingSince === durationStart && (isStarting || wasStarting)
-      ? gt({ context: "thread status" })`Starting`
-      : topStatus.label;
   return (
     <span
       ref={isWorking ? observeVisibleAnimation : undefined}
@@ -968,9 +996,7 @@ function ThreadTopStatusLabel(props: {
     >
       <TopStatusIcon icon={topStatus.icon} className="size-4" />
       <span role="status" className={cn(isWorking && "minimal-text-shimmer")}>
-        <ShimmerLayers active={isWorking}>
-          <RollingText text={label} />
-        </ShimmerLayers>
+        <ShimmerLayers active={isWorking}>{props.label}</ShimmerLayers>
       </span>
       {durationStart !== null ? (
         <span aria-hidden>

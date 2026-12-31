@@ -149,7 +149,6 @@ export function QueuedRunsControl({
   const [showAll, setShowAll] = useState(false);
   const queueListId = useId();
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
-  const [sendingRunId, setSendingRunId] = useState<RunId | null>(null);
   const [slowRunId, setSlowRunId] = useState<RunId | null>(null);
   const steerInFlightRef = useRef(false);
   // Run-only acknowledgements can resurrect pending rows after cancellation or startup.
@@ -234,13 +233,17 @@ export function QueuedRunsControl({
       list.current?.querySelector<HTMLElement>(
         `[data-queued-message-id="${CSS.escape(messageId)}"]`,
       );
+    // Start the fill on the keydown, before the flight measures its source.
+    if (item) item.dataset.sending = "quick";
     const cancelFlight = item && messageId ? promotePrompt(item, messageId) : undefined;
     flightRef.current =
       messageId && cancelFlight ? { id: messageId, cancel: cancelFlight } : undefined;
     steerInFlightRef.current = true;
     setBusyRunId(queuedRunId);
-    setSendingRunId(queuedRunId);
-    const slow = window.setTimeout(() => setSlowRunId(queuedRunId), SLOW_SEND_MS);
+    const slow = window.setTimeout(() => {
+      if (item) item.dataset.sending = "slow";
+      setSlowRunId(queuedRunId);
+    }, SLOW_SEND_MS);
     const result = workflow?.canSendNow
       ? await resume({
           environmentId: props.environmentId,
@@ -255,9 +258,11 @@ export function QueuedRunsControl({
     steerInFlightRef.current = false;
     window.clearTimeout(slow);
     setSlowRunId(null);
-    setSendingRunId(null);
     setBusyRunId(null);
-    if (!result || result._tag === "Failure") cancelFlight?.();
+    if (!result || result._tag === "Failure") {
+      if (item) delete item.dataset.sending;
+      cancelFlight?.();
+    }
     if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
@@ -457,13 +462,6 @@ export function QueuedRunsControl({
             <li
               key={item.messageId ?? item.key}
               data-queued-message-id={item.messageId ?? item.key}
-              data-sending={
-                item.runId === null || item.runId !== sendingRunId
-                  ? undefined
-                  : sending
-                    ? "slow"
-                    : "quick"
-              }
               aria-label={gt`Queued message ${{ position: position + 1 }} of ${{ total: items.length }}, not sent`}
               aria-posinset={position + 1}
               aria-setsize={items.length}

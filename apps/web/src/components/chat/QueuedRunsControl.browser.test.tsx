@@ -207,6 +207,40 @@ it("keeps the send shortcut without sending while editing the first queued messa
   await expect.element(moveDown).not.toBeInTheDocument();
 });
 
+it("fills the queued card until a refused steer returns it to the queue", async () => {
+  setup();
+  const failure = AsyncResult.fail(new Error("Turn ended"));
+  const answer = Promise.withResolvers<typeof failure>();
+  state.commandResult = answer.promise;
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:queued"), userMessageId: "message:queued" },
+        text: "Check the rows",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  const ref = createRef<QueuedRunsControlHandle>();
+  await using screen = await renderQueue({ ref });
+  const card = screen.container.querySelector<HTMLElement>("[data-queued-message-bubble]")!;
+  const style = getComputedStyle(card);
+  const queued = [style.backgroundColor, style.borderColor];
+  await act(async () => {
+    expect(ref.current!.steerNext(false)).toBe(true);
+    for (const transition of card.getAnimations()) transition.currentTime = 1000 / 60;
+    expect(style.backgroundColor).not.toBe(queued[0]);
+    for (const transition of card.getAnimations()) transition.finish();
+  });
+  await act(async () => answer.resolve(failure));
+  await expect.element(page.getByRole("button", { name: "Send now" })).toBeEnabled();
+  for (const transition of card.getAnimations()) transition.finish();
+  expect([style.backgroundColor, style.borderColor]).toEqual(queued);
+});
+
 it("says which message it is sending when the server is slow", async () => {
   setup();
   const answer = Promise.withResolvers<{ _tag: "Success" }>();

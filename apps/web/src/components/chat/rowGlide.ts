@@ -10,6 +10,7 @@ import {
   FADE_IN_MS,
   FADE_OUT_MS,
   FADE_WAIT_MS,
+  FEEDBACK_MS,
   GLIDE_EASING,
   GLIDE_MS,
   OPEN_MS,
@@ -687,13 +688,24 @@ export function createRowGlide(
 
   // A panel can grow again before the row below it has finished making room. Follow
   // the sum of that row's glides instead of starting a second, slower reveal.
-  const openings = new Map<HTMLElement, { edge: HTMLElement; gap: number }>();
+  type RevealLine = { line: HTMLElement; room: number };
+  const openings = new Map<HTMLElement, { edge: HTMLElement; gap: number; lines?: RevealLine[] }>();
+  // A group can grow again as more agents join. Reveal a line only once its whole box fits.
+  const revealLines = (lines: RevealLine[] | undefined, over: number) => {
+    if (!lines) return;
+    for (const { line, room } of lines) {
+      if (room < over || !line.style.opacity) continue;
+      line.style.opacity = "";
+      line.animate(FADES_IN, { duration: 100, easing: ARRIVE_EASING });
+    }
+  };
   const uncovers = new WeakMap<HTMLElement, Animation>();
   let openingFrame: number | undefined;
   const revealOpenings = () => {
     openingFrame = undefined;
-    for (const [cell, { edge, gap }] of openings) {
+    for (const [cell, { edge, gap, lines }] of openings) {
       const over = underway(cell) - underway(edge) - gap;
+      revealLines(lines, cell.isConnected && edge.isConnected ? Math.max(0, over) : 0);
       if (over > 0 && cell.isConnected && edge.isConnected) cell.style.clipPath = coveredBy(over);
       else {
         cell.style.clipPath = "";
@@ -705,7 +717,10 @@ export function createRowGlide(
   const clearOpenings = () => {
     if (openingFrame !== undefined) view.cancelAnimationFrame(openingFrame);
     openingFrame = undefined;
-    for (const cell of openings.keys()) cell.style.clipPath = "";
+    for (const [cell, { lines }] of openings) {
+      cell.style.clipPath = "";
+      for (const { line } of lines ?? []) line.style.opacity = "";
+    }
     openings.clear();
   };
 
@@ -833,6 +848,23 @@ export function createRowGlide(
     list.append(cell);
     for (const box of cell.querySelectorAll("[data-bottom-stick-viewport]"))
       box.scrollTop = innerScroll.get(box) ?? 0;
+  };
+  // The live heading reserves the width of the icon and its gap. The summary does not.
+  const foldLabel = (cell: HTMLElement, entering: boolean) => {
+    const row = cell.querySelector<HTMLElement>('[data-timeline-row-kind="turn-fold"]');
+    if (entering && row) {
+      row.style.animation = "none";
+      row.animate(FADES_IN, { duration: 60, delay: 60, easing: ARRIVE_EASING, fill: "backwards" });
+    }
+    const label = entering
+      ? row?.querySelector("button")
+      : cell.querySelector("[data-working-label]");
+    label?.animate(
+      entering
+        ? [{ translate: "1.5rem 0" }, { translate: "0 0" }]
+        : [{ translate: "0 0" }, { translate: "-1.5rem 0" }],
+      { duration: FEEDBACK_MS, easing: MOVE_EASING },
+    );
   };
   const fadeOut = (cell: HTMLElement, duration: number, easing: string) => {
     const fade = cell.animate(FADES_OUT, {
@@ -1030,7 +1062,8 @@ export function createRowGlide(
     // What comes in over the message meanwhile has nothing else to bring it in.
     const arrived = rows.slice(0, Math.max(0, flight)).filter(({ id }) => !before.has(id));
     for (const { cell } of arrived)
-      if (!cell.querySelector(".step-row-enter"))
+      if (cell.querySelector('[data-timeline-row-kind="turn-fold"]')) foldLabel(cell, true);
+      else if (!cell.querySelector(".step-row-enter"))
         cell.animate(FADES_IN, {
           id: GLIDE_ID,
           duration: FADE_IN_MS,
@@ -1057,7 +1090,10 @@ export function createRowGlide(
           lines.some((top) => Math.abs(top - seen) < ROW_SEAM);
         putBack(list, { row, cell }, 0);
         stands.set(cell, seen);
-        fadeOut(cell, replaced ? SIGN_OUT_MS : FADE_OUT_MS, FADE_EASING);
+        if (row.dataset.timelineRowKind === "working") {
+          foldLabel(cell, false);
+          fadeOut(cell, 60, MOVE_EASING);
+        } else fadeOut(cell, replaced ? SIGN_OUT_MS : FADE_OUT_MS, FADE_EASING);
       }
       holdLeaving(viewport);
     }
@@ -1299,22 +1335,42 @@ export function createRowGlide(
     // The rows below keep to the page while it scrolls to what opened, or they would come up with
     // it first and be pushed out again.
     const revealing = toggle !== undefined && toggle.reveal.to !== 0;
+    const group =
+      !toggled &&
+      lanes.find(
+        ({ row }) => !before.has(row.id) && row.cell.querySelector("[data-subagent-group]"),
+      );
+    const lostHeader = gone.some(({ row }) => row.dataset.timelineRowKind === "working");
+    const closingTurn =
+      !toggled && gone.length
+        ? lanes.findLast(
+            ({ row }) =>
+              !before.has(row.id) &&
+              row.cell.querySelector(
+                lostHeader
+                  ? '[data-timeline-row-kind="turn-fold"]'
+                  : '[data-timeline-row-kind="turn-fold"].step-row-enter',
+              ),
+          )
+        : undefined;
+    const takesLine = gone.some(({ row }) => row.dataset.delivery === "shown");
+    const handoff = group && gone.some(({ row }) => row.querySelector(".timeline-reply-wait"));
     const timing =
-      delivered >= 0
-        ? SEND_TIMING
-        : revealing
-          ? REVEAL_TIMING
-          : toggled
-            ? { duration: toggle?.opening ? OPEN_MS : CLOSE_MS, easing: DISCLOSURE_EASING }
-            : chasing || largeFold
-              ? { duration: GLIDE_MS, easing: GLIDE_EASING }
-              : { duration: grown < 0 ? ARRIVE_MS : MOVE_MS, easing: MOVE_EASING };
+      (group || takesLine) && delivered < 0
+        ? { duration: ADJUST_MS, easing: DISCLOSURE_EASING }
+        : delivered >= 0
+          ? SEND_TIMING
+          : revealing
+            ? REVEAL_TIMING
+            : toggled
+              ? { duration: toggle?.opening ? OPEN_MS : CLOSE_MS, easing: DISCLOSURE_EASING }
+              : chasing || (largeFold && !closingTurn)
+                ? { duration: GLIDE_MS, easing: GLIDE_EASING }
+                : { duration: grown < 0 ? ARRIVE_MS : MOVE_MS, easing: MOVE_EASING };
     // What a row can stand in for: those that left, and the status line, which moves on below.
     const vacated = [LIVE_ACTIVITY_ROW_ID, ...gone.map(({ row }) => row.dataset.timelineRowId!)]
       .map((id) => before.get(id))
       .filter((top) => top !== undefined);
-    // "Working for" comes in over the line it takes the place of, not out from under what follows.
-    const takesLine = gone.some(({ row }) => row.dataset.delivery === "shown");
     // Over this much of a screen the compositor can be a paint off the clips.
     // Move that edge with layout so it and the uncovered rows paint together.
     const laid = revealing || (toggled && lanes.some(({ by }) => Math.abs(by) > viewHeight / 4));
@@ -1420,10 +1476,26 @@ export function createRowGlide(
         if (edge && (!toggled || covered - clear > viewHeight || underway(edge) !== 0)) {
           // An earlier clip of its own would go on over this one.
           uncovers.get(row.cell)?.cancel();
-          openings.set(row.cell, { edge, gap: -clear });
+          const opening = openings.get(row.cell);
+          if (group && row === group.row) {
+            const bottom = row.cell.getBoundingClientRect().bottom;
+            const lines = Array.from(
+              row.cell.querySelectorAll<HTMLElement>(".minimal-agents-header, .minimal-agent-row"),
+              (line) => ({
+                line,
+                room: Math.max(0, bottom - line.getBoundingClientRect().bottom - ROW_SEAM * 2),
+              }),
+            );
+            for (const { line } of lines) line.style.opacity = "0";
+            openings.set(row.cell, { edge, gap: -clear, lines });
+          } else openings.set(row.cell, { ...opening, edge, gap: -clear });
           row.cell.style.clipPath = coveredBy(covered);
         } else reveals.push(uncover(row.cell, coveredBy(covered), coveredBy(clear)));
-      } else if (moves && !toggled && openings.delete(row.cell)) row.cell.style.clipPath = "";
+      } else if (moves && !toggled && openings.has(row.cell)) {
+        revealLines(openings.get(row.cell)?.lines, 0);
+        openings.delete(row.cell);
+        row.cell.style.clipPath = "";
+      }
       // What opens comes into focus as the rows below uncover it.
       if (toggle?.opening && !before.has(row.id) && pressed && row.top > pressed.top) {
         const fade = row.cell.animate([{ opacity: 0 }, {}], {
@@ -1438,6 +1510,7 @@ export function createRowGlide(
       if (
         own === undefined &&
         !replaces &&
+        row !== closingTurn?.row &&
         !toggled &&
         (index < lastSeen || index === crossed) &&
         !row.cell.querySelector(".step-row-enter, .chat-markdown[data-streaming]")
@@ -1448,6 +1521,19 @@ export function createRowGlide(
           easing: ARRIVE_EASING,
           fill: "backwards",
         });
+      }
+      if (handoff && row.id === LIVE_ACTIVITY_ROW_ID) {
+        // The launch step was still showing this same wait. Hand it straight to the
+        // new row at the foot of the card, instead of replaying its mount delay.
+        const wait = row.cell.querySelector<HTMLElement>('[data-timeline-row-kind="thinking"]');
+        if (wait) {
+          wait.style.animation = "none";
+          delete wait.dataset.waitEntering;
+          wait.animate(
+            [{ opacity: 1 }, { opacity: 0, offset: SIGN_OUT_MS / FADE_IN_MS }, { opacity: 1 }],
+            { duration: FADE_IN_MS, easing: "linear" },
+          );
+        }
       }
       // The line goes before the one that takes its place shows, and what follows waits until that
       // one has cleared its own.
@@ -1480,13 +1566,7 @@ export function createRowGlide(
     const inset = gone.length
       ? list.getBoundingClientRect().top - viewport.getBoundingClientRect().top + nextScroll
       : 0;
-    const closingTurn =
-      gone.length > 0 &&
-      lanes.some(
-        (lane) =>
-          lane.own === undefined &&
-          lane.row.cell.querySelector('[data-timeline-row-kind="turn-fold"].step-row-enter'),
-      );
+    if (closingTurn) foldLabel(closingTurn.row.cell, true);
     const seen = [...before.values()].toSorted((first, second) => first - second);
     for (const { row, cell } of gone) {
       const id = row.dataset.timelineRowId;
@@ -1516,7 +1596,12 @@ export function createRowGlide(
         fadeOut(cell, SIGN_OUT_MS, FADE_EASING);
         continue;
       }
+      if (row.dataset.delivery === "") continue;
       if (id === LIVE_ACTIVITY_ROW_ID) {
+        // Reattaching drops the arrival animation, including its backwards fill.
+        const began = row.dataset.waitEntering;
+        if (began === "") continue;
+        if (began) row.style.opacity = String(Math.min(1, (now - Number(began)) / 100));
         putBack(list, { row, cell }, place);
         fadeOut(cell, SIGN_OUT_MS, FADE_EASING);
         continue;
@@ -1568,14 +1653,40 @@ export function createRowGlide(
           continue;
         }
       }
-      // The heading of a turn that is over comes down through its steps. They let go before it is there.
-      if (closingTurn)
-        fadeOut(
-          cell,
-          row.dataset.timelineRowKind === "working" ? SIGN_OUT_MS : FADE_OUT_MS,
-          FADE_EASING,
-        );
-      else fadeOut(cell, ADJUST_MS, ARRIVE_EASING);
+      if (!closingTurn) {
+        fadeOut(cell, ADJUST_MS, ARRIVE_EASING);
+        continue;
+      }
+      if (row.dataset.timelineRowKind === "working") {
+        foldLabel(cell, false);
+        fadeOut(cell, 60, MOVE_EASING);
+        continue;
+      }
+      // Leave each step in place until the heading (or a retained card) reaches it.
+      // Invert that glide once, rather than measuring a moving edge every frame.
+      const above = lanes.findLast((lane) => lane.start + lane.by <= start + ROW_SEAM);
+      if (!above || above.by >= 0) {
+        fadeOut(cell, SIGN_OUT_MS, FADE_EASING);
+        continue;
+      }
+      const room = start - (above.end + above.by);
+      const until = Math.min(1, (room + ROW_SEAM) / -above.by);
+      const at = timing.easing === MOVE_EASING ? moveAt : glideAt;
+      let low = 0,
+        high = 1;
+      for (let i = 0; i < 8; i++) {
+        const mid = (low + high) / 2;
+        if (at(mid) < until) low = mid;
+        else high = mid;
+      }
+      const finish = high * timing.duration;
+      const fade = cell.animate(FADES_OUT, {
+        duration: Math.min(SIGN_OUT_MS, finish),
+        delay: Math.max(0, finish - SIGN_OUT_MS),
+        fill: "forwards",
+      });
+      if (lead) shareClock(fade, lead);
+      fade.onfinish = fade.oncancel = () => cell.remove();
     }
 
     // The compositor starts a glide a frame or more after the page starts a clip, and a row would

@@ -556,7 +556,10 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full shadow-xs motion-press enabled:cursor-pointer enabled:inset-shadow-control-highlight active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
         stageBackdropVariant
           ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 not-aria-busy:disabled:opacity-64"
-          : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover not-aria-busy:disabled:bg-foreground/12 not-aria-busy:disabled:text-muted-foreground",
+          : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover",
+        !stageBackdropVariant &&
+          !wasLit &&
+          "not-aria-busy:disabled:bg-foreground/12 not-aria-busy:disabled:text-muted-foreground",
       )}
       {...pointerFocusProps}
       onClick={(event) => {

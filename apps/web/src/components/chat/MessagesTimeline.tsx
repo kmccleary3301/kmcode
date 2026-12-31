@@ -2548,10 +2548,16 @@ const TimelineRowContent = memo(function TimelineRowContent({
         data-streaming={row.kind === "message" && row.message.streaming ? "true" : undefined}
         data-reply-status={replyStatus || undefined}
         data-waits={delaysWait || undefined}
+        data-wait-entering={
+          row.kind === "thinking" && (delaysWait || entering || first?.afterLanding)
+            ? ""
+            : undefined
+        }
         onAnimationStart={
           row.kind === "thinking" && (delaysWait || first)
             ? (event) => {
                 if (event.currentTarget !== event.target) return;
+                event.currentTarget.dataset.waitEntering = String(performance.now());
                 if (delaysWait) showWait(row);
                 else if (first) beginArrival(first);
               }

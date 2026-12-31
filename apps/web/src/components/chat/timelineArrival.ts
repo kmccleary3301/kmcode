@@ -133,6 +133,13 @@ function reserveResponses(rows: MessagesTimelineRow[], held: ReadonlyMap<string,
   return result ?? rows;
 }
 
+// A running shell can precede the agent's receipt by seconds. The sidebar and the
+// transcript should agree while a delivery row owns the active turn.
+const deliveries = new Set<string>();
+export function useAwaitingAgent(identity: string) {
+  return useSyncExternalStore(subscribe, () => deliveries.has(identity));
+}
+
 export function usePresentedRows(
   source: MessagesTimelineRow[],
   working: boolean,
@@ -177,8 +184,34 @@ export function usePresentedRows(
     },
     [identity],
   );
-  if (id && held.has(id)) return rows;
-  if (!current || !working || prompt?.kind !== "message") return rows;
+  const presented =
+    current && working && prompt?.kind === "message" && !held.has(prompt.message.id)
+      ? withDelivery(rows, index, prompt, runningRunId, current.started)
+      : rows;
+  const last = presented.at(-1);
+  const pending =
+    (id !== undefined && held.has(id) && !rows.some((row) => row.kind === "working")) ||
+    (last?.kind === "thinking" && last.deliveryStartedAt !== undefined);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Only a mounted transcript can hold the sidebar in its delivery phase.
+  useLayoutEffect(() => {
+    if (!pending) return;
+    deliveries.add(identity);
+    presentHeldRows();
+    return () => {
+      deliveries.delete(identity);
+      presentHeldRows();
+    };
+  }, [identity, pending]);
+  return presented;
+}
+
+function withDelivery(
+  rows: MessagesTimelineRow[],
+  index: number,
+  prompt: Prompt,
+  runningRunId: string | null,
+  started: number,
+): MessagesTimelineRow[] {
   // Once its run is under way the ordinary working line says more than a delivery status. While its
   // agent starts, that line could only stand at zero.
   const tail = rows.slice(index + 1);
@@ -198,9 +231,9 @@ export function usePresentedRows(
     return rows;
   const status: Wait = {
     kind: "thinking",
-    id: "delivery:" + id,
+    id: "delivery:" + prompt.message.id,
     createdAt: null,
-    deliveryStartedAt: current.started,
+    deliveryStartedAt: started,
     ...(prompt.projectedItem === undefined ? {} : { deliverySaved: true as const }),
   };
   return [...rows.slice(0, index + 1), status];
@@ -442,7 +475,9 @@ export function createTimelineArrivals() {
         else if (row.kind === "thinking") {
           // After a step it waits by its own rule, and a group's disclosure is on the page already.
           if (row.waits || row.groupId) continue;
-          next.set(row.id, { delay: opened ? headerDelay + ROW_STAGGER_MS : LONE_WAIT_MS });
+          next.set(row.id, {
+            delay: opened ? Math.max(140, headerDelay + ROW_STAGGER_MS) : LONE_WAIT_MS,
+          });
         } else {
           const settled = steps.find((step) => standsFor(row, step));
           if (settled) next.set(row.id, { delay: 0, settled });

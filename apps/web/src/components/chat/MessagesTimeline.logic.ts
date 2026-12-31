@@ -1287,15 +1287,6 @@ function timelineEntryPlan(entry: TimelineEntry): OrchestrationV2ProjectedTurnIt
 const todoUpdateInFlight = ({ item }: OrchestrationV2ProjectedTurnItem) =>
   item.status === "pending" || item.status === "running";
 
-function todoPlanIsOpen({ item }: OrchestrationV2ProjectedTurnItem): boolean {
-  const plan =
-    item.type === "todo_list" || item.type === "dynamic_tool" ? readNativeTodoPlan(item) : null;
-  return (
-    plan !== null &&
-    nativeTodoPlanTasks(plan).some(({ status }) => status !== "completed" && status !== "abandoned")
-  );
-}
-
 function responseBoundaryRunId(entry: TimelineEntry): RunId | null {
   if (entry.kind === "message") return entry.message.runId ?? null;
   if (entry.kind === "work") return entry.entry.runId ?? null;
@@ -2817,14 +2808,12 @@ export function deriveMessagesTimelineRows(
       turnDiffSummaryByAssistantMessageId.set(summary.assistantMessageId, summary);
     }
   }
-  const latestPlanByRun = new Map<string, OrchestrationV2ProjectedTurnItem>();
   const reportedPlanByRun = new Map<string, NativeTodoPlan>();
   for (const entry of timelineEntries) {
     const plan = timelineEntryPlan(entry);
     if (plan === undefined) continue;
     const runKey = plan.item.runId ?? entry.id;
     const inFlight = todoUpdateInFlight(plan);
-    if (!inFlight || !latestPlanByRun.has(runKey)) latestPlanByRun.set(runKey, plan);
     const reported =
       inFlight || (plan.item.type !== "todo_list" && plan.item.type !== "dynamic_tool")
         ? null
@@ -2882,11 +2871,6 @@ export function deriveMessagesTimelineRows(
     }
     const live =
       newest && (turnRunId === null ? runlessWorkActive : runIdIsActiveResponse(turnRunId));
-    // A message sent mid-turn takes over a list that still has work in it.
-    if (plan === undefined && live && turnRunId !== null) {
-      const carried = latestPlanByRun.get(turnRunId);
-      if (carried !== undefined && todoPlanIsOpen(carried)) plan = carried;
-    }
     if (plan === undefined) continue;
     planByUserMessageEntryId.set(entry.id, { plan, live });
     if (plan.item.runId !== null) messagesListTodosOf.add(plan.item.runId);

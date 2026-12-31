@@ -2266,12 +2266,16 @@ describe("v2 run and attempt history", () => {
       expect(after.byId.get("ask")).toMatchObject({ plan: { item: { id: "todo-2" } } });
     });
 
-    it("moves an open list to a message sent mid-turn, and leaves a finished one behind", () => {
+    it("does not repeat an earlier list under a steer without a new update", () => {
       const steer = says("steer", 10, "user");
-      expect(shown([says("ask", 0, "user"), todos("todo-1", 1, 1), steer], true)).toEqual([
-        ["ask", "todo-1", false],
-        ["steer", "todo-1", true],
-      ]);
+      const followUp = says("follow-up", 12, "user");
+      expect(shown([says("ask", 0, "user"), todos("todo-1", 1, 1), steer, followUp], true)).toEqual(
+        [
+          ["ask", "todo-1", false],
+          ["steer", null, false],
+          ["follow-up", null, false],
+        ],
+      );
       expect(shown([says("ask", 0, "user"), todos("todo-1", 1, 3), steer], true)).toEqual([
         ["ask", "todo-1", false],
         ["steer", null, false],

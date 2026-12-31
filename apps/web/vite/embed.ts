@@ -60,7 +60,7 @@ const ROOT_READS: ReadonlyArray<readonly [RegExp, string]> = [
 // key or a paste goes through the embed, which passes on what is meant for the app.
 const KEY_TYPES = `(?=["'](?:keydown|keypress|paste|copy|cut|beforeinput)["'])`;
 const KEY_LISTENER = new RegExp(
-  String.raw`([\w$]+(?:\??\.[\w$]+)*)\??\.(add|remove)EventListener\(\s*${KEY_TYPES}`,
+  String.raw`(?<![.\w$])([\w$]+(?:\??\.[\w$]+)*)\??\.(add|remove)EventListener\(\s*${KEY_TYPES}`,
   "g",
 );
 const MISSED_KEY_LISTENER = new RegExp(String.raw`EventListener\(\s*${KEY_TYPES}`);

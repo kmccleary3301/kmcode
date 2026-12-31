@@ -18,6 +18,7 @@ import {
   usePanelNavigationSuppression,
 } from "../panelAnimations";
 import type { EmbedHost } from "./host";
+import { EmbeddedPage } from "./page";
 import { EmbeddedSettings } from "./settings";
 
 /**
@@ -82,6 +83,7 @@ export function EmbeddedAppLayout({
         )}
         {createPortal(<div {...wrapper}>{children}</div>, host.main)}
         <EmbeddedSettings host={host} />
+        <EmbeddedPage />
         <BackgroundThreadAnnouncer />
         <RecentThreadSwitcher />
         <div hidden ref={commandsRef} />

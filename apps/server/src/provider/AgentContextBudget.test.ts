@@ -13,6 +13,7 @@ import { McpSchema, McpServer } from "effect/ai";
 
 import { ApertureConnection } from "../aperture/ApertureConnection.ts";
 import { ApertureEmbedToken } from "../aperture/ApertureEmbedToken.ts";
+import { AperturePages } from "../aperture/AperturePages.ts";
 import { ApertureRuntime } from "../aperture/ApertureRuntime.ts";
 import { ApertureWidgetStore } from "../aperture/ApertureWidgetStore.ts";
 import { AssetSigner } from "../assets/AssetSigner.ts";
@@ -73,6 +74,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(AnalyticsService)({}),
   Layer.mock(ApertureConnection)({}),
   Layer.mock(ApertureEmbedToken)({}),
+  Layer.mock(AperturePages)({}),
   Layer.mock(ApertureRuntime)({}),
   Layer.mock(ApertureWidgetStore)({}),
   Layer.mock(AssetSigner)({}),

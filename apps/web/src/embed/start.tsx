@@ -11,6 +11,7 @@ import { whenLocaleReady } from "../i18n/runtime";
 import { trackKeyboardLayout } from "../keyboardLayout";
 import { applyThemeColorPreview } from "../themePalette";
 import type { EmbedHost } from "./host";
+import { type EmbedPage, offerPage } from "./page";
 import {
   connectSettings,
   type EmbedNavigation,
@@ -43,6 +44,8 @@ export interface EmbedOptions {
   readonly onOpenSettings?: ((path: string) => void) | undefined;
   /** The settings sent the user to a thread or another page: bring the main view forward. */
   readonly onOpenMain?: (() => void) | undefined;
+  /** Lets agents see and change the page, for the reader who wrote to them from it. */
+  readonly page?: EmbedPage | undefined;
 }
 
 export interface EmbeddedApp {
@@ -62,6 +65,7 @@ export async function startEmbeddedApp(
   const setTheme = ({ appearance, colors, css, syntax }: EmbedTheme) =>
     applyThemeColorPreview(colors, appearance, syntax, css);
   setTheme(options.theme);
+  offerPage(options.page);
   trackKeyboardLayout();
   const navigation: EmbedNavigation = {
     onOpenMain: () => options.onOpenMain?.(),

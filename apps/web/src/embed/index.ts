@@ -2,6 +2,7 @@ import { createEmbedHost } from "./host";
 import type { EmbeddedApp, EmbedOptions } from "./start";
 
 export type { EmbeddedApp, EmbedOptions, EmbedTheme } from "./start";
+export type { EmbedPage } from "./page";
 export type { EmbedSettingsIndex, EmbedSettingsLink } from "./settings";
 
 const ROOT_CLASS = "t3-embed";

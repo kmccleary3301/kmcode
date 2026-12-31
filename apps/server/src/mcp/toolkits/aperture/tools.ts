@@ -9,6 +9,7 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ApertureConnection from "../../../aperture/ApertureConnection.ts";
 import * as ApertureEmbedToken from "../../../aperture/ApertureEmbedToken.ts";
+import * as AperturePages from "../../../aperture/AperturePages.ts";
 import * as AperturePreview from "../../../aperture/AperturePreview.ts";
 import * as ApertureRuntime from "../../../aperture/ApertureRuntime.ts";
 import * as ApertureWidgetStore from "../../../aperture/ApertureWidgetStore.ts";
@@ -251,6 +252,54 @@ export const ApertureAttachTool = Tool.make("aperture_attach", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false);
 
+const PAGE_RULE =
+  "It works on the page the user's last message was sent from, and on no other. If they wrote from somewhere else or closed it, the tool says so: go on without it.";
+
+export const AperturePageReadTool = Tool.make("aperture_page_read", {
+  description: `See what the user has open in Aperture: the page (project, run, sweep, comparison or fleet), how its runs are filtered, sorted and charted, the open tabs and the comparison set. Use it when they say "this run", "these", "here" or "what I'm looking at". Also lists the commands aperture_page_change takes. ${PAGE_RULE}`,
+  success: Schema.Struct({
+    page: Schema.Unknown,
+    commands: Schema.Unknown.annotate({
+      description: "Each command's id, what it does, and its input as JSON Schema.",
+    }),
+  }),
+  failure: ToolFailures,
+  failureMode: "return",
+  dependencies: [
+    ...ThreadDependencies,
+    ServerSettings.ServerSettingsService,
+    AperturePages.AperturePages,
+  ],
+})
+  .annotate(Tool.Title, "See the open Aperture page")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false);
+
+export const AperturePageChangeTool = Tool.make("aperture_page_change", {
+  description: `Change what the user has open in Aperture: open a page, filter, sort or chart its runs, compare runs, or show a panel. Do it when they ask, or when showing beats telling; not as a side effect of answering. Call aperture_page_read first for the commands. The user sees what you did and can undo it. Returns the page as it is afterwards. ${PAGE_RULE}`,
+  parameters: Schema.Struct({
+    command: NonEmptyString.annotate({ description: "A command id from aperture_page_read." }),
+    input: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)).annotate({
+      description: "The command's input, as its schema says.",
+    }),
+  }),
+  success: Schema.Struct({ did: Schema.String, page: Schema.Unknown }),
+  failure: ToolFailures,
+  failureMode: "return",
+  dependencies: [
+    ...ThreadDependencies,
+    ServerSettings.ServerSettingsService,
+    AperturePages.AperturePages,
+  ],
+})
+  .annotate(Tool.Title, "Change the open Aperture page")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false);
+
 const ThemeOverride = Schema.optional(
   NonEmptyString.annotate({
     description:
@@ -490,6 +539,14 @@ export const ApertureToolkit = Toolkit.make(
   ApertureQueryTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
   ApertureFindTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
   ApertureAttachTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
+  AperturePageReadTool.annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  ),
+  AperturePageChangeTool.annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  ),
   ApertureFigurePreviewTool.annotate(
     McpSchema.EnabledWhen,
     McpInvocationContext.hiddenFromOutsideClients,
@@ -526,6 +583,14 @@ export const ApertureStandardToolkit = Toolkit.make(
   ApertureQueryTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
   ApertureFindTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
   ApertureAttachTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
+  AperturePageReadTool.annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  ),
+  AperturePageChangeTool.annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  ),
   ApertureFigureRenderTool.annotate(
     McpSchema.EnabledWhen,
     McpInvocationContext.hiddenFromOutsideClients,
@@ -574,6 +639,8 @@ export const apertureToolkitsWhen = (isEnabled: () => boolean): ApertureToolkitS
   const query = ApertureQueryTool.annotate(McpSchema.EnabledWhen, enabledWhen);
   const find = ApertureFindTool.annotate(McpSchema.EnabledWhen, enabledWhen);
   const attach = ApertureAttachTool.annotate(McpSchema.EnabledWhen, enabledWhen);
+  const pageRead = AperturePageReadTool.annotate(McpSchema.EnabledWhen, enabledWhen);
+  const pageChange = AperturePageChangeTool.annotate(McpSchema.EnabledWhen, enabledWhen);
   const figurePreview = ApertureFigurePreviewTool.annotate(McpSchema.EnabledWhen, enabledWhen);
   const figureRender = ApertureFigureRenderTool.annotate(McpSchema.EnabledWhen, enabledWhen);
   const widgetPush = ApertureWidgetPushTool.annotate(McpSchema.EnabledWhen, enabledWhen);
@@ -588,6 +655,8 @@ export const apertureToolkitsWhen = (isEnabled: () => boolean): ApertureToolkitS
       query,
       find,
       attach,
+      pageRead,
+      pageChange,
       figureRender,
       widgetPush,
       widgetList,

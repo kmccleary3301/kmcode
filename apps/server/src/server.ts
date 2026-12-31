@@ -149,6 +149,7 @@ import * as ServerSettings from "./serverSettings.ts";
 import * as ApertureConnection from "./aperture/ApertureConnection.ts";
 import * as ApertureEmbedBridge from "./aperture/ApertureEmbedBridge.ts";
 import * as ApertureEmbedToken from "./aperture/ApertureEmbedToken.ts";
+import * as AperturePages from "./aperture/AperturePages.ts";
 import * as ApertureRuntime from "./aperture/ApertureRuntime.ts";
 import * as ApertureWidgetStore from "./aperture/ApertureWidgetStore.ts";
 import * as ManagedLimits from "./policy/managedLimits.ts";
@@ -329,6 +330,7 @@ const layerServerSettings = ServerSettings.layer.pipe(
 
 const layerApertureCore = Layer.mergeAll(
   ApertureConnection.layer,
+  AperturePages.layer,
   ApertureEmbedToken.layer,
   ApertureRuntime.layer,
   ApertureWidgetStore.layer,

@@ -199,6 +199,7 @@ import * as StorageCleanup from "../src/storageCleanup.ts";
 import * as AnalyticsService from "../src/telemetry/AnalyticsService.ts";
 import * as ApertureConnection from "../src/aperture/ApertureConnection.ts";
 import * as ApertureEmbedBridge from "../src/aperture/ApertureEmbedBridge.ts";
+import * as AperturePages from "../src/aperture/AperturePages.ts";
 import * as ThreadLiveOverlay from "../src/orchestration-v2/ThreadLiveOverlay.ts";
 import * as NativeSessionCoordinator from "../src/provider/NativeSessionCoordinator.ts";
 import * as TerminalManager from "../src/terminal/Manager.ts";
@@ -1334,6 +1335,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         }),
         Layer.mock(ApertureConnection.ApertureConnection)({}),
         Layer.mock(ApertureEmbedBridge.ApertureEmbedBridge)({}),
+        AperturePages.layer,
         Layer.mock(NativeSessionCoordinator.NativeSessionCoordinator)({}),
         Layer.mock(ThreadLiveOverlay.ThreadLiveOverlay)({}),
         Layer.mock(AntigravityInstallation.AntigravityInstallation)({

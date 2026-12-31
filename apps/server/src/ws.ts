@@ -164,6 +164,7 @@ import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
 import * as ApertureConnection from "./aperture/ApertureConnection.ts";
+import * as AperturePages from "./aperture/AperturePages.ts";
 import * as ApertureEmbedBridge from "./aperture/ApertureEmbedBridge.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
@@ -2146,6 +2147,9 @@ export const layerWsRpc = (
   Layer.effectContext(
     Effect.gen(function* () {
       const currentSessionId = currentSession.sessionId;
+      const aperturePages = yield* AperturePages.AperturePages;
+      /** The Aperture page this connection belongs to, if one shows the app. */
+      let aperturePageId: string | undefined;
       const sql = yield* SqlClient.SqlClient;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const intakeContext = yield* Effect.context<
@@ -2873,6 +2877,12 @@ export const layerWsRpc = (
               ? { "orchestration_v2.source_thread_id": command.sourceThreadId }
               : {}),
           }).pipe(
+            // Before the run starts, which may ask for the page at once.
+            Effect.andThen(
+              command.type === "message.dispatch"
+                ? aperturePages.wrote(command.threadId, aperturePageId)
+                : Effect.void,
+            ),
             Effect.andThen(
               startup
                 .enqueueCommand(
@@ -3161,6 +3171,11 @@ export const layerWsRpc = (
             "orchestration_v2.command_id": input.commandId,
             "orchestration_v2.project_id": input.projectId,
           }).pipe(
+            Effect.andThen(
+              input.threadId === undefined
+                ? Effect.void
+                : aperturePages.wrote(input.threadId, aperturePageId),
+            ),
             Effect.andThen(
               startup
                 .enqueueCommand(
@@ -4964,6 +4979,12 @@ export const layerWsRpc = (
               Stream.concat(Stream.make(latest), changes),
             ),
           ),
+        [WS_METHODS.aperturePageServe]: ({ pageId }) => {
+          aperturePageId = pageId;
+          return aperturePages.serve(pageId);
+        },
+        [WS_METHODS.aperturePageAnswer]: (answer) =>
+          aperturePageId === undefined ? Effect.void : aperturePages.answer(aperturePageId, answer),
         [WS_METHODS.serverSubscribeHostHealth]: (_input) =>
           Stream.unwrap(
             Effect.map(hostHealth.subscribe, ({ latest, changes }) =>

@@ -11,6 +11,7 @@ Aperture stores experiment runs and their metric history. These tools put its ch
 - A standard paper-style run-curves chart: aperture_figure_preview, then aperture_figure_render. Topic "figures" has the spec.
 - Anything else (tables, quantile bands, custom layouts, several metrics): write a widget with aperture_widget_push, check it with aperture_widget_preview, show it with aperture_widget_render. Topic "widgets" has the API and "examples" has three working widgets.
 - Pointing the reader at a project, run or sweep: write it as \`[title](link)\` so it draws inline as a live chip. aperture_find returns the link, and so do aperture_query runs.
+- What the reader has open in Aperture ("this run", "these"), or changing it for them: aperture_page_read, then aperture_page_change.
 - Static content that does not read Aperture data: html_render.
 
 ## Workflow

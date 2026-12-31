@@ -131,3 +131,30 @@ export const ApertureListProjectsResult = Schema.Struct({
   projects: Schema.Array(ApertureProjectRef),
 });
 export type ApertureListProjectsResult = typeof ApertureListProjectsResult.Type;
+
+/** What an agent asks of the Aperture page its reader wrote from. */
+export const AperturePageCall = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("read") }),
+  Schema.Struct({
+    type: Schema.Literal("run"),
+    command: Schema.String,
+    input: Schema.Unknown,
+  }),
+]);
+export type AperturePageCall = typeof AperturePageCall.Type;
+
+export const AperturePageAsk = Schema.Struct({ id: Schema.String, call: AperturePageCall });
+export type AperturePageAsk = typeof AperturePageAsk.Type;
+
+/** `pageId` names one loaded page, so it is the same page after its connection drops. */
+export const AperturePageServeInput = Schema.Struct({
+  pageId: Schema.String.check(Schema.isMinLength(8), Schema.isMaxLength(64)),
+});
+export type AperturePageServeInput = typeof AperturePageServeInput.Type;
+
+/** The page's answer, whose shape Aperture owns. */
+export const AperturePageAnswerInput = Schema.Struct({
+  id: Schema.String,
+  result: Schema.Unknown,
+});
+export type AperturePageAnswerInput = typeof AperturePageAnswerInput.Type;

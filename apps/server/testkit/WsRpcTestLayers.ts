@@ -16,6 +16,7 @@ import * as AssetSigner from "../src/assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "../src/assets/WorkspacePreviewRevisions.ts";
 import * as ApertureConnection from "../src/aperture/ApertureConnection.ts";
 import * as ApertureEmbedBridge from "../src/aperture/ApertureEmbedBridge.ts";
+import * as AperturePages from "../src/aperture/AperturePages.ts";
 import * as EnvironmentAuth from "../src/auth/EnvironmentAuth.ts";
 import * as PairingGrantStore from "../src/auth/PairingGrantStore.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
@@ -614,6 +615,7 @@ export const makeWorkflows = (
 
 // Build the production RPC layer; unrelated capabilities die if a test calls them unexpectedly.
 export const layerWsRpcTestDefaults = Layer.mergeAll(
+  AperturePages.layer,
   ModelManifest.layerTest,
   PortScanner.layerTest,
   ProviderInstanceRegistry.layerEmpty,

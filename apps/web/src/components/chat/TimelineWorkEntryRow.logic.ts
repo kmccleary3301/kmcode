@@ -1,8 +1,10 @@
+import type { ToolActivityIcon } from "@t3tools/contracts";
 import { msg } from "gt-react";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import {
   resolveWorkEntryToolPresentation,
   toolGroupAction,
+  workEntryMedia,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { isJavaScriptReplTool } from "@t3tools/shared/toolActivity";
@@ -23,7 +25,12 @@ export function toolGroupSummaryIconName(
     case "unwatch-pr":
       return "pull-request";
     case "read":
+    case "image":
       return "eye";
+    case "video":
+      return "projector";
+    case "audio":
+      return "ear";
     case "edit":
       return "square-pen";
     case "command":
@@ -155,6 +162,15 @@ ${{ input: JSON.stringify(input, null, 2) }}`),
   return blocks.length > 0 ? blocks.join("\n\n") : null;
 }
 
+/** The app or site a step ran on. Seeing and hearing keep their own icon. */
+export function workEntryIdentityIcon(
+  workEntry: TimelineWorkEntry,
+  serverIcon?: ToolActivityIcon | undefined,
+): ToolActivityIcon | undefined {
+  if (workEntryMedia(workEntry)) return undefined;
+  return workEntry.toolIcon ?? workEntry.toolSource?.icon ?? serverIcon;
+}
+
 export function workEntryIconName(workEntry: TimelineWorkEntry): WorkEntryIconName {
   if (workEntry.structuredPayload?.type === "notification") {
     if (workEntry.structuredPayload.outcome === "failed") return "circle-alert";
@@ -186,6 +202,8 @@ export function workEntryIconName(workEntry: TimelineWorkEntry): WorkEntryIconNa
     return "message-circle";
   }
   if (workEntry.itemType === "todo_list") return "list-todo";
+  const media = workEntryMedia(workEntry);
+  if (media) return toolGroupSummaryIconName(media.kind);
   if (workEntry.toolSurface) return workEntry.toolSurface;
   if (
     workEntry.structuredPayload?.type === "dynamic_tool" &&

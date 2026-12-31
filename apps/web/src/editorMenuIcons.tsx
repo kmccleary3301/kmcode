@@ -11,11 +11,19 @@ const ICON_PIXELS = 32;
 const SVG_NS = "http://www.w3.org/2000/svg";
 const NO_ICONS: ReadonlyMap<EditorId, string> = new Map();
 
+const idle = () =>
+  new Promise<void>((resolve) => {
+    if (typeof requestIdleCallback === "undefined") setTimeout(resolve, 200);
+    else requestIdleCallback(() => resolve(), { timeout: 2_000 });
+  });
+
 // Logos are styled by Tailwind and the theme, so render them in the document and inline the
 // computed paint before rasterizing; native menus only accept bitmaps.
 async function rasterizeEditorIcon(editor: EditorId): Promise<string | null> {
   const option = editorIconOptions(navigator.platform).find(({ value }) => value === editor);
   if (option === undefined) return null;
+  // The first file link of a thread asks for these, often while the reader scrolls to it.
+  await idle();
   const host = document.createElement("div");
   host.setAttribute("aria-hidden", "true");
   host.style.cssText = "position:fixed;left:-10000px;top:0;width:16px;height:16px;";
@@ -51,6 +59,7 @@ async function rasterizeEditorIcon(editor: EditorId): Promise<string | null> {
     const image = new Image();
     image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(clone))}`;
     await image.decode();
+    await idle();
     const canvas = document.createElement("canvas");
     canvas.width = ICON_PIXELS;
     canvas.height = ICON_PIXELS;

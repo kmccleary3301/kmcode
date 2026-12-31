@@ -1917,6 +1917,9 @@ function toolGroupSummarySymbolName(kind: ToolGroupSummaryKind): AppSymbolName {
     case "unwatch-pr":
       return PullRequestGlyph.pullRequest;
     case "read":
+    case "image":
+    case "video":
+    case "audio":
       return { ios: "eye", android: "visibility" };
     case "edit":
       return { ios: "square.and.pencil", android: "edit" };

@@ -748,6 +748,10 @@
       "types": "./src/codexArtifactTemplatesCopy.ts",
       "import": "./src/codexArtifactTemplatesCopy.ts"
     },
+    "./toolMedia": {
+      "types": "./src/toolMedia.ts",
+      "import": "./src/toolMedia.ts"
+    },
     "./toolActivityCopy": {
       "types": "./src/toolActivityCopy.ts",
       "import": "./src/toolActivityCopy.ts"

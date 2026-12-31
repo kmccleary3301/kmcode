@@ -21,7 +21,7 @@ import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { markdownDestinationHostPath } from "@t3tools/shared/markdownLinks";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
-import { fileBasename } from "@t3tools/shared/path";
+import { fileBasename, fileDisplayName } from "@t3tools/shared/path";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { parseToolDeviceArguments, parseToolDeviceName } from "@t3tools/shared/toolDevice";
 import {
@@ -29,6 +29,8 @@ import {
   collectToolFilePaths,
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivity";
+import { formatMediaToolLabel } from "@t3tools/shared/toolActivityCopy";
+import { toolMedia, type ToolMedia, type ToolMediaKind } from "@t3tools/shared/toolMedia";
 import { toolOutputIndicatesFailure } from "@t3tools/shared/toolOutput";
 
 import {
@@ -162,6 +164,7 @@ export type ToolGroupAction =
 export type ToolGroupSummaryKind =
   | "pull-request"
   | ToolGroupAction
+  | ToolMediaKind
   | "dynamic-tool"
   | "reasoning"
   | "agent-tool"
@@ -197,6 +200,18 @@ const TOOL_VERBS: Record<string, readonly [active: string | Msg, settled: string
   browser: [msg("Browsing"), msg("Browsed")],
   fetch: [msg("Fetching"), msg("Fetched")],
   view_image: [msg("Viewing"), msg("Viewed")],
+};
+
+const MEDIA_VERBS: Record<ToolMediaKind, readonly [active: string | Msg, settled: string | Msg]> = {
+  image: TOOL_VERBS.view_image!,
+  video: [msg("Watching"), msg("Watched")],
+  audio: [msg("Listening to"), msg("Listened to")],
+};
+
+const MEDIA_NOUNS: Record<ToolMediaKind, string | Msg> = {
+  image: msg("an image"),
+  video: msg("a video"),
+  audio: msg("a sound clip"),
 };
 
 const TODO_VERBS: Record<string, readonly [active: string | Msg, settled: string | Msg]> = {
@@ -249,6 +264,8 @@ export interface ToolVerbObject {
   readonly object: string;
   /** The object is a file path: render basename bold, folder muted. */
   readonly objectIsPath: boolean;
+  /** The step showed or played this kind of file to the model; its name alone identifies it. */
+  readonly media?: ToolMediaKind | undefined;
   /** Where a command ran, when its script changed folder first. */
   readonly folder?: string | undefined;
   /** The agent's own description of the step (`i`, `_i`, `description`). */
@@ -341,6 +358,17 @@ export function deriveToolVerbObject(
       object: displayName,
       objectIsPath: false,
       intent: undefined,
+      noMatch: false,
+    };
+  }
+  const media = toolMedia(input.toolName, input.args);
+  if (media !== undefined) {
+    return {
+      verb: resolve(MEDIA_VERBS[media.kind][input.running ? 0 : 1]),
+      object: media.path ?? resolve(MEDIA_NOUNS[media.kind]),
+      objectIsPath: media.path !== undefined,
+      media: media.kind,
+      intent,
       noMatch: false,
     };
   }
@@ -537,6 +565,7 @@ const EXPLORE_ACTIONS = new Set<ToolGroupAction>(["read", "code-search", "file-s
 
 export function workEntryCoalesceCategory(entry: WorkLogPresentationEntry): ToolCoalesceCategory {
   if (entry.itemType === "reasoning") return "individual";
+  if (workEntryMedia(entry) !== undefined) return "explore";
   const action = toolGroupAction(entry);
   if (EXPLORE_ACTIONS.has(action)) return "explore";
   if (action === "edit" && entry.itemType === "file_change") return "edit";
@@ -617,6 +646,27 @@ function workEntryToolInput(
   return item?.type === "dynamic_tool"
     ? item.input
     : (data?.arguments ?? data?.input ?? data?.rawInput);
+}
+
+/** The image, video or sound this step showed or played to the model. */
+export function workEntryMedia(entry: WorkLogPresentationEntry): ToolMedia | undefined {
+  const checks = checksFor(entry);
+  if (checks.media === undefined) {
+    const isToolCall = entry.itemType === "dynamic_tool" || entry.itemType === undefined;
+    checks.media = isToolCall
+      ? (toolMedia(workEntryToolName(entry), workEntryToolInput(entry)) ?? null)
+      : null;
+  }
+  return checks.media ?? undefined;
+}
+
+/** "Viewed shot.png" for a media step, in the tense its status implies. */
+export function workEntryMediaLabel(
+  entry: WorkLogPresentationEntry,
+  resolve: M = mFallback,
+): string | undefined {
+  const media = workEntryMedia(entry);
+  return media && formatMediaToolLabel(media, entry.toolLifecycleStatus === "inProgress", resolve);
 }
 
 function workEntryToolOutput(
@@ -1005,7 +1055,12 @@ function workEntryIndicatesToolFailureFromOutput(
 // their item is unchanged, so these per-entry checks are computed once.
 const entryChecks = new WeakMap<
   WorkLogPresentationEntry,
-  { failure?: boolean; displayFailure?: boolean; action?: ToolGroupAction }
+  {
+    failure?: boolean;
+    displayFailure?: boolean;
+    action?: ToolGroupAction;
+    media?: ToolMedia | null;
+  }
 >();
 
 function checksFor(entry: WorkLogPresentationEntry) {
@@ -1248,6 +1303,56 @@ function toolGroupEntryFiles(
   );
 }
 
+/** A lone file is named; several are counted. */
+function mediaGroupLabel(
+  kind: ToolMediaKind,
+  entries: ReadonlyArray<WorkLogPresentationEntry>,
+  resolve: M,
+): string {
+  const media = entries.map((entry) => workEntryMedia(entry)!);
+  const paths = new Set(media.flatMap(({ path }) => path ?? []));
+  const count = paths.size + media.filter(({ path }) => path === undefined).length;
+  const [path] = paths;
+  if (count === 1 && (path === undefined || fileDisplayName(path).length <= SUMMARY_PATTERN_LENGTH))
+    return formatMediaToolLabel(
+      media[0]!,
+      entries.some((entry) => entry.toolLifecycleStatus === "inProgress"),
+      resolve,
+    );
+  switch (kind) {
+    case "image":
+      return resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`Viewed ${{ count }} image`,
+            other: part`Viewed ${{ count }} images`,
+          },
+        )}`,
+      );
+    case "video":
+      return resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`Watched ${{ count }} video`,
+            other: part`Watched ${{ count }} videos`,
+          },
+        )}`,
+      );
+    case "audio":
+      return resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`Listened to ${{ count }} sound clip`,
+            other: part`Listened to ${{ count }} sound clips`,
+          },
+        )}`,
+      );
+  }
+}
+
 function toolGroupActionCount(
   action: ToolGroupAction,
   entries: ReadonlyArray<WorkLogPresentationEntry>,
@@ -1446,7 +1551,9 @@ function t3ToolSummaryCall(entry: WorkLogPresentationEntry): T3ToolSummaryCall {
   };
 }
 
-function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction): number {
+function summaryActionPriority(
+  action: ToolGroupAction | ToolMediaKind | T3McpToolSummaryAction,
+): number {
   switch (action) {
     case "command":
     case "edit":
@@ -1535,10 +1642,11 @@ export function summarizeToolGroup(
   }
   entries = summarizedSteps(toolEntries);
   const groups = new Map<
-    ToolGroupAction | T3McpToolSummaryAction,
+    ToolGroupAction | ToolMediaKind | T3McpToolSummaryAction,
     {
       action: ToolGroupAction;
       t3Action: T3McpToolSummaryAction | null;
+      media: ToolMediaKind | undefined;
       entries: WorkLogPresentationEntry[];
     }
   >();
@@ -1548,15 +1656,16 @@ export function summarizeToolGroup(
       workEntryToolName(entry),
       t3ToolSummaryCall(entry).input,
     );
-    if (entry.toolSource && t3Action === null) {
+    const media = workEntryMedia(entry)?.kind;
+    if (entry.toolSource && t3Action === null && media === undefined) {
       sources.set(entry.toolSource.key, entry.toolSource);
       continue;
     }
     const action = toolGroupAction(entry);
-    const key = t3Action ?? action;
+    const key = t3Action ?? media ?? action;
     const group = groups.get(key);
     if (group) group.entries.push(entry);
-    else groups.set(key, { action, t3Action, entries: [entry] });
+    else groups.set(key, { action, t3Action, media, entries: [entry] });
   }
   const summaries = [...groups].map(([action, group], index) => ({
     index,
@@ -1565,7 +1674,9 @@ export function summarizeToolGroup(
     ...(group.t3Action
       ? summarizeT3ToolCalls(group.t3Action, group.entries.map(t3ToolSummaryCall), resolve)
       : {
-          label: toolGroupLabel(group.action, group.entries, resolve),
+          label: group.media
+            ? mediaGroupLabel(group.media, group.entries, resolve)
+            : toolGroupLabel(group.action, group.entries, resolve),
           failedCount: group.entries.filter(workEntryDisplayIndicatesToolFailure).length,
         }),
   }));
@@ -1596,6 +1707,7 @@ export function summarizeToolGroup(
   const sourcedCount = entries.filter(
     (entry) =>
       entry.toolSource !== undefined &&
+      workEntryMedia(entry) === undefined &&
       resolveT3McpToolDefinition(workEntryToolName(entry)) === null,
   ).length;
   const remainingCount =
@@ -1638,7 +1750,12 @@ export function toolGroupSummaryKind(
     entries.every((entry) => resolveWorkEntryToolPresentation(entry)?.icon === "pull-request")
   )
     return "pull-request";
-  const actions = new Set(entries.map(toolGroupAction));
+  const mediaKinds = new Set(entries.map((entry) => workEntryMedia(entry)?.kind));
+  const [mediaKind] = mediaKinds;
+  if (mediaKinds.size === 1 && mediaKind !== undefined) return mediaKind;
+  const actions = new Set(
+    entries.map((entry) => (workEntryMedia(entry) ? "read" : toolGroupAction(entry))),
+  );
   if (actions.size !== 1)
     return [...actions].every((action) => EXPLORE_ACTIONS.has(action)) ? "code-search" : "mixed";
   const action = actions.values().next().value!;

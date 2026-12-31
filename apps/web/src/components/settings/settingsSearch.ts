@@ -425,6 +425,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("spinner globe favicon search loading working animation preview")],
   },
   {
+    id: "thinking-icon",
+    title: msg("Thinking icon"),
+    to: "/settings/appearance",
+    searchTerms: [msg("brain thinker statue face hand thought reasoning")],
+  },
+  {
     id: "live-steps-kept-open",
     title: msg("Live steps kept open"),
     to: "/settings/appearance",

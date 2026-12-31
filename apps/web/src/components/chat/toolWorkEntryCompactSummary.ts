@@ -18,6 +18,7 @@ import {
 
 import { msg } from "gt-react";
 import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentation";
+import type { ToolMediaKind } from "@t3tools/shared/toolMedia";
 
 import { workEntryDisplayIndicatesToolFailure, type WorkLogEntry } from "../../session-logic";
 import { formatStepPath, formatWorkspaceRelativePath } from "../../filePathDisplay";
@@ -258,6 +259,8 @@ export interface ToolWorkEntryCompactSummaryData {
   readonly verb: string;
   readonly object: string;
   readonly objectIsPath: boolean;
+  /** The step showed or played this kind of file to the model. */
+  readonly media: ToolMediaKind | undefined;
   readonly isQueued: boolean;
   readonly isRunning: boolean;
   readonly isNoMatch: boolean;
@@ -495,6 +498,7 @@ export function resolveToolWorkEntryCompactSummary(input: {
         : threadVerb,
     object: isWebSearch ? searchObject : (threadTarget ?? displayObject),
     objectIsPath: verbObj.objectIsPath,
+    media: verbObj.media,
     isQueued,
     isRunning,
     isNoMatch: verbObj.noMatch,

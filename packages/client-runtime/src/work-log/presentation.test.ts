@@ -15,6 +15,7 @@ import {
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
+  toolGroupSummaryKind,
   toolItemForDisplay,
   toolVerb,
   turnItemDiffStats,
@@ -241,7 +242,15 @@ describe("workEntriesViewedImages", () => {
 });
 
 describe("summarizeToolGroup read counts", () => {
-  const read = (id: string, filePath: string, offset?: number): WorkLogPresentationEntry => ({
+  const read = (
+    id: string,
+    filePath: string,
+    offset?: number,
+    toolName = "Read",
+    input: unknown = offset === undefined
+      ? { file_path: filePath }
+      : { file_path: filePath, offset },
+  ): WorkLogPresentationEntry => ({
     id,
     createdAt: "2026-11-27T00:00:00.000Z",
     label: "Read",
@@ -265,8 +274,8 @@ describe("summarizeToolGroup read counts", () => {
       completedAt: null,
       updatedAt: DateTime.makeUnsafe("2026-11-27T00:00:00.000Z"),
       type: "dynamic_tool",
-      toolName: "Read",
-      input: offset === undefined ? { file_path: filePath } : { file_path: filePath, offset },
+      toolName,
+      input,
     },
   });
 
@@ -278,6 +287,43 @@ describe("summarizeToolGroup read counts", () => {
         read("b", "/repo/src/b.ts"),
       ]).summary,
     ).toBe("Read 2 files");
+  });
+
+  it("says what the model saw, watched or heard instead of what it read", () => {
+    const shot = read("i1", "/tmp/shot.png");
+    const clip = read("v1", "/tmp/clip.mp4");
+    const talk = read("s1", "/tmp/talk.mp3");
+    expect([shot, clip, talk].map((entry) => summarizeToolGroup([entry]).summary)).toEqual([
+      "Viewed shot.png",
+      "Watched clip.mp4",
+      "Listened to talk.mp3",
+    ]);
+    expect([shot, clip, talk].map((entry) => toolGroupSummaryKind([entry]))).toEqual([
+      "image",
+      "video",
+      "audio",
+    ]);
+    const mixed = [shot, read("i2", "/tmp/shot2.png"), read("a1", "/repo/src/a.ts")];
+    expect(summarizeToolGroup(mixed).summary).toBe("Viewed 2 images and read 1 file");
+    expect(toolGroupSummaryKind(mixed)).toBe("read");
+    expect(
+      deriveToolVerbObject({ toolName: "video_view", args: { path: "a/clip.mp4" }, running: true }),
+    ).toMatchObject({
+      verb: "Watching",
+      object: "a/clip.mp4",
+      media: "video",
+    });
+  });
+
+  it("counts a watched video as watching, not as the integration that played it", () => {
+    const watched: WorkLogPresentationEntry = {
+      ...read("v1", "", undefined, "codex_apps.video_understanding.video_view", {
+        source_ref: "sediment://file_1",
+        modalities: ["frames"],
+      }),
+      toolSource: { key: "video", name: "Video Understanding", kind: "integration" },
+    };
+    expect(summarizeToolGroup([watched]).summary).toBe("Watched a video");
   });
 });
 

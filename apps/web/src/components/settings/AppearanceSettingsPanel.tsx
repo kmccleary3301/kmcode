@@ -52,6 +52,7 @@ import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
+import { ThinkingIconRow } from "./ThinkingIconRow";
 import { AppearanceCustomizationManager } from "./AppearanceCustomizationManager";
 
 import { DiffColorsSettingsRow } from "./SettingsPanels";
@@ -618,6 +619,7 @@ export function AppearanceSettingsPanel() {
           </Suspense>
         </SettingsRow>
         <WidgetThemeGallery />
+        <ThinkingIconRow />
         <SettingsRow
           {...searchableSetting("live-steps-kept-open")}
           description={gt`Minimal+ keeps this many of a running turn's latest edits, commands and subagents open; older ones fold as work continues, and all fold when the turn ends.`}

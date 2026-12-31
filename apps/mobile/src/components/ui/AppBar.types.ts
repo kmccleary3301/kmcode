@@ -90,6 +90,8 @@ export interface AppBarProps {
   readonly subtitle?: string | null;
   /** Draws the subtitle in the accent color. */
   readonly subtitleAccent?: boolean;
+  /** Android: the moving mark before a subtitle that says what the thread waits for. */
+  readonly subtitleMark?: "connection.waiting" | "connection.syncing" | null;
   readonly actions?: ReadonlyArray<AppBarAction>;
   /**
    * Pull-to-refresh is the gesture on both platforms. Android also lists this in the overflow

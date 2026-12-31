@@ -38,6 +38,7 @@ import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
+import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { useAppActive } from "../../lib/appState";
 import {
@@ -77,6 +78,7 @@ import type {
   RuntimeRequestId,
   RunId,
 } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   isProviderNativeSubagentThread,
@@ -417,6 +419,7 @@ export interface ThreadDetailScreenProps {
 }
 
 // iOS questions overlay the controls; Android questions stack with child approvals.
+const CONNECTION_DOWN_SHOW_DELAY_MS = 1_000;
 const ComposerPanels = Platform.OS === "android" ? Animated.ScrollView : Animated.View;
 
 // A child, so focus and app state changes do not re-render the thread body.
@@ -1123,13 +1126,14 @@ function ThreadDetailBody(
           formattingLocale,
         )
       : null;
+  const threadProvider = props.serverConfig?.providers.find(
+    (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
+  );
   const goalControls =
     props.selectedThread.goal !== null
       ? providerGoalControls({
           goal: props.selectedThread.goal,
-          driver: props.serverConfig?.providers.find(
-            (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
-          )?.driver,
+          driver: threadProvider?.driver,
           busy: props.activeThreadBusy,
         })
       : null;
@@ -1143,17 +1147,26 @@ function ThreadDetailBody(
     setGoalSheetThreadKey(null);
   }
   const goalSheetOpen = goalSheetThreadKey === selectedThreadKey && goalPresentation !== null;
+  const connectionStatus = connectionFloatingStatus(
+    {
+      connectionError: props.connectionError,
+      connectionState: props.connectionStateLabel,
+      environmentLabel: props.environmentLabel,
+      onReconnect: props.onReconnectEnvironment,
+    },
+    messages,
+  );
+  // An app that comes back reads as offline until it has looked. The line only flashed then, and
+  // took its room from the transcript twice.
+  const appActive = useAppActive();
+  const staysDown =
+    useDelayedStatus(
+      `${selectedThreadKey}:${appActive}`,
+      connectionStatus === null ? null : props.connectionStateLabel,
+      CONNECTION_DOWN_SHOW_DELAY_MS,
+    ) !== null;
   const floatingStatus = ((): FloatingWorkingStatus | null => {
-    const connectionStatus = connectionFloatingStatus(
-      {
-        connectionError: props.connectionError,
-        connectionState: props.connectionStateLabel,
-        environmentLabel: props.environmentLabel,
-        onReconnect: props.onReconnectEnvironment,
-      },
-      messages,
-    );
-    if (connectionStatus !== null && !props.draftMode) {
+    if (connectionStatus !== null && staysDown && !props.draftMode) {
       return connectionStatus;
     }
     // Before the request check: an agent stuck on an approval may also ignore Stop.
@@ -2038,6 +2051,12 @@ function ThreadDetailBody(
     latestRun: props.activityRun,
     activeWorkStartedAt: props.activeWorkStartedAt,
     runlessWorkActive: props.runlessWorkActive ?? false,
+    agentName:
+      threadProvider &&
+      (threadProvider.displayName?.trim() ||
+        PROVIDER_DISPLAY_NAMES[threadProvider.driver] ||
+        threadProvider.driver),
+    agentDriver: threadProvider?.driver,
     listRef,
     feedEdge,
     launchSend,

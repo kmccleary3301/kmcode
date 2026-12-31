@@ -375,6 +375,7 @@ export function MotionSwap<T extends ContentValue>({
   fromLevel = 1,
   waitForLayout = false,
   loose = false,
+  pressable = false,
   children,
   icon = false,
   blend = false,
@@ -391,6 +392,8 @@ export function MotionSwap<T extends ContentValue>({
   readonly waitForLayout?: boolean;
   /** `from` is short, and can be wider than what takes its place. */
   readonly loose?: boolean;
+  /** What is shown takes touches. */
+  readonly pressable?: boolean;
   readonly children: (value: T) => ReactNode;
   readonly icon?: boolean;
   /** A text that crosses over to one that is nearly the same, so what both have never dims. */
@@ -430,6 +433,7 @@ export function MotionSwap<T extends ContentValue>({
           level={from !== undefined && contentKey(key) === contentKey(from) ? fromLevel : 1}
           fullWidth={waitForLayout}
           loose={loose}
+          touchable={pressable || waitForLayout}
           onReady={setReady}
           ready={ready}
           icon={icon}
@@ -442,6 +446,28 @@ export function MotionSwap<T extends ContentValue>({
         </SwapLayer>
       ))}
     </View>
+  );
+}
+
+/**
+ * What a list row shows at its end, or on a line of it, or nothing. The layers a change needs are only mounted once
+ * there has been one, because most rows of a long list never see it.
+ */
+export function useRowEndSwap(value: string, shown: ReactNode, wholeLine = false): ReactNode {
+  const [first] = useState({ value, shown });
+  const [changed, setChanged] = useState(false);
+  if (!changed && first.value !== value) setChanged(true);
+  if (!changed) return shown;
+  return (
+    <MotionSwap
+      value={value}
+      from={first.value}
+      end={!wholeLine}
+      waitForLayout={wholeLine}
+      pressable
+    >
+      {(key) => (key === value ? shown : first.shown)}
+    </MotionSwap>
   );
 }
 
@@ -463,6 +489,7 @@ function SwapLayer({
   ready,
   fullWidth,
   loose,
+  touchable,
   onReady,
   icon,
   blend,
@@ -478,6 +505,7 @@ function SwapLayer({
   readonly ready: boolean;
   readonly fullWidth: boolean;
   readonly loose: boolean;
+  readonly touchable: boolean;
   readonly onReady: (ready: true) => void;
   readonly icon: boolean;
   readonly blend: boolean;
@@ -539,7 +567,7 @@ function SwapLayer({
         if (current) natural.set(laid);
         if (current && !ready && height > 0) onReady(true);
       }}
-      pointerEvents={current && fullWidth ? "box-none" : "none"}
+      pointerEvents={current && touchable ? "box-none" : "none"}
       aria-hidden={!current}
       style={[
         !current && { position: "absolute", width },

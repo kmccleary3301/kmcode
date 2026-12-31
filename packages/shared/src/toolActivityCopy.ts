@@ -1,7 +1,9 @@
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import { fileDisplayName } from "./path.ts";
 import { describeDynamicToolTitle, searchToolLabelParts } from "./toolActivity.ts";
+import type { ToolMedia } from "./toolMedia.ts";
 
 /** @public */
 export function dynamicToolTitle(
@@ -54,6 +56,34 @@ export function formatSearchToolLabel(
   if (query) return resolve(msg`Searched ${{ query }}`);
   if (target) return resolve(msg`Searched in ${{ target }}`);
   return undefined;
+}
+
+/** "Viewed shot.png", "Watching clip.mp4", "Listened to a sound clip".
+ * @public */
+export function formatMediaToolLabel(
+  media: ToolMedia,
+  running: boolean,
+  resolve: M = mSource,
+): string {
+  const name = media.path ? fileDisplayName(media.path) : undefined;
+  switch (media.kind) {
+    case "image":
+      if (name === undefined)
+        return running ? resolve(msg("Viewing an image")) : resolve(msg("Viewed an image"));
+      return running ? resolve(msg`Viewing ${{ name }}`) : resolve(msg`Viewed ${{ name }}`);
+    case "video":
+      if (name === undefined)
+        return running ? resolve(msg("Watching a video")) : resolve(msg("Watched a video"));
+      return running ? resolve(msg`Watching ${{ name }}`) : resolve(msg`Watched ${{ name }}`);
+    case "audio":
+      if (name === undefined)
+        return running
+          ? resolve(msg("Listening to a sound clip"))
+          : resolve(msg("Listened to a sound clip"));
+      return running
+        ? resolve(msg`Listening to ${{ name }}`)
+        : resolve(msg`Listened to ${{ name }}`);
+  }
 }
 
 /** @public */

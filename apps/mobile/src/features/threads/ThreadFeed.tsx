@@ -398,6 +398,7 @@ import {
   THREAD_DISCLOSURE_TRANSITION_MS,
   ThreadWorkGroupToggle,
   PreviousThinkingLabel,
+  ThreadDeliveryRow,
   ThreadThinkingRow,
   ThreadWorkLog,
   type RenderReasoning,
@@ -419,6 +420,7 @@ import {
   isCompactionCommandFeedEntry,
   TranscriptArrivals,
   adjacentAssistantReply,
+  joinProviderStart,
   waitingRows,
   isReply,
   type GroupedThreadFeedRow,
@@ -598,6 +600,9 @@ export interface ThreadFeedProps {
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly activeWorkStartedAt: string | null;
   readonly runlessWorkActive?: boolean;
+  /** The agent a message sent here goes to. */
+  readonly agentName?: string | undefined;
+  readonly agentDriver?: string | undefined;
   readonly feedEdge: number;
   readonly launchSend: RefObject<LaunchSend | null>;
   readonly leaveForEnd: RefObject<LeaveForEnd | null>;
@@ -2305,8 +2310,6 @@ function RunFoldWorking(props: {
 }) {
   const { reduced } = useMobileMotion();
   const label = useRunLabel(props.environmentId, props.startedAt, props.waiting);
-  if (props.rowSizing.minimal)
-    return <Text className="shrink text-sm tabular-nums text-foreground-muted">{label}</Text>;
   return (
     <View
       key={props.rowSizing.textSizeKey}
@@ -2321,7 +2324,11 @@ function RunFoldWorking(props: {
             {(value) => (
               <Text
                 numberOfLines={1}
-                className="font-t3-medium text-sm tabular-nums text-foreground-muted"
+                className={
+                  props.rowSizing.minimal
+                    ? "text-sm tabular-nums text-foreground-muted"
+                    : "font-t3-medium text-sm tabular-nums text-foreground-muted"
+                }
               >
                 {value}
               </Text>
@@ -2788,13 +2795,16 @@ function renderFeedEntry(
     if (entry.label)
       return (
         <View style={{ height }}>
-          <Animated.View
-            entering={FADE_IN}
-            className="flex-row items-center gap-[7px]"
-            style={{ minHeight: estimatedRowHeight }}
-          >
-            <SymbolView name="clock" size={14} tintColor={iconSubtleColor} />
-            <Text className="text-sm text-foreground-muted">{entry.label}</Text>
+          <Animated.View entering={FADE_IN}>
+            <ThreadDeliveryRow
+              rowSizing={props.workRowSizing}
+              label={entry.label}
+              driver={entry.driver}
+              starting={entry.starting === true}
+              since={
+                entry.since ?? Date.parse(entry.createdAt) - toServerClock(props.environmentId, 0)
+              }
+            />
           </Animated.View>
         </View>
       );
@@ -4094,6 +4104,9 @@ function ThreadFeedPlaceholder(props: {
 
 // A hook's return value is frozen to the compiler, so ThreadFeed's later
 // hooks can't drag this derivation into an uncached scope.
+/** Kept across visits, or a turn would take a second longer once the next one follows it. */
+const settledRunMs = new Map<RunId, number>();
+
 function useThreadFeedPresentation(
   props: ThreadFeedProps,
   expandedTurnIds: ReadonlySet<RunId>,
@@ -4125,6 +4138,7 @@ function useThreadFeedPresentation(
       minimal,
       revealedMessageId,
       windowsHost: props.windowsHost ?? false,
+      settledRunMs,
     },
     messages,
     locale,
@@ -5537,13 +5551,22 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       ),
     [appendPendingTurn, shownFeed, props.toolCallVisibility, startedRunId, m, guestShare],
   );
+  const { agentName, agentDriver } = props;
+  const agentWait =
+    agentName === undefined
+      ? null
+      : { label: m(msg`Waiting for ${{ agent: agentName }}`), driver: agentDriver };
   const presentedFeed = presentSends.present(
-    ungatedFeed,
+    // A checkout that is still being set up rides on the row with the clock.
+    props.worktreeSetup
+      ? ungatedFeed
+      : joinProviderStart(ungatedFeed, props.latestRun?.startedAt === null ? agentWait : null),
     m(msg("Working…")),
-    m(msg("Sending…")),
-    m(msg("Receipt unconfirmed")),
+    m(msg("Sending")),
+    m(msg("Still sending")),
     props.latestRun?.status === "running" ? latestId : null,
     activeRunId === null ? latestId : null,
+    agentWait,
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Capture the visible boundary before a later submission can change the feed.
   useLayoutEffect(() => props.sends.committed(presentedFeed), [props.sends, presentedFeed]);
@@ -5639,6 +5662,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       failedRunIds,
     ],
   );
+  // Rows from the cache can be a long run behind. The live ones all come at once, so they fade in
+  // over the page instead of each finding its place.
+  const cached = EASES_ROWS && !reduceMotion && (openingSync || resuming || props.syncing === true);
+  const [replaced, setReplaced] = useState({ rows: cached ? props.feed : null, count: 0 });
+  if (replaced.rows !== (cached ? props.feed : null)) {
+    const fades = replaced.rows !== null && replaced.rows !== props.feed;
+    setReplaced({
+      rows: cached ? props.feed : null,
+      count: fades ? replaced.count + 1 : replaced.count,
+    });
+  }
   const [arrivals] = useState(() => new TranscriptArrivals(EASES_ROWS));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Note only live changes to the data, independent of the virtualized render window.
   useLayoutEffect(() => {
@@ -7009,6 +7043,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             pinned={anchoredEndSpace !== undefined}
             openingInset={pinOpeningRows || openingIndex !== null ? bottomContentInset : -1}
             openingOffset={jumpPlacement.viewOffset ?? -1}
+            replacements={replaced.count}
             jumping={!!sourceId && openingIndex === null && jumpIndex !== null && jumpIndex >= 0}
             feedEdge={props.feedEdge}
             launchSend={props.launchSend}

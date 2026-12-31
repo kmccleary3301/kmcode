@@ -28,7 +28,12 @@ import { useThreadListNow } from "./use-thread-list-now";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 import { AppBar } from "../../components/ui/AppBar";
-import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
+import type {
+  AppBarAction,
+  AppBarMenu,
+  AppBarMenuItem,
+  AppBarProps,
+} from "../../components/ui/AppBar.types";
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
@@ -46,6 +51,7 @@ export function ThreadHeader(props: {
   readonly title: string;
   readonly subtitle: string;
   readonly subtitleAccent?: boolean;
+  readonly subtitleMark?: AppBarProps["subtitleMark"];
   readonly gitControls: ThreadGitControlsProps;
   readonly activityMenu?: AppBarMenu | null;
   readonly onReturnToThread?: () => void;
@@ -174,6 +180,7 @@ export function ThreadHeader(props: {
       titleMenu={{ items: titleMenu, paneWidth: panes.contentPaneWidth }}
       subtitle={props.subtitle}
       subtitleAccent={props.subtitleAccent}
+      subtitleMark={props.subtitleMark}
       onBackToList={goBack}
       backInSplitView={
         props.onReturnToThread

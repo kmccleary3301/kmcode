@@ -42,8 +42,14 @@ import {
   resolveSubagentRowPresentation,
   type MinimalAgentState,
 } from "./threadAgentsPresentation";
-import { RowPressable } from "../../components/ui/RowPressable";
+import { InkPressable, RowPressable } from "../../components/ui/RowPressable";
+import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
+import { environmentThreadDetails } from "../../state/threads";
+import { useAtomValue } from "@effect/atom-react";
+import * as Atom from "effect/reactivity/Atom";
 import { TranscriptBody } from "./work-log-layout";
+
+const NO_THREAD = Atom.make(null);
 
 type SubagentRowSubagent = Pick<
   OrchestrationV2Subagent,
@@ -441,6 +447,84 @@ function CompactElapsed({ agent }: { agent: AgentData }) {
         {agentClock(elapsed, messages)}
       </Text>
     </Animated.View>
+  );
+}
+
+type AgentReturn = Pick<
+  OrchestrationV2Subagent,
+  "id" | "threadId" | "result" | "executedModel" | "model"
+>;
+
+/**
+ * An agent's answer for a line that opens to it. A thread carries only the start of a long one, so
+ * the rest is read when the line is opened; `ready` says when all of it can show at once.
+ */
+export function useAgentAnswer(
+  environmentId: EnvironmentId,
+  agent: AgentReturn | null,
+  open: boolean,
+) {
+  const cut = useAtomValue(
+    agent !== null && open
+      ? environmentThreadDetails.threadAtom(scopeThreadRef(environmentId, agent.threadId))
+      : NO_THREAD,
+    (thread) =>
+      thread?.projection.visibleTurnItems.findLast(
+        ({ item }) =>
+          item.type === "subagent" && item.subagentId === agent?.id && item.resultOmitted === true,
+      ) ?? null,
+  );
+  const detail = useTurnItemDetail(cut === null ? null : { environmentId, row: cut });
+  const whole = detail.data?.item;
+  return {
+    answer:
+      (whole?.type === "subagent" ? whole.result?.trim() : undefined) || agent?.result?.trim(),
+    ready: cut === null || detail.data !== null || detail.error !== null,
+  };
+}
+
+export function AgentReturnMark(props: {
+  readonly environmentId: EnvironmentId;
+  readonly agent: Parameters<typeof useSubagentProvider>[1];
+}) {
+  return (
+    <SubagentProviderMark
+      provider={useSubagentProvider(props.environmentId, props.agent)}
+      size={14}
+    />
+  );
+}
+
+/** When it came back, on what model, and the way to its thread. */
+export function AgentReturnFooter(props: {
+  readonly at: string;
+  readonly agent: AgentReturn;
+  readonly onOpen: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const formatMessageTime = useMessageTimeFormatter();
+  const model = props.agent.executedModel ?? props.agent.model;
+  return (
+    <View className="mt-1 min-h-[32px] flex-row items-center gap-3">
+      <Text numberOfLines={1} className="min-w-0 shrink text-xs tabular-nums text-step-detail">
+        {[formatMessageTime(props.at), model].filter(Boolean).join(" · ")}
+      </Text>
+      {props.onOpen ? (
+        <InkPressable
+          accessibilityRole="link"
+          onPress={props.onOpen}
+          hitSlop={8}
+          contentClassName="min-h-[32px] flex-row items-center gap-1"
+        >
+          <Text className="text-xs text-foreground-muted">{gt`Open thread`}</Text>
+          <SymbolView
+            name="arrow.up.right"
+            size={13}
+            tintColorClassName="accent-foreground-muted"
+          />
+        </InkPressable>
+      ) : null}
+    </View>
   );
 }
 

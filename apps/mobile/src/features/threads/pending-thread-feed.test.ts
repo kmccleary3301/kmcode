@@ -19,6 +19,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import {
+  joinProviderStart,
+  type ThreadFeedRow,
   appendAcceptedThreadMessages,
   appendPendingThreadMessages,
   createPendingTurnAppender,
@@ -641,6 +643,50 @@ describe("local send handoff", () => {
     expect(confirmedInput("other", proof)).toBe(false);
     expect(confirmedInput("local", { ...proof, status: "failed" })).toBe(false);
     expect(confirmedInput("local", proof)).toBe(true);
+    sends.leave();
+  });
+
+  it("names the agent once the server has the message, and keeps one line while it starts", () => {
+    vi.useFakeTimers();
+    const sends = new SendPresentation();
+    const agent = { label: "waiting for it", driver: "omp" };
+    const show = (rows: readonly ThreadFeedRow[], unstarted: typeof agent | null = null) =>
+      sends.present(
+        joinProviderStart(rows, unstarted),
+        "work",
+        "sending",
+        "still",
+        null,
+        null,
+        agent,
+      );
+    const sent = prompt("local");
+    const saved = { ...sent, acknowledged: true };
+    const clock = { ...work, workingSince: sent.createdAt };
+    const starting = {
+      ...wait,
+      providerStartingLabel: "Starting it",
+      providerStartingDriver: "omp",
+    };
+    // A reader who opens the thread at this point sees the step at once.
+    expect(show([sent, clock, starting]).slice(1)).toMatchObject([{ label: "Starting it" }]);
+    sends.begin("local", undefined);
+    expect(show([sent, clock, starting]).slice(1)).toMatchObject([{ reserve: true }]);
+    vi.advanceTimersByTime(800);
+    expect(show([sent]).at(-1)).toMatchObject({ label: "sending", driver: undefined });
+    expect(show([saved]).at(-1)).toMatchObject({ label: "waiting for it", driver: "omp" });
+    const line = show([saved, clock, starting]);
+    expect(line.slice(1)).toMatchObject([
+      { id: "delivery:local", label: "Starting it", driver: "omp", starting: true },
+    ]);
+    expect(show([saved, clock, wait], agent).slice(1)).toMatchObject([
+      { id: "delivery:local", label: "waiting for it" },
+    ]);
+    // Only a run that has started has a clock.
+    const working = [saved, clock, wait];
+    expect(joinProviderStart(working, null)).toBe(working);
+    const steered = [sent, clock, answer("reply"), starting];
+    expect(joinProviderStart(steered, agent)).toBe(steered);
     sends.leave();
   });
 

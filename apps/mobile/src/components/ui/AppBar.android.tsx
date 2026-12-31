@@ -20,6 +20,7 @@ import { resolveScaledTextRole } from "../../lib/appearancePreferences";
 import { cn } from "../../lib/cn";
 import { SymbolView } from "./AppSymbol";
 import { AppText } from "./AppText";
+import { MotionSwap } from "./Motion";
 import { ScreenHeaderButton } from "./ScreenHeaderButton.android";
 import { Button } from "./Button";
 import { SearchField } from "./SearchField";
@@ -195,20 +196,38 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
         </View>
       </View>
       {props.subtitle ? (
-        <AppText
+        <MotionSwap
           nativeID="session-page"
-          textRole="label"
-          ellipsizeMode={minimal ? "middle" : "tail"}
-          style={
-            minimal
-              ? { fontSize: 13, lineHeight: 18, marginTop: 1, includeFontPadding: false }
-              : undefined
-          }
-          numberOfLines={1}
-          className={props.subtitleAccent ? "text-primary-text" : "text-foreground-muted"}
+          value={props.subtitle}
+          roll
+          style={minimal ? { marginTop: 1 } : undefined}
         >
-          {props.subtitle}
-        </AppText>
+          {(subtitle) => (
+            <View className="flex-row items-center gap-1">
+              {props.subtitleMark ? (
+                <SymbolView
+                  name={props.subtitleMark}
+                  size={13}
+                  tintColorClassName="accent-foreground-muted"
+                />
+              ) : null}
+              <AppText
+                textRole="label"
+                ellipsizeMode={minimal ? "middle" : "tail"}
+                style={
+                  minimal ? { fontSize: 13, lineHeight: 18, includeFontPadding: false } : undefined
+                }
+                numberOfLines={1}
+                className={cn(
+                  "shrink",
+                  props.subtitleAccent ? "text-primary-text" : "text-foreground-muted",
+                )}
+              >
+                {subtitle}
+              </AppText>
+            </View>
+          )}
+        </MotionSwap>
       ) : null}
     </>
   ) : null;

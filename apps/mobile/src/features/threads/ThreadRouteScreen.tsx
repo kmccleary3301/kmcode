@@ -194,6 +194,7 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
 }
 
 const RECONNECT_ERROR_DELAY_MS = 5_000;
+const CATCH_UP_SHOW_DELAY_MS = 700;
 const NO_ENVIRONMENT_ATOM = Atom.make(false);
 const AVAILABLE_CONNECTION_STATE_ATOM: Atom.Atom<{
   readonly connectionState: EnvironmentConnectionPhase;
@@ -1554,8 +1555,30 @@ function ThreadRouteContent(
   const statusKey =
     selectedThread === null ? "" : scopedThreadKey(selectedThread.environmentId, selectedThread.id);
   const delayedConnectionLabel = useDelayedStatus(statusKey, connectionStatusLabel);
-  const delayedSyncLabel = useDelayedStatus(statusKey, threadSyncLabel, SYNCING_SHOW_DELAY_MS);
+  // Loading and syncing each wait their own time: most threads catch up right after they load, and
+  // two labels in a row for one opening read as a flicker. One that said it loads says so until it
+  // has caught up as well.
+  const [opening, setOpening] = useState<{ key: string; label: string } | null>(null);
+  const contentReady = contentPresentation.kind === "ready";
+  const openingLabel =
+    contentReady && threadSyncLabel !== null && !syncError && opening?.key === statusKey
+      ? opening.label
+      : null;
+  const delayedSyncLabel = useDelayedStatus(
+    `${statusKey}:${openingLabel === null ? contentPresentation.kind : "loading"}`,
+    openingLabel ?? threadSyncLabel,
+    contentReady ? CATCH_UP_SHOW_DELAY_MS : SYNCING_SHOW_DELAY_MS,
+  );
+  if (contentPresentation.kind === "loading" && delayedSyncLabel !== null) {
+    if (opening?.key !== statusKey) setOpening({ key: statusKey, label: delayedSyncLabel });
+  } else if (opening !== null && openingLabel === null) setOpening(null);
   const threadStatusLabel = delayedConnectionLabel ?? delayedSyncLabel;
+  const threadStatusMark =
+    delayedConnectionLabel !== null
+      ? "connection.waiting"
+      : delayedSyncLabel !== null && !syncError
+        ? "connection.syncing"
+        : null;
   const syncingMessages =
     delayedConnectionLabel === null &&
     delayedSyncLabel !== null &&
@@ -1680,6 +1703,7 @@ function ThreadRouteContent(
               title={selectedThread.title}
               project={selectedThreadProject}
               statusLabel={threadStatusLabel}
+              subtitleMark={threadStatusMark}
               environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
               originLabel={headerOriginLabel}
               gitControls={threadGitControlProps}

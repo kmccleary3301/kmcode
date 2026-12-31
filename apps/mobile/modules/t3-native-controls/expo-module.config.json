@@ -13,6 +13,7 @@
       "expo.modules.t3nativecontrols.T3NativeControlsModule",
       "expo.modules.t3nativecontrols.T3AsciiLoaderModule",
       "expo.modules.t3nativecontrols.T3MonitoringEyeModule",
+      "expo.modules.t3nativecontrols.T3ConnectionMarkModule",
       "expo.modules.t3nativecontrols.T3PictureTwinModule",
       "expo.modules.t3nativecontrols.T3ShimmerModule",
       "expo.modules.t3nativecontrols.T3WorkspaceNavigationModule",

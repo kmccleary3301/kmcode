@@ -17,6 +17,7 @@ export type ThreadRowActivity =
       readonly requestKind: OrchestrationV2PendingRuntimeRequestSummary["kind"];
     }
   | { readonly kind: "question" }
+  | { readonly kind: "connection"; readonly status: "connecting" | "reconnecting" | "offline" }
   | { readonly kind: "message"; readonly text: string; readonly subagentCount: number }
   | { readonly kind: "error"; readonly text: string };
 
@@ -26,6 +27,13 @@ export function resolveThreadRowActivity(input: ThreadRowActivityInput): ThreadR
       input.pendingRuntimeRequest.kind === "mcp-elicitation"
       ? { kind: "question" }
       : { kind: "approval", requestKind: input.pendingRuntimeRequest.kind };
+  }
+  if (
+    input.status === "connecting" ||
+    input.status === "reconnecting" ||
+    input.status === "offline"
+  ) {
+    return { kind: "connection", status: input.status };
   }
   if (input.status === "input" || input.status === "action" || input.status === "request") {
     return { kind: "question" };

@@ -50,6 +50,7 @@ import { appAtomRegistry } from "../../../state/atom-registry";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import type { Preferences } from "../../../persistence/mobile-preferences";
+import type { ThinkingIconStyle } from "../../../lib/thinkingIcon";
 import type { TranscriptStyle } from "../../../lib/transcriptStyle";
 import type { MessageFont, Density, InterfaceMotion } from "../../../lib/appearancePresets";
 import { mobileDesign } from "../../../lib/mobileDesign";
@@ -122,6 +123,8 @@ interface AppearancePreferencesContextValue {
   readonly setMathRenderingEnabled: (value: boolean) => void;
   readonly transcriptStyle: TranscriptStyle;
   readonly setTranscriptStyle: (value: TranscriptStyle) => void;
+  readonly thinkingIcon: ThinkingIconStyle;
+  readonly setThinkingIcon: (value: ThinkingIconStyle) => void;
 }
 
 const AppearancePreferencesContext = createContext<AppearancePreferencesContextValue | null>(null);
@@ -444,6 +447,8 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     updatePreferences({ mathRenderingEnabled: value });
   const setTranscriptStyle = (value: TranscriptStyle) =>
     updatePreferences({ transcriptStyle: value });
+  const thinkingIcon = storedPreferences?.thinkingIcon ?? "face";
+  const setThinkingIcon = (value: ThinkingIconStyle) => updatePreferences({ thinkingIcon: value });
 
   const value = useMemo(
     (): AppearancePreferencesContextValue => ({
@@ -485,6 +490,8 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setMathRenderingEnabled,
       transcriptStyle,
       setTranscriptStyle,
+      thinkingIcon,
+      setThinkingIcon,
     }),
     [
       appearance,
@@ -522,6 +529,8 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setMathRenderingEnabled,
       transcriptStyle,
       setTranscriptStyle,
+      thinkingIcon,
+      setThinkingIcon,
     ],
   );
 

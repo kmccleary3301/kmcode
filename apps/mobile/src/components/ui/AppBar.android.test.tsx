@@ -36,6 +36,9 @@ vi.mock("./ScreenHeaderButton.android", () => ({
 }));
 vi.mock("./SearchField", () => ({ SearchField: () => null }));
 vi.mock("./AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("./Motion", () => ({
+  MotionSwap: (props: { readonly children: (shown: string) => ReactNode }) => props.children(""),
+}));
 vi.mock("./Button", () => ({ Button: () => null }));
 vi.mock("../../features/layout/adaptive-workspace-context", () => ({
   useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: false } }),

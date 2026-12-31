@@ -27,6 +27,7 @@ const NativeListEase = requireNativeView<{
   readonly placedScale: number;
   readonly openingInset: number;
   readonly openingOffset: number;
+  readonly replacements: number;
   readonly jumping: boolean;
   readonly feedEdge: number;
   readonly reservingReply: boolean;
@@ -68,6 +69,7 @@ export function ListEase(props: ListEaseProps) {
         placedScale={props.placedScale}
         openingInset={props.openingInset}
         openingOffset={props.openingOffset}
+        replacements={props.replacements}
         jumping={props.jumping}
         feedEdge={props.feedEdge}
         reservingReply={props.reservingReply}

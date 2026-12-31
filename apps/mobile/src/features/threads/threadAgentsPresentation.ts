@@ -19,6 +19,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveSelectableModel } from "@t3tools/shared/model";
+import type { workEntryStep } from "@t3tools/client-runtime/work-log/thread-feed";
 import { mSource, msg, part, plural } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -87,6 +88,38 @@ export function subagentNotificationLabel(
   return outcome === "updated" || outcome === "unknown"
     ? title
     : [title, rowStatusLabel(outcome, resolve)].join(" · ");
+}
+
+type ToolStep = NonNullable<ReturnType<typeof workEntryStep>>;
+
+/** An agent's return as one more line of the trace: what became of it, whose work it was, how long. */
+export function agentReturnStep(
+  agent: Pick<OrchestrationV2Subagent, "title" | "prompt"> | null,
+  outcome: "completed" | "failed" | "cancelled" | "updated" | "unknown",
+  elapsed: string | null,
+  resolve: MessageResolver = mSource,
+): ToolStep {
+  const verb = resolve(
+    outcome === "failed"
+      ? msg({ context: "subagent task outcome" })`Failed`
+      : outcome === "cancelled"
+        ? msg({ context: "subagent task outcome" })`Stopped`
+        : outcome === "updated"
+          ? msg({ context: "subagent task outcome" })`Updated`
+          : msg({ context: "subagent task outcome" })`Finished`,
+  );
+  const object = agent ? rowTitle(agent, resolve) : resolve(msg("Subagent"));
+  return {
+    verb,
+    object,
+    label: `${verb} ${object}`,
+    outcome: elapsed,
+    failed: outcome === "failed",
+    folder: undefined,
+    work: null,
+    intent: undefined,
+    path: undefined,
+  };
 }
 
 export function resolveSubagentRowPresentation(

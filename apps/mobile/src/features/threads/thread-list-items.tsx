@@ -17,7 +17,7 @@ import {
   getThreadListNewBranchMenuTitle,
   getThreadListRowAppearance,
 } from "./thread-list-row-appearance";
-import { DisclosureTurn, MotionSwap } from "../../components/ui/Motion";
+import { DisclosureTurn, MotionSwap, STEP_SLIDE, useRowEndSwap } from "../../components/ui/Motion";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
@@ -81,6 +81,7 @@ import {
   type GestureResponderEvent,
   type TextLayoutEvent,
 } from "react-native";
+import Animated from "react-native-reanimated";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
@@ -179,6 +180,8 @@ import {
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
+import { MOBILE_MOTION } from "../../lib/designTokens";
+import { MOBILE_TRANSITION } from "../../lib/easing";
 import { mobileDesign } from "../../lib/mobileDesign";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
@@ -198,13 +201,13 @@ interface StatusLabel {
 const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListStatus, StatusLabel>> = {
   connecting: {
     label: msg({ context: "connection status" })`Connecting`,
-    icon: "wifi.slash",
+    icon: "connection.waiting",
     className: "text-foreground-muted",
     iconTintClassName: "accent-foreground-muted",
   },
   reconnecting: {
     label: msg({ context: "connection status" })`Reconnecting`,
-    icon: "wifi.slash",
+    icon: "connection.waiting",
     className: "text-foreground-muted",
     iconTintClassName: "accent-foreground-muted",
   },
@@ -283,8 +286,14 @@ const MONITORING_STATUS_LABEL: StatusLabel = {
 const STATUS_ICON_SIZE = Platform.OS === "android" ? (14 * 24) / 20 : 14;
 const WOKE_ICON_SIZE = Platform.OS === "android" ? (14 * 24) / 18 : 14;
 /** A row whose environment is checking in, so its content can be out of date. */
-const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
+const SYNC_DIMMED_OPACITY = 0.76;
 const FADED_CARD_STYLE = { opacity: 0.88 } as const;
+/** Every row of an environment dims at once, so the change is eased. */
+const ROW_FADE = {
+  transitionProperty: "opacity",
+  transitionDuration: MOBILE_MOTION.enter,
+  transitionTimingFunction: MOBILE_TRANSITION.move,
+} as const;
 const DONE_STATUS_LABEL: StatusLabel = {
   label: msg({ context: "thread status, turn finished" })`Finished`,
   icon: "checkmark.circle.fill",
@@ -404,17 +413,25 @@ export function ThreadRowStatus(props: {
     );
   }
   const { label } = value;
+  const icon = (
+    <SymbolView
+      name={label.icon}
+      size={STATUS_ICON_SIZE}
+      tintColorClassName={
+        selected ? selectedThreadRowColors.iconTintClassName : label.iconTintClassName
+      }
+      type="monochrome"
+      weight="semibold"
+    />
+  );
   return (
     <View className="flex-row items-center gap-1">
-      <SymbolView
-        name={label.icon}
-        size={STATUS_ICON_SIZE}
-        tintColorClassName={
-          selected ? selectedThreadRowColors.iconTintClassName : label.iconTintClassName
-        }
-        type="monochrome"
-        weight="semibold"
-      />
+      {/* The row ends with the time, so another digit moves the icon. */}
+      {value.timerStartedAt === null ? (
+        icon
+      ) : (
+        <Animated.View layout={STEP_SLIDE}>{icon}</Animated.View>
+      )}
       <Text
         className={cn(
           "text-xs font-t3-medium",
@@ -2453,7 +2470,22 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const showsError =
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
   const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
-  const statusNode = pendingSync ? (
+  const statusKey = pendingSync
+    ? "pending"
+    : showsWoke
+      ? "woke"
+      : status === "approval"
+        ? "review"
+        : status === "input" || status === "action" || status === "request"
+          ? "answer"
+          : isUnread
+            ? "unread"
+            : status === "failed" || status === "limited" || !statusEntry
+              ? ""
+              : status === "preparing"
+                ? "working"
+                : status;
+  const statusShown = pendingSync ? (
     <Text className={cn("text-xs", rowItemContent.tone.time)}>{pendingLabel}</Text>
   ) : showsWoke ? (
     <ThreadRowStatus
@@ -2480,7 +2512,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       value={{
         kind: "run",
         label: statusEntry,
-        quiet: status === "preparing" || status === "working",
+        // The words of a connection are on the line below. Here they would push the title to wrap.
+        quiet:
+          status === "preparing" ||
+          status === "working" ||
+          rowItemContent.activity?.kind === "connection",
         timerStartedAt:
           status === "preparing" || status === "working"
             ? resolveThreadWorkingStartedAt(thread)
@@ -2489,7 +2525,50 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               : null,
       }}
     />
-  ) : undefined;
+  ) : null;
+  const isCard = variant === "card" || props.outline !== undefined;
+  const showsStatus = isCard || (inFolder && statusShown !== null);
+  // The end of the row: its status, or for a row on one line without one its time.
+  const rowEnd = useRowEndSwap(
+    showsStatus ? statusKey : "time",
+    showsStatus ? (
+      !isCard && fadeCard ? (
+        <View style={FADED_CARD_STYLE}>{statusShown}</View>
+      ) : (
+        statusShown
+      )
+    ) : !pendingSync && snoozedRow && snoozeWakeLabelText !== undefined ? (
+      <View className="flex-row items-center gap-1">
+        <SymbolView
+          name="alarm"
+          size={14}
+          tintColorClassName={
+            selected ? selectedThreadRowColors.mutedIconTintClassName : "accent-foreground-muted"
+          }
+          type="monochrome"
+        />
+        <Text
+          className={cn(
+            "text-xs tabular-nums",
+            selected ? selectedThreadRowColors.mutedForegroundClassName : "text-foreground-muted",
+          )}
+        >
+          {snoozeWakeLabelText}
+        </Text>
+      </View>
+    ) : (
+      <Text
+        className={cn(
+          "text-xs tabular-nums",
+          selected
+            ? selectedThreadRowColors.mutedForegroundClassName
+            : rowAppearance.tertiaryForegroundClassName,
+        )}
+      >
+        {timeLabel}
+      </Text>
+    ),
+  );
   const replacesProjectIcon =
     selectionMode &&
     !grouped &&
@@ -2580,7 +2659,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           </>
         ) : undefined
       }
-      status={statusNode}
+      status={rowEnd}
       belowTitle={
         props.searchMatch ? (
           <ThreadSearchMatchExcerpt
@@ -2596,9 +2675,14 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
 
   // Keep one View around ThreadRowLines so sync/busy opacity changes do not remount its subtree mid-tap.
   const dimmedCardContent = (
-    <View style={fadeCard ? FADED_CARD_STYLE : syncDimmed ? SYNC_DIMMED_STYLE : undefined}>
+    <Animated.View
+      style={[
+        fadeCard ? FADED_CARD_STYLE : { opacity: syncDimmed ? SYNC_DIMMED_OPACITY : 1 },
+        ROW_FADE,
+      ]}
+    >
       {cardContent}
-    </View>
+    </Animated.View>
   );
 
   const fadedCardContent = props.outline ? (
@@ -2683,7 +2767,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   // iOS exposes the menu around the row to VoiceOver, not the row, so both carry the actions.
   const rowAccessibility = (swipe?: ThreadSwipeAccessibility) => ({
     accessibilityActions: [
-      ...(variant === "card" || props.outline ? rowAccessibilityActions : slimAccessibilityActions),
+      ...(isCard ? rowAccessibilityActions : slimAccessibilityActions),
       ...(swipe?.accessibilityActions ?? []),
     ],
     onAccessibilityAction: (event: AccessibilityActionEvent) => {
@@ -2697,7 +2781,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     },
   });
   const rowContent = (close: () => void, accessibility?: ReturnType<typeof rowAccessibility>) =>
-    variant === "card" || props.outline ? (
+    isCard ? (
       <RowPressable
         key={`${thread.environmentId}:${thread.id}`}
         interactionClassName={rowAppearance.interactionClassName}
@@ -2756,8 +2840,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         {...rowPress(close)}
         style={slimStyle}
       >
-        <View
-          style={syncDimmed ? SYNC_DIMMED_STYLE : undefined}
+        <Animated.View
+          style={[{ opacity: syncDimmed ? SYNC_DIMMED_OPACITY : 1 }, ROW_FADE]}
           className={cn(
             "flex-row items-center",
             inFolder ? "gap-2" : "gap-3",
@@ -2859,48 +2943,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             ? threadRowItemNode({ id: "issues", form: null, key: "issues" }, rowItemContent, m)
             : null}
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
-          {inFolder && statusNode ? (
-            fadeCard ? (
-              <View style={FADED_CARD_STYLE}>{statusNode}</View>
-            ) : (
-              statusNode
-            )
-          ) : !pendingSync && snoozedRow && snoozeWakeLabelText !== undefined ? (
-            <View className="flex-row items-center gap-1">
-              <SymbolView
-                name="alarm"
-                size={14}
-                tintColorClassName={
-                  selected
-                    ? selectedThreadRowColors.mutedIconTintClassName
-                    : "accent-foreground-muted"
-                }
-                type="monochrome"
-              />
-              <Text
-                className={cn(
-                  "text-xs tabular-nums",
-                  selected
-                    ? selectedThreadRowColors.mutedForegroundClassName
-                    : "text-foreground-muted",
-                )}
-              >
-                {snoozeWakeLabelText}
-              </Text>
-            </View>
-          ) : (
-            <Text
-              className={cn(
-                "text-xs tabular-nums",
-                selected
-                  ? selectedThreadRowColors.mutedForegroundClassName
-                  : rowAppearance.tertiaryForegroundClassName,
-              )}
-            >
-              {timeLabel}
-            </Text>
-          )}
-        </View>
+          {rowEnd}
+        </Animated.View>
       </RowPressable>
     );
 
@@ -3286,12 +3330,44 @@ function detailLineBadges(tokens: ReadonlyArray<SidebarRowToken>): SidebarRowTok
   );
 }
 
+/** The line under a title. It makes way for the state of the connection and comes back after. */
+function ConnectionLine(props: { readonly state: string; readonly children: ReactNode }) {
+  const line = useRowEndSwap(
+    props.state,
+    <View className="flex-row items-center gap-2">{props.children}</View>,
+    true,
+  );
+  return <View className="min-w-0 flex-1">{line}</View>;
+}
+
 function ThreadRowActivityLine(props: {
+  readonly environmentLabel: string | null;
   readonly activity: ThreadRowActivity;
   readonly className: string;
 }) {
   const gt = useGT();
   if (props.activity.kind === "error") return null;
+  if (props.activity.kind === "connection") {
+    const { status } = props.activity;
+    const environment = props.environmentLabel;
+    const label =
+      status === "offline"
+        ? environment
+          ? gt`${{ environment }} is offline`
+          : gt({ context: "connection status" })`Offline`
+        : status === "connecting"
+          ? environment
+            ? gt`Connecting to ${{ environment }}`
+            : gt({ context: "connection status" })`Connecting`
+          : environment
+            ? gt`Reconnecting to ${{ environment }}`
+            : gt({ context: "connection status" })`Reconnecting`;
+    return (
+      <Text className={props.className} numberOfLines={1}>
+        {label}
+      </Text>
+    );
+  }
   if (props.activity.kind === "approval") {
     const label =
       props.activity.requestKind === "command"
@@ -3373,6 +3449,8 @@ export function ThreadRowLines(props: {
     nodes.set(token, node);
     return node;
   };
+  const activityLine = props.error ? null : activityLineFor(layout, titleLine);
+  const connection = content.activity?.kind === "connection" ? content.activity.status : "";
   const resolvedLines = resolveSidebarRowLines({
     lines: layout,
     titleLine,
@@ -3461,17 +3539,27 @@ export function ThreadRowLines(props: {
                 paddingLeft: lineIndex > titleLineIndex ? titleTextInset : 0,
               }}
             >
-              {line === detailLine ? (
+              {line === activityLine ? (
+                <ConnectionLine state={connection}>
+                  {line === detailLine && content.activity ? (
+                    <>
+                      <ThreadRowActivityLine
+                        environmentLabel={content.environmentLabel}
+                        activity={content.activity}
+                        className={cn("flex-1 text-xs", content.tone.activity)}
+                      />
+                      {renderItems(detailLineBadges(shown), isTitleLine)}
+                    </>
+                  ) : (
+                    renderItems(shown, isTitleLine)
+                  )}
+                </ConnectionLine>
+              ) : line === detailLine ? (
                 <>
                   {props.error ? (
                     <Text className={cn("flex-1 text-xs", props.error.className)} numberOfLines={1}>
                       {props.error.text}
                     </Text>
-                  ) : content.activity ? (
-                    <ThreadRowActivityLine
-                      activity={content.activity}
-                      className={cn("flex-1 text-xs", content.tone.activity)}
-                    />
                   ) : null}
                   {renderItems(detailLineBadges(shown), isTitleLine)}
                 </>
@@ -3485,7 +3573,11 @@ export function ThreadRowLines(props: {
                     minHeight: isTitleLine ? metrics.titleLineHeight : metrics.metadataLineHeight,
                   }}
                 >
-                  {props.topTrailing}
+                  {props.topTrailing ? (
+                    <Animated.View layout={STEP_SLIDE} className="flex-row items-center gap-1.5">
+                      {props.topTrailing}
+                    </Animated.View>
+                  ) : null}
                   {trailing}
                 </View>
               ) : null}

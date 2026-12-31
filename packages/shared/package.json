@@ -209,6 +209,7 @@
     "./orchestrationTimingCopy": "./src/orchestrationTimingCopy.ts",
     "./codexArtifactTemplatesCopy": "./src/codexArtifactTemplatesCopy.ts",
     "./toolActivityCopy": "./src/toolActivityCopy.ts",
+    "./toolMedia": "./src/toolMedia.ts",
     "./promptLinksCopy": "./src/promptLinksCopy.ts",
     "./paletteSearchCopy": "./src/paletteSearchCopy.ts",
     "./markdownTaskEdits": "./src/markdownTaskEdits.ts",

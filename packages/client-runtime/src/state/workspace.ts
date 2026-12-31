@@ -189,9 +189,11 @@ export function createWorkspaceConnectionAtoms(input: {
 }
 
 export interface WorkspaceConnectionStatusPresentation {
+  /** The whole sentence. A header shows `title`, which leaves out what would not fit there. */
   readonly label: string;
+  readonly title: string;
   readonly showsProgress: boolean;
-  /** Listed rows are checking in: a static accent status with a sync symbol, not a spinner. */
+  /** Listed rows are checking in: an accent status with a sync symbol, not a spinner. */
   readonly syncing: boolean;
 }
 
@@ -206,7 +208,11 @@ function shouldShowWorkspaceConnectionStatus(state: WorkspaceState): boolean {
   );
 }
 
-function workspaceConnectionStatusLabel(state: WorkspaceState, resolve: M): string {
+function workspaceConnectionStatusLabel(
+  state: WorkspaceState,
+  resolve: M,
+  length: "short" | "full" = "full",
+): string {
   if (state.networkStatus === "offline") return resolve(msg("You are offline"));
   if (state.hasReadyEnvironment && state.hasSyncingConnectedEnvironment) {
     return state.hasLoadedShellSnapshot
@@ -219,6 +225,7 @@ function workspaceConnectionStatusLabel(state: WorkspaceState, resolve: M): stri
     );
   }
   if (state.connectingEnvironments.length > 1) {
+    if (length === "short") return resolve(msg({ context: "connection status" })`Reconnecting`);
     return resolve(
       msg`${plural(
         { count: state.connectingEnvironments.length },
@@ -261,15 +268,18 @@ export function workspaceConnectionStatusPresentation(
     state.networkStatus !== "offline" &&
     (!shown || (state.hasReadyEnvironment && state.hasLoadedShellSnapshot))
   ) {
-    return { label: resolve(msg("Syncing threads...")), showsProgress: false, syncing: true };
+    const label = resolve(msg("Syncing threads..."));
+    return { label, title: label, showsProgress: false, syncing: true };
   }
   if (!shown) return null;
   return {
     label: workspaceConnectionStatusLabel(state, resolve),
+    title: workspaceConnectionStatusLabel(state, resolve, "short"),
     showsProgress:
       state.networkStatus !== "offline" &&
-      (state.hasReadyEnvironment || state.connectionError === null) &&
-      (state.connectingEnvironments.length > 0 || state.hasPendingShellSnapshot),
+      (state.connectingEnvironments.length > 0 ||
+        (state.hasPendingShellSnapshot &&
+          (state.hasReadyEnvironment || state.connectionError === null))),
     syncing: false,
   };
 }

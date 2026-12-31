@@ -42,6 +42,9 @@ export function toolGroupSummaryIconName(kind: ToolGroupSummaryKind): WorkEntryI
     case "unwatch-pr":
       return "pull-request";
     case "read":
+    case "image":
+    case "video":
+    case "audio":
       return "eye";
     case "edit":
       return "square-pen";

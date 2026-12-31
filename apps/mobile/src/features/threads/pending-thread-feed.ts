@@ -95,7 +95,13 @@ export interface PendingFoldFeedEntry {
   readonly createdAt: string;
   readonly messageId: string;
   readonly reserve?: boolean;
+  /** What the message waits for, once that is worth a line. */
   readonly label?: string;
+  /** The agent it waits for, whose logo stands in the line. */
+  readonly driver?: string | undefined;
+  readonly starting?: boolean | undefined;
+  /** When it was sent, on this device's clock. */
+  readonly since?: number;
 }
 
 /** A row of the thread feed's list. */
@@ -124,6 +130,49 @@ export function adjacentAssistantReply(rows: readonly ThreadFeedRow[], index: nu
 }
 
 /** What stands under a prompt until its answer or first step. Null when nothing is on its way. */
+/** What a message waits for, and the agent whose logo stands beside it. */
+export interface AgentWait {
+  readonly label: string;
+  readonly driver: string | undefined;
+  /** The agent says what it is doing, rather than the app that it waits. */
+  readonly starting?: boolean | undefined;
+}
+
+/**
+ * An agent that is still starting has no work to time yet. Under a prompt its line stands alone,
+ * where the line for the message on its way was. `unstarted` is set until the run has its start.
+ */
+export function joinProviderStart(
+  rows: readonly ThreadFeedRow[],
+  unstarted: AgentWait | null,
+): readonly ThreadFeedRow[] {
+  const wait = rows.at(-1);
+  if (wait?.type !== "thinking") return rows;
+  const says =
+    wait.providerStartingLabel === undefined
+      ? unstarted
+      : {
+          label: wait.providerStartingLabel,
+          driver: wait.providerStartingDriver,
+          starting: true,
+        };
+  if (says === null) return rows;
+  const fold = rows.at(-2);
+  const timed = fold?.type === "run-fold" && fold.workingSince !== undefined && !fold.agents;
+  const prompt = rows.at(timed ? -3 : -2);
+  if (prompt?.type !== "message" || prompt.message.role !== "user") return rows;
+  return [
+    ...rows.slice(0, timed ? -2 : -1),
+    {
+      type: "pending-fold",
+      id: `delivery:${prompt.id}`,
+      messageId: prompt.id,
+      createdAt: prompt.createdAt,
+      ...says,
+    },
+  ];
+}
+
 export function waitingRows(rows: readonly ThreadFeedRow[]) {
   let first = rows.length;
   while (first > 0) {

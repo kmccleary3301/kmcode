@@ -31,6 +31,9 @@ import {
   fileChangeOperation,
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivity";
+import { formatMediaToolLabel } from "@t3tools/shared/toolActivityCopy";
+import { fileDisplayName } from "@t3tools/shared/path";
+import { toolMedia, type ToolMedia, type ToolMediaKind } from "@t3tools/shared/toolMedia";
 import { toolOutputIndicatesFailure } from "@t3tools/shared/toolOutput";
 
 import {
@@ -213,6 +216,7 @@ export type ToolGroupAction =
 export type ToolGroupSummaryKind =
   | "pull-request"
   | ToolGroupAction
+  | ToolMediaKind
   | "dynamic-tool"
   | "reasoning"
   | "agent-tool"
@@ -244,6 +248,27 @@ function workEntryToolInput(
   return item?.type === "dynamic_tool"
     ? item.input
     : (data?.arguments ?? data?.input ?? data?.rawInput);
+}
+
+/** The image, video or sound this step showed or played to the model. */
+export function workEntryMedia(entry: WorkLogPresentationEntry): ToolMedia | undefined {
+  const checks = checksFor(entry);
+  if (checks.media === undefined) {
+    const isToolCall = entry.itemType === "dynamic_tool" || entry.itemType === undefined;
+    checks.media = isToolCall
+      ? (toolMedia(workEntryToolName(entry), workEntryToolInput(entry)) ?? null)
+      : null;
+  }
+  return checks.media ?? undefined;
+}
+
+/** "Viewed shot.png" for a media step, in the tense its status implies. */
+export function workEntryMediaLabel(
+  entry: WorkLogPresentationEntry,
+  resolve: M = mSource,
+): string | undefined {
+  const media = workEntryMedia(entry);
+  return media && formatMediaToolLabel(media, entry.toolLifecycleStatus === "inProgress", resolve);
 }
 
 function workEntryToolOutput(
@@ -483,7 +508,12 @@ function workEntryIndicatesToolFailureFromOutput(
 // their item is unchanged, so these per-entry checks are computed once.
 const entryChecks = new WeakMap<
   WorkLogPresentationEntry,
-  { failure?: boolean; displayFailure?: boolean; action?: ToolGroupAction }
+  {
+    failure?: boolean;
+    displayFailure?: boolean;
+    action?: ToolGroupAction;
+    media?: ToolMedia | null;
+  }
 >();
 
 function checksFor(entry: WorkLogPresentationEntry) {
@@ -619,7 +649,7 @@ const STANDALONE_DYNAMIC_TOOLS = new Set(["eval", "task", "todo", "web_search"])
 const EXPLORE_ACTIONS = new Set<ToolGroupAction>(["read", "code-search", "file-search"]);
 
 export function workEntryCoalesceCategory(entry: WorkLogPresentationEntry): ToolCoalesceCategory {
-  if (entry.itemType === "file_search") return "explore";
+  if (entry.itemType === "file_search" || workEntryMedia(entry) !== undefined) return "explore";
   if (entry.itemType === "web_search" || entry.itemType === "command_execution")
     return "individual";
   const action = toolGroupAction(entry);
@@ -821,6 +851,59 @@ function toolGroupEntryFiles(
   );
 }
 
+/** Longest file name a header spells out before it counts instead. */
+const SUMMARY_NAME_LENGTH = 40;
+
+/** A lone file is named; several are counted. */
+function mediaGroupLabel(
+  kind: ToolMediaKind,
+  entries: ReadonlyArray<WorkLogPresentationEntry>,
+  resolve: M,
+): string {
+  const media = entries.map((entry) => workEntryMedia(entry)!);
+  const paths = new Set(media.flatMap(({ path }) => path ?? []));
+  const count = paths.size + media.filter(({ path }) => path === undefined).length;
+  const [path] = paths;
+  if (count === 1 && (path === undefined || fileDisplayName(path).length <= SUMMARY_NAME_LENGTH))
+    return formatMediaToolLabel(
+      media[0]!,
+      entries.some((entry) => entry.toolLifecycleStatus === "inProgress"),
+      resolve,
+    );
+  switch (kind) {
+    case "image":
+      return resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`Viewed ${{ count }} image`,
+            other: part`Viewed ${{ count }} images`,
+          },
+        )}`,
+      );
+    case "video":
+      return resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`Watched ${{ count }} video`,
+            other: part`Watched ${{ count }} videos`,
+          },
+        )}`,
+      );
+    case "audio":
+      return resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`Listened to ${{ count }} sound clip`,
+            other: part`Listened to ${{ count }} sound clips`,
+          },
+        )}`,
+      );
+  }
+}
+
 function toolGroupActionCount(
   action: ToolGroupAction,
   entries: ReadonlyArray<WorkLogPresentationEntry>,
@@ -1018,7 +1101,9 @@ function t3ToolSummaryCall(entry: WorkLogPresentationEntry): T3ToolSummaryCall {
   };
 }
 
-function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction): number {
+function summaryActionPriority(
+  action: ToolGroupAction | ToolMediaKind | T3McpToolSummaryAction,
+): number {
   switch (action) {
     case "command":
     case "edit":
@@ -1097,10 +1182,11 @@ export function summarizeToolGroup(
   }
   entries = summarizedSteps(toolEntries);
   const groups = new Map<
-    ToolGroupAction | T3McpToolSummaryAction,
+    ToolGroupAction | ToolMediaKind | T3McpToolSummaryAction,
     {
       action: ToolGroupAction;
       t3Action: T3McpToolSummaryAction | null;
+      media: ToolMediaKind | undefined;
       entries: WorkLogPresentationEntry[];
     }
   >();
@@ -1110,15 +1196,16 @@ export function summarizeToolGroup(
       workEntryToolName(entry),
       t3ToolSummaryCall(entry).input,
     );
-    if (entry.toolSource && t3Action === null) {
+    const media = workEntryMedia(entry)?.kind;
+    if (entry.toolSource && t3Action === null && media === undefined) {
       sources.set(entry.toolSource.key, entry.toolSource);
       continue;
     }
     const action = toolGroupAction(entry);
-    const key = t3Action ?? action;
+    const key = t3Action ?? media ?? action;
     const group = groups.get(key);
     if (group) group.entries.push(entry);
-    else groups.set(key, { action, t3Action, entries: [entry] });
+    else groups.set(key, { action, t3Action, media, entries: [entry] });
   }
   const summaries = [...groups].map(([action, group], index) => ({
     index,
@@ -1127,11 +1214,13 @@ export function summarizeToolGroup(
     ...(group.t3Action
       ? summarizeT3ToolCalls(group.t3Action, group.entries.map(t3ToolSummaryCall), resolve)
       : {
-          label: toolGroupActionLabel(
-            group.action,
-            toolGroupActionCount(group.action, group.entries),
-            resolve,
-          ),
+          label: group.media
+            ? mediaGroupLabel(group.media, group.entries, resolve)
+            : toolGroupActionLabel(
+                group.action,
+                toolGroupActionCount(group.action, group.entries),
+                resolve,
+              ),
           failedCount: group.entries.filter(workEntryDisplayIndicatesToolFailure).length,
         }),
   }));
@@ -1162,6 +1251,7 @@ export function summarizeToolGroup(
   const sourcedCount = entries.filter(
     (entry) =>
       entry.toolSource !== undefined &&
+      workEntryMedia(entry) === undefined &&
       resolveT3McpToolDefinition(workEntryToolName(entry)) === null,
   ).length;
   const remainingCount =
@@ -1204,7 +1294,12 @@ export function toolGroupSummaryKind(
     entries.every((entry) => resolveWorkEntryToolPresentation(entry)?.icon === "pull-request")
   )
     return "pull-request";
-  const actions = new Set(entries.map(toolGroupAction));
+  const mediaKinds = new Set(entries.map((entry) => workEntryMedia(entry)?.kind));
+  const [mediaKind] = mediaKinds;
+  if (mediaKinds.size === 1 && mediaKind !== undefined) return mediaKind;
+  const actions = new Set(
+    entries.map((entry) => (workEntryMedia(entry) ? "read" : toolGroupAction(entry))),
+  );
   if (actions.size !== 1) return "mixed";
   const action = actions.values().next().value!;
   if (action !== "other") return action;

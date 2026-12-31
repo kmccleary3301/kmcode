@@ -66,6 +66,7 @@ import {
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   toolGroupSummaryKind,
+  workEntryMediaLabel,
   latestRunningWork,
   workEntriesViewedImages,
   type ToolGroupSummaryKind,
@@ -104,6 +105,7 @@ import {
   type OrchestrationV2UserMessageInputIntent,
   idleCompactionOf,
   isCompactionCommandMessage,
+  isOrchestrationV2WorkActive,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   classifyToolActivity,
@@ -112,9 +114,11 @@ import {
 } from "@t3tools/shared/toolActivity";
 import {
   dynamicToolTitle,
+  formatMediaToolLabel,
   formatReadToolLabel,
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivityCopy";
+import { toolMedia } from "@t3tools/shared/toolMedia";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { truncate } from "@t3tools/shared/String";
@@ -164,6 +168,8 @@ export interface ThreadFeedActivity {
     | "plan"
     | "document"
     | "image"
+    | "video"
+    | "audio"
     | "edit"
     | "eye"
     | "globe"
@@ -463,6 +469,8 @@ export function workEntryRowLabel(
       entry.itemType === "file_search" ? entry.label : formatSearchToolLabel(toolData, resolve);
     if (searchLabel) return searchLabel;
   }
+  const mediaLabel = workEntryMediaLabel(entry, resolve);
+  if (mediaLabel) return mediaLabel;
   if (isToolRead) {
     const [firstPath] = entry.changedFiles ?? collectToolFilePaths(entry.toolData);
     if (firstPath) {
@@ -730,6 +738,8 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
     }
   }
   if (item.type === "dynamic_tool") {
+    const media = toolMedia(item.toolName ?? undefined, item.input);
+    if (media) return media.kind;
     const classified = classifyToolActivity({
       itemType: "dynamic_tool_call",
       data: { toolName: item.toolName ?? undefined, input: item.input },
@@ -752,8 +762,6 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
       case "ast_edit":
       case "write":
         return "edit";
-      case "view_image":
-        return "image";
       case "grep":
       case "rg":
       case "find":
@@ -897,6 +905,9 @@ function itemSummary(
     case "link_request":
       return resolve(msg`Link ${{ target: linkRequestTargetName(item, resolve) }}`);
     case "dynamic_tool": {
+      const media = toolMedia(item.toolName ?? undefined, item.input);
+      if (media)
+        return formatMediaToolLabel(media, isOrchestrationV2WorkActive(item.status), resolve);
       const classified = classifyToolActivity({
         itemType: "dynamic_tool_call",
         data: { toolName: item.toolName ?? undefined, input: item.input },
@@ -1864,6 +1875,7 @@ function deriveThreadFeedRunFolds(
   resolve: M,
   retainedAnswerIds: ReadonlySet<string>,
   foldAgents: boolean,
+  settledRunMs?: Map<RunId, number>,
 ): ReadonlyMap<string, ThreadFeedRunFold> {
   const { groupsByRunId, runlessKey, wakeEntryIds } = groupFeedEntriesByRun(
     feed,
@@ -1949,18 +1961,22 @@ function deriveThreadFeedRunFolds(
     ];
     const elapsedMs = runSpans.reduce<number | null>((total, span, index) => {
       const nextStartIndex = runSpans[index + 1]?.startIndex;
+      if (latestRun?.runId === span.runId && latestRun.startedAt && latestRun.completedAt) {
+        const tookMs = computeElapsedMs(latestRun.startedAt, latestRun.completedAt);
+        if (tookMs !== null) settledRunMs?.set(span.runId, tookMs);
+        return total === null || tookMs === null ? null : total + tookMs;
+      }
       const spanMs =
-        latestRun?.runId === span.runId && latestRun.startedAt && latestRun.completedAt
-          ? computeElapsedMs(latestRun.startedAt, latestRun.completedAt)
-          : computeElapsedMs(
-              span.start,
-              nextStartIndex === undefined
-                ? runEnd
-                : (group.entries
-                    .slice(span.startIndex, nextStartIndex)
-                    .map(feedEntryEnd)
-                    .reduce<string | null>(maxIsoTimestamp, null) ?? span.start),
-            );
+        settledRunMs?.get(span.runId) ??
+        computeElapsedMs(
+          span.start,
+          nextStartIndex === undefined
+            ? runEnd
+            : (group.entries
+                .slice(span.startIndex, nextStartIndex)
+                .map(feedEntryEnd)
+                .reduce<string | null>(maxIsoTimestamp, null) ?? span.start),
+        );
       return total === null || spanMs === null ? null : total + spanMs;
     }, 0);
     const duration = elapsedMs === null ? null : formatDuration(elapsedMs, resolve);
@@ -2487,6 +2503,8 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): {
 }
 
 export interface ThreadFeedDisplay {
+  /** How long each run took by its own clock. Once another follows, only its entries are left. */
+  readonly settledRunMs?: Map<RunId, number> | undefined;
   /** Keep each step's identity as adjacent calls arrive and settle. */
   readonly individualToolRows?: boolean;
   readonly minimal?: boolean;
@@ -2802,6 +2820,7 @@ export function deriveThreadFeedPresentation(
         resolve,
         new Set([...finalAnswerIds(sourceFeed), ...foldRetainedAssistantIds]),
         display.hasSubagents === true,
+        display.settledRunMs,
       );
   const collapsedEntryIds = new Set<string>();
   for (const fold of foldsByAnchorId.values()) {

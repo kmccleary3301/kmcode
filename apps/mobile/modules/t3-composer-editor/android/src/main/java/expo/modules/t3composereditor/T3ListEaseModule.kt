@@ -92,6 +92,7 @@ class T3ListEaseModule : Module() {
       Prop("placedScale") { view: T3ListEaseView, value: Double -> view.placedScale = value.toFloat() }
       Prop("openingInset") { view: T3ListEaseView, value: Double -> view.openingInset = value }
       Prop("openingOffset") { view: T3ListEaseView, value: Double -> view.openingOffset = value }
+      Prop("replacements") { view: T3ListEaseView, value: Int -> view.replacements = value }
       Prop("jumping") { view: T3ListEaseView, value: Boolean -> view.jumping = value }
       Prop("feedEdge") { view: T3ListEaseView, tag: Int -> view.edgeTag = tag }
       Prop("cue") { view: T3ListEaseView, value: String? -> view.setCue(value) }
@@ -194,9 +195,33 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   private var leavingForEnd = false
   private var leftAt = 0L
 
-  /** When the first page took over from the bars, and where those ended. */
-  private var arrivedAt = 0L
+  /** How long the first page has been taking over from the bars, and where those stood. */
+  private var arriving = NOT_ARRIVING
   private var barsEnd = 0
+  private var barsSide = BARS_SIDE_DP * resources.displayMetrics.density
+
+  /** The page live rows took the place of. It goes out over them, so what both hold stands still. */
+  private var before: Bitmap? = null
+  private var beforeGone = 0L
+  private val beforePaint = Paint()
+  private var turning = false
+  var replacements = 0
+    set(value) {
+      if (value > field) {
+        turning = true
+        invalidate()
+      }
+      field = value
+    }
+
+  // The frames that lay out new rows can take as long as a fade, so a slow one counts as a short one.
+  private var drawnAt = 0L
+  private fun sinceDrawn(): Long {
+    val now = AnimationUtils.currentAnimationTimeMillis()
+    val passed = if (drawnAt == 0L) 0L else minOf(now - drawnAt, LONGEST_FRAME_MS)
+    drawnAt = now
+    return passed
+  }
 
   override fun dispatchDraw(canvas: Canvas) {
     val page = lastPage
@@ -205,24 +230,26 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       return
     }
     // The bars are gone before there is text to read through them.
-    val age = SystemClock.uptimeMillis() - arrivedAt
-    val shown = if (arrivedAt == 0L) 1f else
-      settle(maxOf(0L, age - BARS_WAIT_MS) * SETTLE_MS / ARRIVE_MS)
-    if (shown < 1f) {
-      val layer = canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (255 * shown).roundToInt())
-      super.dispatchDraw(canvas)
-      canvas.restoreToCount(layer)
-      drawBars(canvas, barsEnd, 1f - settle(age * SETTLE_MS / BARS_OUT_MS))
-      postInvalidateOnAnimation()
-      return
+    if (arriving != NOT_ARRIVING) {
+      arriving += sinceDrawn()
+      val shown = settle(maxOf(0L, arriving - BARS_WAIT_MS) * SETTLE_MS / ARRIVE_MS)
+      if (shown < 1f) {
+        val layer = canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (255 * shown).roundToInt())
+        super.dispatchDraw(canvas)
+        canvas.restoreToCount(layer)
+        drawBars(canvas, barsEnd, 1f - settle(arriving * SETTLE_MS / BARS_OUT_MS))
+        postInvalidateOnAnimation()
+        return
+      }
+      arriving = NOT_ARRIVING
     }
-    arrivedAt = 0L
     // The list may contain the old reading position while a measured
     // scroll is outstanding. Never mix it with the placement feedback.
     if (!changingScale || gap.isEmpty) {
       super.dispatchDraw(canvas)
       drawVeil(canvas)
     }
+    drawBefore(canvas)
     leaving?.let {
       it.draw(canvas, left)
       return
@@ -233,6 +260,22 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     if (crop && page != null) canvas.drawBitmap(page, 0f, 0f, null)
     else drawBars(canvas, gap.bottom, 1f)
     canvas.restoreToCount(save)
+  }
+
+  private fun drawBefore(canvas: Canvas) {
+    val page = before ?: return
+    beforeGone += sinceDrawn()
+    val gone = settle(beforeGone * SETTLE_MS / REPLACE_MS)
+    if (gone >= 1f) {
+      before = null
+      return
+    }
+    beforePaint.alpha = 255 - (255 * gone).roundToInt()
+    val save = canvas.save()
+    canvas.clipRect(0f, (topInset * resources.displayMetrics.density).toFloat(), width.toFloat(), height.toFloat())
+    canvas.drawBitmap(page, 0f, 0f, beforePaint)
+    canvas.restoreToCount(save)
+    postInvalidateOnAnimation()
   }
 
   /** What stands over the composer has no ground of its own, so rows on their way up from
@@ -249,23 +292,23 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     canvas.restore()
   }
 
-  // Match OpeningBars even when the JS thread cannot mount a placeholder.
+  // Match OpeningBars, a rem being 14, even when the JS thread cannot mount a placeholder.
   private fun drawBars(canvas: Canvas, end: Int, strength: Float) {
     val dp = resources.displayMetrics.density
-    val left = 20 * dp
+    val left = barsSide
     val span = width - 2 * left
     val bottom = end - 20 * dp
     bars.color = barColor
     bars.alpha = (26 * strength).roundToInt()
-    fun bar(y: Int, fraction: Float) {
+    fun bar(y: Float, fraction: Float) {
       val top = bottom - y * dp
-      canvas.drawRoundRect(left, top, left + span * fraction, top + 12 * dp, 6 * dp, 6 * dp, bars)
+      canvas.drawRoundRect(left, top, left + span * fraction, top + 10.5f * dp, 5.25f * dp, 5.25f * dp, bars)
     }
-    canvas.drawRoundRect(left + span * .4f, bottom - 124 * dp, width - left, bottom - 84 * dp,
-      16 * dp, 16 * dp, bars)
-    bar(60, .8f)
-    bar(36, 1f)
-    bar(12, 2f / 3f)
+    canvas.drawRoundRect(left + span * .4f, bottom - 108.5f * dp, width - left, bottom - 73.5f * dp,
+      14 * dp, 14 * dp, bars)
+    bar(52.5f, .8f)
+    bar(31.5f, 1f)
+    bar(10.5f, 2f / 3f)
   }
 
   private fun retainPage(): Boolean {
@@ -382,7 +425,9 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
         val last = (cover as? ViewGroup)?.getChildAt(cover.childCount - 1)
         if (!replaces && last != null && barColor != 0 && ValueAnimator.areAnimatorsEnabled()) {
           barsEnd = last.bottom + (20 * scale).roundToInt()
-          arrivedAt = now
+          barsSide = last.left.toFloat()
+          arriving = 0L
+          drawnAt = 0L
           invalidate()
         }
       }
@@ -392,7 +437,9 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     gap.setEmpty()
     val folding = disclosure?.tall == true && glides()
     val stale = holdPage && !crop
-    val waiting = !ready && !dragging && !expired && !pageBounds.isEmpty && leaving == null &&
+    if (turning && (pageBounds.isEmpty || dragging || !following || leaving != null ||
+        flights.isNotEmpty() || !ValueAnimator.areAnimatorsEnabled())) turning = false
+    val waiting = (!ready || (turning && lastPage == null)) && !dragging && !expired && !pageBounds.isEmpty && leaving == null &&
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && appContext.currentActivity?.window != null
     // A send can already be painting above an initially empty list. Once
     // there was a page to retain, its deadline still applies during sends.
@@ -408,6 +455,14 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     rows.waiting = waiting
     if (oldTop != gap.top || oldBottom != gap.bottom) invalidate()
     if (holdPage) return retainPage()
+    if (turning && lastPage != null) {
+      before = lastPage
+      beforeGone = 0L
+      arriving = NOT_ARRIVING
+      drawnAt = 0L
+      invalidate()
+    }
+    turning = false
     lastPage = null
     if (!ready) {
       pageBounds.setEmpty()
@@ -893,6 +948,9 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     watchedUntil = 0L
     follow(null)
     lastPage = null
+    before = null
+    turning = false
+    arriving = NOT_ARRIVING
     pageBounds.setEmpty()
     removeCallbacks(letGo)
     heldSince = 0L
@@ -908,6 +966,10 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     const val ARRIVE_MS = 220L
     const val BARS_OUT_MS = 140L
     const val BARS_WAIT_MS = 50L
+    const val BARS_SIDE_DP = 16f
+    const val NOT_ARRIVING = -1L
+    const val REPLACE_MS = 320L
+    const val LONGEST_FRAME_MS = 34L
     /** The rows at the end mount within a few frames. The message must not seem stuck. */
     const val LEAVE_WAIT_MS = 250L
     /** A page passes on the way to the end. A message that brings it along keeps its own time. */

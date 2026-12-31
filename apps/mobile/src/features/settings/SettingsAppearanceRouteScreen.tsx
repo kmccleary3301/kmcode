@@ -26,6 +26,7 @@ import { TerminalAppearanceSection } from "./appearance/sections/TerminalAppeara
 import { TextAppearanceSection } from "./appearance/sections/TextAppearanceSection";
 import { ThemeAppearanceSection } from "./appearance/sections/ThemeAppearanceSection";
 import { ToolCallsAppearanceSection } from "./appearance/sections/ToolCallsAppearanceSection";
+import { ThinkingIconSection } from "./appearance/sections/ThinkingIconSection";
 import { TranscriptAppearanceSection } from "./appearance/sections/TranscriptAppearanceSection";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -174,6 +175,7 @@ export function AppearanceTranscriptPage() {
   return (
     <AppearancePage title={gt`Transcript`}>
       <TranscriptAppearanceSection />
+      <ThinkingIconSection />
       <ToolCallsAppearanceSection />
     </AppearancePage>
   );

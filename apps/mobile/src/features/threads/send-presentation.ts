@@ -1,6 +1,8 @@
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   adjacentAssistantReply,
+  type AgentWait,
+  type PendingFoldFeedEntry,
   type PendingThreadFeedEntry,
   type ThreadFeedRow,
 } from "./pending-thread-feed";
@@ -227,6 +229,7 @@ export class SendPresentation {
     unconfirmed: string,
     runningId: string | null = null,
     settledId: string | null = null,
+    agent: AgentWait | null = null,
   ): readonly ThreadFeedRow[] {
     if (!this.attempts.size) return rows;
     const local: Prompt[] = [];
@@ -267,6 +270,24 @@ export class SendPresentation {
     const status = prompt.message.projectedItem?.item.status;
     if (status === "cancelled" || status === "failed") return result;
     const suffix = result.slice(index + 1);
+    // One line stands for all of the wait, from the send until the agent has started.
+    const line = (shown: boolean, says: AgentWait) => {
+      const wait: PendingFoldFeedEntry = {
+        type: "pending-fold",
+        id: "delivery:" + prompt.id,
+        messageId: prompt.id,
+        createdAt: prompt.createdAt,
+        ...(shown ? { ...says, since: attempt.started } : { reserve: true }),
+      };
+      return [...result.slice(0, index + 1), wait];
+    };
+    const start = suffix[0];
+    if (start?.type === "pending-fold" && start.label !== undefined)
+      return line(attempt.late === true || attempt.received, {
+        label: start.label,
+        driver: start.driver,
+        starting: start.starting,
+      });
     // A reply delivered whole can be the first half of a single provider
     // update. While the run still shows its opening wait, let the next item
     // or the end of the turn replace that wait. Never interrupt a live stream,
@@ -330,17 +351,16 @@ export class SendPresentation {
         },
       ];
     }
-    const label = attempt.unconfirmed ? unconfirmed : sending;
-    return [
-      ...result.slice(0, index + 1),
-      {
-        type: "pending-fold",
-        id: "delivery:" + prompt.id,
-        messageId: prompt.id,
-        createdAt: prompt.createdAt,
-        ...(attempt.late ? { label } : { reserve: true }),
-      },
-    ];
+    // Once the server has it, what is left to wait for is the agent.
+    const saved =
+      prompt.message.projectedItem !== undefined ||
+      ("acknowledged" in prompt && prompt.acknowledged === true);
+    return line(
+      attempt.late === true,
+      saved && agent
+        ? agent
+        : { label: attempt.unconfirmed ? unconfirmed : sending, driver: undefined },
+    );
   }
 
   // Capture the burst once, before virtualized cells mount. Never pace a buffered answer again.

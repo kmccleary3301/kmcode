@@ -15,7 +15,7 @@ import { useMobileMotion } from "../../components/ui/Motion";
 
 import { InkPressable, RowPressable } from "../../components/ui/RowPressable";
 import type { SendPresentation } from "./send-presentation";
-import { TranscriptBody, TranscriptCaret } from "./work-log-layout";
+import { StepRail, TranscriptBody, TranscriptCaret } from "./work-log-layout";
 
 export function useTodoProgress(tasks: readonly NativeTodoTask[]) {
   const gt = useGT();
@@ -119,7 +119,49 @@ function Phase({ phase, live }: { phase: NativeTodoPlan["phases"][number]; live:
   );
 }
 
+function finishedStart(tasks: readonly NativeTodoTask[]) {
+  const open = tasks.findIndex((task) => task.status !== "completed");
+  return open >= 2 ? open : 0;
+}
+
+/** The finished start of a list as one line that opens to it. */
+function FinishedTodos({ tasks }: { tasks: readonly NativeTodoTask[] }) {
+  const gt = useGT();
+  const [open, setOpen] = useState(false);
+  return (
+    <View>
+      <InkPressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)}
+        hitSlop={8}
+        contentClassName="min-h-[28px] flex-row items-center gap-2"
+      >
+        <SymbolView
+          name="checkmark.circle"
+          size={14}
+          tintColorClassName="accent-foreground-muted"
+        />
+        <Text className="text-xs tabular-nums text-foreground-muted">
+          {gt`${{ count: tasks.length }} completed`}
+        </Text>
+        <TranscriptCaret expanded={open} right />
+      </InkPressable>
+      <TranscriptBody open={open}>
+        <View className="pt-1 pb-1.5">
+          <StepRail>
+            <TodoRows tasks={tasks} live={false} />
+          </StepRail>
+        </View>
+      </TranscriptBody>
+    </View>
+  );
+}
+
 export function TodoDetails({ plan, live }: PromptPlan) {
+  // Work that finishes while the list is up stays in its place.
+  const [finishedAtMount] = useState(() => finishedStart(plan.tasks));
+  const finished = Math.min(finishedAtMount, finishedStart(plan.tasks));
   return (
     <View className="gap-1.5">
       {plan.explanation ? (
@@ -128,7 +170,10 @@ export function TodoDetails({ plan, live }: PromptPlan) {
         </Text>
       ) : null}
       {plan.kind === "flat" ? (
-        <TodoRows tasks={plan.tasks} live={live} />
+        <>
+          {finished > 0 ? <FinishedTodos tasks={plan.tasks.slice(0, finished)} /> : null}
+          <TodoRows tasks={plan.tasks.slice(finished)} live={live} />
+        </>
       ) : (
         plan.phases.map((phase, i) => (
           <Phase

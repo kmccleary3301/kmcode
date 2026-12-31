@@ -15,6 +15,7 @@ import { Button } from "../../components/ui/Button";
 import { TodoDetails } from "./ThreadTodoPanel";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import {
+  StepRail,
   TranscriptBody,
   TranscriptCaret,
   WorkLogLabel,
@@ -95,6 +96,7 @@ import {
 import { EdgeFadeScroll } from "../../components/ui/EdgeFadeScroll";
 import { AppText as Text, type AppTextProps } from "../../components/ui/AppText";
 import { T3Wordmark } from "../../components/T3Wordmark";
+import { AgentStepIcon, ThinkingIcon, type AgentStepGlyph } from "./AgentStepIcon";
 import { BrowserAppIcon } from "./BrowserAppIcon";
 import { useAppActive } from "../../lib/appState";
 import { cn } from "../../lib/cn";
@@ -118,7 +120,8 @@ import {
   turnItemOutputImages,
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
-import { useTurnItemDetail } from "../../state/queries";
+import { useDeadlinePassed } from "../../lib/clock";
+import { useDebouncedValue, useTurnItemDetail } from "../../state/queries";
 import {
   resolveThreadWorkGroupInitialScroll,
   type ThreadWorkGroupScrollPosition,
@@ -153,12 +156,16 @@ import { useLinkedEnvironments } from "../../state/peerLinks";
 import { WorkShimmer } from "./WorkShimmer";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { subagentNotificationLabel } from "./threadAgentsPresentation";
+import { agentReturnStep, subagentNotificationLabel } from "./threadAgentsPresentation";
+import { AgentReturnFooter, AgentReturnMark, useAgentAnswer } from "./SubagentRow";
+import { subagentCardElapsed } from "./subagent-card-presentation";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import {
   CLOCK_IN,
   DETAIL_IN,
   DisclosureTurn,
   useMobileMotion,
+  FADE_IN,
   FADE_OUT,
   MotionSwap,
   STEP_SLIDE,
@@ -177,6 +184,7 @@ const SHIMMER_ICON_AND_GAP_WIDTH = 30;
 export const THREAD_DISCLOSURE_TRANSITION_MS = MOBILE_MOTION.enter;
 type WorkContentIcon =
   | AppSymbolName
+  | AgentStepGlyph
   | "browser"
   | "computer"
   | "device"
@@ -193,6 +201,15 @@ function WorkLogIcon(props: {
   if (props.icon === "t3-code") {
     return (
       <T3Wordmark height={7} {...(colorClassName ? { colorClassName } : { color: props.color })} />
+    );
+  }
+  if (props.icon === "thinking" || props.icon === "video" || props.icon === "audio") {
+    return (
+      <AgentStepIcon
+        glyph={props.icon}
+        size={16}
+        {...(colorClassName ? { colorClassName } : { color: props.color })}
+      />
     );
   }
   if (props.icon === "computer") {
@@ -374,7 +391,11 @@ function workRowSymbolName(icon: ThreadFeedActivity["icon"]): WorkContentIcon {
     case "document":
       return "doc.text";
     case "image":
-      return "photo";
+    case "eye":
+      return { ios: "eye", android: "visibility" };
+    case "video":
+    case "audio":
+      return icon;
     case "command":
       return { ios: "terminal", android: "terminal" };
     case "computer":
@@ -383,8 +404,6 @@ function workRowSymbolName(icon: ThreadFeedActivity["icon"]): WorkContentIcon {
       return "chevron.left.forwardslash.chevron.right";
     case "edit":
       return { ios: "square.and.pencil", android: "edit" };
-    case "eye":
-      return { ios: "eye", android: "visibility" };
     case "globe":
       return { ios: "globe", android: "public" };
     case "search":
@@ -1100,6 +1119,33 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     !hasAgentTarget || item.type !== "notification"
       ? null
       : subagentNotificationLabel(notifiedAgent, item.outcome, messages);
+  const locale = useFormattingLocale();
+  const agentReturn =
+    minimal && hasAgentTarget && item.type === "notification"
+      ? agentReturnStep(
+          notifiedAgent,
+          item.outcome,
+          notifiedAgent?.completedAt
+            ? subagentCardElapsed([notifiedAgent], 0, messages, locale)
+            : null,
+          messages,
+        )
+      : null;
+  const agentAnswers = agentReturn !== null && !!notifiedAgent?.result?.trim();
+  const { answer: agentAnswer, ready: agentReady } = useAgentAnswer(
+    props.environmentId,
+    agentAnswers ? notifiedAgent : null,
+    expanded,
+  );
+  const agentThreadId = notifiedSubagentThreadId ?? notifiedAgent?.childThreadId ?? undefined;
+  const opensAgent = notifiedSubagentThreadId !== undefined && !agentAnswers;
+  const openAgent = () => {
+    if (agentThreadId === undefined) return;
+    openLinkedThread({
+      environmentId: String(props.environmentId),
+      threadId: String(agentThreadId),
+    });
+  };
 
   const canSignInToMcp = useAtomValue(
     threadEnvironment.mcpSignInStart.permissionAtom(props.environmentId),
@@ -1272,8 +1318,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   // A sign-in notice opens its sheet instead; a nested button would be out of VoiceOver's reach.
   const todo = minimal ? readNativeTodoPlan(shownItem) : null;
   const canExpand =
-    (row.canExpand || todo !== null) &&
-    notifiedSubagentThreadId === undefined &&
+    (row.canExpand || todo !== null || agentAnswers) &&
+    !opensAgent &&
     !opensMcpSignIn &&
     !(
       minimal &&
@@ -1371,15 +1417,18 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     Boolean(work || call || fullDetail || fetchedOutput || streamsOutput);
   const toolPresentation = resolveWorkEntryToolPresentation(workEntry, undefined, messages);
   const answer = workEntry.questionAnswer;
-  const step = workEntryStep(
-    fetchedItem && workEntry.itemType === "dynamic_tool"
-      ? { ...workEntry, structuredPayload: fetchedItem }
-      : workEntry,
-    messages,
-    { workspaceRoot: props.workspaceRoot, threadTitle: readTitle, work },
-  );
+  const step =
+    agentReturn ??
+    workEntryStep(
+      fetchedItem && workEntry.itemType === "dynamic_tool"
+        ? { ...workEntry, structuredPayload: fetchedItem }
+        : workEntry,
+      messages,
+      { workspaceRoot: props.workspaceRoot, threadTitle: readTitle, work },
+    );
   const file = props.file;
   const previewText =
+    agentReturn?.label ??
     agentLabel ??
     (minimal && shownItem.type === "todo_list" ? gt`Updated plan` : undefined) ??
     step?.label ??
@@ -1426,7 +1475,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       : minimal && row.lifecycleStatus === "stopped"
         ? "stop.fill"
         : reasoning
-          ? "brain"
+          ? "thinking"
           : work
             ? workRowSymbolName(row.icon)
             : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
@@ -1434,11 +1483,13 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const sourced = Boolean(toolIcon) && !step?.failed && !(minimal && (failed || todo || work));
   const glyph = working
     ? "working"
-    : sourced
-      ? "source"
-      : typeof icon === "object"
-        ? icon.android
-        : icon;
+    : agentReturn && !failed
+      ? "agent"
+      : sourced
+        ? "source"
+        : typeof icon === "object"
+          ? icon.android
+          : icon;
   const inline = Boolean(step) && hugs && !terminal && !commandNotice;
   const object = step?.path ? fileBaseName(step.path) : step?.object;
   const folder = minimal ? undefined : file?.folder || step?.folder;
@@ -1495,11 +1546,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             ) : null
           }
           accessibilityRole={
-            notifiedSubagentThreadId !== undefined
-              ? "link"
-              : canExpand || opensMcpSignIn
-                ? "button"
-                : undefined
+            opensAgent ? "link" : canExpand || opensMcpSignIn ? "button" : undefined
           }
           accessibilityLabel={
             failed && !step
@@ -1511,7 +1558,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                   : accessiblePreview
           }
           accessibilityHint={
-            notifiedSubagentThreadId !== undefined
+            opensAgent
               ? gt`Opens this agent's thread. Long press to copy.`
               : opensMcpSignIn
                 ? gt`Opens the sign-in. Long press to copy.`
@@ -1523,11 +1570,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           }
           accessibilityState={canExpand ? { expanded } : undefined}
           onPress={() => {
-            if (notifiedSubagentThreadId !== undefined) {
-              openLinkedThread({
-                environmentId: String(props.environmentId),
-                threadId: String(notifiedSubagentThreadId),
-              });
+            if (opensAgent) {
+              openAgent();
               return;
             }
             if (opensMcpSignIn) {
@@ -1570,6 +1614,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                       size={16}
                       tintColorClassName="accent-primary-text"
                     />
+                  ) : shown === "agent" && notifiedAgent ? (
+                    <AgentReturnMark environmentId={props.environmentId} agent={notifiedAgent} />
                   ) : toolIcon && shown === "source" ? (
                     <ToolActivityIconView
                       environmentId={props.environmentId}
@@ -1745,9 +1791,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           (canExpand && expanded) ? (
             <View
               className={
-                stack
-                  ? "max-w-[46%] items-end gap-1"
-                  : cn("shrink-0 flex-row items-center gap-1", hugs && "grow")
+                stack ? "max-w-[46%] items-end gap-1" : "shrink-0 flex-row items-center gap-1"
               }
             >
               {inline ? null : outcome}
@@ -1792,7 +1836,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               ) : null}
               {minimal ? (
                 canExpand && expanded ? (
-                  <Animated.View entering={reduced ? undefined : CLOCK_IN} className="ms-auto">
+                  <Animated.View entering={reduced ? undefined : CLOCK_IN}>
                     <TranscriptCaret expanded />
                   </Animated.View>
                 ) : null
@@ -1819,26 +1863,37 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           />
         ) : null}
 
-        <TranscriptBody open={expanded} enabled={minimal}>
-          {expanded &&
-          (todo ||
-            reasoning ||
-            work ||
-            fullDetail ||
-            call ||
-            fileChange ||
-            fetchedOutput ||
-            viewedImagePath ||
-            outputImages.length > 0 ||
-            row.workEntry.questionAnswer) ? (
+        <TranscriptBody open={expanded && agentReady} enabled={minimal}>
+          {agentAnswers ? (
+            expanded && notifiedAgent ? (
+              <View className="pt-[4px] pb-[8px]">
+                <StepRail>
+                  {agentAnswer ? props.renderReasoning(agentAnswer, { streaming: false }) : null}
+                  <AgentReturnFooter
+                    at={row.createdAt}
+                    agent={notifiedAgent}
+                    onOpen={agentThreadId === undefined ? undefined : openAgent}
+                  />
+                </StepRail>
+              </View>
+            ) : null
+          ) : expanded &&
+            (todo ||
+              reasoning ||
+              work ||
+              fullDetail ||
+              call ||
+              fileChange ||
+              fetchedOutput ||
+              viewedImagePath ||
+              outputImages.length > 0 ||
+              row.workEntry.questionAnswer) ? (
             <Animated.View
               entering={minimal ? undefined : DETAIL_IN}
               exiting={minimal ? undefined : FADE_OUT}
               className={
                 minimal
-                  ? reasoning || todo || viewedImagePath
-                    ? "ps-[24px] pt-[4px] pb-[8px]"
-                    : "pt-[4px] pb-[8px]"
+                  ? "pt-[4px] pb-[8px]"
                   : reasoning
                     ? "ml-7 py-1"
                     : terminal
@@ -1846,219 +1901,221 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                       : "px-2 pb-2 pt-0.5"
               }
             >
-              {todo ? <TodoDetails plan={todo} live={row.live === true} /> : null}
-              {history ? (
-                <QuestionAnswerHistory
-                  environmentId={props.environmentId}
-                  entries={history.entries}
-                />
-              ) : null}
-              {viewedImagePath ? (
-                <View className={minimal ? undefined : "pb-1.5"}>
-                  {props.renderImage(
-                    viewedImagePath,
-                    workEntryViewedImageDimensions(row.workEntry),
-                  )}
-                </View>
-              ) : null}
-              <FilePreviewGallery
-                value={outputImages.map((resource) => ({
-                  kind: "image",
-                  environmentId: props.environmentId,
-                  resource,
-                }))}
-              >
-                {outputImages.map((resource) => (
-                  <View key={resource.index} className="pb-1.5">
-                    <ThreadMarkdownImage
-                      environmentId={props.environmentId}
-                      resource={resource}
-                      alt={null}
-                      onPressPreview={props.onPressPreview}
-                    />
+              <StepRail enabled={minimal}>
+                {todo ? <TodoDetails plan={todo} live={row.live === true} /> : null}
+                {history ? (
+                  <QuestionAnswerHistory
+                    environmentId={props.environmentId}
+                    entries={history.entries}
+                  />
+                ) : null}
+                {viewedImagePath ? (
+                  <View className={minimal ? undefined : "pb-1.5"}>
+                    {props.renderImage(
+                      viewedImagePath,
+                      workEntryViewedImageDimensions(row.workEntry),
+                    )}
                   </View>
-                ))}
-              </FilePreviewGallery>
-              {fileChange === null ? null : hasThreadFileChangeContent(fileChange) ? (
-                <ThreadFileChangeDiff item={fileChange} />
-              ) : fetchedDetail.data === null && fetchedDetail.error === null ? (
-                <FileChangeNote>{gt`Loading changes…`}</FileChangeNote>
-              ) : (
-                <ThreadFileTurnDiff
-                  item={fileChange}
-                  threadRef={
-                    props.detailRef?.threadId === row.projectedItem.sourceThreadId
-                      ? props.detailRef
-                      : null
-                  }
-                />
-              )}
-              <View
-                className={
-                  onOutputSurface
-                    ? minimal
-                      ? "rounded-[8px] bg-subtle px-[12px] py-[10px]"
-                      : "rounded-[14px] bg-subtle px-3 py-2.5"
-                    : undefined
-                }
-              >
-                {fileChange || todo ? null : (
-                  <EdgeFadeScroll
-                    directionalLockEnabled
-                    showsVerticalScrollIndicator
-                    className="max-h-60"
-                    contentContainerStyle={{ paddingRight: 8 }}
-                  >
-                    {work ? (
-                      <JobList
-                        work={work}
-                        minimal={minimal}
+                ) : null}
+                <FilePreviewGallery
+                  value={outputImages.map((resource) => ({
+                    kind: "image",
+                    environmentId: props.environmentId,
+                    resource,
+                  }))}
+                >
+                  {outputImages.map((resource) => (
+                    <View key={resource.index} className="pb-1.5">
+                      <ThreadMarkdownImage
                         environmentId={props.environmentId}
-                        iconColor={props.iconSubtleColor}
+                        resource={resource}
+                        alt={null}
+                        onPressPreview={props.onPressPreview}
                       />
-                    ) : null}
-                    {step?.intent ? (
-                      <Text className="mb-1 text-xs text-foreground-muted">{step.intent}</Text>
-                    ) : null}
-                    {work?.kind === "completion" ||
-                    (work?.kind === "wait" && work.jobs.length > 0) ? null : reasoningText !==
-                      null ? (
-                      <>
-                        {reasoningText
-                          ? props.renderReasoning(reasoningText, {
-                              streaming: liveReasoningText !== null && fetchedReasoning === null,
-                            })
-                          : null}
-                        {reasoningStatus ? (
-                          <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
-                            {reasoningStatus}
-                          </Text>
-                        ) : null}
-                      </>
-                    ) : call ? (
-                      [
-                        call.command ? (
-                          <CommandCodeText
-                            key="command"
-                            command={call.command}
-                            theme={props.themeAppearance}
-                          />
-                        ) : null,
-                        ...(call.args ?? []).map((argument) => {
-                          const { key, text, inlineJson } = argument;
-                          const language = toolArgumentLanguage(
-                            argument,
-                            shownItem.type === "dynamic_tool" ? shownItem : undefined,
-                          );
-                          const value = language ? (
-                            <ToolCodeText
-                              code={text}
-                              language={language}
+                    </View>
+                  ))}
+                </FilePreviewGallery>
+                {fileChange === null ? null : hasThreadFileChangeContent(fileChange) ? (
+                  <ThreadFileChangeDiff item={fileChange} />
+                ) : fetchedDetail.data === null && fetchedDetail.error === null ? (
+                  <FileChangeNote>{gt`Loading changes…`}</FileChangeNote>
+                ) : (
+                  <ThreadFileTurnDiff
+                    item={fileChange}
+                    threadRef={
+                      props.detailRef?.threadId === row.projectedItem.sourceThreadId
+                        ? props.detailRef
+                        : null
+                    }
+                  />
+                )}
+                <View
+                  className={
+                    onOutputSurface
+                      ? minimal
+                        ? "rounded-[8px] bg-subtle px-[12px] py-[10px]"
+                        : "rounded-[14px] bg-subtle px-3 py-2.5"
+                      : undefined
+                  }
+                >
+                  {fileChange || todo ? null : (
+                    <EdgeFadeScroll
+                      directionalLockEnabled
+                      showsVerticalScrollIndicator
+                      className="max-h-60"
+                      contentContainerStyle={{ paddingRight: 8 }}
+                    >
+                      {work ? (
+                        <JobList
+                          work={work}
+                          minimal={minimal}
+                          environmentId={props.environmentId}
+                          iconColor={props.iconSubtleColor}
+                        />
+                      ) : null}
+                      {step?.intent ? (
+                        <Text className="mb-1 text-xs text-foreground-muted">{step.intent}</Text>
+                      ) : null}
+                      {work?.kind === "completion" ||
+                      (work?.kind === "wait" && work.jobs.length > 0) ? null : reasoningText !==
+                        null ? (
+                        <>
+                          {reasoningText
+                            ? props.renderReasoning(reasoningText, {
+                                streaming: liveReasoningText !== null && fetchedReasoning === null,
+                              })
+                            : null}
+                          {reasoningStatus ? (
+                            <Text className="mt-1 font-mono text-2xs leading-normal text-foreground-muted">
+                              {reasoningStatus}
+                            </Text>
+                          ) : null}
+                        </>
+                      ) : call ? (
+                        [
+                          call.command ? (
+                            <CommandCodeText
+                              key="command"
+                              command={call.command}
                               theme={props.themeAppearance}
                             />
-                          ) : (
-                            text
-                          );
-                          return language && !inlineJson ? (
-                            <View key={key}>
-                              <Text className="font-mono text-2xs leading-normal text-foreground-muted">
-                                {key}
-                              </Text>
-                              {value}
-                            </View>
-                          ) : (
-                            <Text
-                              key={key}
-                              selectable
-                              className="font-mono text-2xs leading-normal text-foreground"
-                            >
-                              {key} {value}
-                            </Text>
-                          );
-                        }),
-                        call.argsText,
-                      ]
-                        .filter((line) => Boolean(line))
-                        .map(
-                          (line, index) =>
-                            /* oxlint-disable react/no-array-index-key -- Log lines are stateless positions within this output. */ typeof line ===
-                            "string" ? (
+                          ) : null,
+                          ...(call.args ?? []).map((argument) => {
+                            const { key, text, inlineJson } = argument;
+                            const language = toolArgumentLanguage(
+                              argument,
+                              shownItem.type === "dynamic_tool" ? shownItem : undefined,
+                            );
+                            const value = language ? (
+                              <ToolCodeText
+                                code={text}
+                                language={language}
+                                theme={props.themeAppearance}
+                              />
+                            ) : (
+                              text
+                            );
+                            return language && !inlineJson ? (
+                              <View key={key}>
+                                <Text className="font-mono text-2xs leading-normal text-foreground-muted">
+                                  {key}
+                                </Text>
+                                {value}
+                              </View>
+                            ) : (
                               <Text
-                                key={`${index}:${line}`}
+                                key={key}
                                 selectable
                                 className="font-mono text-2xs leading-normal text-foreground"
                               >
-                                {isJsonToolText(line) ? (
-                                  <ToolCodeText
-                                    code={line}
-                                    language="json"
-                                    theme={props.themeAppearance}
-                                  />
-                                ) : (
-                                  line
-                                )}
+                                {key} {value}
                               </Text>
-                            ) : (
-                              line
-                            ) /* oxlint-enable react/no-array-index-key */,
-                        )
-                    ) : fullDetail ? (
-                      <Text
-                        selectable
-                        className="font-mono text-2xs leading-normal text-foreground-muted"
-                      >
-                        {isJsonToolText(fullDetail) ? (
-                          <ToolCodeText
-                            code={fullDetail}
-                            language="json"
-                            theme={props.themeAppearance}
-                          />
-                        ) : (
-                          fullDetail
-                        )}
-                      </Text>
-                    ) : null}
-                    {fetchedOutput &&
-                    !(work?.kind === "wait" && work.jobs.length > 0 && !fetchedDetail.error) ? (
-                      <Text
-                        selectable
-                        className={cn(
-                          "font-mono text-2xs leading-normal text-foreground-muted",
-                          (!call || call.command || call.args || call.argsText) && "mt-1.5",
-                        )}
-                      >
-                        {isJsonToolText(fetchedOutput) ? (
-                          <ToolCodeText
-                            code={fetchedOutput}
-                            language="json"
-                            theme={props.themeAppearance}
-                          />
-                        ) : (
-                          fetchedOutput
-                        )}
-                      </Text>
-                    ) : null}
-                    {streamsOutput ? null : exitLine}
-                  </EdgeFadeScroll>
-                )}
-                {!streamsOutput &&
-                shownItem.type === "command_execution" &&
-                shownItem.savedOutputPath !== undefined ? (
-                  <CommandOutputNotice path={shownItem.savedOutputPath} />
-                ) : null}
-                {streamsOutput ? (
-                  <>
-                    <ThreadCommandOutput
-                      environmentId={props.environmentId}
-                      threadId={row.projectedItem.sourceThreadId}
-                      itemId={row.projectedItem.sourceItemId}
-                      running={row.lifecycleStatus === "inProgress"}
-                      themeAppearance={props.themeAppearance}
-                    />
-                    {exitLine}
-                  </>
-                ) : null}
-              </View>
+                            );
+                          }),
+                          call.argsText,
+                        ]
+                          .filter((line) => Boolean(line))
+                          .map(
+                            (line, index) =>
+                              /* oxlint-disable react/no-array-index-key -- Log lines are stateless positions within this output. */ typeof line ===
+                              "string" ? (
+                                <Text
+                                  key={`${index}:${line}`}
+                                  selectable
+                                  className="font-mono text-2xs leading-normal text-foreground"
+                                >
+                                  {isJsonToolText(line) ? (
+                                    <ToolCodeText
+                                      code={line}
+                                      language="json"
+                                      theme={props.themeAppearance}
+                                    />
+                                  ) : (
+                                    line
+                                  )}
+                                </Text>
+                              ) : (
+                                line
+                              ) /* oxlint-enable react/no-array-index-key */,
+                          )
+                      ) : fullDetail ? (
+                        <Text
+                          selectable
+                          className="font-mono text-2xs leading-normal text-foreground-muted"
+                        >
+                          {isJsonToolText(fullDetail) ? (
+                            <ToolCodeText
+                              code={fullDetail}
+                              language="json"
+                              theme={props.themeAppearance}
+                            />
+                          ) : (
+                            fullDetail
+                          )}
+                        </Text>
+                      ) : null}
+                      {fetchedOutput &&
+                      !(work?.kind === "wait" && work.jobs.length > 0 && !fetchedDetail.error) ? (
+                        <Text
+                          selectable
+                          className={cn(
+                            "font-mono text-2xs leading-normal text-foreground-muted",
+                            (!call || call.command || call.args || call.argsText) && "mt-1.5",
+                          )}
+                        >
+                          {isJsonToolText(fetchedOutput) ? (
+                            <ToolCodeText
+                              code={fetchedOutput}
+                              language="json"
+                              theme={props.themeAppearance}
+                            />
+                          ) : (
+                            fetchedOutput
+                          )}
+                        </Text>
+                      ) : null}
+                      {streamsOutput ? null : exitLine}
+                    </EdgeFadeScroll>
+                  )}
+                  {!streamsOutput &&
+                  shownItem.type === "command_execution" &&
+                  shownItem.savedOutputPath !== undefined ? (
+                    <CommandOutputNotice path={shownItem.savedOutputPath} />
+                  ) : null}
+                  {streamsOutput ? (
+                    <>
+                      <ThreadCommandOutput
+                        environmentId={props.environmentId}
+                        threadId={row.projectedItem.sourceThreadId}
+                        itemId={row.projectedItem.sourceItemId}
+                        running={row.lifecycleStatus === "inProgress"}
+                        themeAppearance={props.themeAppearance}
+                      />
+                      {exitLine}
+                    </>
+                  ) : null}
+                </View>
+              </StepRail>
             </Animated.View>
           ) : null}
         </TranscriptBody>
@@ -2090,7 +2147,7 @@ export function ThreadWorkGroupToggle(props: {
   readonly iconSubtleColor: import("react-native").ColorValue;
   readonly summary: string;
   readonly summaryKind: ToolGroupSummaryKind;
-  readonly summaryToolIcon?: "browser" | "device" | "t3-code" | "pull-request" | "brain";
+  readonly summaryToolIcon?: "browser" | "device" | "t3-code" | "pull-request";
   readonly themeAppearance: "light" | "dark";
   readonly toolSurface?: import("@t3tools/contracts/providerRuntime").ToolActivitySurface;
   readonly toolIcon?: ToolActivityIcon;
@@ -2133,7 +2190,7 @@ export function ThreadWorkGroupToggle(props: {
           className="flex-row items-start gap-1.5 rounded-md px-0.5 active:bg-subtle"
         >
           <WorkLogIconSlot>
-            <WorkLogIcon icon="brain" color={props.iconSubtleColor} />
+            <WorkLogIcon icon="thinking" color={props.iconSubtleColor} />
           </WorkLogIconSlot>
           <Text
             selectable={false}
@@ -2272,9 +2329,11 @@ export function ThreadThinkingRow(props: {
             <WorkLogIconSlot minimal>
               {provider ? (
                 <ProviderIcon provider={provider} size={16} />
+              ) : reduced ? (
+                <ThinkingIcon size={16} colorClassName="accent-primary-text" />
               ) : (
                 <SymbolView
-                  name={reduced ? "brain" : "agent.working"}
+                  name="agent.working"
                   size={16}
                   tintColorClassName="accent-primary-text"
                 />
@@ -2307,7 +2366,7 @@ export function ThreadThinkingRow(props: {
       style={{ minHeight: props.rowSizing.estimatedRowHeight }}
     >
       <ShimmeringWorkContent
-        icon={props.waitingOnSubagents ? "robot" : "brain"}
+        icon={props.waitingOnSubagents ? "robot" : "thinking"}
         iconNode={
           driver === undefined ? undefined : (
             <View style={{ opacity: 0.7 }}>
@@ -2319,6 +2378,85 @@ export function ThreadThinkingRow(props: {
         label={label}
         showIcon
       />
+    </View>
+  );
+}
+
+/** From here on a wait is counted, which shows that it goes on. */
+const COUNTED_WAIT_MS = 3_000;
+/** A step on the way that is over in a moment would only flicker. */
+const PASSING_STEP_MS = 400;
+/** A started agent takes the message in a moment, and its first work replaces the line. */
+const STARTED_STEP_MS = 1_500;
+
+/** Where a sent message is until its agent has it: on its way, or with an agent that starts. */
+export function ThreadDeliveryRow(props: {
+  readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
+  readonly label: string;
+  readonly driver: string | undefined;
+  /** The agent says what it is doing, rather than the app that it waits. */
+  readonly starting: boolean;
+  /** On this device's clock. */
+  readonly since: number;
+}) {
+  const messages = useMessages();
+  const { messageFontFamily } = useAppearancePreferences();
+  const { minimal } = props.rowSizing;
+  const { reduced } = useMobileMotion();
+  const [driver = "", label = ""] = useDebouncedValue(
+    `${props.driver ?? ""}\n${props.label}`,
+    props.driver !== undefined && !props.starting ? STARTED_STEP_MS : PASSING_STEP_MS,
+  ).split("\n");
+  const counted = useDeadlinePassed(props.since + COUNTED_WAIT_MS);
+  const nowMs = useVisibleSecondClock(counted);
+  // The last tick can be from before the count began, and would show the second before it.
+  const seconds = Math.floor(Math.max(COUNTED_WAIT_MS, nowMs - props.since) / 1_000);
+  const textStyle = { fontFamily: messageFontFamily, includeFontPadding: false };
+  return (
+    <View
+      accessible
+      accessibilityLabel={label}
+      accessibilityLiveRegion="polite"
+      className={
+        minimal ? "flex-row items-center gap-[8px]" : "-mx-1 flex-row items-center gap-1 px-1.5"
+      }
+      style={{ minHeight: props.rowSizing.estimatedRowHeight }}
+    >
+      <MotionSwap icon value={driver}>
+        {(provider) => (
+          <WorkLogIconSlot minimal={minimal}>
+            {provider ? (
+              <View className="h-[16px] w-[16px] items-center justify-center">
+                <SymbolView
+                  name="agent.starting"
+                  size={16}
+                  tintColorClassName="accent-primary-text"
+                  style={StyleSheet.absoluteFill}
+                />
+                <ProviderIcon provider={provider} size={10} />
+              </View>
+            ) : (
+              <SymbolView name="message.waiting" size={16} tintColorClassName="accent-step" />
+            )}
+          </WorkLogIconSlot>
+        )}
+      </MotionSwap>
+      <View className="min-w-0 flex-1 flex-row items-center gap-[5px]">
+        <MotionSwap className="min-w-0 shrink" value={label}>
+          {(fixed) => (
+            <Text numberOfLines={1} className="text-sm leading-[21px] text-step" style={textStyle}>
+              {fixed}
+            </Text>
+          )}
+        </MotionSwap>
+        {counted ? (
+          <Animated.View entering={FADE_IN} layout={reduced ? undefined : STEP_SLIDE}>
+            <Text className="text-sm leading-[21px] tabular-nums text-step" style={textStyle}>
+              {formatDuration(seconds * 1_000, messages)}
+            </Text>
+          </Animated.View>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -2432,7 +2570,7 @@ function ToolActivityImage(props: {
   );
 }
 
-function toolGroupSummarySymbolName(kind: ToolGroupSummaryKind): AppSymbolName {
+function toolGroupSummarySymbolName(kind: ToolGroupSummaryKind): WorkContentIcon {
   switch (kind) {
     case "pull-request":
     case "link-pr":
@@ -2442,7 +2580,11 @@ function toolGroupSummarySymbolName(kind: ToolGroupSummaryKind): AppSymbolName {
     case "unwatch-pr":
       return PullRequestGlyph.pullRequest;
     case "read":
+    case "image":
       return { ios: "eye", android: "visibility" };
+    case "video":
+    case "audio":
+      return kind;
     case "edit":
       return { ios: "square.and.pencil", android: "edit" };
     case "thread-create":
@@ -2460,7 +2602,7 @@ function toolGroupSummarySymbolName(kind: ToolGroupSummaryKind): AppSymbolName {
     case "other":
       return { ios: "wrench", android: "build" };
     case "reasoning":
-      return { ios: "brain", android: "psychology" };
+      return "thinking";
     case "agent-tool":
       return "robot";
     case "tone-tool":

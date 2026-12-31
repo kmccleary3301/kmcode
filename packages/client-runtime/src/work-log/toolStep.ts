@@ -2,6 +2,7 @@ import { truncate } from "@t3tools/shared/String";
 import { mSource, msg, part, plural, type M, type Msg } from "gt-i18n";
 import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentation";
 import { fileChangeOperation } from "@t3tools/shared/toolActivity";
+import { toolMedia, type ToolMediaKind } from "@t3tools/shared/toolMedia";
 import { commandHeadline } from "./commandLabel.ts";
 import {
   asRecord,
@@ -38,6 +39,18 @@ const TOOL_VERBS: Record<string, readonly [active: string | Msg, settled: string
   browser: [msg("Browsing"), msg("Browsed")],
   fetch: [msg("Fetching"), msg("Fetched")],
   view_image: [msg("Viewing"), msg("Viewed")],
+};
+
+const MEDIA_VERBS: Record<ToolMediaKind, readonly [active: string | Msg, settled: string | Msg]> = {
+  image: TOOL_VERBS.view_image!,
+  video: [msg("Watching"), msg("Watched")],
+  audio: [msg("Listening to"), msg("Listened to")],
+};
+
+const MEDIA_NOUNS: Record<ToolMediaKind, string | Msg> = {
+  image: msg("an image"),
+  video: msg("a video"),
+  audio: msg("a sound clip"),
 };
 
 const TODO_VERBS: Record<string, readonly [active: string | Msg, settled: string | Msg]> = {
@@ -200,6 +213,16 @@ function deriveToolVerbObject(
       object: displayName,
       objectIsPath: false,
       intent: undefined,
+      noMatch: false,
+    };
+  }
+  const media = toolMedia(input.toolName, input.args);
+  if (media !== undefined) {
+    return {
+      verb: resolve(MEDIA_VERBS[media.kind][input.running ? 0 : 1]),
+      object: media.path ?? resolve(MEDIA_NOUNS[media.kind]),
+      objectIsPath: media.path !== undefined,
+      intent,
       noMatch: false,
     };
   }

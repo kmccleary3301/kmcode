@@ -183,6 +183,7 @@ import type { AndroidSymbol, SFSymbol, SymbolViewProps } from "expo-symbols";
 import { StyleSheet, View } from "react-native";
 import { withUniwind } from "uniwind";
 import { AsciiLoader } from "./AsciiLoader.android";
+import { ConnectingMark, StartingRing, SyncingMark, WaitClockMark } from "./ConnectionMark.android";
 import { MonitoringEye } from "./MonitoringEye.android";
 
 const ANDROID_ICON_BY_SF_SYMBOL = {
@@ -371,6 +372,10 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   robot: IconRobot,
   "agent.working": AsciiLoader,
   "agent.monitoring": MonitoringEye,
+  "connection.waiting": ConnectingMark,
+  "connection.syncing": SyncingMark,
+  "message.waiting": WaitClockMark,
+  "agent.starting": StartingRing,
   "user.exclamation": IconUserExclamation,
   "text.word.spacing": IconLetterSpacing,
   textformat: IconLetterCase,
@@ -397,6 +402,10 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
     | "robot"
     | "agent.working"
     | "agent.monitoring"
+    | "connection.waiting"
+    | "connection.syncing"
+    | "message.waiting"
+    | "agent.starting"
     | "user.exclamation",
     Icon | typeof AsciiLoader
   >
@@ -412,6 +421,10 @@ const SF_ICON_LOOKUP: Partial<
     | "robot"
     | "agent.working"
     | "agent.monitoring"
+    | "connection.waiting"
+    | "connection.syncing"
+    | "message.waiting"
+    | "agent.starting"
     | "user.exclamation",
     Icon | typeof AsciiLoader
   >

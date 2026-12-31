@@ -18,6 +18,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
+import { readThinkingIcon, type ThinkingIconStyle } from "../lib/thinkingIcon";
 import { readTranscriptStyle, type TranscriptStyle } from "../lib/transcriptStyle";
 import {
   Density,
@@ -145,6 +146,7 @@ const isThreadProject = Schema.is(ThreadProject);
 
 export interface Preferences {
   readonly transcriptStyle?: TranscriptStyle;
+  readonly thinkingIcon?: ThinkingIconStyle;
   readonly readAloud?: ReadAloudSettings;
   readonly navigationTabOrder?: readonly string[];
   readonly hiddenNavigationTabs?: readonly string[];
@@ -325,6 +327,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     usageLimitsShowUsed?: boolean;
     mathRenderingEnabled?: boolean;
     transcriptStyle?: TranscriptStyle;
+    thinkingIcon?: ThinkingIconStyle;
     crashReportsEnabled?: boolean;
     connectionTracesEnabled?: boolean;
     connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
@@ -490,6 +493,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.mathRenderingEnabled = parsed.mathRenderingEnabled;
   const transcriptStyle = readTranscriptStyle(parsed.transcriptStyle);
   if (transcriptStyle !== undefined) preferences.transcriptStyle = transcriptStyle;
+  const thinkingIcon = readThinkingIcon(parsed.thinkingIcon);
+  if (thinkingIcon !== undefined) preferences.thinkingIcon = thinkingIcon;
   if (typeof parsed.crashReportsEnabled === "boolean") {
     preferences.crashReportsEnabled = parsed.crashReportsEnabled;
   }

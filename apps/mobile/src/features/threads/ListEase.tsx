@@ -9,6 +9,8 @@ export interface ListEaseProps {
   readonly cue: string | null;
   readonly openingInset: number;
   readonly openingOffset: number;
+  /** Goes up each time live rows take the place of the ones the page opened or came back with. */
+  readonly replacements: number;
   /** The list looks for a message. The page it leaves stays on screen until it is there. */
   readonly jumping: boolean;
   /** The view whose top is where the transcript ends, above the composer and what stands on it. */

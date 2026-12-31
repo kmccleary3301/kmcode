@@ -148,6 +148,7 @@ import {
   useQuietVisibleTurnItemsValue,
   useSelectedThreadOutline,
   useThreadStructureValue,
+  useSelectedThreadDetailStatus,
 } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
@@ -421,6 +422,7 @@ export function useThreadComposerState(input: {
   const selectedThreadRuntime = selectedThreadProjection
     ? detailRuntime
     : (selectedThreadShell?.runtime ?? null);
+  const detailStatus = useSelectedThreadDetailStatus();
   const selectActivityRun = useMemo(
     () => (structure: ThreadStructure | null) =>
       structure === null ? null : deriveThreadActivityRun(structure, providers),
@@ -513,7 +515,13 @@ export function useThreadComposerState(input: {
     selectProviderSubagentStatus,
   );
 
-  const activeThreadBusy = threadRuntimeIsActive(selectedThreadRuntime);
+  // A saved copy of a thread that has worked on since says it is idle. The composer's button
+  // follows the server's word, so it does not turn from Stop to Send and back.
+  const currentRuntime =
+    detailStatus !== "live" && selectedThreadDetailBehindShell && selectedThreadShell
+      ? selectedThreadShell.runtime
+      : selectedThreadRuntime;
+  const activeThreadBusy = threadRuntimeIsActive(currentRuntime);
   const messagesJoiningQueue = selectMessagesJoiningQueue(
     [...selectedThreadPendingAcknowledgedMessages, ...selectedThreadQueuedMessages],
     {
@@ -586,8 +594,8 @@ export function useThreadComposerState(input: {
   const fullHistoryThreadKeys = useAtomValue(fullHistoryThreadKeysAtom);
   const keepFullHistory =
     selectedThreadKey !== null && fullHistoryThreadKeys[selectedThreadKey] === true;
-  const interruptibleRunId = threadRuntimeHasInterruptibleRun(selectedThreadRuntime)
-    ? (selectedThreadRuntime?.activeRunId ?? null)
+  const interruptibleRunId = threadRuntimeHasInterruptibleRun(currentRuntime)
+    ? (currentRuntime?.activeRunId ?? null)
     : null;
 
   const cancelQueuedRunEdit = () => {

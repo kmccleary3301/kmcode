@@ -4,6 +4,7 @@ import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { GlyphSwap } from "../chat/GlyphSwap";
+import { RollingText } from "../chat/RollingText";
 import { PackedDuration } from "./PackedDuration";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
@@ -225,6 +226,7 @@ export const JUMP_HINT_SLOT_CLASS_NAME =
 
 /** How long an agent starts before the row says so. */
 const SLOW_START_MS = 900;
+const CLOCK_WAIT_MS = 1000;
 /** How long a visit of the open thread takes to be recorded. */
 const VISIT_WAIT_MS = 600;
 
@@ -916,8 +918,16 @@ export function ThreadTopStatusLabel(props: {
   const startsSlowly = useDeadlinePassed(
     isStarting && durationStart !== null ? Date.parse(durationStart) + SLOW_START_MS : null,
   );
+  // The clock starts over with the work, a moment after the status says so. Until then the time is
+  // still that of the start.
+  const [startingSince, setStartingSince] = useState<string | null>(null);
+  if (isStarting && startsSlowly && startingSince !== durationStart)
+    setStartingSince(durationStart);
+  const wasStarting = useDebouncedValue(isStarting, CLOCK_WAIT_MS);
   const label =
-    isStarting && startsSlowly ? gt({ context: "thread status" })`Starting` : topStatus.label;
+    isWorking && startingSince === durationStart && (isStarting ? startsSlowly : wasStarting)
+      ? gt({ context: "thread status" })`Starting`
+      : topStatus.label;
   return (
     <span
       ref={isWorking ? observeVisibleAnimation : undefined}
@@ -926,7 +936,9 @@ export function ThreadTopStatusLabel(props: {
     >
       <TopStatusIcon icon={topStatus.icon} className="size-4" />
       <span role="status" className={cn(isWorking && "minimal-text-shimmer")}>
-        <ShimmerLayers active={isWorking}>{label}</ShimmerLayers>
+        <ShimmerLayers active={isWorking}>
+          <RollingText text={label} />
+        </ShimmerLayers>
       </span>
       {durationStart !== null ? (
         <span aria-hidden>

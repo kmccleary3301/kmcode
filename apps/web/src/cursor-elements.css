@@ -798,6 +798,13 @@
   align-items: center;
   gap: 0.375rem;
   padding: 0.25rem 0.55rem 0.3rem;
+  /* The words show once the tab has room for them, not letter by letter at its edge. */
+  transition: opacity var(--motion-swap-in) var(--ease-appear) 100ms;
+}
+[data-composer-status-bump-visible="false"] > [data-composer-status-bump-content] {
+  opacity: 0;
+  transition-duration: var(--motion-exit);
+  transition-delay: 0ms;
 }
 /* The margin takes back the row's gap, so a closed tab leaves no space behind. */
 [data-composer-status-bump-visible="false"] {

@@ -75,6 +75,8 @@ export function SubagentTaskTracker({
       members.some((member) => ctx.autoExpandedSubagentItemIds?.has(member.id)),
   });
   if (!first) return null;
+  const named =
+    names ?? members.map((member) => formatSubagentDisplayTitle(member.title || gt`Subagent`));
   if (terminal)
     return (
       <section data-subagent-task-tracker data-terminal-subagent-tracker="true">
@@ -108,15 +110,15 @@ export function SubagentTaskTracker({
             iconClassName="size-3.5"
           />
           <span className="minimal-agents-names">
-            {(
-              names ??
-              members.map((member) => formatSubagentDisplayTitle(member.title || gt`Subagent`))
-            ).join(", ")}
+            {/* The rows below say who they are. */}
+            {named.length === 1
+              ? named[0]
+              : gt`${plural({ count: named.length }, { one: part`${{ count: named.length }} agent`, other: part`${{ count: named.length }} agents` })}`}
           </span>
           {failed > 0 ? (
             <span className={cn("tool-row-meta shrink-0", newFailure && "minimal-word-in")}>
               <span aria-hidden>·</span>
-              <RollingText text={gt`${{ failed }} failed`} />
+              <RollingText className="text-destructive" text={gt`${{ failed }} failed`} />
             </span>
           ) : null}
         </span>
@@ -267,7 +269,7 @@ export function SubagentTaskRow(props: {
                 className={cn(
                   "minimal-agent-activity truncate text-muted-foreground",
                   active && !terminal && "cursor-subagent-shimmer",
-                  failed && "minimal-agent-activity-failed",
+                  failed && terminal && "minimal-agent-activity-failed",
                   props.attention && "text-warning",
                 )}
               >
@@ -278,7 +280,17 @@ export function SubagentTaskRow(props: {
                     <GlyphSwap
                       state={activity}
                       className="block"
-                      render={(text) => <span className="truncate">{text}</span>}
+                      // Only what it says once it failed is an error, not the step that leaves.
+                      render={(text) => (
+                        <span
+                          className={cn(
+                            "truncate",
+                            failed && text === activity && "minimal-agent-activity-failed",
+                          )}
+                        >
+                          {text}
+                        </span>
+                      )}
                     />
                   </ShimmerLayers>
                 )}

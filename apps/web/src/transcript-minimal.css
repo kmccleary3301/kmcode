@@ -139,6 +139,14 @@
       color: var(--foreground);
     }
   }
+  /* A list that passes under a still pointer lights a row only once it stays there. */
+  .tool-io-pane.borderless-step-row
+    .tool-heading
+    :is(*, code):not(svg, svg *, .step-chevron, .motion-chevron),
+  button[data-t3-part="timeline-tool-call"],
+  :is(.minimal-agents-label, .minimal-agents-names) {
+    transition: color var(--motion-exit) var(--ease-disclosure);
+  }
   /* What a step opens to stands in soft wells on its rail: the call, then what came back. */
   .tool-io-pane.borderless-step-row :is(.docs-code-block, .tool-diff, .tool-listing),
   .omp-pane > :is(.omp-pane-input, .omp-pane-output) {
@@ -316,7 +324,7 @@
     flex: 1 1 auto;
     overflow: hidden;
     text-overflow: ellipsis;
-    color: color-mix(in srgb, currentColor 62%, transparent);
+    color: color-mix(in srgb, currentColor 80%, transparent);
   }
   .minimal-agent-activity-failed {
     color: var(--destructive);
@@ -339,7 +347,7 @@
     justify-content: center;
     padding: 0;
     color: var(--muted-foreground);
-    opacity: 0.42;
+    opacity: 0.56;
   }
   .minimal-agent-details-toggle svg {
     width: 0.75rem;
@@ -469,12 +477,6 @@
   }
 }
 
-@keyframes turn-over {
-  from {
-    opacity: 0.45;
-  }
-}
-
 /* Live rows move only a few pixels. Streaming prose resolves in place. */
 .km-transcript:is(
   [data-transcript-style="minimal"],
@@ -506,9 +508,9 @@
   .motion-enter {
     animation: motion-enter var(--motion-arrive) var(--ease-appear) backwards;
   }
-  /* "Worked for 12s" takes the place of "Working for 12s", which goes at once. */
+  /* "Worked for 12s" takes the place of "Working for 12s", which goes first. */
   .step-row-enter[data-timeline-row-kind="turn-fold"] {
-    animation: turn-over var(--motion-swap-in) var(--ease-arrive) backwards;
+    animation: motion-fade var(--motion-swap-in) var(--ease-arrive) 40ms backwards;
   }
   .step-row-enter.after-wait > [data-work-log-block] {
     animation-delay: var(--motion-swap-lead);
@@ -610,6 +612,12 @@
   [data-rolling-text]:has(> .roll-word > .roll-out),
   [data-t3-part="timeline-tool-call"]:has(.roll-out) {
     overflow: visible;
+  }
+  /* One digit over another stays a digit. A gap between them would leave a lone "s". */
+  [data-digits] > :is(.minimal-word-in, .roll-out) {
+    animation-delay: 0s;
+    animation-duration: var(--motion-swap-out);
+    animation-timing-function: linear;
   }
   .roll-out[data-at="end"] {
     inset-inline: auto 0;

@@ -554,15 +554,17 @@
   transition: none !important;
 }
 
-/* A press on Send now is answered at once: the card lights up, the controls clear away, and the
+/* A press on Send now is answered at once: the card lights up and fills, the controls clear away, and the
  * card is all that is left to go. They come back when the server takes its time, to say so, or
  * when it refuses. */
 [data-queued-message-bubble] {
   transition:
     color var(--motion-exit) var(--ease-disclosure),
+    background-color var(--motion-exit) var(--ease-disclosure),
     border-color var(--motion-exit) var(--ease-disclosure);
 }
 [data-sending] [data-queued-message-bubble] {
+  background-color: color-mix(in srgb, var(--message) 60%, transparent);
   border-color: color-mix(in srgb, var(--foreground) 45%, transparent);
   color: var(--foreground);
 }

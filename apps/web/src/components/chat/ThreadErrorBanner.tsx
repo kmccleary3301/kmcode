@@ -5,7 +5,7 @@ import {
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
 import { msg, T, useGT } from "gt-react";
-import { memo } from "react";
+import { memo, useState, useSyncExternalStore } from "react";
 import { m } from "../../i18n/messages";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { Alert, AlertAction, AlertDescription } from "../ui/alert";
@@ -15,6 +15,7 @@ import { CircleAlertIcon, XIcon } from "lucide-react";
 import { OpenAI } from "../Icons";
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { ExpandableText } from "../settings/ExpandableText";
+import { usePresentValue } from "./StatusTab";
 
 export function copyAdminRequest() {
   void writeTextToClipboard(CHATGPT_WORKSPACE_ADMIN_REQUEST, {
@@ -68,22 +69,34 @@ export function shouldShowThreadErrorBanner(
 }
 
 const sessionDismissedThreadErrorBannerKeys = new Set<string>();
+const dismissalListeners = new Set<() => void>();
+const subscribeDismissals = (listener: () => void) => {
+  dismissalListeners.add(listener);
+  return () => {
+    dismissalListeners.delete(listener);
+  };
+};
 
 export function dismissThreadErrorBannerForSession(bannerKey: string | null): void {
-  if (bannerKey !== null) {
-    sessionDismissedThreadErrorBannerKeys.add(bannerKey);
-  }
+  if (bannerKey === null) return;
+  sessionDismissedThreadErrorBannerKeys.add(bannerKey);
+  for (const listener of dismissalListeners) listener();
 }
 
 export function isThreadErrorBannerDismissedForSession(bannerKey: string | null): boolean {
   return bannerKey !== null && sessionDismissedThreadErrorBannerKeys.has(bannerKey);
 }
 
+export function useThreadErrorBannerDismissed(bannerKey: string | null): boolean {
+  const read = () => isThreadErrorBannerDismissedForSession(bannerKey);
+  return useSyncExternalStore(subscribeDismissals, read, read);
+}
+
 export const ThreadErrorBanner = memo(function ThreadErrorBanner({
   error,
   onDismiss,
-  errorClass,
-  errorCode,
+  errorClass = null,
+  errorCode = null,
 }: {
   error: string | null;
   errorClass?: OrchestrationV2ProviderFailureClass | null;
@@ -91,12 +104,21 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
   onDismiss?: () => void;
 }) {
   const gt = useGT();
-  if (!error) return null;
-  const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
-  const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
-  const variant = errorClass === "usage_limit" || chatGptLimit ? "warning" : "error";
+  // An error that is over fades with the words, color and buttons it had.
+  const banner = usePresentValue(error || null);
+  const [kind, setKind] = useState({ errorClass, errorCode });
+  if (error && (kind.errorClass !== errorClass || kind.errorCode !== errorCode))
+    setKind({ errorClass, errorCode });
+  if (banner === null) return null;
+  const workspaceLimit = kind.errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
+  const chatGptLimit = workspaceLimit || kind.errorCode === CHATGPT_USAGE_LIMIT_CODE;
+  const variant = kind.errorClass === "usage_limit" || chatGptLimit ? "warning" : "error";
   return (
-    <div className="pointer-events-auto mx-auto w-fit max-w-[min(48rem,calc(100%-2rem))] pt-3">
+    <div
+      inert={!error}
+      data-shown={banner.shown || undefined}
+      className="pointer-events-auto mx-auto w-fit max-w-[min(48rem,calc(100%-2rem))] pt-3 opacity-0 transition-opacity duration-(--motion-adjust) ease-disclosure data-shown:opacity-100"
+    >
       <Alert variant={variant} surface="glass" controlAlignment="first-line" data-variant={variant}>
         {chatGptLimit ? (
           <OpenAI className="size-4 text-foreground!" aria-hidden="true" />
@@ -116,7 +138,10 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
               ) : null}
             </div>
           ) : (
-            <ExpandableText text={error} collapsedText={getThreadErrorBannerMessage(error)} />
+            <ExpandableText
+              text={banner.value}
+              collapsedText={getThreadErrorBannerMessage(banner.value)}
+            />
           )}
         </AlertDescription>
         {(chatGptLimit || onDismiss) && (

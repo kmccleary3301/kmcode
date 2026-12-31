@@ -75,7 +75,7 @@ interface Lift {
   /** What the text covers, relative to the editor. A scrolled draft reaches outside it. */
   readonly text: Box;
   color: string;
-  card?: { border: string; radius: string };
+  card?: { border: string; radius: string; fill: string };
 }
 
 /** A pop-out makes its nodes with the opener's document. An animation runs on the clock of the
@@ -249,9 +249,9 @@ function fly(
     edge = host.getBoundingClientRect().top;
     // The card brightens as it is pressed, and leaves the way it looks by then.
     if (draft?.card && textSource) {
-      const { border, borderRadius } = getComputedStyle(origin);
+      const { border, borderRadius, backgroundColor } = getComputedStyle(origin);
       draft.color = getComputedStyle(textSource).color;
-      draft.card = { border, radius: borderRadius };
+      draft.card = { border, radius: borderRadius, fill: backgroundColor };
     }
     if (actions)
       actionsAt = {
@@ -638,7 +638,7 @@ function liftCard(card: HTMLElement, text: HTMLElement, source: DOMRect): Lift {
     words: placeWords(text, source),
     text: offsetBox(text.getBoundingClientRect(), -source.left, -source.top),
     color: getComputedStyle(text).color,
-    card: { border: style.border, radius: style.borderRadius },
+    card: { border: style.border, radius: style.borderRadius, fill: style.backgroundColor },
   };
 }
 
@@ -746,6 +746,7 @@ function formBubble(
       inset: "0",
       border: draft.card.border,
       borderRadius: draft.card.radius,
+      background: draft.card.fill,
     });
     height.append(dash);
     dash.animate([{ opacity: 1 }, { opacity: 0 }], {

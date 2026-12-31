@@ -16,8 +16,7 @@ import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { createMarkdownRenderer } from "./chat/markdownRenderer";
-import { MarkdownCodeBlockFrame } from "./chat/MarkdownCodeBlock";
-import { MarkdownInlineCode } from "./markdown/MarkdownCode";
+import { MarkdownCodeBlockFrame, MarkdownInlineCode } from "./markdown/MarkdownCode";
 import { MarkdownAnchor, nodeToPlainText } from "./markdown/MarkdownLinks";
 import { MarkdownImage } from "./markdown/MarkdownMedia";
 import { cn } from "../lib/utils";
@@ -73,6 +72,13 @@ const documentComponents: Partial<Components> = {
       />
     );
   },
+  table: function DocumentTable({ node: _node, ...props }) {
+    return (
+      <div className="chat-markdown-table-container overflow-x-auto">
+        <table {...props} />
+      </div>
+    );
+  },
   pre: function DocumentCode({ node, children, ...props }) {
     const code = node?.children[0];
     const classes = code?.type === "element" ? code.properties.className : undefined;
@@ -84,12 +90,7 @@ const documentComponents: Partial<Components> = {
     if (typeof language !== "string") return <pre {...props}>{content}</pre>;
     // Framed like the finished block, which takes its place without a step.
     return (
-      <MarkdownCodeBlockFrame
-        language={language.slice(9)}
-        fenceTitle={null}
-        theme={resolvedTheme}
-        headerProps={{ className: "min-h-7.5" }}
-      >
+      <MarkdownCodeBlockFrame language={language.slice(9)} fenceTitle={null} theme={resolvedTheme}>
         <pre {...props} className="chat-markdown-code-source" data-language={language.slice(9)}>
           {content}
         </pre>

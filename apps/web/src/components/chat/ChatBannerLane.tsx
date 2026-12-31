@@ -6,7 +6,6 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { useSurfaceChange } from "~/lib/motion";
-import type { Dispatch, SetStateAction } from "react";
 import {
   dismissProviderStatusBannerForSession,
   ProviderStatusBanner,
@@ -28,7 +27,6 @@ export function ChatBannerLane(props: {
   threadErrorCode: string | null;
   threadErrorBannerKey: string | null;
   setThreadError: (threadId: ThreadId | null, error: string | null) => void;
-  setThreadErrorBannerDismissTick: Dispatch<SetStateAction<number>>;
 }) {
   const {
     providerStatus,
@@ -40,7 +38,6 @@ export function ChatBannerLane(props: {
     threadErrorCode,
     threadErrorBannerKey,
     setThreadError,
-    setThreadErrorBannerDismissTick,
   } = props;
   const bannerRef = useSurfaceChange<HTMLDivElement>(threadError ?? providerStatusDismissalKey);
   return (
@@ -55,13 +52,13 @@ export function ChatBannerLane(props: {
         onOpenProviderSetup={onOpenProviderSetup}
       />
       <ThreadErrorBanner
+        key={threadId}
         error={threadError}
         errorClass={threadErrorClass}
         errorCode={threadErrorCode}
         onDismiss={() => {
           setThreadError(threadId, null);
           dismissThreadErrorBannerForSession(threadErrorBannerKey);
-          setThreadErrorBannerDismissTick((tick) => tick + 1);
         }}
       />
     </div>

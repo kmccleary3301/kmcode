@@ -141,8 +141,7 @@
   box-shadow:
     0 1.25rem currentColor,
     0 2.5rem currentColor;
-  /* The thread before this one was held while this one had time to load. */
-  animation: page-stand-in 120ms linear;
+  animation: page-stand-in 120ms linear 160ms backwards;
 }
 
 /* Most pages are ready sooner than this. A stand-in that shows for a frame reads as a flash. */

@@ -56,7 +56,7 @@ export function PackedDuration({
       ) : (
         <>
           {split.prefix}
-          <span key={shown.text} className="roll-word relative">
+          <span key={shown.text} data-digits="" className="roll-word relative">
             <span aria-hidden="true" className="roll-out" data-at="end" data-from={split.from} />
             <span className="roll-word minimal-word-in">{split.to}</span>
           </span>

@@ -325,6 +325,22 @@ describe("row glide", () => {
     },
   );
 
+  it("never cuts the line above a new row the list has yet to measure", async () => {
+    using glided = list(["a", "line", "sent"]);
+    await seen();
+    glided.show(["a", "line", "step", "sent"]);
+    const step = glided.cells.get("step")!;
+    step.style.top = "-10000000px";
+    await seen();
+    expect(new Map(carried(glided.cells)).get("sent")).toBe(-ROW);
+    expect(getComputedStyle(glided.cells.get("line")!).clipPath).toBe("none");
+    step.style.top = `${2 * ROW}px`;
+    glided.rows.style.height = `${4 * ROW + 1}px`;
+    await seen();
+    expect(getComputedStyle(glided.cells.get("line")!).clipPath).toBe("none");
+    expect(getComputedStyle(step).clipPath).not.toBe("none");
+  });
+
   it("bends a move midway instead of adding another, which would leave the compositor", async () => {
     using glided = list(five);
     await seen();

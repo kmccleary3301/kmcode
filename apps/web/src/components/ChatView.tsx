@@ -412,8 +412,8 @@ import {
 } from "./chat/ProviderStatusBanner";
 import {
   getThreadErrorBannerKey,
-  isThreadErrorBannerDismissedForSession,
   shouldShowThreadErrorBanner,
+  useThreadErrorBannerDismissed,
 } from "./chat/ThreadErrorBanner";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
 import { useQueuedFlight } from "./chat/useQueuedFlight";
@@ -1281,11 +1281,10 @@ export default function ChatView(props: ChatViewProps) {
   const visibleThreadError = shouldShowThreadErrorBanner(
     routeThreadKey,
     threadError,
-    isThreadErrorBannerDismissedForSession(threadErrorBannerKey),
+    useThreadErrorBannerDismissed(threadErrorBannerKey),
   )
     ? threadError
     : null;
-  const [, setThreadErrorBannerDismissTick] = useState(0);
   const threadErrorIsServerRuntimeError =
     localServerError === null && visibleThreadError === serverRuntime?.lastError;
   const defaultRuntimeMode = resolveProjectSettings(settings, activeThread?.projectId ?? null)
@@ -3726,6 +3725,7 @@ export default function ChatView(props: ChatViewProps) {
     },
     setFeedbackSubmissionsByThreadKey,
     setThreadError,
+    threadErrorBannerKey,
     setKeepFullHistory,
     anchorNewTurn,
     acknowledgeActiveThreadWoke,
@@ -4313,7 +4313,6 @@ export default function ChatView(props: ChatViewProps) {
               }
               threadErrorBannerKey={threadErrorBannerKey}
               setThreadError={setThreadError}
-              setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
             />
             <div
               {...conversationArea}

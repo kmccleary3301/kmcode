@@ -412,6 +412,8 @@ const TO_END_ROOM = 36;
 const ROW_SEAM = 6;
 /** Rows start below the list's header, so one can still be in view a little above zero. */
 const LIST_HEADER_ROOM = 120;
+/** How long a line that another takes the place of has to go, before that one shows. */
+const SIGN_OUT_MS = 80;
 /** What a row still shows over the composer's edge as it leaves the view. */
 const ROW_EDGE = 8;
 
@@ -1019,31 +1021,43 @@ export function createRowGlide(
     // A queued message can leave as the turn over it ends, or as its steps fold to one line. They
     // fade where they stood, while the flight brings the other rows over them.
     const list = rows[0]?.cell.parentElement;
-    const folds =
+    const flight =
       viewport.dataset.promptScroll !== undefined &&
-      gone.length > 0 &&
+      before.size > 0 &&
       motionPreference(viewport) === "full"
-        ? rows.filter(
-            ({ id, cell }) =>
-              !before.has(id) &&
-              cell.querySelector(
-                ':is([data-timeline-row-kind="turn-fold"], [data-timeline-row-kind="work-toggle"])',
-              ),
-          )
-        : [];
+        ? rows.findIndex(({ cell }) => cell.querySelector("[data-prompt-landing]"))
+        : -1;
+    // What comes in over the message meanwhile has nothing else to bring it in.
+    const arrived = rows.slice(0, Math.max(0, flight)).filter(({ id }) => !before.has(id));
+    for (const { cell } of arrived)
+      if (!cell.querySelector(".step-row-enter"))
+        cell.animate(FADES_IN, {
+          id: GLIDE_ID,
+          duration: FADE_IN_MS,
+          delay: FADE_WAIT_MS,
+          easing: ARRIVE_EASING,
+          fill: "backwards",
+        });
+    const folds = gone.length
+      ? arrived.filter(({ cell }) =>
+          cell.querySelector(
+            ':is([data-timeline-row-kind="turn-fold"], [data-timeline-row-kind="work-toggle"])',
+          ),
+        )
+      : [];
     if (list && folds.length > 0) {
       const lines = folds.map(({ cell }) => cell.getBoundingClientRect().top);
       for (const { row, cell } of gone) {
         const id = row.dataset.timelineRowId;
         const seen = id === undefined ? undefined : seenPlaces.get(viewport)?.get(id);
         if (seen === undefined || tops.has(id!) || id === LIVE_ACTIVITY_ROW_ID) continue;
-        // "Worked for" takes the place of "Working for". Both at once would only smear the line.
-        if (row.dataset.timelineRowKind === "working") continue;
-        // The same goes for the step whose line the fold takes.
-        if (lines.some((top) => Math.abs(top - seen) < ROW_SEAM)) continue;
+        // A line whose place the fold takes is all but gone before that shows, or both would smear.
+        const replaced =
+          row.dataset.timelineRowKind === "working" ||
+          lines.some((top) => Math.abs(top - seen) < ROW_SEAM);
         putBack(list, { row, cell }, 0);
         stands.set(cell, seen);
-        fadeOut(cell, FADE_OUT_MS, FADE_EASING);
+        fadeOut(cell, replaced ? SIGN_OUT_MS : FADE_OUT_MS, FADE_EASING);
       }
       holdLeaving(viewport);
     }
@@ -1260,6 +1274,11 @@ export function createRowGlide(
     if (moves || ways.includes(undefined) || takesOver)
       for (const lane of lanes.toReversed()) {
         const from = lane.by + underway(lane.row.cell);
+        // A row the list has yet to measure already pushes the ones below it, and is not here to
+        // see. The one above it is no taller for that.
+        const height =
+          toggled || lane.own === undefined ? 0 : lane.row.cell.getBoundingClientRect().height;
+        if (height) lane.end = Math.min(lane.end, lane.start + height);
         lane.covered = lane.end + from - floor;
         lane.clear = Math.min(0, lane.end - floorRest);
         lane.edge = edge;
@@ -1353,10 +1372,11 @@ export function createRowGlide(
     lanes.forEach(({ row, own, by, start, end, covered, clear, edge }, index) => {
       // The replay can reach the next screen before the glide ends. Its rows must already
       // be travelling together or the incoming rows cover the ones still on screen.
-      // A previous glide can still hold the cell on screen after its layout box has left.
+      // A previous glide can still hold the cell on screen after its layout box has left. What the
+      // page has yet to scroll up shows on the way.
       const from = by + underway(row.cell);
       const inView =
-        (chasing || Math.min(start, start + from) < viewHeight) &&
+        (chasing || Math.min(start, start + from) < furthest) &&
         Math.max(end, end + from) > -LIST_HEADER_ROOM;
       if (!inView) return;
       // A newly delivered queue item divides two turns. A recycled status cell
@@ -1403,7 +1423,7 @@ export function createRowGlide(
           openings.set(row.cell, { edge, gap: -clear });
           row.cell.style.clipPath = coveredBy(covered);
         } else reveals.push(uncover(row.cell, coveredBy(covered), coveredBy(clear)));
-      }
+      } else if (moves && !toggled && openings.delete(row.cell)) row.cell.style.clipPath = "";
       // What opens comes into focus as the rows below uncover it.
       if (toggle?.opening && !before.has(row.id) && pressed && row.top > pressed.top) {
         const fade = row.cell.animate([{ opacity: 0 }, {}], {
@@ -1429,6 +1449,17 @@ export function createRowGlide(
           fill: "backwards",
         });
       }
+      // The line goes before the one that takes its place shows, and what follows waits until that
+      // one has cleared its own.
+      if (takesLine && own === undefined)
+        row.cell.animate([{ opacity: 0 }, {}], {
+          id: GLIDE_ID,
+          duration: FADE_IN_MS,
+          delay:
+            index === lanes.findIndex((lane) => lane.own === undefined) ? SIGN_OUT_MS : MOVE_MS / 2,
+          easing: ARRIVE_EASING,
+          fill: "backwards",
+        });
       if (Math.abs(by) < 1) return;
       travel(row.cell, by, toggled && leavesView(row.cell) ? by : landing(by));
     });
@@ -1460,7 +1491,9 @@ export function createRowGlide(
     for (const { row, cell } of gone) {
       const id = row.dataset.timelineRowId;
       const top = id === undefined ? undefined : before.get(id);
-      if (top === undefined || tops.has(id!) || id === LIVE_ACTIVITY_ROW_ID) continue;
+      if (top === undefined || tops.has(id!)) continue;
+      // A step that takes over the status line draws it out itself.
+      if (id === LIVE_ACTIVITY_ROW_ID && overlay) continue;
       const place = top + shift;
       const start = place - nextScroll;
       const end = (seen.find((other) => other > top) ?? seenHeight) + start - top;
@@ -1480,7 +1513,12 @@ export function createRowGlide(
         row.style.animation = "none";
         putBack(list, { row, cell }, place - inWay.by);
         if (Math.abs(inWay.by) >= 1) travel(cell, inWay.by, 0);
-        fadeOut(cell, FADE_OUT_MS, FADE_EASING);
+        fadeOut(cell, SIGN_OUT_MS, FADE_EASING);
+        continue;
+      }
+      if (id === LIVE_ACTIVITY_ROW_ID) {
+        putBack(list, { row, cell }, place);
+        fadeOut(cell, SIGN_OUT_MS, FADE_EASING);
         continue;
       }
       const moved = (lane: (typeof lanes)[number]) => turned.get(lane.row) ?? lane.by;
@@ -1530,7 +1568,14 @@ export function createRowGlide(
           continue;
         }
       }
-      fadeOut(cell, ADJUST_MS, ARRIVE_EASING);
+      // The heading of a turn that is over comes down through its steps. They let go before it is there.
+      if (closingTurn)
+        fadeOut(
+          cell,
+          row.dataset.timelineRowKind === "working" ? SIGN_OUT_MS : FADE_OUT_MS,
+          FADE_EASING,
+        );
+      else fadeOut(cell, ADJUST_MS, ARRIVE_EASING);
     }
 
     // The compositor starts a glide a frame or more after the page starts a clip, and a row would

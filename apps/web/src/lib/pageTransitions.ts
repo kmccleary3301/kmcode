@@ -5,6 +5,7 @@ import {
   ARRIVE_EASING,
   FADES_IN,
   FADES_OUT,
+  FADE_EASING,
   GLIDE_EASING,
   GLIDE_MS,
   motionPreference,
@@ -194,6 +195,7 @@ const LABELS = [
   "[data-chat-header] nav",
   "[data-chat-provider-model-picker]",
   "[data-draft-hero-headline]",
+  '[data-slot="composer-context-strip"]',
 ] as const;
 const COMPOSER = "[data-chat-composer-stack]";
 /** The box in it. What else is stacked there differs between a draft and a thread. */
@@ -253,27 +255,28 @@ export function leavePage(
   };
 }
 
-const leave = (node: HTMLElement, duration = LEAVE_MS) =>
+const leave = (node: HTMLElement, duration = LEAVE_MS, easing = LEAVE_EASING) =>
   node.animate(FADES_OUT, {
     id: EFFECT,
     duration: duration * lengthIn(node.ownerDocument),
-    easing: LEAVE_EASING,
+    easing,
     fill: "forwards",
   });
 
-function fadeOut({ node }: PageGhost, duration?: number) {
-  const fade = leave(node, duration);
+function fadeOut({ node }: PageGhost, duration?: number, easing?: string) {
+  const fade = leave(node, duration, easing);
   fade.onfinish = fade.oncancel = () => node.remove();
+  return fade;
 }
 
-/** `after` something that fades out in the same place. */
-function fadeIn(node: HTMLElement, after = false) {
+/** `after` something that fades out in the same place, `gone` ms into it. */
+function fadeIn(node: HTMLElement, after = false, gone = 0) {
   const length = lengthIn(node.ownerDocument);
   for (const effect of node.getAnimations()) if (effect.id === EFFECT) effect.cancel();
   node.animate(FADES_IN, {
     id: EFFECT,
     duration: ENTER_MS * length,
-    delay: after ? WAIT_MS * length : 0,
+    delay: after ? Math.max(0, WAIT_MS * length - gone) : 0,
     easing: ARRIVE_EASING,
     fill: "backwards",
   });
@@ -318,16 +321,20 @@ export function enterPage(
   const main = mainOf(doc);
   const region = regionOf(doc, pathname);
   let covered = false;
+  let headline: Animation | null = null;
   for (const [index, selector] of LABELS.entries()) {
     const old = left?.labels[index];
     const label = main?.querySelector<HTMLElement>(selector);
     const neighbour = label ?? region;
     if (!old || !neighbour || label?.textContent === old.node.textContent) continue;
     old.cover(neighbour);
-    fadeOut(old, label ? undefined : HEADLINE_LEAVE_MS);
-    if (label) fadeIn(label, true);
+    if (label) {
+      fadeOut(old);
+      fadeIn(label, true);
+      continue;
+    }
     // It stood where the thread comes in.
-    else covered = true;
+    headline = fadeOut(old, HEADLINE_LEAVE_MS, FADE_EASING);
   }
   const leftCard = left?.card;
   if (leftCard && main) {
@@ -390,7 +397,8 @@ export function enterPage(
     const after = covered || standing !== null;
     standing?.leave();
     // A whole page brings its body in with it.
-    if (!after || !left?.whole) fadeIn(body, after);
+    if (!after || !left?.whole)
+      fadeIn(body, after || headline !== null, after ? 0 : Number(headline?.currentTime ?? 0));
     return true;
   };
   if (show()) return;

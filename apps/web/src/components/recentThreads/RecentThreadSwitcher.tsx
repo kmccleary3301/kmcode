@@ -44,7 +44,7 @@ import {
   RelativeTimeLabel,
   resolveSidebarThreadStatus,
   SidebarProviderStack,
-  ThreadTopStatusLabel,
+  ThreadStatusOrTime,
   type SidebarProviderEntry,
 } from "../sidebar/SidebarThreadRow";
 import { CommandFooter, CommandListHeading, CommandOverlayPopup } from "../ui/command";
@@ -401,13 +401,18 @@ function RecentThreadRow(props: {
         <span className="flex h-5 min-w-0 items-center gap-1.5">
           <span className="min-w-0 flex-1 truncate font-medium">{thread.title}</span>
           <span className="flex shrink-0 items-center text-muted-foreground text-xs tabular-nums">
-            {topStatus ? (
-              <ThreadTopStatusLabel topStatus={topStatus} status={status} thread={thread} />
-            ) : current ? (
-              gt({ context: "the thread you are on now" })`Current`
-            ) : (
-              <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
-            )}
+            <ThreadStatusOrTime
+              topStatus={topStatus}
+              status={status}
+              thread={thread}
+              time={
+                current ? (
+                  gt({ context: "the thread you are on now" })`Current`
+                ) : (
+                  <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
+                )
+              }
+            />
           </span>
         </span>
         <span className="flex h-4 min-w-0 items-center gap-1.5 text-secondary-label text-xs">

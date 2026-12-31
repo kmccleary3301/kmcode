@@ -266,20 +266,31 @@ export function useThoughtArrival(
 export type LiveStepRow = Extract<MessagesTimelineRow, { kind: "work-live" }>;
 
 type Wait = Extract<MessagesTimelineRow, { kind: "thinking" }>;
-const visibleWaits = new WeakSet<Wait>();
+const visibleWaits = new WeakMap<Wait, number>();
 export function showWait(row: Wait) {
-  visibleWaits.add(row);
+  visibleWaits.set(row, performance.now());
 }
 
 /** Arrivals whose delay is over. A wait that never showed must not fade out under what replaces it. */
-const begun = new WeakSet<Arrival>();
+const begun = new WeakMap<Arrival, number>();
 export function beginArrival(arrival: Arrival) {
-  begun.add(arrival);
+  begun.set(arrival, performance.now());
 }
+
+/** How much of a wait that began to fade in at `since` can be seen by now. */
+function shownBy(since: number | undefined) {
+  if (since === undefined) return 1;
+  const part = Math.min(1, (performance.now() - since) / ARRIVE_MS);
+  return part * (2 - part);
+}
+/** A wait fainter than this was never there for the reader. */
+const LEAST_SEEN = 0.2;
 
 export interface Arrival {
   readonly afterLanding?: boolean;
   readonly wait?: Wait;
+  /** The opacity the wait had come to. It leaves from there. */
+  readonly waitShown?: number;
   readonly continuingWait?: boolean;
   readonly delay: number;
   /** The step this row now stands for: it is on screen already, so only its label changes. */
@@ -398,6 +409,11 @@ export function createTimelineArrivals() {
         !wait.groupId &&
         (!waiting || begun.has(waiting)) &&
         (!wait.waits || visibleWaits.has(wait) || arrivals.get(wait.id)?.continuingWait);
+      const waitShown = shownBy(
+        wait?.kind === "thinking" && wait.waits
+          ? visibleWaits.get(wait)
+          : waiting && begun.get(waiting),
+      );
       const continues =
         visibleWait &&
         nextWait?.kind === "thinking" &&
@@ -441,11 +457,12 @@ export function createTimelineArrivals() {
                 (row.kind === "work" && !row.isExpandedToolGroup) ||
                 row.kind === "work-toggle") &&
               visibleWait &&
+              waitShown > LEAST_SEEN &&
               !continues &&
               rows[source.length - 1] === row;
             next.set(row.id, {
               delay: Math.min(index++ * ROW_STAGGER_MS, MAX_ROW_DELAY_MS),
-              ...(replacesWait && { wait }),
+              ...(replacesWait && { wait, waitShown }),
             });
           }
         }

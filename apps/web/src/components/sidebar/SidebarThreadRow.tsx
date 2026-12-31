@@ -224,7 +224,7 @@ export function JumpHintBadge(props: { label: string }) {
 export const JUMP_HINT_SLOT_CLASS_NAME =
   "grid justify-items-end [&>*]:col-start-1 [&>*]:row-start-1 [&>:not([data-jump-hint])]:invisible";
 
-/** How long an agent starts before the row says so. */
+/** How long an agent starts before the row says so. Most take less than the word takes to read. */
 const SLOW_START_MS = 900;
 const CLOCK_WAIT_MS = 1000;
 /** How long a visit of the open thread takes to be recorded. */
@@ -894,7 +894,44 @@ export function resolveSidebarThreadStatus(
   return { status, topStatus, isWoke, isUnread };
 }
 
-export function ThreadTopStatusLabel(props: {
+/**
+ * A row's status, or its time while there is none. A run that is not known to work yet keeps the
+ * time, because "Working" would have to turn into "Starting". What takes the place fades in.
+ */
+export function ThreadStatusOrTime(props: {
+  topStatus: ReturnType<typeof resolveSidebarThreadStatus>["topStatus"];
+  status: ThreadListStatus;
+  thread: Pick<SidebarThreadSummary, "environmentId" | "latestRun" | "runtime">;
+  time: ReactNode;
+}) {
+  const { topStatus, status, thread } = props;
+  const startedAt =
+    topStatus?.icon === "working" && status === "working" && thread.runtime?.status === "starting"
+      ? resolveWorkingStartedAt(thread)
+      : null;
+  const startsSlowly = useDeadlinePassed(
+    startedAt === null ? null : Date.parse(startedAt) + SLOW_START_MS,
+  );
+  const known = startedAt !== null && !startsSlowly ? null : topStatus;
+  const shows = known?.icon ?? "time";
+  const [shown, setShown] = useState({ shows, fades: false });
+  if (shown.shows !== shows) setShown({ shows, fades: true });
+  return (
+    <span
+      key={shows}
+      data-rolling-text=""
+      className={cn("inline-flex items-center", shown.fades && "minimal-word-in")}
+    >
+      {known === null ? (
+        props.time
+      ) : (
+        <ThreadTopStatusLabel topStatus={known} status={status} thread={thread} />
+      )}
+    </span>
+  );
+}
+
+function ThreadTopStatusLabel(props: {
   topStatus: NonNullable<ReturnType<typeof resolveSidebarThreadStatus>["topStatus"]>;
   status: ThreadListStatus;
   thread: Pick<SidebarThreadSummary, "environmentId" | "latestRun" | "runtime">;
@@ -913,19 +950,14 @@ export function ThreadTopStatusLabel(props: {
   // endpoint available when the Finishing row first appears.
   const durationEnd = isFinishing ? (thread.runtime?.updatedAt ?? null) : null;
   const durationRunId = isFinishing ? (thread.latestRun?.runId ?? null) : null;
-  // Most agents start sooner than the word can be read. The transcript waits as long to say so.
   const isStarting = isWorking && status === "working" && thread.runtime?.status === "starting";
-  const startsSlowly = useDeadlinePassed(
-    isStarting && durationStart !== null ? Date.parse(durationStart) + SLOW_START_MS : null,
-  );
   // The clock starts over with the work, a moment after the status says so. Until then the time is
   // still that of the start.
   const [startingSince, setStartingSince] = useState<string | null>(null);
-  if (isStarting && startsSlowly && startingSince !== durationStart)
-    setStartingSince(durationStart);
+  if (isStarting && startingSince !== durationStart) setStartingSince(durationStart);
   const wasStarting = useDebouncedValue(isStarting, CLOCK_WAIT_MS);
   const label =
-    isWorking && startingSince === durationStart && (isStarting ? startsSlowly : wasStarting)
+    isWorking && startingSince === durationStart && (isStarting || wasStarting)
       ? gt({ context: "thread status" })`Starting`
       : topStatus.label;
   return (
@@ -1722,11 +1754,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </SharedTooltipTrigger>
     ) : null;
   // The status takes the time's place, wherever the layout puts the time.
-  const statusNode = pendingSync ? (
-    <PendingSyncLabel />
-  ) : topStatus ? (
-    <ThreadTopStatusLabel topStatus={topStatus} status={status} thread={thread} />
-  ) : null;
+  const statusOr = (time: ReactNode) =>
+    pendingSync ? (
+      <PendingSyncLabel />
+    ) : (
+      <ThreadStatusOrTime topStatus={topStatus} status={status} thread={thread} time={time} />
+    );
   const itemNode = (token: SidebarRowToken): ReactNode => {
     switch (token.id) {
       case "projectIcon":
@@ -1803,7 +1836,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         return (
           // Inline, the status shrinks last rather than spilling, and its icon matches the line's text.
           <span className="min-w-0 shrink-[0.01] truncate text-secondary-label text-xs tabular-nums [&_svg]:size-3.5">
-            {statusNode ?? activityTime}
+            {statusOr(activityTime)}
           </span>
         );
       case "title":
@@ -2323,11 +2356,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
                   )}
                 >
-                  {statusInSlot && statusNode !== null ? (
-                    statusNode
-                  ) : timeInStatusSlot ? (
-                    <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
-                  ) : null}
+                  {statusInSlot
+                    ? statusOr(timeInStatusSlot ? activityTime : null)
+                    : timeInStatusSlot
+                      ? activityTime
+                      : null}
                 </span>
                 {hasStatusSlotControls ? (
                   <span

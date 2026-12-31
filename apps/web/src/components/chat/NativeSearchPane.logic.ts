@@ -68,6 +68,8 @@ export interface NativeSearchData {
   readonly answer?: string;
   readonly sources: ReadonlyArray<NativeSearchSource>;
   readonly metadata?: NativeSearchMetadata;
+  /** What the search says about itself, such as which provider stood in for another. */
+  readonly notes?: ReadonlyArray<string>;
   readonly error?: string;
 }
 
@@ -188,6 +190,63 @@ function parseMetadata(response: Record<string, unknown>): NativeSearchMetadata 
   };
 }
 
+/** Reads the text OMP answers a search with: notes, an answer, then numbered sources. */
+export function readSearchText(
+  text: string,
+): Pick<NativeSearchData, "answer" | "sources" | "notes"> | null {
+  const lines = text.split("\n");
+  let start = 0;
+  const notes: string[] = [];
+  while (lines[start]?.startsWith("Note: ")) notes.push(lines[start++]!.slice("Note: ".length));
+
+  const heading = lines.lastIndexOf("## Sources");
+  let index = heading < start ? start : heading + 1;
+  if (heading >= start && /^\d+ sources?$/.test(lines[index] ?? "")) index++;
+
+  const entries: Array<{ title: string; url: string; age?: string; snippet: string[] }> = [];
+  for (; index < lines.length; index++) {
+    const line = lines[index]!;
+    const mark = `[${entries.length + 1}] `;
+    if (line.startsWith(mark)) {
+      const named = /^(.*?)(?: \((\d+(?:mo|[smhdwy]) ago)\))?$/.exec(line.slice(mark.length))!;
+      const link = /^\s+(https?:\/\/\S+)$/.exec(lines[index + 1] ?? "")?.[1];
+      const url = link ?? named[1]!;
+      if (/^https?:\/\/\S+$/.test(url)) {
+        if (link !== undefined) index++;
+        entries.push({
+          title: named[1]!,
+          url,
+          ...(named[2] === undefined ? {} : { age: named[2] }),
+          snippet: [],
+        });
+        continue;
+      }
+    }
+    const entry = entries.at(-1);
+    // Anything other than a source at the head of the list means this is some other text.
+    if (entry === undefined) return null;
+    entry.snippet.push(line);
+  }
+  if (entries.length === 0) return null;
+
+  const answer = heading < start ? "" : lines.slice(start, heading).join("\n").trim();
+  return {
+    ...(answer ? { answer } : {}),
+    ...(notes.length > 0 ? { notes } : {}),
+    sources: entries.map(({ title, url, age, snippet }) => {
+      const quoted = snippet.join("\n").trim();
+      return {
+        title,
+        url,
+        domain: extractDomain(url),
+        safeHref: resolveExternalWebLinkHref(url),
+        ...(quoted ? { snippet: quoted } : {}),
+        ...(age === undefined ? {} : { ageText: age }),
+      };
+    }),
+  };
+}
+
 /**
  * Reads native web_search structured data from turn item details.
  * Preserves actual Query/Answer/Sources/Metadata without fabricating sections.
@@ -220,7 +279,14 @@ export function readNativeSearchData(item: OrchestrationV2TurnItem): NativeSearc
       typeof details?.error === "string" && details.error.trim() ? details.error.trim() : undefined;
 
     if (!responseCandidate && !error) {
-      return null;
+      const reported = typeof item.output === "string" ? readSearchText(item.output) : null;
+      return reported === null
+        ? null
+        : {
+            key: JSON.stringify(["native-search", item.threadId, item.id]),
+            ...(query !== undefined ? { query } : {}),
+            ...reported,
+          };
     }
 
     const answer =

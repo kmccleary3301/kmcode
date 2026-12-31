@@ -106,6 +106,23 @@ export function useActivityDisclosure(
   };
 }
 
+/** How long an opening panel waits for content on its way. */
+const CONTENT_WAIT_MS = 100;
+
+/** Content on its way gets a moment to arrive, so a panel opens once, at its full height. */
+export function useOpensWhole(open: boolean, contentOnItsWay: boolean): boolean {
+  const [shown, setShown] = useState(open);
+  const opens = open && (shown || !contentOnItsWay);
+  if (shown !== opens) setShown(opens);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Bounds the wait for content in time.
+  useEffect(() => {
+    if (!open || opens) return;
+    const timer = window.setTimeout(() => setShown(true), CONTENT_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [open, opens]);
+  return opens;
+}
+
 export interface ActivityDisclosurePanelProps extends React.HTMLAttributes<HTMLDivElement> {
   readonly open: boolean;
   readonly instant?: boolean | undefined;

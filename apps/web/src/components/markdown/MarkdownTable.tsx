@@ -15,7 +15,7 @@ import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ScrollArea } from "../ui/scroll-area";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { ARRIVE_EASING, MOTION_MS, motionPreference } from "~/lib/motion";
+import { ARRIVE_EASING, MOTION_MS, carryFrom, motionPreference } from "~/lib/motion";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { reportMarkdownActionFailure } from "./markdownContext";
@@ -99,11 +99,14 @@ function MarkdownTable({
         const by = ((previous.anchors[column] ?? x) - x) * (rtl ? -1 : 1);
         if (Math.abs(by) < 1) return;
         for (let i = 0; i < Math.min(previous.rows, table.rows.length); i++) {
-          table.rows[i]?.cells[column]?.animate([{ translate: `${by}px` }, { translate: "0px" }], {
-            duration: MOTION_MS,
-            easing: ARRIVE_EASING,
-            composite: "add",
-          });
+          const cell = table.rows[i]?.cells[column];
+          if (cell)
+            carryFrom(
+              cell,
+              { translate: `${by}px` },
+              { translate: "0px" },
+              { duration: MOTION_MS, easing: ARRIVE_EASING },
+            );
         }
       });
     };

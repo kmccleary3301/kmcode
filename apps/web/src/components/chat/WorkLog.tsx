@@ -36,7 +36,7 @@ export function WorkLogBlock({
 export function WorkLogList({ children }: { children: ReactNode }) {
   return (
     <GroupedRows value>
-      <div data-work-log-list="" className="flex min-w-0 flex-col">
+      <div data-work-log-list="" className="step-rail flex min-w-0 flex-col">
         {children}
       </div>
     </GroupedRows>
@@ -48,6 +48,8 @@ type RowContent = {
   label: ReactNode;
   trailing?: ReactNode;
   wrapLabel?: boolean;
+  /** The label's words leave the line for the row's body (useLineTravel), so it may not clip them. */
+  labelLeaves?: boolean;
 };
 
 const focusRingClassName =
@@ -55,7 +57,14 @@ const focusRingClassName =
 
 type LineProps = Omit<ComponentProps<"div">, "className" | "style" | "children">;
 
-function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowContent & LineProps) {
+function WorkLogLine({
+  icon,
+  label,
+  trailing,
+  wrapLabel,
+  labelLeaves,
+  ...lineProps
+}: RowContent & LineProps) {
   return (
     <div
       {...lineProps}
@@ -73,7 +82,9 @@ function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowCont
       <div
         className={cn(
           "min-w-0 flex-1 text-secondary-label",
-          wrapLabel ? "wrap-anywhere" : "truncate [&_*]:whitespace-nowrap",
+          wrapLabel
+            ? "wrap-anywhere"
+            : cn("whitespace-nowrap [&_*]:whitespace-nowrap", !labelLeaves && "truncate"),
         )}
       >
         {label}
@@ -121,6 +132,7 @@ export function WorkLogRow({
   label,
   trailing,
   wrapLabel = false,
+  labelLeaves = false,
   toggle,
   children,
   ...rowProps
@@ -136,6 +148,7 @@ export function WorkLogRow({
         label={label}
         trailing={trailing}
         wrapLabel={wrapLabel}
+        labelLeaves={labelLeaves}
       />
       {toggle ? <div id={detailsId}>{children}</div> : children}
     </div>
@@ -176,14 +189,14 @@ export function WorkLogDetails({
         atLiveEdgeRef.current = scrollHeight - scrollTop - clientHeight <= LIVE_EDGE_PX;
       }}
       className={cn(
-        "cursor-auto",
+        "step-rail cursor-auto",
         kind === "text"
-          ? "ms-5.5 max-h-96 overflow-auto px-0.5 pb-1 select-text"
+          ? "mb-1 max-h-96 overflow-auto pe-0.5 select-text"
           : kind === "panel"
-            ? "ms-6 mt-0.5 mb-1.5 pb-2"
+            ? "mt-0.5 mb-2"
             : kind === "compact-panel"
-              ? "ms-6 my-0.5"
-              : "ms-6 mt-1",
+              ? "my-0.5"
+              : "mt-1",
       )}
       onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}

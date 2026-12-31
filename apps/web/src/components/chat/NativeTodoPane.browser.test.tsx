@@ -32,6 +32,7 @@ it("summarizes only the current task and wraps the full list in narrow transcrip
         isPreparingWorktree: false,
         providerStarting: null,
         providerStartingLabel: null,
+        agent: null,
         latestRunId: runId,
         backgroundWorktreeSetup: null,
         liveAnswerPreview: null,

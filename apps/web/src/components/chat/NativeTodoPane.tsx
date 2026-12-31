@@ -1,11 +1,13 @@
-import { T, Var } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import { use, useId, useState } from "react";
-import { ChevronDownIcon, ChevronRightIcon, ListTodoIcon } from "lucide-react";
+import { ListChecksIcon, ListTodoIcon } from "lucide-react";
 import type { RunId } from "@t3tools/contracts";
 
 import { cn } from "~/lib/utils";
 import { ActivityDisclosurePanel, useActivityDisclosure } from "./ActivityDisclosure";
-import { CursorTodoRows, useTodoProgress } from "./CursorTodoPanel";
+import { CursorTodoRows, TodoRing, useTodoProgress } from "./CursorTodoPanel";
+import { StepChevron } from "./StepChevron";
+import { StepFold } from "./StepFold";
 import { TimelineRowActivityCtx } from "./timelineRowContext";
 import { TodoLabel } from "./TodoLabel";
 import { TranscriptStyleCtx } from "./transcriptStyle";
@@ -22,6 +24,12 @@ function countCompleted(tasks: ReadonlyArray<NativeTodoTask>): number {
     if (task.status === "completed") count += 1;
   }
   return count;
+}
+
+/** The finished tasks a list starts with, once there are enough of them to stand as one line. */
+function finishedStart(tasks: ReadonlyArray<NativeTodoTask>): number {
+  const open = tasks.findIndex((task) => task.status !== "completed");
+  return open >= 2 ? open : 0;
 }
 
 function phaseOccurrenceOrdinal(
@@ -60,6 +68,7 @@ export function NativeTodoPane({
   readonly bare?: boolean;
   readonly disclosureCache?: Set<string>;
 }) {
+  const gt = useGT();
   const paneId = useId();
   const isTerminal = use(TranscriptStyleCtx) === "terminal";
   const activity = use(TimelineRowActivityCtx);
@@ -74,10 +83,13 @@ export function NativeTodoPane({
   const tasks = nativeTodoPlanTasks(plan);
   const { completed, currentTask, progressLabel } = useTodoProgress(tasks);
   const [mountedTaskCount] = useState(tasks.length);
+  // Work that finishes while the list is up stays in its place.
+  const [finishedAtMount] = useState(() => finishedStart(plan.tasks));
+  const finished = isTerminal ? 0 : Math.min(finishedAtMount, finishedStart(plan.tasks));
   const explanation = plan.explanation;
 
-  function taskRows(rows: readonly NativeTodoTask[]) {
-    return <CursorTodoRows tasks={rows} live={live} mountedTaskCount={mountedTaskCount} />;
+  function taskRows(rows: readonly NativeTodoTask[], before = 0) {
+    return <CursorTodoRows tasks={rows} live={live} mountedTaskCount={mountedTaskCount - before} />;
   }
 
   return (
@@ -130,13 +142,8 @@ export function NativeTodoPane({
                     <TodoLabel text={currentTask.content} />
                   </span>
                 ) : null}
+                <StepChevron open={tree.open} />
               </div>
-            </div>
-            <div className="tool-header-right flex shrink-0 items-center gap-2 text-xs">
-              <ChevronDownIcon
-                aria-hidden
-                className="tool-disclosure-chevron size-3.5 text-muted-foreground/60"
-              />
             </div>
           </button>
         </div>
@@ -147,7 +154,7 @@ export function NativeTodoPane({
         instant={tree.instant || unfoldable}
         id={`${paneId}-tree`}
       >
-        <div className={isTerminal ? "px-3 pb-2.5" : "pt-1 pb-1.5 pl-6"}>
+        <div className={isTerminal ? "px-3 pb-2.5" : bare ? undefined : "step-rail my-1.5"}>
           {explanation?.trim() ? (
             <p className="mb-2 text-xs leading-5 text-secondary-label">
               <TodoLabel text={explanation} />
@@ -156,7 +163,20 @@ export function NativeTodoPane({
 
           {plan.kind === "flat" ? (
             plan.tasks.length > 0 ? (
-              taskRows(plan.tasks)
+              <>
+                {finished > 0 ? (
+                  <StepFold
+                    icon={<ListChecksIcon className="size-3.5" />}
+                    label={gt`${{ count: finished }} completed`}
+                    cache={disclosureCache}
+                    disclosureKey={`native-todo-finished-expanded:${plan.key}`}
+                    defaultOpen={false}
+                  >
+                    {taskRows(plan.tasks.slice(0, finished))}
+                  </StepFold>
+                ) : null}
+                {taskRows(plan.tasks.slice(finished), finished)}
+              </>
             ) : (
               <p className="py-1 text-xs text-muted-foreground">
                 <T>No tasks reported.</T>
@@ -204,51 +224,32 @@ function TodoPhase({
   readonly terminal: boolean;
   readonly children: React.ReactNode;
 }) {
-  const id = useId();
-  const disclosure = useActivityDisclosure({
-    cache,
-    disclosureKey,
-    defaultOpen: phase.tasks.some((task) => task.status === "current"),
-  });
-  const summary = (
-    <>
-      <span className="min-w-0 flex-1 font-medium">
-        <TodoLabel text={phase.name} />
-      </span>
-      <span className="shrink-0 tabular-nums text-muted-foreground">
-        {countCompleted(phase.tasks)} / {phase.tasks.length}
-      </span>
-    </>
-  );
+  const completed = countCompleted(phase.tasks);
+  const count = `${completed} / ${phase.tasks.length}`;
   return (
     <li className="min-w-0">
       {terminal ? (
-        <div className="flex items-center gap-2">{summary}</div>
+        <>
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 font-medium">
+              <TodoLabel text={phase.name} />
+            </span>
+            <span className="shrink-0 tabular-nums text-muted-foreground">{count}</span>
+          </div>
+          {children}
+        </>
       ) : (
-        <button
-          type="button"
-          aria-controls={id}
-          aria-expanded={disclosure.open}
-          className="flex min-h-8 w-full items-center gap-2 rounded-sm text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-          onClick={disclosure.toggle}
+        <StepFold
+          icon={<TodoRing completed={completed} total={phase.tasks.length} />}
+          label={<TodoLabel text={phase.name} />}
+          count={count}
+          cache={cache}
+          disclosureKey={disclosureKey}
+          defaultOpen={phase.tasks.some((task) => task.status === "current")}
         >
-          <ChevronRightIcon
-            aria-hidden
-            className={cn(
-              "motion-chevron size-3.5 shrink-0 text-muted-foreground",
-              disclosure.open && "rotate-90",
-            )}
-          />
-          {summary}
-        </button>
+          {children}
+        </StepFold>
       )}
-      <ActivityDisclosurePanel
-        open={terminal || disclosure.open}
-        id={id}
-        instant={terminal || disclosure.instant}
-      >
-        <div className={terminal ? undefined : "pb-1 pl-5.5"}>{children}</div>
-      </ActivityDisclosurePanel>
     </li>
   );
 }

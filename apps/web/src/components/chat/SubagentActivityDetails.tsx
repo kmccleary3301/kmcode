@@ -4,6 +4,7 @@ import { useId, useState } from "react";
 
 import ChatMarkdown from "../ChatMarkdown";
 import { formatSubagentLiveText } from "./subagentHookFormat";
+import { StepChevron } from "./StepChevron";
 import { WorkLogDetails } from "./WorkLog";
 
 type SubagentTranscriptProps = {
@@ -120,9 +121,10 @@ export function SubagentActivityDetails(
         aria-expanded={open}
         aria-controls={detailsId}
         onClick={() => setUserOpen(!open)}
-        className="ms-6 rounded-sm px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+        className="step-fold ms-6 text-xs"
       >
-        {open ? <T>Hide activity details</T> : <T>Show activity details</T>}
+        <T>Activity</T>
+        <StepChevron open={open} always />
       </button>
       <div
         id={detailsId}

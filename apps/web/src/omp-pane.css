@@ -142,7 +142,7 @@
   }
   .omp-code-gutter {
     min-width: 2ch;
-    padding: 0 0.25rem 0 0.75rem;
+    padding: 0 0.25rem 0 calc(0.75rem - 2px);
     color: var(--foreground-faint);
     font-variant-numeric: tabular-nums;
     text-align: right;
@@ -155,6 +155,10 @@
     font: inherit;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+  /* A row's stripe is part of its inset, so code starts level with plain output. */
+  .omp-code[data-gutters="0"] .omp-code-text {
+    padding-inline-start: calc(0.75rem - 2px);
   }
   .omp-code-text span {
     color: var(--shiki-light, inherit);

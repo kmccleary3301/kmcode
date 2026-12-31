@@ -17,6 +17,7 @@
   --kmt-accent: var(--app-theme-text, #202020);
   --accent-soft: rgba(32, 32, 32, 0.08);
   --code-bg: var(--app-theme-code-surface, #f9f9f9);
+  --step-well: color-mix(in srgb, var(--kmt-foreground) 5%, var(--kmt-background));
   --danger: #b42318;
   --kmt-success: #197a4a;
   min-width: 0;
@@ -293,30 +294,18 @@
     flex: 0 0 auto;
     align-items: center;
   }
-  .tool-disclosure-chevron {
-    flex: 0 0 auto;
-    width: 0.9rem;
-    height: 0.9rem;
-    margin-top: 0.12rem;
-    color: var(--foreground-faint);
-    transition: transform var(--motion-duration) var(--ease-disclosure);
-  }
   /* Reduced motion keeps the fade and drops all travel; it outranks the blanket rule below. */
   @media (prefers-reduced-motion: reduce) {
     button.tool-header-disclosure:active {
       transform: none;
     }
   }
-  .tool-header-left,
-  .tool-header-right {
-    display: flex;
-    align-items: center;
-    min-width: 0;
-    gap: 0.5rem;
-  }
   .tool-header-left {
+    display: flex;
     flex: 1;
     align-items: flex-start;
+    min-width: 0;
+    gap: 0.5rem;
   }
   .tool-header-left > .icon {
     width: 0.9rem;
@@ -338,14 +327,6 @@
     font-family: var(--font-mono);
     font-size: 0.72rem;
     text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  /* Favicons and the chevron centre on the first line, like the glyph. */
-  .tool-header-right {
-    flex: 0 0 auto;
-    align-self: flex-start;
-    min-height: 1.25rem;
-    color: var(--foreground-faint);
     white-space: nowrap;
   }
   .tool-timestamp {
@@ -697,7 +678,10 @@
   /* Spacing is padding on the content box, inside the collapsing track: margins
      on the grid item survive the collapse and snap away when the panel unmounts,
      and glides measure the content box without its margins. */
-  .tool-io-pane.borderless-step-row .tool-body .activity-disclosure-content {
+  .tool-io-pane.borderless-step-row
+    .tool-body
+    > .activity-disclosure-inner
+    > .activity-disclosure-content {
     margin-left: 7px;
     padding: 0.25rem 0 0.5rem 1rem;
     border-left: 1px solid var(--border);
@@ -711,7 +695,8 @@
      padding to the header, the last ending the trunk in a rounded elbow. */
   .tool-io-pane.borderless-step-row
     .tool-body
-    .activity-disclosure-content:has(> [data-t3-part="native-wait-tool"]:first-child) {
+    > .activity-disclosure-inner
+    > .activity-disclosure-content:has(> [data-t3-part="native-wait-tool"]:first-child) {
     border-left-color: transparent;
   }
   .tool-io-pane.borderless-step-row .wait-tree-row {
@@ -762,12 +747,6 @@
     font-weight: 500;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-  }
-  .tool-io-pane.borderless-step-row .tool-disclosure-chevron {
-    width: 0.75rem;
-    height: 0.75rem;
-    margin-top: 0;
-    opacity: 0.7;
   }
   .tool-io-pane.borderless-step-row .tool-pane-divider .copy-button,
   [data-native-search-pane] .tool-pane-divider .copy-button {
@@ -838,27 +817,6 @@
   }
   .tool-output-disclosure:hover {
     color: var(--foreground-soft);
-  }
-  .tool-output-disclosure .tool-disclosure-chevron {
-    width: 0.75rem;
-    height: 0.75rem;
-    margin-top: 0;
-  }
-  .tool-header-disclosure[aria-expanded="true"] .tool-disclosure-chevron,
-  .tool-output-disclosure[aria-expanded="true"] .tool-disclosure-chevron,
-  [data-expanded="true"] .tool-disclosure-chevron {
-    transform: rotate(180deg);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .tool-disclosure-chevron {
-      transition: none !important;
-    }
-  }
-  [data-instant] .tool-disclosure-chevron,
-  .tool-disclosure-chevron[data-instant],
-  .tool-header-disclosure[data-instant] .tool-disclosure-chevron,
-  .tool-output-disclosure[data-instant] .tool-disclosure-chevron {
-    transition: none !important;
   }
   .tool-io-pane .tool-call-content,
   .tool-io-pane .tool-result-content {
@@ -1493,15 +1451,6 @@
     .tool-header-left {
       flex: 1 1 100%;
     }
-    .tool-header-right {
-      flex: 1 1 auto;
-      max-width: 100%;
-      margin-left: auto;
-      flex-wrap: wrap;
-      justify-content: flex-end;
-      row-gap: 0.15rem;
-      white-space: normal;
-    }
     .tool-header-actions {
       margin-left: auto;
     }
@@ -1517,7 +1466,7 @@
       padding-left: 1rem;
     }
     /* A step stays one line: the object truncates before its inline outcome and
-       duration, and the favicons and chevron stay on the headline. */
+       duration. */
     .borderless-step-row .tool-header,
     .borderless-step-row .tool-header-disclosure,
     .borderless-step-row .tool-heading-details {
@@ -1525,11 +1474,6 @@
     }
     .borderless-step-row .tool-header-left {
       flex: 1 1 auto;
-    }
-    .borderless-step-row .tool-header-right {
-      flex: 0 0 auto;
-      flex-wrap: nowrap;
-      white-space: nowrap;
     }
   }
   @media (pointer: coarse) {

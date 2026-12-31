@@ -50,7 +50,7 @@ it("starts folded for settled work while retaining its final result", async () =
     />,
   );
 
-  const toggle = screen.getByRole("button", { name: "Show activity details" });
+  const toggle = screen.getByRole("button", { name: "Activity" });
   const panel = detailsPanel(screen.container);
   await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
   await expect.element(panel).toHaveAttribute("data-open", "false");

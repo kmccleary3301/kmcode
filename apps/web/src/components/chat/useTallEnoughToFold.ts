@@ -34,12 +34,14 @@ export function useTallEnoughToFold(text: string, enabled = true) {
       setTallEnough(tall);
       return tall;
     };
-    const tall = measure(content.offsetHeight);
-    content.closest("[data-fold]")?.toggleAttribute("data-tall", tall);
+    // Reading the height lays out the page, so only text that could be that tall is asked for it.
+    if (fills(text, 8, 24)) {
+      const tall = measure(content.offsetHeight);
+      content.closest("[data-fold]")?.toggleAttribute("data-tall", tall);
+    }
     return observeResize(content, (entries) => {
       measure(entries.at(-1)?.borderBoxSize[0]?.blockSize ?? content.offsetHeight);
     });
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Another text has another height.
   }, [enabled, text]);
   return {
     ref,

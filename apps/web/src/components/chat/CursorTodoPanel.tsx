@@ -36,7 +36,13 @@ export function useTodoProgress(tasks: readonly NativeTodoTask[]) {
 }
 
 /** How much of a list is done, as a ring that closes into a check. */
-function TodoRing({ completed, total }: { readonly completed: number; readonly total: number }) {
+export function TodoRing({
+  completed,
+  total,
+}: {
+  readonly completed: number;
+  readonly total: number;
+}) {
   if (completed === total) return <CircleCheckIcon className="size-3.5 shrink-0" aria-hidden />;
   return (
     <svg viewBox="0 0 14 14" className="cursor-todo-ring size-3.5 shrink-0" aria-hidden>

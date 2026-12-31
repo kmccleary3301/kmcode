@@ -2,7 +2,14 @@ import { createContext, use, useId, useState, type ReactNode } from "react";
 import { ShimmerLayers } from "../ui/shimmer";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useGT, T, part, plural } from "gt-react";
-import { BotIcon, CheckIcon, ChevronDownIcon, CircleDashedIcon, CircleXIcon } from "lucide-react";
+import {
+  ArrowUpRightIcon,
+  BotIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  CircleDashedIcon,
+  CircleXIcon,
+} from "lucide-react";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   formatSubagentDisplayTitle,
@@ -26,6 +33,7 @@ import { SubagentTranscript } from "./SubagentActivityDetails";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { TranscriptStyleCtx } from "./transcriptStyle";
 import { useHeldSubagentActivity } from "./useHeldSubagentActivity";
+import { useSubagentAnswer } from "./useSubagentAnswer";
 
 type Task = Extract<OrchestrationV2TurnItem, { type: "subagent" }>;
 
@@ -173,6 +181,12 @@ export function SubagentTaskRow(props: {
     progress: props.progress,
     task: props.prompt,
   });
+  const { answer, opens } = useSubagentAnswer({
+    parentRef: props.parentRef,
+    subagentId: props.subagentId,
+    preview: props.result,
+    open: disclosure.open,
+  });
   const activity =
     props.attention ??
     (active ? held : subagentCardDetail(props.result || props.progress) || props.statusLabel);
@@ -290,7 +304,7 @@ export function SubagentTaskRow(props: {
       </div>
       <ActivityDisclosurePanel
         id={detailsId}
-        open={disclosure.open}
+        open={opens}
         instant={disclosure.instant}
         className={cn(
           "minimal-agent-details",
@@ -309,15 +323,20 @@ export function SubagentTaskRow(props: {
             prompt={props.prompt}
             progress={props.progress}
             liveContent={liveContent}
-            result={props.result}
+            result={answer}
           />
           {rateLimited && active ? <LiveViewPausedNote /> : null}
           <div className="minimal-agent-details-footer flex gap-2 text-muted-foreground">
             <span>{props.statusLabel}</span>
             {props.model ? <span className="truncate">{props.model}</span> : null}
             {link ? (
-              <button type="button" className="minimal-agent-details-thread-link" {...link}>
+              <button
+                type="button"
+                className="minimal-agent-details-thread-link inline-flex items-center gap-1"
+                {...link}
+              >
                 <T>Open thread</T>
+                <ArrowUpRightIcon aria-hidden className="size-3" />
               </button>
             ) : null}
           </div>

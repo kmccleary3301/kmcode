@@ -63,7 +63,6 @@ import { readNativeTodoPlan } from "./todoPlan";
 import { isNativeWaitTool, isT3ThreadWait } from "./NativeWaitingPane.logic";
 import * as DateTime from "effect/DateTime";
 import {
-  ChevronRightIcon,
   CircleAlertIcon,
   ExternalLinkIcon,
   RotateCcwIcon,
@@ -90,6 +89,7 @@ import type { MessageResolver } from "~/i18n/messages";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { FetchedToolOutput, TurnItemDetailStatus, V2ItemInspector } from "./V2ItemInspector";
 import { SubagentNotificationLink, SubagentTurnItemLink } from "./V2LifecycleRow";
+import { StepChevron } from "./StepChevron";
 import { SubagentTaskTracker } from "./SubagentTaskTracker";
 import {
   TimelineRowCtx,
@@ -109,6 +109,7 @@ import {
   workEntryRawCommand,
   buildToolCallExpandedBody,
   workEntryIconName,
+  workEntryIdentityIcon,
   sliceThoughtPreviewSource,
   thoughtPreviewMarkdown,
 } from "./TimelineWorkEntryRow.logic";
@@ -456,7 +457,7 @@ function TimelineToolWorkEntryCardRow(props: {
   );
   const item = workEntry.projectedItem?.item ?? workEntry.structuredPayload;
   const iconName = workEntryIconName(workEntry);
-  const identityIcon = workEntry.toolIcon ?? workEntry.toolSource?.icon;
+  const identityIcon = workEntryIdentityIcon(workEntry);
   const icon =
     identityIcon !== undefined ||
     iconName === "t3-code" ||
@@ -713,7 +714,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     const label = labelRef.current;
     const measures = labelOnly ? !expanded : opensFileName && !labelCutOff;
     if (!label || !measures || !previewText) return;
-    const measure = () => setLabelCutOff(label.scrollWidth > label.clientWidth);
+    const measure = () => setLabelCutOff(label.scrollWidth > label.clientWidth + 1);
     measure();
     return observeResize(label, measure);
   }, [labelOnly, expanded, opensFileName, labelCutOff, previewText]);
@@ -903,7 +904,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const entryToolIcon =
     showWarningIndicator || showDestructiveRowStyle
       ? undefined
-      : (workEntry.toolIcon ?? workEntry.toolSource?.icon ?? serverIcon);
+      : workEntryIdentityIcon(workEntry, serverIcon);
   const answerPreview = workEntry.questionAnswer
     ? getQuestionAnswerHistory(
         workEntry.questionAnswer,
@@ -1064,6 +1065,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       }
       toggle={rowToggleProps}
       wrapLabel={wrapLabel}
+      labelLeaves={isReasoning}
       icon={
         <span
           className={iconWrapperClass}
@@ -1079,12 +1081,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         </span>
       }
       label={
-        <div className="min-w-0 flex-1 overflow-hidden">
+        <div className={cn("min-w-0 flex-1", !isReasoning && "overflow-hidden")}>
           <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
             <span
               ref={labelRef}
               className={cn(
-                answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
+                "min-w-0",
                 wrapLabel
                   ? "whitespace-pre-wrap wrap-anywhere"
                   : isReasoning
@@ -1102,13 +1104,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   <span
                     aria-hidden={!expanded}
                     className={cn(
-                      "absolute inset-y-0 start-0 transition-opacity ease-linear motion-reduce:transition-none",
+                      "absolute inset-y-0 start-0 flex gap-1.5 transition-opacity ease-linear motion-reduce:transition-none",
                       // It shares its place with the line it names: in once that has left, out
                       // before it is back.
                       expanded ? "delay-100 duration-(--motion-exit)" : "opacity-0 duration-50",
                     )}
                   >
                     {thoughtName}
+                    <StepChevron open={expanded} />
                   </span>
                   <span
                     ref={thoughtLine}
@@ -1143,6 +1146,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               </span>
             ) : null}
             {mcpSignIn}
+            {canExpandProjectedItem ? (
+              <StepChevron
+                open={expanded && !isReasoning}
+                className={isReasoning && expanded ? "invisible" : undefined}
+              />
+            ) : null}
           </p>
         </div>
       }
@@ -1185,24 +1194,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           !showDestructiveRowStyle &&
           !toolIconAcceptsTint(entryToolIcon) ? (
             <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />
-          ) : null}
-          {canExpandProjectedItem ? (
-            <span
-              className={cn(
-                "flex size-4 shrink-0 items-center justify-center",
-                wrapLabel && "mt-1",
-                !expanded &&
-                  "opacity-0 transition-opacity group-hover/timeline-row:opacity-100 group-focus-within/timeline-row:opacity-100 pointer-coarse:opacity-100",
-              )}
-              aria-hidden
-            >
-              <ChevronRightIcon
-                className={cn(
-                  "motion-chevron size-3 shrink-0 text-icon-muted opacity-70",
-                  expanded && "rotate-90",
-                )}
-              />
-            </span>
           ) : null}
         </>
       }

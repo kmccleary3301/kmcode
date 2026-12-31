@@ -1,7 +1,6 @@
 import { T, Var, msg, useGT, useMessages, type Msg } from "gt-react";
 import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
-import { AsciiLoader } from "../ui/ascii-loader";
 import { AgentElapsed } from "./AgentElapsed";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatNativeDuration } from "./subagentHookFormat";
@@ -19,13 +18,11 @@ import { Atom } from "effect/reactivity";
 import { scopeThreadRef, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { environmentThreadDetails } from "../../state/threads";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
-import { MiddleTruncate } from "../ui/middle-truncate";
-import ChatMarkdown from "../ChatMarkdown";
-import { sliceThoughtPreviewSource } from "./TimelineWorkEntryRow.logic";
 import * as DateTime from "effect/DateTime";
 import { TimelineRowCtx } from "./timelineRowContext";
-import { WorkLogButton, WorkLogRow } from "./WorkLog";
+import { WorkLogRow } from "./WorkLog";
 import { SubagentActivityDetails } from "./SubagentActivityDetails";
+import { SubagentNoticeRow } from "./SubagentNoticeRow";
 import { SubagentTaskRow } from "./SubagentTaskTracker";
 import {
   resolveHandoffEndpoints,
@@ -56,8 +53,6 @@ import {
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   BotIcon,
-  CheckIcon,
-  XIcon,
   CircleStopIcon,
   ArrowRightLeftIcon,
   ArrowRightIcon,
@@ -68,7 +63,6 @@ import {
 
 import { Tooltip, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { Spinner } from "../ui/spinner";
 import {
   applyProviderInstanceSettings,
   brandProviderInstanceEntries,
@@ -274,8 +268,10 @@ function SubagentAvatar({
     <span
       aria-hidden
       className={cn(
-        "relative inline-flex size-6 shrink-0 items-center justify-center",
-        !plain && "rounded-full border border-border/70 bg-muted ring-2 ring-background",
+        "relative inline-flex shrink-0 items-center justify-center",
+        plain
+          ? "size-3.5"
+          : "size-6 rounded-full border border-border/70 bg-muted ring-2 ring-background",
       )}
     >
       {driver ? (
@@ -287,10 +283,10 @@ function SubagentAvatar({
           showBadge={showBadge}
           size="compact"
           className="z-auto"
-          iconClassName={plain ? "size-4" : "size-3.5"}
+          iconClassName="size-3.5"
         />
       ) : (
-        <BotIcon className={plain ? "size-4 text-icon-muted" : "size-3.5 text-muted-foreground"} />
+        <BotIcon className={cn("size-3.5", plain ? "text-icon-muted" : "text-muted-foreground")} />
       )}
       {status ? (
         <span
@@ -447,23 +443,6 @@ export function SubagentNotificationLink(props: {
   );
 }
 
-export function SubagentLiveContentPreview({
-  content,
-}: {
-  content: Extract<OrchestrationV2TurnItem, { type: "subagent" }>["liveContent"] | null | undefined;
-}) {
-  if (content?.kind !== "assistant" || content.text.trim().length === 0) return null;
-  return (
-    <span
-      data-subagent-live-content=""
-      data-t3-part="agent-live-content"
-      className="min-w-0 flex-1 truncate text-xs font-normal text-muted-foreground"
-    >
-      {content.text}
-    </span>
-  );
-}
-
 export function SubagentTurnItemLink({
   parentRef,
   item,
@@ -504,8 +483,6 @@ export function SubagentTurnItemLink({
     />
   );
 }
-
-const SUBAGENT_DETAIL_PREVIEW_MAX_LENGTH = 2_048;
 
 function SubagentTimelineLink(props: {
   readonly background?:
@@ -710,110 +687,35 @@ function SubagentTimelineLink(props: {
       />
     );
   }
-  const row = {
-    "data-v2-item-type": "subagent",
-    "data-t3-part": "subagent-row",
-    "aria-description": statusLabel,
-    icon: (
-      <EnvironmentSubagentAvatar
-        environmentId={props.parentRef.environmentId}
-        providerInstanceId={props.providerInstanceId}
-        driver={props.driver}
-        remote={remote}
-        plain
-      />
-    ),
-    label: (
-      <span className="flex min-w-0 items-baseline gap-2">
-        <span className="min-w-0 truncate font-medium text-foreground">{props.title}</span>
-        {remote !== undefined ? (
-          <span className="max-w-1/3 truncate text-muted-foreground">
-            {gt`on ${{ environment: remote.label }}`}
-          </span>
-        ) : null}
-        {attention ? (
-          <span className="shrink-0 text-xs text-warning">{attention}</span>
-        ) : detail !== null && detail !== props.title && detail !== statusLabel ? (
-          <span className={cn("min-w-0 flex-1 truncate", failed && "text-destructive")}>
-            {detail.includes("/") && !detail.includes(" ") ? (
-              <MiddleTruncate value={detail} showTitle={false} className="flex" />
-            ) : (
-              <ChatMarkdown
-                inline
-                text={sliceThoughtPreviewSource(rawDetail ?? detail)}
-                cwd={undefined}
-                parseRawHtml={false}
-                extensions={{
-                  preview: {
-                    fallback: detail,
-                    maxLength: SUBAGENT_DETAIL_PREVIEW_MAX_LENGTH,
-                    html: "text",
-                  },
-                }}
-              />
-            )}
-          </span>
-        ) : null}
-        <SubagentLiveContentPreview content={props.liveContent} />
-      </span>
-    ),
-    trailing: (
-      <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
-        {props.event ? (
-          <>
-            <span className={cn(failed && "text-destructive")}>{statusLabel}</span>
-            {props.event.timestamp}
-          </>
-        ) : (
-          <>
-            {elapsed}
-            {failed ? (
-              <XIcon aria-hidden className="size-3.5 text-destructive" />
-            ) : liveStatus === "completed" ? (
-              <CheckIcon aria-hidden className="size-3.5 text-success" />
-            ) : settled || liveStatus === "idle" ? (
-              <CircleStopIcon aria-hidden className="size-3.5" />
-            ) : liveStatus === "running" ? (
-              <span role="status" aria-label={statusLabel}>
-                <AsciiLoader tone="muted" size="sm" />
-              </span>
-            ) : (
-              <Spinner size="sm" tone="muted" aria-label={statusLabel} />
-            )}
-          </>
-        )}
-      </span>
-    ),
-  };
+  const active = isActiveSubagentStatus(liveStatus);
   return (
-    <>
-      <Tooltip>
-        <TooltipTrigger
-          delay={200}
-          render={
-            open === null ? (
-              <WorkLogRow {...row} tabIndex={0} />
-            ) : (
-              <WorkLogButton
-                {...row}
-                aria-label={gt`Open ${{ title: props.title }}`}
-                {...trigger(open, { panel })}
-              />
-            )
-          }
+    <SubagentNoticeRow
+      id={`${props.subagentId}:${props.event?.timestamp ?? ""}`}
+      parentRef={props.parentRef}
+      subagentId={props.subagentId}
+      outcome={active && !props.event ? gt`Resumed` : statusLabel}
+      title={
+        remote ? gt`${{ title: props.title }} on ${{ environment: remote.label }}` : props.title
+      }
+      state={failed ? "failed" : active && !props.event ? "running" : "settled"}
+      provider={
+        <EnvironmentSubagentAvatar
+          environmentId={props.parentRef.environmentId}
+          providerInstanceId={props.providerInstanceId}
+          driver={props.driver}
+          remote={remote}
+          plain
         />
-        <ThreadHoverCardPopup>{tooltip}</ThreadHoverCardPopup>
-      </Tooltip>
-      <SubagentActivityDetails
-        active={isActiveSubagentStatus(liveStatus)}
-        autoOpen={autoOpen}
-        failed={failed}
-        prompt={props.prompt}
-        progress={progress}
-        result={result}
-        liveContent={props.liveContent}
-      />
-    </>
+      }
+      elapsed={elapsed}
+      attention={attention}
+      time={props.event?.timestamp ?? null}
+      model={agent?.executedModel ?? agent?.model ?? null}
+      result={result}
+      tooltip={tooltip}
+      open={open}
+      panel={panel}
+    />
   );
 }
 

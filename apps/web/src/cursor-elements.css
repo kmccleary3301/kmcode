@@ -655,10 +655,62 @@
   font-size: 0.875rem;
   line-height: 1.5rem;
 }
-/* The line of a thought leaves its row for the body, so nothing around it may clip (useLineTravel). */
-[data-work-log-line] :has(> [data-thought-line]),
-[data-work-log-line] :has([data-thought-line]) {
-  overflow: visible;
+/* What a step opens to hangs from its glyph on a hairline, level with its words. */
+.step-rail {
+  margin-inline-start: 7px;
+  padding-inline-start: 1rem;
+  border-inline-start: 1px solid var(--border);
+}
+[data-transcript-style="terminal"] .step-rail {
+  border-color: transparent;
+}
+.step-chevron {
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  margin-inline-start: -0.125rem;
+  color: var(--muted-foreground);
+  opacity: 0;
+  transition: opacity var(--motion-adjust) var(--ease-disclosure);
+}
+.step-chevron[data-shown],
+:is(.tool-header-disclosure, [data-work-log-button], [data-work-log-line]):focus-visible
+  .step-chevron {
+  opacity: 0.7;
+}
+@media (hover: hover) and (pointer: fine) {
+  :is(.tool-header-disclosure, .group\/timeline-row):hover .step-chevron {
+    opacity: 0.7;
+  }
+}
+@media (pointer: coarse) {
+  .step-chevron {
+    opacity: 0.7;
+  }
+}
+/* A line on the rail: a fold ("Used 3 sources") or a link that leaves the app. */
+.step-fold {
+  display: flex;
+  max-width: 100%;
+  min-height: 1.5rem;
+  align-items: center;
+  gap: 0.5rem;
+  border-radius: 4px;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  text-align: start;
+  cursor: pointer;
+  transition: color var(--motion-adjust) var(--ease-disclosure);
+}
+.step-fold:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .step-fold:hover {
+    color: var(--foreground);
+  }
 }
 .cursor-thinking-scroller [data-bottom-stick-viewport] {
   max-height: min(10rem, 40dvh);

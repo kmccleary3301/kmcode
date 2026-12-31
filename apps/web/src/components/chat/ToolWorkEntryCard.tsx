@@ -14,15 +14,18 @@ import {
   parseActivityDetail,
   type ParsedActivityDetail,
 } from "@t3tools/client-runtime/activity-details";
+import { fileDisplayName } from "@t3tools/shared/path";
+import type { ToolMediaKind } from "@t3tools/shared/toolMedia";
 import * as DateTime from "effect/DateTime";
 import { T, useGT } from "gt-react";
 import {
   BotIcon,
   BracesIcon,
   CheckIcon,
-  ChevronDownIcon,
   ClockIcon,
   CopyIcon,
+  EarIcon,
+  EyeIcon,
   FileTextIcon,
   GlobeIcon,
   ListTodoIcon,
@@ -53,6 +56,7 @@ import { OmpToolPane } from "./omp-pane/OmpToolPane";
 import { CommandOutputPanel, commandOutputAtom } from "./CommandOutputPanel";
 import { GlyphSwap } from "./GlyphSwap";
 import { ompPaneModel, type OmpPaneModel } from "./omp-pane/ompPaneModel";
+import { ProjectorReelsIcon } from "./activityIcons";
 import { ToolActivityPresenter } from "./ToolActivityPresenter";
 import type { TurnItemSource } from "./timelineRowContext";
 import { NativeTodoPane } from "./NativeTodoPane";
@@ -62,18 +66,29 @@ import { AsciiLoader } from "../ui/ascii-loader";
 import { FaviconStack } from "../ui/favicon-stack";
 import { SpinningGlobe } from "../ui/spinning-globe";
 import { NativeSearchPane, readNativeSearchData } from "./NativeSearchPane";
-import { useActivityDisclosure, ActivityDisclosurePanel } from "./ActivityDisclosure";
+import {
+  useActivityDisclosure,
+  ActivityDisclosurePanel,
+  useOpensWhole,
+} from "./ActivityDisclosure";
 import {
   resolveT3McpThreadTargetDefinition,
   resolveToolWorkEntryCompactSummary,
 } from "./toolWorkEntryCompactSummary";
 import { TranscriptStyleCtx } from "./transcriptStyle";
 import { RollingText } from "./RollingText";
+import { StepChevron } from "./StepChevron";
 import { ToolIntentTag } from "./ToolIntentTag";
 import { LiveViewPausedNote, useSubagentLiveContent } from "../../hooks/useSubagentLiveContent";
 import { fileReadNotFoundText } from "./V2ItemInspector.logic";
 
 type ActivityDetailCacheKey = "all" | "input" | "result";
+const MEDIA_STEP_ICONS: Record<ToolMediaKind, LucideIcon> = {
+  image: EyeIcon,
+  video: ProjectorReelsIcon,
+  audio: EarIcon,
+};
+
 const TOOL_STEP_ICON_BY_KIND: Record<string, LucideIcon> = {
   ast_edit: PencilIcon,
   bash: TerminalIcon,
@@ -102,7 +117,6 @@ const TOOL_STEP_ICON_BY_KIND: Record<string, LucideIcon> = {
   write: PencilIcon,
 };
 
-const OUTPUT_WAIT_MS = 100;
 const TOOL_INPUT_CLIPBOARD_TARGET = namedClipboardTarget("input");
 const TOOL_OUTPUT_CLIPBOARD_TARGET = namedClipboardTarget("output");
 const parsedActivityDetailCache = new WeakMap<
@@ -562,7 +576,6 @@ export function ToolWorkEntryCard(props: {
     defaultOpen: defaultCardOpen,
   });
   const cardBodyOpen = isTerminal || cardDisclosure.open;
-  const [bodyShown, setBodyShown] = useState(cardBodyOpen);
 
   const [inputCopyRequestedId, setInputCopyRequestedId] = useState<string | null>(null);
   const [outputCopyRequestedId, setOutputCopyRequestedId] = useState<string | null>(null);
@@ -939,15 +952,7 @@ export function ToolWorkEntryCard(props: {
       commandOutputError === null);
   const awaitsOutput =
     cardBodyOpen && paneModel.output === null && (isWorkActive || outputOnItsWay);
-  // Output on its way gets a moment to arrive, so the panel opens once, at its full height.
-  const bodyOpen = cardBodyOpen && (bodyShown || !outputOnItsWay);
-  if (bodyShown !== bodyOpen) setBodyShown(bodyOpen);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Bounds the wait for output in time.
-  useEffect(() => {
-    if (!cardBodyOpen || bodyOpen) return;
-    const timer = window.setTimeout(() => setBodyShown(true), OUTPUT_WAIT_MS);
-    return () => window.clearTimeout(timer);
-  }, [bodyOpen, cardBodyOpen]);
+  const bodyOpen = useOpensWhole(cardBodyOpen, outputOnItsWay);
   const nativeTodoPlan =
     detailItem === undefined ||
     (detailItem.type !== "todo_list" && detailItem.type !== "dynamic_tool")
@@ -1150,9 +1155,11 @@ export function ToolWorkEntryCard(props: {
     liveOmittedCount > 0 ? liveOutputLines.slice(-maxLiveLines) : liveOutputLines;
 
   const objectIsPath = compactReadPath !== null || summaryData.objectIsPath;
-  const objectPath = objectIsPath
-    ? formatStepPath(compactReadPath ?? summaryData.object, props.workspaceRoot)
-    : summaryData.object;
+  const objectPath = !objectIsPath
+    ? summaryData.object
+    : summaryData.media
+      ? fileDisplayName(summaryData.object)
+      : formatStepPath(compactReadPath ?? summaryData.object, props.workspaceRoot);
   const objectSlash = objectIsPath
     ? Math.max(objectPath.lastIndexOf("/"), objectPath.lastIndexOf("\\"))
     : -1;
@@ -1215,12 +1222,13 @@ export function ToolWorkEntryCard(props: {
     .trim()
     .toLowerCase()
     .replaceAll(/[\s-]+/g, "_");
-  const StepIcon =
-    TOOL_STEP_ICON_BY_KIND[
-      summaryData.isWebSearch || (toolIconKey === "read" && /^https?:/iu.test(summaryData.object))
-        ? "web_search"
-        : toolIconKey
-    ] ?? TOOL_STEP_ICON_BY_KIND[summaryData.family];
+  const StepIcon = summaryData.media
+    ? MEDIA_STEP_ICONS[summaryData.media]
+    : (TOOL_STEP_ICON_BY_KIND[
+        summaryData.isWebSearch || (toolIconKey === "read" && /^https?:/iu.test(summaryData.object))
+          ? "web_search"
+          : toolIconKey
+      ] ?? TOOL_STEP_ICON_BY_KIND[summaryData.family]);
   // A tool with its own mark shows it as the step's glyph; only a step that has both keeps two.
   const identityIsGlyph = !isTerminal && StepIcon === undefined && Boolean(props.icon);
   // KM and Minimal shine the whole live line (verb and object); Terminal's
@@ -1348,6 +1356,16 @@ export function ToolWorkEntryCard(props: {
                 {verbView}
                 {headerObjectView}
                 {rowMeta}
+                {summaryData.isWebSearch &&
+                nativeSearchData !== null &&
+                nativeSearchData.sources.length > 0 ? (
+                  <FaviconStack
+                    sources={nativeSearchData.sources}
+                    active={summaryData.isRunning}
+                    className="self-center"
+                  />
+                ) : null}
+                <StepChevron open={cardDisclosure.open} />
                 {/* Last, so Minimal can hold it against the line's right edge. */}
                 {minimalLook ? <ToolIntentTag intent={summaryData.intent} /> : null}
               </span>
@@ -1362,17 +1380,6 @@ export function ToolWorkEntryCard(props: {
             </div>
           ) : null}
         </div>
-      </div>
-      <div className="tool-header-right flex items-center gap-2 shrink-0 text-xs">
-        {summaryData.isWebSearch &&
-        nativeSearchData !== null &&
-        nativeSearchData.sources.length > 0 ? (
-          <FaviconStack sources={nativeSearchData.sources} active={summaryData.isRunning} />
-        ) : null}
-        <ChevronDownIcon
-          className="tool-disclosure-chevron size-3.5 text-muted-foreground/60 group-open:rotate-180"
-          aria-hidden
-        />
       </div>
     </>
   );

@@ -1,9 +1,11 @@
 import { use, useId, useState } from "react";
-import { useGT } from "gt-react";
-import { CheckIcon, CopyIcon, XIcon } from "lucide-react";
+import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
+import { part, plural, useGT } from "gt-react";
+import { ArrowUpRightIcon, CheckIcon, CopyIcon, GlobeIcon, XIcon } from "lucide-react";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import ChatMarkdown from "../ChatMarkdown";
+import { FaviconImage } from "../preview/PreviewFaviconIcon";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
@@ -11,6 +13,7 @@ import {
   type NativeSearchData,
   type NativeSearchSource,
 } from "./NativeSearchPane.logic";
+import { StepFold } from "./StepFold";
 import { TranscriptStyleCtx } from "./transcriptStyle";
 
 export {
@@ -23,8 +26,6 @@ export {
   type NativeSearchSource,
   type NativeSearchUsage,
 } from "./NativeSearchPane.logic";
-
-const COLLAPSED_SOURCE_LIMIT = 4;
 
 function SourcePreview({
   source,
@@ -103,23 +104,36 @@ function SourcePreview({
     );
   }
 
+  const untitled = source.title === source.url;
+  const line = (
+    <>
+      <FaviconImage
+        sources={[faviconUrlForOrigin(source.url, 64)]}
+        fallback={<GlobeIcon aria-hidden className="size-3.5 shrink-0" />}
+        className="size-3.5 shrink-0 rounded-xs object-cover"
+      />
+      <span className="min-w-0 truncate">
+        {untitled ? source.url.replace(/^https?:\/\/(www\.)?/, "") : source.title}
+      </span>
+      {source.domain && !untitled && source.title !== source.domain ? (
+        <span className="max-w-2/5 shrink-0 truncate opacity-70">{source.domain}</span>
+      ) : null}
+    </>
+  );
   const trigger = source.safeHref ? (
     <a
       href={source.safeHref}
       target="_blank"
       rel="noreferrer"
       aria-label={gt`Open ${{ title: source.title }} (${{ label }})`}
-      className={triggerClassName}
+      className="step-fold"
     >
-      <span className="truncate">{label}</span>
+      {line}
+      <ArrowUpRightIcon aria-hidden className="size-3 shrink-0 opacity-70" />
     </a>
   ) : (
-    <button
-      type="button"
-      aria-label={gt`Preview ${{ title: source.title }}`}
-      className={triggerClassName}
-    >
-      <span className="truncate">{label}</span>
+    <button type="button" aria-label={gt`Preview ${{ title: source.title }}`} className="step-fold">
+      {line}
     </button>
   );
 
@@ -137,7 +151,7 @@ function SourcePreview({
             ) : null}
             {source.snippet ? (
               <p className="mt-2 line-clamp-3 text-xs leading-relaxed text-muted-foreground">
-                {source.snippet}
+                {source.snippet.replace(/\*\*|^#+\s+/gm, "")}
               </p>
             ) : null}
           </div>
@@ -163,36 +177,13 @@ export function NativeSearchPane({
   const gt = useGT();
   const paneId = useId();
   const isTerminal = use(TranscriptStyleCtx) === "terminal";
-  const [localDisclosureCache, setLocalDisclosureCache] = useState<Set<string>>(() => new Set());
-  const [, forceRender] = useState(0);
-  const cache = disclosureCache ?? localDisclosureCache;
-  const sourcesExpandedKey = `native-search-sources-expanded:${data.key}`;
   const answer = data.answer;
 
   const { copyToClipboard: copyAnswer, isCopied: isAnswerCopied } = useCopyToClipboard();
 
-  const sourcesExpanded =
-    isTerminal || data.sources.length <= COLLAPSED_SOURCE_LIMIT || cache.has(sourcesExpandedKey);
-
-  const toggleSources = () => {
-    const nextValue = !sourcesExpanded;
-    if (disclosureCache === undefined) {
-      setLocalDisclosureCache((current) => {
-        const next = new Set(current);
-        if (nextValue) next.add(sourcesExpandedKey);
-        else next.delete(sourcesExpandedKey);
-        return next;
-      });
-    } else {
-      if (nextValue) disclosureCache.add(sourcesExpandedKey);
-      else disclosureCache.delete(sourcesExpandedKey);
-      forceRender((rev) => rev + 1);
-    }
-  };
-
-  const displayedSources = sourcesExpanded
-    ? data.sources
-    : data.sources.slice(0, COLLAPSED_SOURCE_LIMIT);
+  const sources = data.sources.map((source) => (
+    <SourcePreview key={source.url || source.title} source={source} terminalStyle={isTerminal} />
+  ));
 
   const metadata = data.metadata;
   const usage = metadata?.usage;
@@ -222,6 +213,8 @@ export function NativeSearchPane({
     );
   }
 
+  metaParts.push(...(data.notes ?? []));
+
   const error = data.error ?? (failed ? gt`Search failed.` : undefined);
 
   return (
@@ -237,7 +230,7 @@ export function NativeSearchPane({
 
       {queryIsTruncated && data.query ? (
         <p
-          className="whitespace-pre-wrap break-words text-xs text-muted-foreground"
+          className="text-sm leading-5 break-words whitespace-pre-wrap text-muted-foreground"
           data-section="query"
         >
           {data.query}
@@ -274,34 +267,26 @@ export function NativeSearchPane({
       ) : null}
 
       {data.sources.length > 0 ? (
-        <div className="flex min-w-0 flex-col gap-1" data-section="sources">
-          <ul
-            className={
-              isTerminal
-                ? "flex min-w-0 list-none flex-col gap-2 p-0"
-                : "flex min-w-0 list-none flex-wrap items-center gap-x-3 gap-y-1 p-0"
-            }
-          >
-            {displayedSources.map((source) => (
-              <SourcePreview
-                key={source.url || source.title}
-                source={source}
-                terminalStyle={isTerminal}
-              />
-            ))}
-          </ul>
-          {!isTerminal && data.sources.length > COLLAPSED_SOURCE_LIMIT ? (
-            <button
-              type="button"
-              className="w-fit text-xs text-muted-foreground transition-colors hover:text-foreground"
-              aria-expanded={sourcesExpanded}
-              onClick={toggleSources}
+        <div className="min-w-0" data-section="sources">
+          {isTerminal ? (
+            <ul className="flex min-w-0 list-none flex-col gap-2 p-0">{sources}</ul>
+          ) : (
+            <StepFold
+              icon={<GlobeIcon className="size-3.5" />}
+              label={gt`${plural(
+                { count: data.sources.length },
+                {
+                  one: part`Used ${{ count: data.sources.length }} source`,
+                  other: part`Used ${{ count: data.sources.length }} sources`,
+                },
+              )}`}
+              cache={disclosureCache}
+              disclosureKey={`native-search-sources-expanded:${data.key}`}
+              defaultOpen={!answer}
             >
-              {sourcesExpanded
-                ? gt`Show fewer`
-                : gt`+${{ count: data.sources.length - displayedSources.length }} more`}
-            </button>
-          ) : null}
+              <ul className="flex min-w-0 list-none flex-col p-0">{sources}</ul>
+            </StepFold>
+          )}
         </div>
       ) : null}
 
@@ -317,7 +302,7 @@ export function NativeSearchPane({
       ) : null}
 
       {metaParts.length > 0 ? (
-        <div className="truncate text-2xs text-muted-foreground" data-section="metadata">
+        <div className="text-2xs break-words text-muted-foreground" data-section="metadata">
           {metaParts.join(" · ")}
         </div>
       ) : null}

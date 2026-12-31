@@ -1,11 +1,11 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_READ_ALOUD_SETTINGS,
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
-  EnvironmentId,
   READ_ALOUD_LABELS,
   type ReadAloudSettings,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/readAloud";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Option from "effect/Option";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -19,6 +19,9 @@ const mocks = vi.hoisted(() => ({
   catalogError: "",
   connection: { environmentId: "voice-host" },
   playback: { id: null, status: "idle" },
+}));
+vi.mock("../../components/EnvironmentMachineSymbol", () => ({
+  EnvironmentMachineSymbol: () => null,
 }));
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: () => AsyncResult.success({ readAloud: mocks.settings }),
@@ -44,7 +47,10 @@ vi.mock("../../state/session", () => ({
 vi.mock("react-native", () => ({
   View: (props: { children?: ReactNode }) => <div>{props.children}</div>,
   ScrollView: (props: { children?: ReactNode }) => <div>{props.children}</div>,
-  TextInput: ({
+}));
+vi.mock("expo-speech", () => ({ getAvailableVoicesAsync: async () => [] }));
+vi.mock("../../components/ui/AppText", () => ({
+  AppTextInput: ({
     value,
     onChangeText,
     accessibilityLabel,
@@ -59,9 +65,6 @@ vi.mock("react-native", () => ({
       onInput={(event) => onChangeText(event.currentTarget.value)}
     />
   ),
-}));
-vi.mock("expo-speech", () => ({ getAvailableVoicesAsync: async () => [] }));
-vi.mock("../../components/ui/AppText", () => ({
   AppText: ({
     children,
     accessibilityRole,
@@ -70,6 +73,7 @@ vi.mock("../../components/ui/AppText", () => ({
     accessibilityRole?: "alert";
   }) => <p role={accessibilityRole}>{children}</p>,
 }));
+vi.mock("../../components/ui/ListRowLayout", () => ({ RowSeparator: () => null }));
 vi.mock("../../components/ui/ListSection", () => ({
   ListSection: (props: { children?: ReactNode }) => <section>{props.children}</section>,
 }));

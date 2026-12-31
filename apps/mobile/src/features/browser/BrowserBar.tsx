@@ -1,16 +1,18 @@
+import { useMobileMotion } from "../../components/ui/Motion";
+import { MOBILE_EASING } from "../../lib/easing";
 import { BlurView } from "expo-blur";
 import { GlassView, isGlassEffectAPIAvailable } from "expo-glass-effect";
 import { useNavigation } from "@react-navigation/native";
 import { use, useEffect, useState, type ReactNode } from "react";
-import { Platform, Pressable, StyleSheet, TextInput, View } from "react-native";
+import { Platform, StyleSheet, TextInput, View } from "react-native";
 import Animated, {
   interpolate,
   useAnimatedStyle,
   useDerivedValue,
-  useReducedMotion,
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { PressScale } from "../../components/ui/PressScale";
 import { useGT } from "gt-react-native";
 import { withUniwind } from "uniwind";
 
@@ -117,7 +119,7 @@ function BrowserBar(
   const gt = useGT();
   const [draft, setDraft] = useState<string | null>(null);
   const layout = useBrowserBarLayout(props.inPane);
-  const reduceMotion = useReducedMotion();
+  const { reduced, enter, exit } = useMobileMotion();
   const { themeVariables } = useAppearancePreferences();
   const surface = props.pageColor || themeVariables["--color-sheet-solid"];
   const ink: Ink = isDarkThemeColor(surface) ? "light" : "dark";
@@ -128,7 +130,10 @@ function BrowserBar(
   const compactHeight = pillTop + PILL_ROW_HEIGHT;
   // One bar whose height follows the scroll, so nothing under it jumps between two layouts.
   const progress = useDerivedValue(() =>
-    withTiming(compact ? 1 : 0, { duration: reduceMotion ? 0 : 280 }),
+    withTiming(compact ? 1 : 0, {
+      duration: reduced ? 0 : compact ? exit : enter,
+      easing: MOBILE_EASING.enter,
+    }),
   );
   const barStyle = useAnimatedStyle(() => ({
     height: interpolate(progress.value, [0, 1], [expandedHeight, compactHeight]),
@@ -216,10 +221,10 @@ function BrowserBar(
                 lineBreakModeIOS="middle"
                 numberOfLines={1}
                 textAlign={draft === null ? "center" : "left"}
-                className="h-11 min-w-0 flex-1 pl-3 font-sans text-[15px]"
+                className="h-11 min-w-0 flex-1 pl-3 font-sans text-sm"
                 style={{ color: inkColor }}
               />
-              <Pressable
+              <PressScale
                 accessibilityRole="button"
                 accessibilityLabel={gt`Reload page`}
                 disabled={!props.editable}
@@ -231,7 +236,7 @@ function BrowserBar(
                   size={16}
                   tintColor={themeColorWithAlpha(inkColor, props.editable ? 0.85 : 0.35)}
                 />
-              </Pressable>
+              </PressScale>
             </Glass>
           </View>
           {props.trailing}
@@ -253,7 +258,7 @@ function BrowserBar(
         ]}
         className="items-center justify-center"
       >
-        <Pressable
+        <PressScale
           accessibilityRole="button"
           accessibilityLabel={gt`Address ${{ url: props.url }}. Show the browser controls`}
           onPress={props.onExpand}
@@ -263,7 +268,7 @@ function BrowserBar(
               {hostOf(props.url)}
             </AppText>
           </Glass>
-        </Pressable>
+        </PressScale>
       </Animated.View>
       <Animated.View
         pointerEvents="none"
@@ -346,7 +351,7 @@ function RoundButton(props: {
   readonly onPress: () => void;
 }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={props.label} onPress={props.onPress}>
+    <PressScale accessibilityRole="button" accessibilityLabel={props.label} onPress={props.onPress}>
       <Glass ink={props.ink} className="size-10 items-center justify-center rounded-full">
         <SymbolView
           name={props.icon}
@@ -354,7 +359,7 @@ function RoundButton(props: {
           tintColor={props.ink === "light" ? "#ffffff" : "#000000"}
         />
       </Glass>
-    </Pressable>
+    </PressScale>
   );
 }
 

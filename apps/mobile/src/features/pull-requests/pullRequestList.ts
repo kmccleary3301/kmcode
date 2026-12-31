@@ -1,5 +1,6 @@
 import {
   pullRequestListKey,
+  sortByUpdatedAtDesc,
   type PullRequestListControls,
 } from "@t3tools/client-runtime/pull-request-list";
 import {
@@ -7,18 +8,16 @@ import {
   combinePullRequestFilters,
   parsePullRequestQuery,
 } from "@t3tools/client-runtime/pull-request-query";
-import {
-  ProjectId,
-  type EnvironmentId,
-  type PullRequestDiffStat,
-  type PullRequestListEntry,
-  type PullRequestListInput,
-  type PullRequestListResult,
-  type PullRequestListStatsInput,
-} from "@t3tools/contracts";
-import { msg, plural, part } from "gt-react-native";
-import { compareTimestamps } from "../../lib/time";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { ProjectId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  PullRequestDiffStat,
+  PullRequestListEntry,
+  PullRequestListInput,
+  PullRequestListResult,
+  PullRequestListStatsInput,
+} from "@t3tools/contracts/pullRequest";
+import { mFallback, msg, plural, part } from "gt-react-native";
+import type { MessageResolver } from "../../i18n/messages";
 
 export const PR_LIST_PAGE_SIZE = 30;
 export {
@@ -190,7 +189,7 @@ export function mergePullRequestListEntries(
     const held = entries.get(key);
     if (!held || (entry.observedAt ?? 0) >= (held.observedAt ?? 0)) entries.set(key, entry);
   }
-  return [...entries.values()].sort((a, b) => compareTimestamps(b.updatedAt, a.updatedAt));
+  return sortByUpdatedAtDesc([...entries.values()]);
 }
 
 export interface PullRequestListPages {
@@ -290,7 +289,7 @@ export function appendPullRequestListPage(
 
 export function pullRequestListReviewStatus(
   entry: Pick<PullRequestListEntry, "reviewDecision" | "viewerReviewRequested">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mFallback,
 ) {
   if (entry.reviewDecision === "changes-requested")
     return {
@@ -304,7 +303,7 @@ export function pullRequestListReviewStatus(
       label: resolve(msg({ context: "review status badge" })`Approved`),
       accessibleLabel: resolve(msg("Reviews approved")),
       icon: "person.fill.checkmark",
-      tint: "accent-adaptive-emerald-600-400",
+      tint: "accent-success",
     } as const;
   if (entry.viewerReviewRequested)
     return {
@@ -325,7 +324,7 @@ export function pullRequestListReviewStatus(
 
 export function pullRequestListDiffStatsLabel(
   entry: Pick<PullRequestListEntry, "additions" | "deletions">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mFallback,
 ) {
   return resolve(
     msg`${plural(

@@ -1,4 +1,5 @@
 import { useGT } from "gt-react-native";
+import { useState } from "react";
 import { useFormattingLocale } from "../../../../i18n/formattingLocale";
 import {
   MAX_TERMINAL_FONT_SIZE,
@@ -23,14 +24,17 @@ export function TerminalAppearanceSection() {
     maximumFractionDigits: 1,
   });
   const custom = appearance.isTerminalFontSizeCustom;
+  const [draft, setDraft] = useState<number | null>(null);
+  const previewFontSize = draft ?? appearance.terminalFontSize;
 
   const handleToggleCustom = (enabled: boolean) => {
+    setDraft(null);
     setTerminalFontSize(enabled ? appearance.terminalFontSize : null);
   };
 
   return (
     <SettingsSection title={gt({ context: "settings section for the terminal" })`Terminal`}>
-      <TerminalAppearancePreview fontSize={appearance.terminalFontSize} />
+      <TerminalAppearancePreview fontSize={previewFontSize} />
       <AppearancePreviewSeparator />
       <SettingsSwitchRow
         disabled={!isReady}
@@ -46,10 +50,14 @@ export function TerminalAppearanceSection() {
           label={gt`Font size`}
           max={MAX_TERMINAL_FONT_SIZE}
           min={MIN_TERMINAL_FONT_SIZE}
-          onChange={setTerminalFontSize}
+          onChange={(size) => {
+            setDraft(null);
+            setTerminalFontSize(size);
+          }}
+          onPreview={setDraft}
           step={TERMINAL_FONT_SIZE_STEP}
           value={appearance.terminalFontSize}
-          valueLabel={gt`${{ size: fontSizeFormat.format(appearance.terminalFontSize) }} pt`}
+          valueLabel={gt`${{ size: fontSizeFormat.format(previewFontSize) }} pt`}
         />
       ) : null}
     </SettingsSection>

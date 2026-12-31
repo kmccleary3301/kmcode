@@ -1,7 +1,8 @@
 import { Platform } from "react-native";
+import type { MessageFont } from "./appearancePresets";
 
-export type MobileFontId = "system" | "dm-sans";
-export type MobileMonoFontId = "system" | "meslo";
+export type MobileFontId = "system" | "dm-sans" | "anthropic-sans" | "anthropic-serif";
+export type MobileMonoFontId = "system" | "meslo" | "anthropic-mono";
 
 export interface MobileFontFamilies {
   readonly regular: string;
@@ -15,6 +16,14 @@ const SYSTEM_FAMILY = Platform.OS === "ios" ? "System" : "sans-serif";
 const SYSTEM_SEMIBOLD_FAMILY = Platform.OS === "ios" ? "System" : "sans-serif-medium";
 const SYSTEM_MONO_FAMILY = Platform.OS === "ios" ? "ui-monospace" : "monospace";
 
+const SYSTEM_SERIF_FAMILY = Platform.OS === "ios" ? "Georgia" : "serif";
+
+export function messageSerifFamily(fontId: MobileFontId) {
+  return fontId === "anthropic-sans" || fontId === "anthropic-serif"
+    ? MOBILE_FONT_FAMILIES["anthropic-serif"].regular
+    : SYSTEM_SERIF_FAMILY;
+}
+
 // A system family has one name for every weight, so text picks its weight with fontWeight;
 // MesloLGS NF does too (app.config.ts maps its weights). Keep bundled names aligned with app.config.ts.
 export const MOBILE_FONT_FAMILIES: Readonly<Record<MobileFontId, MobileFontFamilies>> = {
@@ -23,6 +32,18 @@ export const MOBILE_FONT_FAMILIES: Readonly<Record<MobileFontId, MobileFontFamil
     medium: SYSTEM_FAMILY,
     semibold: SYSTEM_SEMIBOLD_FAMILY,
     bold: SYSTEM_FAMILY,
+  },
+  "anthropic-sans": {
+    regular: "AnthropicSans-Regular",
+    medium: "AnthropicSans-Medium",
+    semibold: "AnthropicSans-SemiBold",
+    bold: "AnthropicSans-Bold",
+  },
+  "anthropic-serif": {
+    regular: "AnthropicSerif-Regular",
+    medium: "AnthropicSerif-Medium",
+    semibold: "AnthropicSerif-SemiBold",
+    bold: "AnthropicSerif-Bold",
   },
   "dm-sans": {
     regular: "DMSans-Regular",
@@ -35,17 +56,48 @@ export const MOBILE_FONT_FAMILIES: Readonly<Record<MobileFontId, MobileFontFamil
 export const MOBILE_MONO_FONT_FAMILIES: Readonly<Record<MobileMonoFontId, string>> = {
   system: SYSTEM_MONO_FAMILY,
   meslo: "MesloLGS-NF-Regular",
+  "anthropic-mono": "AnthropicMono-Regular",
 };
+
+export function messageFontFamilies(
+  id: MessageFont,
+  app: MobileFontId,
+  code: MobileMonoFontId,
+): Pick<MobileFontFamilies, "regular" | "bold"> {
+  if (id === "inherit") return MOBILE_FONT_FAMILIES[app];
+  if (id === "code" || id === "anthropic-mono") {
+    const mono = id === "code" ? code : id;
+    const regular = MOBILE_MONO_FONT_FAMILIES[mono];
+    return { regular, bold: mono === "anthropic-mono" ? "AnthropicMono-Bold" : regular };
+  }
+  if (id === "serif") {
+    const regular = messageSerifFamily(app);
+    return regular === SYSTEM_SERIF_FAMILY
+      ? { regular, bold: regular }
+      : MOBILE_FONT_FAMILIES["anthropic-serif"];
+  }
+  return MOBILE_FONT_FAMILIES[id];
+}
 
 export const DEFAULT_MOBILE_FONT_ID: MobileFontId = Platform.OS === "ios" ? "system" : "dm-sans";
 export const DEFAULT_MOBILE_MONO_FONT_ID: MobileMonoFontId = "system";
 
-export function resolveMobileFontId(value: unknown): MobileFontId {
-  return value === "system" || value === "dm-sans" ? value : DEFAULT_MOBILE_FONT_ID;
+export function resolveMobileFontId(
+  value: MobileFontId | undefined,
+  hasAnthropic: boolean,
+): MobileFontId {
+  if (!hasAnthropic && (value === "anthropic-sans" || value === "anthropic-serif")) {
+    return DEFAULT_MOBILE_FONT_ID;
+  }
+  return value ?? DEFAULT_MOBILE_FONT_ID;
 }
 
-export function resolveMobileMonoFontId(value: unknown): MobileMonoFontId {
-  return value === "system" || value === "meslo" ? value : DEFAULT_MOBILE_MONO_FONT_ID;
+export function resolveMobileMonoFontId(
+  value: MobileMonoFontId | undefined,
+  hasAnthropic: boolean,
+): MobileMonoFontId {
+  if (!hasAnthropic && value === "anthropic-mono") return DEFAULT_MOBILE_MONO_FONT_ID;
+  return value ?? DEFAULT_MOBILE_MONO_FONT_ID;
 }
 
 export function resolveFontFamilyVariables(

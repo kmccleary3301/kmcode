@@ -1,11 +1,14 @@
 import { useGT } from "gt-react-native";
 import { AndroidHomeFabLayout } from "../../home/AndroidHomeFab";
-import { useAndroidFloatingTabs } from "../../settings/appearance/AppearancePreferencesProvider";
+import {
+  useAndroidFloatingTabs,
+  useMobilePresentation,
+} from "../../settings/appearance/AppearancePreferencesProvider";
 import { WorkspaceNoTabs } from "./WorkspaceNoTabs";
 import { useEnabledNavigationTabs } from "./navigation-tabs";
 import { NAVIGATION_TAB_ORDER } from "./navigation-tab-order";
 import { WorkspaceExtraTab } from "./WorkspaceExtraTab";
-import { useMemo, type ReactNode } from "react";
+import { use, useMemo, type ReactNode } from "react";
 import { View } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
@@ -18,6 +21,7 @@ import { PullRequestsScreen } from "../../pull-requests/PullRequestsScreen";
 import { ListSearchToolbar } from "./ListSearchToolbar.android";
 import { IssuesScreen } from "../../issues/IssuesScreen";
 import { useAdaptiveWorkspaceLayout } from "../AdaptiveWorkspaceLayout";
+import { WorkspaceWindowInsetsContext } from "../adaptive-workspace-context";
 import { WorkspaceSettledContentWidthContext } from "../workspace-content-width";
 import { AndroidWorkspaceNavigation, FloatingWorkspaceTabs } from "./AndroidWorkspaceNavigation";
 import { FLOATING_TABS } from "./floating-workspace-tabs";
@@ -26,6 +30,7 @@ import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
 } from "./WorkspaceTabsContext";
+import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
 import { WorkspaceTabPanes } from "./WorkspaceTabPanes";
 import { WorkspaceAppBarScope } from "../../../components/ui/WorkspaceAppBar.android";
 import { usePaneRole } from "../../../components/ui/Pane";
@@ -50,7 +55,12 @@ function WorkspaceRoot() {
     (state) => state.tabs[state.selectedTab].searchMode === "resting",
   );
   const enabled = useEnabledNavigationTabs();
-  const insets = useSafeAreaInsets();
+  const settingsOpen = useAndroidWorkspaceRoot()?.settingsOpen === true;
+  const { animatePages } = useMobilePresentation();
+  // Without a fade the page stays until Settings lies over it, or the screen would be empty first.
+  const covered = settingsOpen && animatePages && !layout.usesSplitView;
+  const safeArea = useSafeAreaInsets();
+  const insets = use(WorkspaceWindowInsetsContext) ?? safeArea;
   const { fabClearance, fabSize } = useAndroidControlSizing();
   const paneInsets = useMemo(
     () => (layout.usesSplitView || floatingTabsEnabled ? insets : { ...insets, bottom: 0 }),
@@ -127,28 +137,32 @@ function WorkspaceRoot() {
             {layout.usesSplitView ? <View className="flex-1 bg-screen" /> : <WorkspaceNoTabs />}
           </SafeAreaInsetsContext>
         ) : (
-          <WorkspaceAppBarScope enabled={!layout.usesSplitView}>
+          <WorkspaceAppBarScope enabled={!layout.usesSplitView} covered={covered}>
             <SafeAreaInsetsContext value={paneInsets}>
-              <WorkspaceTabPanes
-                tabs={TABS}
-                selected={tab}
-                renderTab={(tab) => (
-                  <WorkspaceTabsContext value={paneContext}>
-                    <AndroidHomeFabLayout
-                      disabled={layout.usesSplitView}
-                      reserveSafeAreaBottom={!workspaceUsesColumns(tab)}
-                      onStartNewTask={startNewTask}
-                    >
-                      {renderPane(tab)}
-                    </AndroidHomeFabLayout>
-                  </WorkspaceTabsContext>
-                )}
-              />
+              <AndroidHomeFabLayout
+                disabled={layout.usesSplitView}
+                reserveSafeAreaBottom={!workspaceUsesColumns(tab)}
+                onStartNewTask={startNewTask}
+              >
+                <WorkspaceTabPanes
+                  tabs={TABS}
+                  selected={tab}
+                  covered={covered}
+                  renderTab={renderPane}
+                  prewarm={
+                    !layout.usesSplitView && enabled.includes("pullRequests")
+                      ? "pullRequests"
+                      : undefined
+                  }
+                />
+              </AndroidHomeFabLayout>
             </SafeAreaInsetsContext>
           </WorkspaceAppBarScope>
         )}
         {layout.usesSplitView ? null : floatingTabsEnabled ? (
-          <FloatingWorkspaceTabs fillWidth onNewThread={startNewTask} />
+          <SafeAreaInsetsContext value={insets}>
+            <FloatingWorkspaceTabs fillWidth onNewThread={startNewTask} />
+          </SafeAreaInsetsContext>
         ) : (
           <AndroidWorkspaceNavigation onNewThread={startNewTask} />
         )}

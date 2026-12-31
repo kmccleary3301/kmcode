@@ -1,13 +1,19 @@
 import { Button } from "../../components/ui/Button";
-import type { ChatAttachment, EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
 import { Image } from "expo-image";
+import Animated from "react-native-reanimated";
+import { FADE_OUT } from "../../components/ui/Motion";
+import { MOBILE_MOTION } from "../../lib/designTokens";
 import { T, useGT } from "gt-react-native";
-import { Pressable, ScrollView, View } from "react-native";
+import { ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { PressScale } from "../../components/ui/PressScale";
 import { useAssetUrl } from "../../state/assets";
 import { assetImageSource } from "../../lib/assetImageSource";
 
@@ -17,19 +23,22 @@ export function ComposerQueuedEditBanner(props: {
 }) {
   const gt = useGT();
   return (
-    <View className="flex-row items-center gap-2 px-4 pb-2">
+    <RaisedSurface
+      floating
+      className="mx-4 mb-2 min-h-12 flex-row items-center gap-3 rounded-2xl px-3 py-1.5"
+    >
       <SymbolView name="pencil" size={12} tintColorClassName="accent-foreground-muted" />
       <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
         <T>Editing queued message</T>
       </Text>
       <Button
         label={gt`Cancel`}
-        tone="text"
+        tone="quiet"
         accessibilityLabel={gt`Cancel editing queued message`}
         disabled={props.saving}
         onPress={props.onCancel}
       />
-    </View>
+    </RaisedSurface>
   );
 }
 
@@ -82,11 +91,12 @@ function QueuedEditAttachmentChip(props: {
   const url = useAssetUrl(props.environmentId, isImage ? resource : null);
 
   return (
-    <View
+    <Animated.View
+      exiting={FADE_OUT}
       className={
         duration !== null
           ? "flex-row items-center gap-2 pr-2"
-          : "max-w-[180px] flex-row items-center gap-2 rounded-xl border border-border bg-card py-1 pl-1 pr-2"
+          : "max-w-[180px] flex-row items-center gap-2 rounded-xl bg-raised py-1 pl-1 pr-2"
       }
     >
       {duration !== null ? (
@@ -98,6 +108,7 @@ function QueuedEditAttachmentChip(props: {
       ) : isImage && url !== null ? (
         <Image
           source={assetImageSource(props.environmentId, resource, url)}
+          transition={MOBILE_MOTION.swap}
           cachePolicy="memory-disk"
           contentFit="cover"
           style={{ width: 24, height: 24, borderRadius: 6 }}
@@ -117,16 +128,17 @@ function QueuedEditAttachmentChip(props: {
           {attachment.name}
         </Text>
       ) : null}
-      <Pressable
+      <PressScale
         accessibilityRole="button"
         accessibilityLabel={gt`Remove ${{ name }}`}
+        accessibilityState={{ disabled: props.disabled }}
         disabled={props.disabled}
-        hitSlop={8}
         onPress={() => props.onRemove(attachment.id)}
-        className="active:opacity-70 disabled:opacity-40"
+        className="size-12 items-center justify-center"
+        contentClassName="size-10 items-center justify-center rounded-full"
       >
         <SymbolView name="xmark.circle.fill" size={14} tintColorClassName="accent-icon-subtle" />
-      </Pressable>
-    </View>
+      </PressScale>
+    </Animated.View>
   );
 }

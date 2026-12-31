@@ -1,10 +1,10 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
+import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import type {
-  PullRequestSummary,
   ThreadPullRequestKey,
   ThreadPullRequestLink,
-  VcsStatusResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPullRequest";
 import {
   sourceControlClients,
   type ChangeRequestTerminology,
@@ -17,9 +17,9 @@ import {
   resolveThreadPullRequestBadge,
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import { msg, select, part, plural } from "gt-react-native";
+import { mFallback, msg, select, part, plural } from "gt-react-native";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 
 export type ThreadPr = NonNullable<VcsStatusResult["pr"]>;
 
@@ -38,9 +38,9 @@ export interface ThreadPrPresentation {
 }
 
 const PR_STATE_TEXT_CLASS: Record<ThreadPr["state"], string> = {
-  open: "text-adaptive-emerald-600-400",
-  merged: "text-adaptive-violet-600-400",
-  closed: "text-adaptive-rose-600-400",
+  open: "text-success",
+  merged: "text-foreground-muted",
+  closed: "text-danger-foreground",
 };
 
 function prStateKey(state: ThreadPr["state"] | "draft" | null) {
@@ -51,7 +51,7 @@ function prStateKey(state: ThreadPr["state"] | "draft" | null) {
 export function presentThreadPr(
   pr: ThreadPr,
   provider: VcsStatusResult["sourceControlProvider"] | null | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mFallback,
 ): ThreadPrPresentation {
   const { changeRequest } = sourceControlClients.get(provider?.kind);
   const isDraft = pr.state === "open" && pr.isDraft === true;
@@ -108,7 +108,7 @@ export function presentThreadPr(
 
 export function presentThreadLinkedPullRequests(
   links: ReadonlyArray<ThreadPullRequestLink>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mFallback,
 ): ThreadPrPresentation | null {
   const link = resolveThreadCurrentPullRequestLink(links);
   const badge = resolveThreadPullRequestBadge(links);
@@ -354,7 +354,7 @@ export function resolveThreadPrSource(
   thread: Pick<EnvironmentThreadShell, "pullRequests" | "linkedPullRequest" | "branchPullRequest">,
   /** False until the server config loads; the stored references serve until then. */
   supportsSnapshots: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mFallback,
 ) {
   const linkedPresentation = supportsSnapshots
     ? presentThreadLinkedPullRequests(thread.pullRequests, resolve)
@@ -368,7 +368,10 @@ export function resolveThreadPrSource(
   return { linkedPresentation, pullRequestRef };
 }
 
-export function resolveThreadPrBadgeAction(pr: ThreadPrPresentation, resolve: MessageResolver = m) {
+export function resolveThreadPrBadgeAction(
+  pr: ThreadPrPresentation,
+  resolve: MessageResolver = mFallback,
+) {
   return pr.kind === "stack" || pr.others > 0
     ? {
         kind: "list" as const,
@@ -425,6 +428,7 @@ export function knownPullRequestSummary(
   }
   for (const thread of threads) {
     for (const link of thread.pullRequests) {
+      if (link.source === "stack-dismissed") continue;
       const snapshot = link.snapshot;
       if (snapshot?.updatedAt == null || threadPullRequestKeyOf(link) !== key) continue;
       consider(

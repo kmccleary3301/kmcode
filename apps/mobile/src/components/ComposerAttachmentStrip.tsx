@@ -1,4 +1,16 @@
-import { useGT } from "gt-react-native";
+import { useRef, useState, type ComponentProps, type ReactNode } from "react";
+import Animated, {
+  LayoutAnimationConfig,
+  ReduceMotion,
+  useAnimatedReaction,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
+import { FADE_IN, FADE_OUT, useMobileMotion } from "./ui/Motion";
+import { useListMotion } from "./ui/ListMotion";
+import { useGT, useMessages } from "gt-react-native";
+import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { FilePreviewGallery, useFilePreviewGallery } from "./ui/FilePreviewGallery";
 import { composerImageGallery } from "../lib/composerImageGallery";
 import { SymbolView } from "./ui/AppSymbol";
@@ -8,14 +20,20 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { ThreadInlineFilePreview } from "../features/threads/ThreadInlineFilePreview";
 import { videoMimeType } from "@t3tools/shared/video";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { Paths } from "expo-file-system";
-import { Image, Pressable, ScrollView, View } from "react-native";
+import { Image } from "expo-image";
+import { MessageBubble } from "../features/threads/MessageBubble";
+import { Platform, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "./ui/AppText";
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
+import { PressScale } from "./ui/PressScale";
 import { MaterializedPreviewKey, materializedPreviewAtom } from "../lib/composerImagePreview";
 import { PierreEntryIcon } from "./PierreEntryIcon";
+import { MOBILE_MOTION } from "../lib/designTokens";
+import { MOBILE_EASING } from "../lib/easing";
 import {
   isFileBackedComposerAttachment,
   type DraftComposerAttachment,
@@ -29,7 +47,7 @@ import { type MediaActionsSource } from "../lib/mediaActionsSource";
 import { PresentationSource } from "./ui/NativePresentation";
 import type { FilePreviewSource } from "./ui/FilePreviewModal";
 import { isPdfFile } from "../lib/filePreview";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   retryComposerAttachmentUpload,
   useComposerAttachmentUploadState,
@@ -50,6 +68,63 @@ export interface ComposerAttachmentStripProps {
   readonly removeButtonPlacement?: "overlay" | "gutter";
   /** Pasted images still being prepared, shown as placeholders after the attachments. */
   readonly pendingImageCount?: number;
+  readonly exiting?: ComponentProps<typeof Animated.View>["exiting"];
+}
+
+// Clips like "hidden", which would also squeeze what is inside into the room it opens from.
+const ROOM_CLIP = { overflow: "scroll" } as const;
+const ROOM_TIMING = {
+  duration: MOBILE_MOTION.enter,
+  easing: MOBILE_EASING.enter,
+  reduceMotion: ReduceMotion.System,
+} as const;
+
+/**
+ * A send flies the attachments out as bubbles, so in the commit that clears the draft a new, closed
+ * room has to take the place of the old one. Anything else that empties it lets it close slowly.
+ */
+export function useComposerAttachmentRoomKey(draftKey: string, filled: boolean, sending: boolean) {
+  const [room, setRoom] = useState({ filled, sent: 0 });
+  if (room.filled !== filled) setRoom({ filled, sent: room.sent + (sending && !filled ? 1 : 0) });
+  return `${draftKey}:${room.sent}`;
+}
+
+/** The room attachments take above the words, opening and closing with the composer around it. */
+export function ComposerAttachmentRoom({
+  open,
+  children,
+}: {
+  readonly open: boolean;
+  readonly children: ReactNode;
+}) {
+  const { reduced } = useMobileMotion();
+  // Attachments that were here first take their height as it is laid out.
+  const placed = useRef(!open);
+  const [initial] = useState(open ? undefined : 0);
+  const room = useSharedValue<number | undefined>(initial);
+  useAnimatedReaction(
+    () => open,
+    (next, previous) => {
+      if (next || !previous) return;
+      room.set(reduced ? 0 : withTiming(0, ROOM_TIMING));
+    },
+    [open, reduced],
+  );
+  const style = useAnimatedStyle(() => ({ height: room.get() }));
+  return (
+    <Animated.View style={[ROOM_CLIP, style]}>
+      <View
+        onLayout={(event) => {
+          const { height } = event.nativeEvent.layout;
+          if (height === 0) return;
+          room.set(placed.current && !reduced ? withTiming(height, ROOM_TIMING) : height);
+          placed.current = true;
+        }}
+      >
+        <LayoutAnimationConfig skipEntering>{open ? children : null}</LayoutAnimationConfig>
+      </View>
+    </Animated.View>
+  );
 }
 
 type ComposerAttachmentThumbnailProps = {
@@ -68,6 +143,7 @@ type ComposerAttachmentThumbnailProps = {
 
 export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailProps) {
   const gt = useGT();
+  const m = useMessages();
   const upload = useComposerAttachmentUploadState(props.environmentId, props.attachment.id);
   const { attachment } = props;
   const duration = attachment.type === "file" ? voiceMessageDuration(attachment) : null;
@@ -92,20 +168,27 @@ export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailPr
         />
       ) : null}
       {upload && upload.status !== "ready" ? (
-        <Pressable
+        <PressScale
           accessibilityRole={upload.status === "failed" ? "button" : "text"}
           accessibilityLabel={
             upload.status === "failed"
               ? gt`Retry uploading ${{ name }}`
               : gt`Uploading ${{ name }}, ${{ percent: wholeUploadPercent(upload.progress) }}%`
           }
-          accessibilityHint={upload.status === "failed" ? upload.reason : undefined}
+          accessibilityHint={
+            upload.status === "failed"
+              ? upload.i18nMessage
+                ? resolveMarkedText(upload.i18nMessage, m)
+                : upload.reason
+              : undefined
+          }
           disabled={upload.status !== "failed"}
           onPress={() =>
             props.environmentId &&
             retryComposerAttachmentUpload(props.environmentId, props.attachment.id)
           }
-          className="absolute bottom-0.5 left-0.5 flex-row items-center gap-0.5 rounded-full bg-black/70 px-1 py-0.5"
+          className="absolute bottom-0.5 left-0.5"
+          contentClassName="flex-row items-center gap-0.5 rounded-full bg-black/70 px-1 py-0.5"
           style={duration === null ? undefined : { left: 54, bottom: 14 }}
         >
           <SymbolView
@@ -119,7 +202,7 @@ export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailPr
               {upload.status === "failed" ? gt`Retry` : `${wholeUploadPercent(upload.progress)}%`}
             </Text>
           ) : null}
-        </Pressable>
+        </PressScale>
       ) : null}
     </View>
   );
@@ -167,7 +250,7 @@ function ComposerImageAttachment(
   const sourceIdentifier = `draft-image:${attachment.id}`;
   return (
     <PresentationSource identifier={sourceIdentifier}>
-      <Pressable
+      <PressScale
         accessibilityRole="imagebutton"
         accessibilityLabel={gt`Open ${{ name: attachment.name }}`}
         disabled={!props.onPressPreview}
@@ -186,20 +269,30 @@ function ComposerImageAttachment(
           )
         }
       >
-        <Image
-          source={previewUri === null ? undefined : { uri: previewUri }}
+        <MessageBubble
+          kind="draft"
+          messageId={attachment.id}
+          color={undefined}
+          cornerRadius={props.borderRadius}
           style={style}
-          className="bg-subtle"
-          resizeMode="cover"
-          onLoad={({ nativeEvent: { source } }) => {
-            if (previewUri !== null)
-              rememberDraftImage(attachment.id, {
-                uri: previewUri,
-                aspectRatio: source.width / source.height,
-              });
-          }}
-        />
-      </Pressable>
+        >
+          <Image
+            source={previewUri === null ? undefined : { uri: previewUri }}
+            style={style}
+            className="bg-subtle"
+            contentFit="cover"
+            transition={0}
+            onLoad={({ source }) => {
+              if (previewUri !== null)
+                rememberDraftImage(attachment.id, {
+                  uri: previewUri,
+                  size: { width: source.width, height: source.height },
+                  aspectRatio: source.width / source.height,
+                });
+            }}
+          />
+        </MessageBubble>
+      </PressScale>
     </PresentationSource>
   );
 }
@@ -243,7 +336,7 @@ function ComposerFileAttachment(
   return (
     <>
       <PresentationSource identifier={sourceIdentifier}>
-        <Pressable
+        <PressScale
           accessibilityRole="button"
           accessibilityLabel={gt`Open ${{ name: attachment.name }}`}
           disabled={!canPreview && onPressDocument === undefined}
@@ -257,12 +350,12 @@ function ComposerFileAttachment(
                 })
               : onPressDocument?.(attachment)
           }
-          className={
+          contentClassName={
             props.compact
               ? "items-center justify-center bg-subtle"
               : `items-center justify-center gap-1 bg-subtle px-2${showsUploadBadge ? " pb-4" : ""}`
           }
-          style={style}
+          contentStyle={style}
         >
           <PierreEntryIcon path={attachment.name} kind="file" size={props.compact ? 15 : 22} />
           {!props.compact ? (
@@ -270,7 +363,7 @@ function ComposerFileAttachment(
               {attachment.name}
             </Text>
           ) : null}
-        </Pressable>
+        </PressScale>
       </PresentationSource>
     </>
   );
@@ -311,12 +404,14 @@ function ComposerVideoAttachment(props: {
 
 export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
   const gt = useGT();
+  const move = useListMotion({ horizontal: true });
   const audio = gt`Audio`;
   const gallery = composerImageGallery(props.attachments);
   const size = props.imageSize ?? 72;
   const radius = props.imageBorderRadius ?? 16;
   const removeButtonPlacement = props.removeButtonPlacement ?? "overlay";
   const removeButtonGutter = removeButtonPlacement === "gutter" ? 10 : 0;
+  const exiting = props.exiting ?? (Platform.OS === "android" ? undefined : FADE_OUT);
 
   const pendingImageCount = props.pendingImageCount ?? 0;
   if (props.attachments.length === 0 && pendingImageCount === 0) {
@@ -331,62 +426,70 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
         keyboardShouldPersistTaps="always"
         className="grow-0"
       >
-        <View className="flex-row gap-2.5">
-          {props.attachments.map((attachment) => (
-            <View
-              key={attachment.id}
-              className="relative"
-              style={{
-                paddingTop: removeButtonGutter,
-                paddingRight: voiceMessageDuration(attachment) === null ? removeButtonGutter : 28,
-              }}
-            >
-              <ComposerAttachmentThumbnail
-                environmentId={props.environmentId}
-                attachment={attachment}
-                size={size}
-                borderRadius={radius}
-                onPressPreview={props.onPressPreview}
-                onPressVideo={props.onPressVideo}
-                onPressDocument={props.onPressDocument}
-              />
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt`Remove ${{ name: voiceMessageDuration(attachment) === null ? attachment.name : audio }}`}
-                className="absolute h-[22px] w-[22px] items-center justify-center rounded-[11px] bg-black/55"
+        <LayoutAnimationConfig skipEntering>
+          <View className="flex-row gap-2.5">
+            {props.attachments.map((attachment) => (
+              <Animated.View
+                entering={FADE_IN}
+                exiting={exiting}
+                layout={move}
+                key={attachment.id}
+                className="relative"
                 style={{
-                  top: removeButtonPlacement === "gutter" ? 0 : 4,
-                  right: removeButtonPlacement === "gutter" ? 0 : 4,
+                  paddingTop: removeButtonGutter,
+                  paddingRight: voiceMessageDuration(attachment) === null ? removeButtonGutter : 28,
                 }}
-                hitSlop={6}
-                onPress={() => props.onRemove(attachment.id)}
               >
-                <SymbolView
-                  name="xmark"
-                  size={9}
-                  tintColor="#ffffff"
-                  type="monochrome"
-                  weight="bold"
+                <ComposerAttachmentThumbnail
+                  environmentId={props.environmentId}
+                  attachment={attachment}
+                  size={size}
+                  borderRadius={radius}
+                  onPressPreview={props.onPressPreview}
+                  onPressVideo={props.onPressVideo}
+                  onPressDocument={props.onPressDocument}
                 />
-              </Pressable>
-            </View>
-          ))}
-          {Array.from({ length: pendingImageCount }, (_, index) => (
-            <View
-              key={`pending-${index}`}
-              accessibilityLabel={gt`Preparing pasted image`}
-              className="items-center justify-center bg-subtle"
-              style={{
-                width: size,
-                height: size,
-                borderRadius: radius,
-                marginTop: removeButtonGutter,
-              }}
-            >
-              <AppActivityIndicator />
-            </View>
-          ))}
-        </View>
+                <PressScale
+                  accessibilityRole="button"
+                  accessibilityLabel={gt`Remove ${{ name: voiceMessageDuration(attachment) === null ? attachment.name : audio }}`}
+                  className="absolute size-12 items-center justify-center"
+                  contentClassName="size-6 items-center justify-center rounded-full bg-black/55"
+                  style={{
+                    top: removeButtonPlacement === "gutter" ? 0 : -8,
+                    right: removeButtonPlacement === "gutter" ? 0 : -8,
+                  }}
+                  onPress={() => props.onRemove(attachment.id)}
+                >
+                  <SymbolView
+                    name="xmark"
+                    size={9}
+                    tintColor="#ffffff"
+                    type="monochrome"
+                    weight="bold"
+                  />
+                </PressScale>
+              </Animated.View>
+            ))}
+            {Array.from({ length: pendingImageCount }, (_, index) => (
+              <Animated.View
+                entering={FADE_IN}
+                exiting={exiting}
+                layout={move}
+                key={`pending-${index}`}
+                accessibilityLabel={gt`Preparing pasted image`}
+                className="items-center justify-center bg-subtle"
+                style={{
+                  width: size,
+                  height: size,
+                  borderRadius: radius,
+                  marginTop: removeButtonGutter,
+                }}
+              >
+                <AppActivityIndicator />
+              </Animated.View>
+            ))}
+          </View>
+        </LayoutAnimationConfig>
       </ScrollView>
     </FilePreviewGallery>
   );

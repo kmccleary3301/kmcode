@@ -1,5 +1,5 @@
 diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
-index 80c68034b193a47bedb56ca527352de9548e8ac6..1fac4b40c9f376a4f6d6b7fa60e4d247e8ef8550 100644
+index 80c6803..57a72dc 100644
 --- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
 +++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
 @@ -9,6 +9,7 @@ import android.view.Menu;
@@ -10,7 +10,15 @@ index 80c68034b193a47bedb56ca527352de9548e8ac6..1fac4b40c9f376a4f6d6b7fa60e4d247
  import android.webkit.JavascriptInterface;
  import android.webkit.ValueCallback;
  import android.webkit.WebChromeClient;
-@@ -122,14 +123,55 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -53,6 +54,7 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+     String injectedJS;
+     protected @Nullable
+     String injectedJSBeforeContentLoaded;
++    androidx.webkit.ScriptHandler documentStart;
+     protected static final String JAVASCRIPT_INTERFACE = "ReactNativeWebView";
+     protected @Nullable
+     RNCWebViewBridge fallbackBridge;
+@@ -122,14 +124,55 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
          cleanupCallbacksAndDestroy();
      }
  
@@ -69,3 +77,51 @@ index 80c68034b193a47bedb56ca527352de9548e8ac6..1fac4b40c9f376a4f6d6b7fa60e4d247
      @Override
      protected void onSizeChanged(int w, int h, int ow, int oh) {
          super.onSizeChanged(w, h, ow, oh);
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+index f83033b..a7139b5 100644
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+@@ -16,6 +16,7 @@ import android.webkit.DownloadListener
+ import android.webkit.WebSettings
+ import android.webkit.WebView
+ import androidx.webkit.WebSettingsCompat
++import androidx.webkit.WebViewCompat
+ import androidx.webkit.WebViewFeature
+ import com.facebook.react.bridge.ReadableArray
+ import com.facebook.react.bridge.ReadableMap
+@@ -278,8 +279,20 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+     fun onDropViewInstance(viewWrapper: RNCWebViewWrapper) {
+         val webView = viewWrapper.webView
+         webView.themedReactContext.removeLifecycleEventListener(webView)
+-        webView.cleanupCallbacksAndDestroy()
+-        webView.mWebChromeClient = null
++        // A native stack may keep drawing the outgoing screen after React drops it.
++        // Destroying an attached WebView clears the page during that transition.
++        fun destroy() {
++            webView.cleanupCallbacksAndDestroy()
++            webView.mWebChromeClient = null
++        }
++        if (!webView.isAttachedToWindow) return destroy()
++        webView.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
++            override fun onViewAttachedToWindow(view: View) = Unit
++            override fun onViewDetachedFromWindow(view: View) {
++                webView.removeOnAttachStateChangeListener(this)
++                destroy()
++            }
++        })
+     }
+ 
+     val COMMAND_GO_BACK = 1
+@@ -494,7 +507,11 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+ 
+     fun setInjectedJavaScriptBeforeContentLoaded(viewWrapper: RNCWebViewWrapper, value: String?) {
+         val view = viewWrapper.webView
+-        view.injectedJSBeforeContentLoaded = value
++        // onPageStarted can come after the first inline script of a small page has run.
++        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
++            view.documentStart?.remove()
++            view.documentStart = value?.let { WebViewCompat.addDocumentStartJavaScript(view, it, setOf("*")) }
++        } else view.injectedJSBeforeContentLoaded = value
+     }
+ 
+     fun setInjectedJavaScriptForMainFrameOnly(viewWrapper: RNCWebViewWrapper, value: Boolean) {

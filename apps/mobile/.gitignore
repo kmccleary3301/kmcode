@@ -10,6 +10,7 @@ web-build/
 expo-env.d.ts
 
 # Native
+/assets/fonts/private/
 .kotlin/
 *.orig.*
 *.jks

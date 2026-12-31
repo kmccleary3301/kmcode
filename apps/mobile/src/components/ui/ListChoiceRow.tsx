@@ -1,10 +1,8 @@
+import * as Haptics from "expo-haptics";
 import type { ReactNode } from "react";
 import { Platform, View } from "react-native";
-import { useResolveClassNames } from "uniwind";
-
-import { cn } from "../../lib/cn";
 import { SymbolView } from "./AppSymbol";
-import { ListRowLayout } from "./ListRowLayout";
+import { ListRowLayout, RowSeparator } from "./ListRowLayout";
 import { RadioIndicator } from "./RadioIndicator";
 import { RowPressable } from "./RowPressable";
 
@@ -14,37 +12,43 @@ export function ListChoiceRow(props: {
   readonly description?: string;
   readonly meta?: ReactNode;
   readonly selected: boolean;
+  /** Several rows can be selected at once. */
+  readonly multiple?: boolean;
   readonly separated?: boolean;
   readonly disabled?: boolean;
+  /** Drawn as disabled while it can still be pressed. */
+  readonly dimmed?: boolean;
   readonly onPress: () => void;
 }) {
-  const rippleStyle = useResolveClassNames("bg-subtle-strong");
   return (
     <RowPressable
-      accessibilityRole="radio"
+      accessibilityRole={props.multiple ? "checkbox" : "radio"}
       accessibilityLabel={props.label}
       accessibilityHint={props.description}
       accessibilityState={{ checked: props.selected, disabled: Boolean(props.disabled) }}
       disabled={props.disabled}
-      onPress={props.onPress}
-      android_ripple={{ color: rippleStyle.backgroundColor }}
-      unstable_pressDelay={Platform.OS === "android" ? 50 : undefined}
+      onPress={() => {
+        if (!props.disabled) void Haptics.selectionAsync().catch(() => undefined);
+        props.onPress();
+      }}
+
       // Like UIKit and Material lists, only the checkmark or radio marks the selected row.
-      className={cn("bg-grouped-card", props.separated && "border-t border-border-subtle")}
+      className="bg-transparent"
     >
+      {props.separated ? <RowSeparator /> : null}
       <ListRowLayout
         label={props.label}
         leading={props.leading}
         description={props.description}
         meta={props.meta}
-        disabled={props.disabled}
+        disabled={props.disabled || props.dimmed}
         accessory={
           <View
             accessibilityElementsHidden
             importantForAccessibility="no-hide-descendants"
             className="size-6 items-center justify-center"
           >
-            {Platform.OS === "android" ? (
+            {Platform.OS === "android" && !props.multiple ? (
               <RadioIndicator selected={props.selected} />
             ) : props.selected ? (
               <SymbolView

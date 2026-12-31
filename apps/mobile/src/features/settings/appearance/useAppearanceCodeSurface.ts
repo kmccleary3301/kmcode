@@ -17,7 +17,7 @@ export function useAppearanceCodeSurface(): {
 } {
   const { appearance, fontFamilies, monoFontFamily } = useAppearancePreferences();
   const uiFontFamily = fontFamilies.regular;
-  const uiBoldFontFamily = fontFamilies.bold;
+  const uiBoldFontFamily = fontFamilies.medium;
   const codeSurface = useMemo(
     () => resolveMobileCodeSurface(appearance.codeFontSize),
     [appearance.codeFontSize],

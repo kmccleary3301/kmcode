@@ -1,6 +1,12 @@
+import { useMinimalTranscript } from "./SubagentRow";
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import { presentPendingBackgroundWork } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -8,19 +14,31 @@ import {
   type SubagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { pullRequestAuthorPriority } from "@t3tools/client-runtime/thread-pull-requests";
+import {
+  backgroundStatusLabel,
+  outputTail,
+} from "@t3tools/client-runtime/work-log/background-work";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
-import type { EnvironmentId, ThreadId, ThreadPullRequestLink } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   isPullRequestWatchTask,
   pullRequestWatchTaskId,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Haptics from "expo-haptics";
-import { T, Var, useGT, useMessages, plural, part } from "gt-react-native";
-import { useState, type ReactNode } from "react";
+import { T, useGT, useMessages, plural, part } from "gt-react-native";
+import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
+import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import * as Dialog from "../../components/ui/Dialog";
 import { SheetHeader } from "../../components/ui/SheetHeader";
+import { Button } from "../../components/ui/Button";
+import { FADE_IN, FADE_OUT } from "../../components/ui/Motion";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
@@ -28,8 +46,14 @@ import { cn } from "../../lib/cn";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useChildThreadInputs } from "../../state/entities";
 import { useLinkedThreadReach } from "../../state/linkedThread";
+import { useEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useReconciledThreadPullRequests } from "../../state/pull-request-observations";
-import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
+import {
+  threadEnvironment,
+  environmentThreadDetails,
+  environmentThreadShells,
+} from "../../state/threads";
 import { PullRequestDiffStats } from "../pull-requests/PullRequestPresentation";
 import { pullRequestListReviewStatus } from "../pull-requests/pullRequestList";
 import {
@@ -39,7 +63,15 @@ import {
 } from "../pull-requests/pullRequestStatus";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useSubagentElapsed } from "./ThreadAgentsSheet";
-import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
+import {
+  resolveSubagentRowPresentation,
+  agentDestination,
+  agentStateLabel,
+  type MinimalAgentState,
+  type SubagentRowPresentation,
+} from "./threadAgentsPresentation";
+import { AgentGlyph, SubagentStatusDot } from "./SubagentStatusDot";
+import { useSubagentStop } from "./useSubagentStop";
 import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
 import { CommandCodeText } from "./thread-work-log";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
@@ -59,6 +91,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   const insets = useSafeAreaInsets();
   const gt = useGT();
   const m = useMessages();
+  const minimal = useMinimalTranscript();
   const target = route.params;
   const threadRef = scopeThreadRef(target.environmentId, target.threadId);
   const thread = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
@@ -88,6 +121,15 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
     .sort((a, b) => a.priority - b.priority);
   const count = watches.length;
   const showRepository = new Set(watches.map(({ link }) => link?.repository)).size > 1;
+  const watchRows = watches.map(({ link, item }) =>
+    link ? (
+      <WatchRow key={item.taskId} link={link} showRepository={showRepository} onOpen={openPr} />
+    ) : (
+      <Text key={item.taskId} className="py-2 text-sm">
+        {item.label}
+      </Text>
+    ),
+  );
   const rows = items
     .filter((item) => !isPullRequestWatchTask(item))
     .map((item) => {
@@ -145,106 +187,124 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
             </Text>
           ) : null}
           {agents.length > 0 ? (
-            <View className="pb-2">
+            <View className={minimal ? "mb-2 overflow-hidden rounded-[14px] bg-raised" : "pb-2"}>
               <Text
                 accessibilityRole="header"
-                className="py-1.5 font-t3-bold text-sm"
+                className={
+                  minimal
+                    ? "min-h-[44px] px-3 py-3 font-t3-medium text-sm"
+                    : "py-1.5 font-t3-medium text-sm"
+                }
               >{gt`Subagents`}</Text>
               {agents.map((row) => {
                 const { agent, request, item } = row;
-                const child = subagentThreadTarget(
-                  row,
-                  target.environmentId,
-                  reach.ownConnection,
-                  reach.isLinked,
+                const liveAgent = detail?.projection.subagents.find(
+                  (candidate) => candidate.id === agent?.subagentId,
                 );
-                const info = agent ? resolveSubagentRowPresentation(agent, !!child, m) : null;
-                const title = agent?.title ? info?.title : item.label;
-                const progress = subagentCardDetail(info?.detail || agent?.prompt.slice(0, 500));
+                const source = minimal ? (liveAgent ?? agent) : agent;
+                const destination =
+                  minimal && source
+                    ? agentDestination(source, target.environmentId, reach, requests)
+                    : null;
+                const child = destination
+                  ? destination.target
+                  : subagentThreadTarget(
+                      row,
+                      target.environmentId,
+                      reach.ownConnection,
+                      reach.isLinked,
+                    );
+                const info = source ? resolveSubagentRowPresentation(source, !!child, m) : null;
+                const title = source?.title ? info?.title : item.label;
+                const progress = subagentCardDetail(info?.detail || source?.prompt.slice(0, 500));
+                const needsUserAction = request !== undefined && child !== null;
                 const status =
                   request && child
                     ? request.hasPendingApprovals
                       ? gt`Open approval`
                       : gt`Open question`
-                    : info?.statusLabel;
+                    : destination
+                      ? agentStateLabel(destination.state, m)
+                      : info?.statusLabel;
                 return (
-                  <Pressable
+                  <BackgroundAgentCard
                     key={item.taskId}
-                    disabled={!child}
-                    accessibilityRole={child ? "link" : "text"}
-                    onPress={() => {
+                    environmentId={target.environmentId}
+                    child={child}
+                    childThreadId={row.childThreadId}
+                    info={info}
+                    agent={liveAgent}
+                    state={destination?.state}
+                    needsUserAction={needsUserAction}
+                    onOpen={() => {
                       if (child) openThread(child, item.label);
                     }}
-                    className="min-h-14 justify-center gap-0.5 py-1.5 active:opacity-60"
-                  >
-                    <View className="flex-row items-center gap-2">
-                      <Text numberOfLines={1} className="min-w-0 flex-1 font-t3-medium text-sm">
-                        {title}
-                      </Text>
-                      {status ? (
-                        <Text
-                          className={cn(
-                            "text-xs",
-                            request ? "text-adaptive-sky-600-400" : "text-foreground-muted",
-                          )}
-                        >
-                          {status}
-                        </Text>
-                      ) : null}
-                      {agent?.startedAt ? <AgentElapsed subagent={agent} /> : null}
-                    </View>
-                    {progress && progress !== title ? (
-                      <Text numberOfLines={1} className="text-xs text-foreground-muted">
-                        {progress}
-                      </Text>
-                    ) : null}
-                  </Pressable>
+                    progress={progress && progress !== title ? progress : null}
+                    status={status ?? null}
+                    title={title ?? item.label}
+                  />
                 );
               })}
             </View>
           ) : null}
           {work.length ? (
-            <View className={cn("gap-3 py-3", agents.length > 0 && "border-t border-border")}>
-              {work.map(({ item, pending, turnItem }) => {
+            <View
+              className={cn(
+                minimal ? "my-2 overflow-hidden rounded-[14px] bg-raised" : "gap-3 py-3",
+                !minimal && agents.length > 0 && "border-t-hairline border-border-subtle",
+              )}
+            >
+              {work.map(({ item, pending, turnItem }, index) => {
                 const execution = turnItem?.type === "command_execution" ? turnItem : null;
                 const command = commandDisplayText(pending?.command ?? execution?.input ?? "");
                 const title =
                   command && (!pending?.description || command === item.label) ? null : item.label;
-                const showHeader = !!title || item.needsUserAction;
-                const elapsed = execution?.startedAt ? <AgentElapsed subagent={execution} /> : null;
                 const actionLabel =
                   title ?? gt({ context: "noun, a running shell command" })`Command`;
+                const elapsed = turnItem?.startedAt ? <AgentElapsed subagent={turnItem} /> : null;
+                const showStop = execution?.status === "running";
                 return (
-                  <View key={item.taskId} className="gap-1.5">
-                    {showHeader ? (
-                      <View className="flex-row items-center gap-2">
-                        {item.needsUserAction ? (
-                          <SymbolView
-                            name="user.exclamation"
-                            size={15}
-                            tintColorClassName="accent-foreground"
-                          />
-                        ) : null}
-                        <Text className="min-w-0 flex-1 font-t3-medium text-sm" numberOfLines={2}>
-                          {item.needsUserAction ? (
-                            <T>
-                              Waiting on you · <Var>{actionLabel}</Var>
-                            </T>
-                          ) : (
-                            title
-                          )}
+                  <RaisedSurface
+                    key={item.taskId}
+                    className={minimal ? "gap-2 rounded-none p-3" : "gap-3 overflow-hidden p-3.5"}
+                    style={
+                      minimal
+                        ? { boxShadow: "none", borderWidth: 0, borderTopWidth: index ? 0.5 : 0 }
+                        : undefined
+                    }
+                  >
+                    <View className="flex-row items-center gap-2">
+                      <View
+                        className={cn(
+                          "h-2 w-2 shrink-0 rounded-full",
+                          item.needsUserAction ? "bg-primary" : "bg-foreground-muted",
+                        )}
+                      />
+                      <View className="min-w-0 flex-1 gap-0.5">
+                        <Text className="font-t3-medium text-sm" numberOfLines={2}>
+                          {actionLabel}
                         </Text>
-                        {elapsed}
+                        <Text
+                          className={cn(
+                            "text-xs",
+                            item.needsUserAction ? "text-primary-text" : "text-foreground-muted",
+                          )}
+                        >
+                          {backgroundStatusLabel(turnItem, pending, m)}
+                        </Text>
                       </View>
-                    ) : null}
+                      {elapsed}
+                    </View>
                     {command || execution ? (
-                      <View className="overflow-hidden rounded-xl border border-border">
+                      <View
+                        className={
+                          minimal
+                            ? "overflow-hidden rounded-lg bg-md-code-bg"
+                            : "overflow-hidden rounded-xl bg-subtle"
+                        }
+                      >
                         {command ? (
-                          <BackgroundCommand
-                            command={command}
-                            theme={themeAppearance}
-                            elapsed={showHeader ? null : elapsed}
-                          />
+                          <BackgroundCommand command={command} theme={themeAppearance} />
                         ) : null}
                         {streams && execution?.status === "running" ? (
                           <ThreadCommandOutput
@@ -254,18 +314,31 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                             themeAppearance={themeAppearance}
                             resizeLabel={title ?? command.slice(0, 100)}
                           />
+                        ) : execution?.output ? (
+                          <Text
+                            selectable
+                            className="px-3 py-2 font-mono text-2xs text-foreground-muted"
+                          >
+                            {outputTail(execution.output)}
+                          </Text>
                         ) : null}
                       </View>
                     ) : null}
-                  </View>
+                    {showStop ? (
+                      <BackgroundWorkStopButton
+                        environmentId={target.environmentId}
+                        threadId={target.threadId}
+                      />
+                    ) : null}
+                  </RaisedSurface>
                 );
               })}
             </View>
           ) : null}
           {count > 0 ? (
-            <View className={cn(rows.length > 0 && "border-t border-border pt-1")}>
+            <View className={cn(rows.length > 0 && "border-t-hairline border-border-subtle pt-1")}>
               <View className="min-h-11 flex-row items-center justify-between gap-2">
-                <Text accessibilityRole="header" className="shrink font-t3-bold text-sm">
+                <Text accessibilityRole="header" className="shrink font-t3-medium text-sm">
                   {gt`${plural({ count }, { one: part`Watching ${{ count }} pull request`, other: part`Watching ${{ count }} pull requests` })}`}
                 </Text>
                 {count > 3 ? (
@@ -281,20 +354,14 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                   </Pressable>
                 ) : null}
               </View>
-              {(expanded ? watches : watches.slice(0, 3)).map(({ link, item }) =>
-                link ? (
-                  <WatchRow
-                    key={item.taskId}
-                    link={link}
-                    showRepository={showRepository}
-                    onOpen={openPr}
-                  />
-                ) : (
-                  <Text key={item.taskId} className="py-2 text-sm">
-                    {item.label}
-                  </Text>
-                ),
-              )}
+              {watchRows.slice(0, 3)}
+              <LayoutAnimationConfig skipEntering>
+                {expanded && count > 3 ? (
+                  <Animated.View entering={FADE_IN} exiting={FADE_OUT}>
+                    {watchRows.slice(3)}
+                  </Animated.View>
+                ) : null}
+              </LayoutAnimationConfig>
             </View>
           ) : null}
         </ScrollView>
@@ -303,17 +370,154 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   );
 }
 
-function BackgroundCommand({
-  command,
-  theme,
-  elapsed,
-}: {
-  command: string;
-  theme: "light" | "dark";
-  elapsed: ReactNode;
+function BackgroundAgentCard(props: {
+  readonly environmentId: EnvironmentId;
+  readonly child: SubagentThreadTarget | null;
+  readonly childThreadId: ThreadId | null;
+  readonly info: SubagentRowPresentation | null;
+  readonly agent: OrchestrationV2Subagent | undefined;
+  readonly state: MinimalAgentState | undefined;
+  readonly needsUserAction: boolean;
+  readonly onOpen: () => void;
+  readonly progress: string | null;
+  readonly status: string | null;
+  readonly title: string;
 }) {
   const gt = useGT();
+  const minimal = useMinimalTranscript();
+  const stop = useSubagentStop({
+    environmentId: props.environmentId,
+    subagent: props.agent ?? null,
+    childThreadId: props.childThreadId,
+    active: true,
+  });
+  return (
+    <RaisedSurface
+      className={minimal ? "gap-2 rounded-none p-3" : "gap-3 overflow-hidden px-4 py-3.5"}
+      style={minimal ? { boxShadow: "none", borderWidth: 0, borderTopWidth: 0.5 } : undefined}
+    >
+      <View className="flex-row items-start gap-3">
+        <View className="mt-1.5">
+          {props.state ? (
+            <AgentGlyph state={props.state} />
+          ) : (
+            <SubagentStatusDot tone={props.info?.tone ?? "stopped"} />
+          )}
+        </View>
+        <Pressable
+          accessibilityRole={props.child ? "link" : "text"}
+          accessibilityLabel={[props.title, props.progress, props.status]
+            .filter(Boolean)
+            .join(", ")}
+          disabled={!props.child}
+          onPress={props.onOpen}
+          className={minimal ? "min-h-[44px] min-w-0 flex-1 gap-0.5" : "min-w-0 flex-1 gap-1"}
+        >
+          <View className="flex-row items-center gap-2">
+            <Text numberOfLines={2} className="min-w-0 flex-1 font-t3-medium text-sm">
+              {props.title}
+            </Text>
+            {props.agent?.startedAt ? <AgentElapsed subagent={props.agent} /> : null}
+          </View>
+          {minimal && props.status && !props.needsUserAction ? (
+            <Text className="text-xs text-foreground-muted">{props.status}</Text>
+          ) : null}
+          {props.progress ? (
+            <Text numberOfLines={2} className="text-xs text-foreground-muted">
+              {props.progress}
+            </Text>
+          ) : null}
+          {!minimal && props.agent?.model ? (
+            <Text numberOfLines={1} className="text-xs text-foreground-muted">
+              {props.agent.model}
+            </Text>
+          ) : null}
+        </Pressable>
+      </View>
+      {props.needsUserAction || stop ? (
+        <View className="flex-row items-center justify-end gap-2">
+          {props.needsUserAction && props.status ? (
+            <Button
+              accessibilityLabel={props.status}
+              icon="arrow.up.right"
+              label={props.status}
+              onPress={props.onOpen}
+              size="compact"
+              tone="primary"
+            />
+          ) : null}
+          {stop ? (
+            <Button
+              accessibilityLabel={stop.accessibilityLabel}
+              disabled={stop.disabled}
+              icon="stop.fill"
+              label={gt({ context: "verb, button" })`Stop`}
+              onPress={stop.onPress}
+              size="compact"
+              tone="danger"
+            />
+          ) : null}
+        </View>
+      ) : !minimal && props.status ? (
+        <Text className="text-xs text-foreground-muted">{props.status}</Text>
+      ) : null}
+    </RaisedSurface>
+  );
+}
+
+function BackgroundWorkStopButton(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const canStop = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
+  const [stopping, setStopping] = useState(false);
+  if (!canStop) return null;
+
+  const stop = async () => {
+    const result = await interruptTurn({
+      environmentId: props.environmentId,
+      input: { threadId: props.threadId },
+    });
+    setStopping(false);
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    const error = squashAtomCommandFailure(result);
+    Dialog.alert(
+      gt`Could not stop background work`,
+      errorDisplayMessage(error, messages) ?? gt`Try again.`,
+    );
+  };
+  return (
+    <View className="items-end">
+      <Button
+        label={gt({ context: "verb, button" })`Stop`}
+        icon="stop.fill"
+        tone="danger"
+        size="compact"
+        loading={stopping}
+        onPress={() =>
+          Dialog.confirm({
+            title: gt`Stop background work?`,
+            message: gt`This interrupts the current run and stops its background work.`,
+            confirmText: gt({ context: "verb, confirm button" })`Stop`,
+            destructive: true,
+            onConfirm: () => {
+              setStopping(true);
+              void stop();
+            },
+          })
+        }
+      />
+    </View>
+  );
+}
+
+function BackgroundCommand({ command, theme }: { command: string; theme: "light" | "dark" }) {
+  const gt = useGT();
   const [expanded, setExpanded] = useState(false);
+  const minimal = useMinimalTranscript();
   const [clipped, setClipped] = useState(false);
   const toggleLabel = expanded ? gt`Show less` : gt`Show more`;
   return (
@@ -329,6 +533,7 @@ function BackgroundCommand({
         <Text className="font-mono text-2xs leading-normal text-foreground-muted">$</Text>
         <View className="min-w-0 flex-1">
           <CommandCodeText
+            className={minimal ? "font-mono text-[13px] leading-[19px]" : undefined}
             command={command}
             theme={theme}
             numberOfLines={clipped && !expanded ? 4 : undefined}
@@ -343,7 +548,6 @@ function BackgroundCommand({
           ) : null}
         </View>
       </Pressable>
-      {elapsed}
     </View>
   );
 }

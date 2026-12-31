@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveThreadQueueRowControls } from "./threadQueueControlPresentation";
+import {
+  inlineQueueCaption,
+  resolveThreadQueueRowControls,
+} from "./threadQueueControlPresentation";
 
 describe("threadQueueControlPresentation", () => {
   it.each([
@@ -48,4 +51,14 @@ describe("threadQueueControlPresentation", () => {
     expect(guest.canEdit).toBe(false);
     expect(guest.canDismiss).toBe(true);
   });
+});
+
+it("keeps photo captions readable when the server replaces the queued draft", () => {
+  const first = "![870.png](t3-context://v1/image/1fafd42d-560d-4bad-91ab-4d03cb9ece16)";
+  const second = "![871.png](t3-context://v1/image/e6354c62-cbda-4307-a63f-c2cbf90f9cc5)";
+  expect(inlineQueueCaption("Same two photos " + first + " " + second, true)).toBe(
+    "Same two photos",
+  );
+  expect(inlineQueueCaption(first, true)).toBe("");
+  expect(inlineQueueCaption(first, false)).toBe("870.png");
 });

@@ -1,3 +1,4 @@
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { RegistryContext, useAtomMount } from "@effect/atom-react";
 import { useIsFocused } from "@react-navigation/native";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -8,7 +9,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { AppState, Pressable, View } from "react-native";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import * as Effect from "effect/Effect";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { localAttachmentPreviewAtom } from "../../lib/localAttachmentPreview";
 import { filePreviewKey } from "../../lib/filePreviewGallery";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
@@ -419,8 +420,8 @@ export function ThreadInlineFilePreview(props: PreviewProps) {
     );
   }
   return (
-    <View
-      className="my-1 overflow-hidden rounded-xl border border-border bg-card"
+    <RaisedSurface
+      className="my-1 overflow-hidden rounded-2xl"
       style={{ width: 280, maxWidth: "100%" }}
     >
       {player ?? (
@@ -429,6 +430,6 @@ export function ThreadInlineFilePreview(props: PreviewProps) {
           <View className="h-14" />
         </>
       )}
-    </View>
+    </RaisedSurface>
   );
 }

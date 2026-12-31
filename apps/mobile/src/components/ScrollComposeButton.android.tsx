@@ -10,21 +10,25 @@ import {
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { I18nManager, Pressable, View, type StyleProp, type ViewStyle } from "react-native";
+import { SymbolView } from "./ui/AppSymbol";
+import { PressScale } from "./ui/PressScale";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
-import { resolveScaledTextRole } from "../lib/appearancePreferences";
+import { useNativeTextStyle } from "../features/settings/appearance/useScaledTextRole";
 
 /** Keep the animated width and icon positioning entirely inside Compose, not Yoga. */
 export function ScrollComposeButton(props: {
   readonly expanded: boolean;
   readonly onPress: () => void;
   readonly size?: number;
+  /** A circle beside the floating tabs, which share its height and shape. */
+  readonly round?: boolean;
   readonly className?: string;
   readonly style?: StyleProp<ViewStyle>;
 }) {
   const gt = useGT();
-  const { appearance, themeVariables: colors } = useAppearancePreferences();
-  const typography = resolveScaledTextRole("footnote", appearance.baseFontSize);
+  const { themeVariables: colors } = useAppearancePreferences();
+  const typography = useNativeTextStyle("footnote", "medium");
   const { iconSize, fabSize: scaledFabSize } = useAndroidControlSizing();
   const fabSize = props.size ?? scaledFabSize;
   const nativeSize = Math.max(56, fabSize);
@@ -34,6 +38,34 @@ export function ScrollComposeButton(props: {
   const rememberWidth = ({ width }: { width: number }) => {
     setButtonWidth((previous) => Math.max(previous, width));
   };
+  if (props.round) {
+    return (
+      <View
+        pointerEvents="box-none"
+        className={props.className}
+        style={[props.style, { height: fabSize }]}
+      >
+        <PressScale
+          onPress={props.onPress}
+          accessibilityRole="button"
+          accessibilityLabel={gt`New thread`}
+          className="absolute"
+          style={{ right: 0, bottom: 0, width: fabSize, height: fabSize }}
+          contentClassName="flex-1 items-center justify-center rounded-full bg-primary"
+          contentStyle={{
+            boxShadow: `0 2px 6px ${colors["--color-raised-shadow"]}, 0 10px 28px ${colors["--color-raised-shadow"]}`,
+          }}
+        >
+          <SymbolView
+            name="square.and.pencil"
+            size={iconSize}
+            tintColorClassName="accent-primary-foreground"
+            type="monochrome"
+          />
+        </PressScale>
+      </View>
+    );
+  }
   return (
     <View
       pointerEvents="box-none"
@@ -76,9 +108,9 @@ export function ScrollComposeButton(props: {
                 <Text
                   color={colors["--color-primary-foreground"]}
                   style={{
+                    ...typography,
                     fontSize: typography.fontSize / scale,
                     lineHeight: typography.lineHeight / scale,
-                    fontWeight: "500",
                   }}
                 >
                   {gt`New thread`}

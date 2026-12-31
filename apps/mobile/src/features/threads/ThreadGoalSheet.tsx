@@ -23,7 +23,7 @@ export function ThreadGoalSheet(props: {
     <Sheet title={presentation.title} onClose={props.onClose}>
       <SheetScrollView
         contentContainerStyle={{
-          paddingHorizontal: 20,
+          paddingHorizontal: 16,
           paddingTop: 12,
           gap: 20,
         }}
@@ -52,7 +52,7 @@ export function ThreadGoalSheet(props: {
             </View>
           </ListSection>
         ) : null}
-        <ListSection>
+        <ListSection separated>
           <ListActionRow
             icon="doc.on.doc"
             label={gt`Copy goal`}

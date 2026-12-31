@@ -1,6 +1,8 @@
-import type { VcsListRefsInput, VcsListRefsResult, VcsRef } from "@t3tools/contracts";
+import type { VcsListRefsInput, VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
 import { RegistryContext } from "@effect/atom-react";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { act, useLayoutEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -47,6 +49,10 @@ vi.mock("../../../components/ui/ListSection", () => ({
     harness.footer = props.footer;
     return props.children;
   },
+}));
+vi.mock("react-native", () => ({ View: ({ children }: { children: ReactNode }) => children }));
+vi.mock("../../../components/ui/ListToggleRow", () => ({
+  ListToggleRow: () => null,
 }));
 vi.mock("../../../components/ui/ListChoiceRow", () => ({
   ListChoiceRow: (props: PressProps) => {

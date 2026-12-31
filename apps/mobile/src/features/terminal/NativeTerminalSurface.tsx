@@ -120,7 +120,6 @@ const FallbackTerminalSurface = memo(function FallbackTerminalSurface({
       style={[
         {
           backgroundColor: theme.background,
-          borderRadius: 8,
           overflow: "hidden",
         },
         props.style,

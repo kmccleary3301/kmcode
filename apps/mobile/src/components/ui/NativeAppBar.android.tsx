@@ -18,16 +18,24 @@ export function NativeAppBar(props: {
   return (
     // The bar's height is fixed, so React Native lays out the screen below it from the first frame
     // instead of at zero height until Compose has measured and reported the bar.
-    <NativeThemeHost style={{ width: "100%", height: layout.height }}>
+    <NativeThemeHost
+      style={{
+        width: "100%",
+        height: layout.height,
+        backgroundColor: colors["--color-screen"],
+      }}
+    >
       <TopAppBar
         windowInsets={{}}
         // Every header shares the list toolbar's height, so titles line up across panes.
         modifiers={[fillMaxWidth(), height(layout.height)]}
         colors={{
-          containerColor: colors["--color-header"],
-          titleContentColor: colors["--color-header-foreground"],
-          navigationIconContentColor: colors["--color-header-foreground"],
-          actionIconContentColor: colors["--color-header-foreground"],
+          // Material fades between container colors, so a theme change would leave the bar behind the
+          // page. The host paints it instead.
+          containerColor: "transparent",
+          titleContentColor: colors["--color-foreground"],
+          navigationIconContentColor: colors["--color-foreground"],
+          actionIconContentColor: colors["--color-foreground"],
         }}
       >
         <TopAppBar.Title>{props.title}</TopAppBar.Title>

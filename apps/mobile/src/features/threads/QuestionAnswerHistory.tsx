@@ -1,4 +1,6 @@
-import type { EnvironmentId, UserInputAttachments } from "@t3tools/contracts";
+import { useMinimalTranscript } from "./SubagentRow";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UserInputAttachments } from "@t3tools/contracts/providerPolicy";
 import { Image } from "expo-image";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -40,12 +42,24 @@ export function QuestionAnswerHistory(props: {
   environmentId: EnvironmentId;
   entries: ReturnType<typeof getQuestionAnswerHistory>["entries"];
 }) {
+  const minimal = useMinimalTranscript();
   return (
-    <View className="ms-8 gap-2 pt-1.5">
+    <View className={minimal ? "ms-6 gap-2 py-1.5" : "ms-8 gap-2 pt-1.5"}>
       {props.entries.map(({ id, question, text, attachments }) => (
         <View key={id} className="gap-1">
-          {question ? <Text className="text-sm text-foreground-muted">{question}</Text> : null}
-          {text ? <Text className="ms-3 text-sm text-foreground">{text}</Text> : null}
+          {question ? (
+            <Text selectable={minimal} className="text-sm text-foreground-muted">
+              {question}
+            </Text>
+          ) : null}
+          {text ? (
+            <Text
+              selectable={minimal}
+              className={minimal ? "text-sm text-foreground" : "ms-3 text-sm text-foreground"}
+            >
+              {text}
+            </Text>
+          ) : null}
           {attachments.map((attachment) => (
             <AnswerFile
               key={attachment.id}

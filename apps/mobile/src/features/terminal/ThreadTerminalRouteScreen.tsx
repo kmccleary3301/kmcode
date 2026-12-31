@@ -1,15 +1,13 @@
+import { MotionStage } from "../../components/ui/Motion";
 import * as Dialog from "../../components/ui/Dialog";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { m } from "../../i18n/messages";
 import {
   AuthTerminalReadScope,
   AuthTerminalOperateScope,
-  type TerminalWriteInput,
-  DEFAULT_TERMINAL_ID,
-  EnvironmentId,
-  ThreadId,
   sessionGrantsScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type TerminalWriteInput, DEFAULT_TERMINAL_ID } from "@t3tools/contracts/terminal";
 import {
   createTerminalPasteSession,
   hostPlatformFromOs,
@@ -24,7 +22,7 @@ import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useAtomMount } from "@effect/atom-react";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { type M, msg, T, useGT, useMessages } from "gt-react-native";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -33,7 +31,7 @@ import { TerminalContextSheet } from "./TerminalContextSheet";
 import { hasNativeTerminalSurface, supportsNativeTerminalOutput } from "./nativeTerminalModule";
 import * as Clipboard from "expo-clipboard";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   KeyboardController,
   KeyboardStickyView,
@@ -51,6 +49,7 @@ import { LoadingScreen } from "../../components/LoadingScreen";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { Button } from "../../components/ui/Button";
 import { IconButton } from "../../components/ui/IconButton";
+import { PressScale } from "../../components/ui/PressScale";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { terminalEnvironment } from "../../state/terminal";
 import { environmentSession, readEnvironmentScope } from "../../state/session";
@@ -208,9 +207,6 @@ function TerminalHeader(props: {
                     disabled: !props.canOperateTerminal,
                     title: gt`Open new terminal`,
                     icon: "plus",
-                    subtitle: basename(props.workspaceRoot)
-                      ? gt`Start another shell in ${{ folder: basename(props.workspaceRoot) }}`
-                      : gt`Start another shell in this workspace`,
                     onPress: props.onOpenNewTerminal,
                   },
                 ],
@@ -388,6 +384,7 @@ export function ThreadTerminalRouteScreen(props: ThreadTerminalRouteScreenProps)
 function readLiveTerminalSessions(
   environmentId: EnvironmentId,
   threadId: ThreadId,
+  m: M,
 ): ReadonlyArray<TerminalMenuSession> {
   if (!readEnvironmentScope(environmentId, AuthTerminalReadScope)) return [];
   const result = appAtomRegistry.get(terminalEnvironment.metadata({ environmentId, input: null }));
@@ -458,7 +455,6 @@ function ThreadTerminal(props: {
     themeAppearance: appearanceScheme,
     themeId,
     setTerminalFontSize,
-    themeVariables,
   } = useAppearancePreferences();
   const fontSize = appearance.terminalFontSize;
   const terminalKey = `${selectedThread.environmentId}:${selectedThread.id}:${terminalId}`;
@@ -488,7 +484,11 @@ function ThreadTerminal(props: {
     threadId: String(selectedThread.id),
     readFallbackTerminalId: () =>
       previousLiveTerminalId({
-        sessions: readLiveTerminalSessions(selectedThread.environmentId, selectedThread.id),
+        sessions: readLiveTerminalSessions(
+          selectedThread.environmentId,
+          selectedThread.id,
+          messages,
+        ),
         exitedTerminalId: terminalId,
       }),
   });
@@ -760,7 +760,7 @@ function ThreadTerminal(props: {
 
   const handleCloseTerminal = () => {
     Dialog.confirm({
-      title: gt`Close terminal "${{ label: resolveTerminalSessionLabel(terminalId, terminal.summary) }}"?`,
+      title: gt`Close terminal "${{ label: resolveTerminalSessionLabel(terminalId, terminal.summary, messages) }}"?`,
       message: gt`This stops the running process and clears its history.`,
       confirmText: gt`Confirm`,
       destructive: true,
@@ -913,13 +913,19 @@ function ThreadTerminal(props: {
       />
 
       <ScreenContent>
-        <View
+        <MotionStage
+          phase={
+            !isEnvironmentReady
+              ? "offline"
+              : terminal.error
+                ? "error"
+                : terminal.version === 0
+                  ? "waiting"
+                  : "attached"
+          }
           className="flex-1"
           style={{
-            backgroundColor:
-              Platform.OS === "android"
-                ? themeVariables["--color-card-alt"]
-                : terminalTheme.background,
+            backgroundColor: terminalTheme.background,
             // Measured top reservation is zero when UIKit already inset the body or moved the bar.
             paddingTop: contentTopInset,
             paddingBottom: Platform.OS === "android" && !isKeyboardVisible ? insets.bottom : 0,
@@ -1014,8 +1020,8 @@ function ThreadTerminal(props: {
                     if (text.trim()) setCapturedOutput(text);
                     else
                       Dialog.alert(
-                        m(msg("No terminal output")),
-                        m(msg("There is no visible output to attach.")),
+                        messages(msg("No terminal output")),
+                        messages(msg("There is no visible output to attach.")),
                       );
                   }}
                   onInput={handleInput}
@@ -1028,15 +1034,19 @@ function ThreadTerminal(props: {
               </View>
 
               {Platform.OS === "android" && !isKeyboardVisible ? (
-                <View className="min-h-14 flex-row items-center gap-2 bg-card-alt px-2">
+                <View
+                  className="flex-row items-center gap-2 px-[16px] py-2"
+                  style={{ backgroundColor: terminalTheme.background }}
+                >
                   {hasNativeTerminalSurface() ? (
-                    <Button label={gt`Attach output`} tone="text" onPress={requestCapture} />
+                    <Button label={gt`Attach output`} tone="secondary" onPress={requestCapture} />
                   ) : null}
                   <View className="flex-1" />
                   <IconButton
                     accessibilityLabel={gt`Show keyboard`}
                     disabled={!canOperateTerminal}
                     icon="keyboard"
+                    variant="tonal"
                     onPress={handleShowKeyboard}
                   />
                 </View>
@@ -1065,7 +1075,7 @@ function ThreadTerminal(props: {
                   offset={{ closed: 0, opened: 0 }}
                 >
                   <View
-                    className="border-t"
+                    className="border-t-hairline"
                     style={{
                       backgroundColor: terminalTheme.background,
                       borderTopColor: terminalTheme.border,
@@ -1087,20 +1097,33 @@ function ThreadTerminal(props: {
                             action.kind === "modifier" && pendingModifier === action.modifier;
 
                           return (
-                            <ComposerToolbarButton
+                            <PressScale
                               key={action.key}
-                              active={active}
-                              label={action.label}
-                              maxWidth={120}
-                              minWidth={action.label.length > 1 ? 56 : 44}
+                              accessibilityRole="button"
+                              accessibilityLabel={action.label}
+                              accessibilityState={{ selected: active }}
                               onPress={() => handleToolbarActionPress(action)}
-                              showChevron={false}
-                              textTransform={
-                                action.kind === "modifier" || action.kind === "clear"
-                                  ? "uppercase"
-                                  : "none"
-                              }
-                            />
+                              contentClassName={`min-h-10 items-center justify-center rounded-[12px] px-3 ${
+                                active ? "bg-primary" : "bg-raised"
+                              }`}
+                              contentStyle={{ minWidth: action.label.length > 1 ? 56 : 44 }}
+                            >
+                              <Text
+                                className={
+                                  active
+                                    ? "font-mono text-xs font-t3-medium text-primary-foreground"
+                                    : "font-mono text-xs font-t3-medium text-foreground"
+                                }
+                                style={{
+                                  textTransform:
+                                    action.kind === "modifier" || action.kind === "clear"
+                                      ? "uppercase"
+                                      : "none",
+                                }}
+                              >
+                                {action.label}
+                              </Text>
+                            </PressScale>
                           );
                         })}
                       </ComposerToolbarScroller>
@@ -1157,7 +1180,7 @@ function ThreadTerminal(props: {
               ) : null}
             </>
           )}
-        </View>
+        </MotionStage>
       </ScreenContent>
     </>
   );

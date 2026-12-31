@@ -52,6 +52,8 @@ export interface AppBarMenu {
 
 export interface AppBarConfirm {
   readonly label: string;
+  /** Goes on to another page. iOS then draws an arrow, as a checkmark says it is done. */
+  readonly forward?: boolean;
   readonly onPress: () => void;
   readonly disabled?: boolean;
   readonly loading?: boolean;
@@ -88,6 +90,8 @@ export interface AppBarProps {
   readonly subtitle?: string | null;
   /** Draws the subtitle in the accent color. */
   readonly subtitleAccent?: boolean;
+  /** Android: the moving mark before a subtitle that says what the thread waits for. */
+  readonly subtitleMark?: "connection.waiting" | "connection.syncing" | null;
   readonly actions?: ReadonlyArray<AppBarAction>;
   /**
    * Pull-to-refresh is the gesture on both platforms. Android also lists this in the overflow
@@ -95,7 +99,8 @@ export interface AppBarProps {
    */
   readonly refresh?: Pick<AppBarAction, "accessibilityLabel" | "disabled" | "onPress">;
   readonly menus?: ReadonlyArray<AppBarMenu>;
-  readonly search?: AppBarSearch;
+  /** Null takes away the search the same screen showed before: header options merge. */
+  readonly search?: AppBarSearch | null;
   readonly hideBarWithBottomSearch?: boolean;
   readonly onBack?: () => void;
   /** Back runs `onBack` and swipe-back is off, so a `usePreventRemove` guard sees it first. */

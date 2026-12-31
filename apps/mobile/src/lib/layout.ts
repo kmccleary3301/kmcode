@@ -16,8 +16,9 @@ const SPLIT_SIDEBAR_DEFAULT_MAX_WIDTH = 380;
 export const CHAT_CONTENT_MAX_WIDTH = 960;
 // Limit Android reading width for wide foldables and keyboard-open split views.
 export const ANDROID_READING_MAX_WIDTH = 640;
-// min-h-8 uses the 14px rem configured in metro.config.js.
-export const THREAD_WORK_ROW_MIN_HEIGHT = 28;
+// Shared by the press target and the feed's fixed-height estimates.
+export const THREAD_WORK_ROW_MIN_HEIGHT = 38;
+export const MINIMAL_WORK_ROW_HEIGHT = 32;
 
 export function deriveThreadArrangementSizing(input: {
   readonly baseFontSize: number;
@@ -34,22 +35,36 @@ export function deriveThreadArrangementSizing(input: {
   };
 }
 
+/** The height of a list row with a line under its title. */
+export function deriveTwoLineRowHeight(input: {
+  readonly baseFontSize: number;
+  readonly fontScale: number;
+}): number {
+  const lines =
+    scaledTypographyLineHeight(MOBILE_TYPOGRAPHY.body, input.baseFontSize) +
+    scaledTypographyLineHeight(MOBILE_TYPOGRAPHY.footnote, input.baseFontSize);
+  return Math.max(60, Math.ceil(lines * input.fontScale) + 20);
+}
+
 export function deriveThreadWorkLogSizing(input: {
   readonly baseFontSize: number;
   readonly fontScale: number;
+  readonly minimal?: boolean;
 }) {
   const lineHeight = scaledTypographyLineHeight(MOBILE_TYPOGRAPHY.footnote, input.baseFontSize);
+  const minimal = input.minimal === true;
+  const large = minimal && (input.fontScale >= 1.3 || lineHeight * input.fontScale > 28);
+  const minimum = minimal ? (large ? 44 : MINIMAL_WORK_ROW_HEIGHT) : THREAD_WORK_ROW_MIN_HEIGHT;
+  const estimatedRowHeight = Math.max(minimum, Math.ceil(lineHeight * input.fontScale));
   return {
+    minimal,
+    large,
+    stack: minimal && input.fontScale >= 1.8,
     textSizeKey: `${input.baseFontSize}:${input.fontScale}`,
-    estimatedRowHeight: Math.max(
-      THREAD_WORK_ROW_MIN_HEIGHT,
-      Math.ceil(lineHeight * input.fontScale),
-    ),
-    // Accessibility scaling can exceed authored line heights; leave those rows measured.
-    fixedRowHeight:
-      input.fontScale <= 1 && lineHeight <= THREAD_WORK_ROW_MIN_HEIGHT
-        ? THREAD_WORK_ROW_MIN_HEIGHT
-        : undefined,
+    estimatedRowHeight,
+    /** The "Working for" row. Outside minimal it has a margin under its hairline. */
+    foldRowHeight: Math.max(44, estimatedRowHeight) + (minimal ? 0 : 3.5),
+    fixedRowHeight: input.fontScale <= 1 && lineHeight <= minimum ? minimum : undefined,
   };
 }
 

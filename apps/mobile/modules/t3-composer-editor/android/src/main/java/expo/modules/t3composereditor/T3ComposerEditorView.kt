@@ -1,5 +1,8 @@
 package expo.modules.t3composereditor
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -30,6 +33,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
@@ -44,6 +48,7 @@ import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import org.json.JSONObject
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 
@@ -94,6 +99,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   private var autoCorrect = true
   private var spellCheck = true
   private var nativeEventCount = 0
+  private var dictationId = 0
+  private var lastPasteEventCount = 0
 
   init {
     editor.setBackgroundColor(Color.TRANSPARENT)
@@ -105,6 +112,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       InputType.TYPE_CLASS_TEXT or
       InputType.TYPE_TEXT_FLAG_MULTI_LINE or
       InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+    // Left unset, a keyboard's Done (TalkBack braille's submit) moves focus to the message below.
+    editor.imeOptions = EditorInfo.IME_ACTION_DONE
     editor.setTextColor(Color.BLACK)
     editor.setHintTextColor(Color.GRAY)
     editor.setPadding(0, 0, 0, 0)
@@ -123,9 +132,11 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     }
     editor.pasteContextListener = { payload ->
       nativeEventCount += 1
+      lastPasteEventCount = nativeEventCount
       onComposerPasteContext(
         payload + mapOf(
           "value" to editor.text.toString(),
+          "dictationId" to dictationId,
           "eventCount" to nativeEventCount,
           "selection" to currentSelectionPayload(),
         )
@@ -168,9 +179,11 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     }
     editor.pasteTextListener = { text, start, end ->
       nativeEventCount += 1
+      lastPasteEventCount = nativeEventCount
       onComposerPasteText(
         mapOf(
           "value" to editor.text.toString(),
+          "dictationId" to dictationId,
           "eventCount" to nativeEventCount,
           "text" to text,
           "selection" to currentSelectionPayload(start, end),
@@ -206,6 +219,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
           onComposerChange(
             mapOf(
               "value" to nextValue,
+              "dictationId" to dictationId,
               "selection" to selection,
               "eventCount" to nativeEventCount,
             ),
@@ -237,6 +251,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     val value = document.optString("value")
     if (document.optBoolean("isNativeEcho") && editor.text.toString() != value) return
 
+    dictationId = document.optInt("dictationId", 0)
     val nextTokensJson = document.optString("tokensJson", "[]")
     val nextTokens = if (nextTokensJson == tokensJson) tokens else parseTokens(nextTokensJson)
     val requestedSelection = document.optJSONObject("selection")
@@ -270,7 +285,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     try {
       val theme = JSONObject(themeJson)
       editor.setTextColor(parseColor(theme.optString("text"), Color.BLACK))
-      editor.setHintTextColor(parseColor(theme.optString("placeholder"), Color.GRAY))
+      editor.setHintColor(parseColor(theme.optString("placeholder"), Color.GRAY))
       if (theme.isNull("selection")) {
         resetSelectionTheme()
       } else {
@@ -325,6 +340,10 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     } else {
       Gravity.TOP or Gravity.START
     }
+  }
+
+  fun setGrowingLines(growingLines: Int) {
+    editor.growingLines = growingLines
   }
 
   fun setContentInsetVertical(contentInsetVertical: Int) {
@@ -397,6 +416,15 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     imm?.hideSoftInputFromWindow(editor.windowToken, 0)
   }
 
+  fun readState(): Map<String, Any> =
+    mapOf(
+      "value" to editor.text.toString(),
+      "dictationId" to dictationId,
+      "selection" to currentSelectionPayload(),
+      "eventCount" to nativeEventCount,
+      "pasteEventCount" to lastPasteEventCount,
+    )
+
   fun setSelection(start: Int, end: Int) {
     applySelection(start, end)
   }
@@ -462,6 +490,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     onComposerSelectionChange(
       mapOf(
         "value" to editor.text.toString(),
+        "dictationId" to dictationId,
         "selection" to currentSelectionPayload(start, end),
         "eventCount" to nativeEventCount,
       ),
@@ -474,7 +503,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     // one line only the height matters. Trailing whitespace hangs past a line without
     // wrapping it, so getLineMax leaves it out.
     val layout = editor.wrappedHintLayout() ?: editor.layout
-    val contentHeight = layout?.height ?: editor.measuredHeight
+    val contentHeight = layout?.let(::roomFor) ?: editor.measuredHeight
     val contentWidth = singleLineContentWidth(layout)
     if (contentHeight == lastContentHeight && contentWidth == lastContentWidth) return
     lastContentHeight = contentHeight
@@ -483,6 +512,17 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     onComposerContentSizeChange(
       mapOf("width" to contentWidth / density, "height" to contentHeight / density),
     )
+  }
+
+  /**
+   * The last line has no spacing below it. A longer draft reports the height of its most lines the
+   * same way, or the field would show a sliver of the line above them.
+   */
+  private fun roomFor(layout: Layout): Int {
+    val lines = editor.growingLines
+    val last = layout.lineCount - 1
+    if (lines <= 0 || last < lines) return layout.height
+    return layout.getLineTop(lines - 1) + layout.getLineBottom(last) - layout.getLineTop(last)
   }
 
   // A chip is one replacement span, so a tap on its right half reports the offset at its end,
@@ -642,6 +682,9 @@ private fun parseTokens(value: String): List<ComposerToken> = try {
   emptyList()
 }
 
+private const val HINT_FADE_DELAY_MS = 90L
+private const val HINT_FADE_MS = 150L
+
 internal class SelectionAwareEditText(
   context: Context,
   private val currentActivity: () -> Activity? = { context as? Activity }
@@ -657,9 +700,68 @@ internal class SelectionAwareEditText(
   var textPasteThresholdBytes = 0
   var maxInputChars = Int.MAX_VALUE
   var clipboardFragment = ""
+
+  /** How many lines the field grows to hold. JavaScript makes the room, a few frames late. */
+  var growingLines = 0
   private var touchDownScrollX = 0
   private var touchDownScrollY = 0
   private var touchDownCaret = -1
+  private var touchDownX = 0f
+  private var touchDownY = 0f
+  private var touchDragged = false
+  private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+
+  private var hintColor = currentHintTextColor
+  private var hintFade: ValueAnimator? = null
+
+  fun setHintColor(color: Int) {
+    hintColor = color
+    if (hintFade == null) setHintTextColor(color)
+  }
+
+  /** After a send the placeholder and the cursor return once the words above them have left. */
+  fun fadeHintIn() {
+    hintFade?.cancel()
+    setHintTextColor(hintColor.withAlpha(0))
+    isCursorVisible = false
+    hintFade = ValueAnimator.ofFloat(0f, 1f).apply {
+      interpolator = android.view.animation.PathInterpolator(.23f, 1f, .32f, 1f)
+      startDelay = HINT_FADE_DELAY_MS
+      duration = HINT_FADE_MS
+      addUpdateListener {
+        setHintTextColor(
+          hintColor.withAlpha((Color.alpha(hintColor) * it.animatedFraction).toInt())
+        )
+      }
+      addListener(
+        object : AnimatorListenerAdapter() {
+          override fun onAnimationEnd(animation: Animator) {
+            hintFade = null
+            setHintTextColor(hintColor)
+            isCursorVisible = isEnabled && !readOnly
+          }
+        }
+      )
+      start()
+    }
+  }
+
+  /** Scrolling to a new line that is about to get its own room would hide the lines above it. */
+  override fun scrollTo(x: Int, y: Int) {
+    super.scrollTo(x, if (lineCount <= growingLines) 0 else y)
+  }
+
+  internal var departure: ((Canvas) -> Unit)? = null
+
+  override fun onDraw(canvas: Canvas) {
+    val drawDeparture = departure
+    if (drawDeparture != null && text.isNullOrEmpty() && canvas.isHardwareAccelerated) {
+      drawDeparture(canvas)
+      // The row can take several frames to mount. Hide both cursor and hint from the first clear.
+      if (hintFade == null) return
+    }
+    super.onDraw(canvas)
+  }
 
   // Keeps autofill services such as SMS verification codes from writing into the draft.
   override fun getAutofillType(): Int = View.AUTOFILL_TYPE_NONE
@@ -867,7 +969,10 @@ internal class SelectionAwareEditText(
       touchDownScrollX = scrollX
       touchDownScrollY = scrollY
       touchDownCaret = if (selectionStart == selectionEnd) selectionStart else -1
+      touchDownX = event.x
+      touchDownY = event.y
     }
+    updateTouchDragged(event)
     val releasesScroll =
       event.actionMasked == MotionEvent.ACTION_UP &&
         event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER &&
@@ -882,6 +987,21 @@ internal class SelectionAwareEditText(
       super.onTouchEvent(cancel)
     } finally {
       cancel.recycle()
+    }
+  }
+
+  // Touch drops a pending long press only if a drag scrolls, so at a scroll limit it would select.
+  override fun performLongClick(): Boolean = !touchDragged && super.performLongClick()
+
+  // Latched until the touch ends, so sliding back within slop does not re-enable the long press.
+  private fun updateTouchDragged(event: MotionEvent) {
+    touchDragged = when (event.actionMasked) {
+      MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> false
+      MotionEvent.ACTION_MOVE -> touchDragged || (
+        event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER &&
+          (abs(event.x - touchDownX) >= touchSlop || abs(event.y - touchDownY) >= touchSlop)
+        )
+      else -> touchDragged
     }
   }
 

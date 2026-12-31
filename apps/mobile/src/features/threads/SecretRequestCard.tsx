@@ -7,7 +7,7 @@ import {
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReference,
-  secretRequestSources,
+  configuredSecretSources,
   secretRequestValue,
   type SecretRequestItem,
   type SecretRequestReply,
@@ -17,21 +17,22 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
-  type SecretProviderId,
-} from "@t3tools/contracts";
+import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
-import { Pressable, View, type ColorValue } from "react-native";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { View, type ColorValue } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
+import { PressScale } from "../../components/ui/PressScale";
 import type { SecretTextInputHandle } from "../../components/ui/SecretTextInput.types";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -39,10 +40,25 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
 const PRIVATE_SYMBOL: AppSymbolName = { ios: "checkmark.shield", android: "lock" };
+type FillSecret = (value: string) => boolean;
+const pendingRequests = new Map<string, Set<FillSecret>>();
+
+/** Web's paste fill: the newest pending card in the thread with an empty secret field takes the key. */
+export function fillPendingSecretRequest(
+  environmentId: EnvironmentId,
+  threadId: string,
+  value: string,
+) {
+  const requests = pendingRequests.get(`${environmentId}\u0000${threadId}`);
+  return requests ? [...requests].reverse().some((fill) => fill(value)) : false;
+}
+
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
+const EMPTY_SECRET_PROVIDERS: ServerSettings["secretProviders"] = {};
 
 export function SecretRequestCard(props: {
   readonly environmentId: EnvironmentId;
@@ -94,29 +110,61 @@ function PendingSecretRequestForm(props: {
   });
   const inputs = secretRequestInputs(item, m);
   const multiple = item.fields !== undefined;
-  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const configAtom = serverEnvironment.configValueAtom(props.environmentId);
+  const supportsReferences = useAtomValue(
+    configAtom,
+    (config) =>
+      hasFeatureFlag(config, "secretProviders") && config?.secretRequestReferences === true,
+  );
+  const secretProviders = useAtomValue(
+    configAtom,
+    (config) => config?.settings.secretProviders ?? EMPTY_SECRET_PROVIDERS,
+  );
   // The server accepts a reference answer only with this scope; without it the card is typed.
   const canUseReferences = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
   // A reference answers one value, so a card with fields is always typed.
   const sources =
-    multiple || !canUseReferences
+    multiple || !canUseReferences || !supportsReferences
       ? NO_SOURCES
-      : secretRequestSources(config, config?.settings.secretProviders ?? {}, m);
+      : configuredSecretSources(secretProviders, m);
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
   const [reference, setReference] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [sendingReply, setSendingReply] = useState<SecretRequestReply["type"] | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Submit then a tap can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
   const inputRefs = useRef<Array<SecretTextInputHandle | null>>([]);
+  const fill = useEffectEvent((value: string) => {
+    if (inFlight.current || source !== null) return false;
+    const input = inputs.find(
+      (candidate) => candidate.secret && !secretRequestValue(values, candidate.key).trim(),
+    );
+    if (!input) return false;
+    setError(null);
+    setValues((current) => ({ ...current, [input.key]: value }));
+    return true;
+  });
+  const requestKey = `${props.environmentId}\u0000${item.threadId}`;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register the mounted request as a paste target for this thread
+  useEffect(() => {
+    const requests = pendingRequests.get(requestKey) ?? new Set<FillSecret>();
+    const take = (value: string) => fill(value);
+    pendingRequests.set(requestKey, requests.add(take));
+    return () => {
+      requests.delete(take);
+      if (!requests.size) pendingRequests.delete(requestKey);
+    };
+  }, [requestKey]);
 
   const send = async (reply: SecretRequestReply) => {
     const input = secretRequestAnswerInput(item, reply);
     if (input === null || inFlight.current) return;
     inFlight.current = true;
     setSubmitting(true);
+    setSendingReply(reply.type);
     setError(null);
     // iOS offers to save a masked field that leaves the screen with text in it as a login
     // password, so the card is emptied before it closes; a failed answer puts the values back.
@@ -125,6 +173,7 @@ function PendingSecretRequestForm(props: {
     const result = await answer({ environmentId: props.environmentId, input }).finally(() => {
       inFlight.current = false;
       setSubmitting(false);
+      setSendingReply(null);
     });
     if (result._tag === "Success") {
       setReference("");
@@ -151,13 +200,11 @@ function PendingSecretRequestForm(props: {
   const link = secretRequestLink(item);
 
   return (
-    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+    <RaisedSurface floating className="mb-3 gap-3 p-5">
       <View className="gap-1">
-        <Text className="font-t3-bold text-base text-foreground" numberOfLines={1}>
-          {item.label}
-        </Text>
+        <Text className="font-t3-medium text-lg text-foreground">{item.label}</Text>
         {item.reason.trim() ? (
-          <Text className="font-sans text-sm leading-5 text-foreground-muted" selectable>
+          <Text className="font-sans text-sm text-foreground-muted" selectable>
             {item.reason}
           </Text>
         ) : null}
@@ -272,13 +319,16 @@ function PendingSecretRequestForm(props: {
         label={gt`Save securely`}
         tone="primary"
         fullWidth
+        loading={sendingReply !== null && sendingReply !== "decline"}
         disabled={submitting || !canSave}
         onPress={() => save(values)}
       />
       <View className="flex-row items-center justify-between gap-2">
-        <Pressable
+        <PressScale
           accessibilityRole="button"
-          className="min-h-11 flex-1 flex-row items-center gap-1.5"
+          className="min-h-12 flex-1 justify-center"
+          contentClassName="flex-row items-center gap-1.5"
+          hitSlop={4}
           onPress={() => Dialog.alert(item.label, secretRequestPrivacyNote(item, m))}
         >
           <SymbolView
@@ -290,14 +340,15 @@ function PendingSecretRequestForm(props: {
           <Text className="flex-1 font-sans text-xs text-foreground-muted" numberOfLines={1}>
             {secretRequestPrivacyLabel(item, m)}
           </Text>
-        </Pressable>
+        </PressScale>
         <Button
           label={gt({ context: "verb, refuses the secret request" })`Decline`}
-          tone="text"
+          tone="quiet"
+          loading={sendingReply === "decline"}
           disabled={submitting}
           onPress={() => void send({ type: "decline" })}
         />
       </View>
-    </View>
+    </RaisedSurface>
   );
 }

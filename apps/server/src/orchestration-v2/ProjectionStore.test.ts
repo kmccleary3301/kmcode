@@ -12311,6 +12311,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         }
         // Edit from here on prompt two rewinds run 2 before prompt three is sent.
         if (ordinal === 2) {
+          const opening = buildBoundedThreadProjection({
+            ...(yield* projectionStore.getThreadSnapshotWindow(sourceThreadId, { rowLimit: 2 })),
+            policy: { ...THREAD_HISTORY_PAGE_POLICY, maxUserTurns: 1 },
+          });
+          assert.deepEqual(
+            opening.projection.visibleTurnItems.map((row) => row.item.ordinal),
+            [200, 201],
+          );
           yield* projectionStore.apply({
             id: EventId.make(`event:${prefix}:run-2-rolled-back`),
             type: "run.updated",
@@ -12321,6 +12329,19 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             occurredAt: rewoundAt,
             payload: runPayload(index, "rolled_back"),
           });
+          // The client still holds the cursor of the now-hidden window.
+          const earlier = yield* projectionStore.getThreadHistoryPage(
+            sourceThreadId,
+            opening.historyCursor!,
+            undefined,
+            false,
+            "deferred-turns",
+          );
+          assert.deepEqual(
+            earlier.items.map((row) => row.item.ordinal),
+            [100, 101],
+          );
+          assert.isNull(earlier.nextCursor);
         }
       }
 

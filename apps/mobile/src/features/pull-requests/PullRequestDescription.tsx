@@ -9,14 +9,20 @@ import { PullRequestSectionHeading } from "./PullRequestSectionHeading";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useContext, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { Platform, ScrollView, View } from "react-native";
+import Animated from "react-native-reanimated";
 import { PullRequestBodyToggle } from "./PullRequestBodyToggle";
 import { pullRequestImageSource } from "./pullRequestMediaSource";
 import { markdownReferenceDefinitions, parseMarkdownDocument } from "../../lib/markdownDocument";
 import { AppText as Text } from "../../components/ui/AppText";
+import { useDisclosureLayout } from "../../components/ui/ListMotion";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import type { FilePreviewItem } from "../../components/ui/FilePreviewModal";
 import { isBotBadgeImage } from "./botBadgeImages";
-import { PullRequestMarkdown } from "./PullRequestMarkdown";
+import {
+  ChangeRequestContext,
+  PullRequestMarkdown,
+  resolvePullRequestMediaUrl,
+} from "./PullRequestMarkdown";
 import { pullRequestDescriptionContent } from "./pullRequestDescriptionContent";
 
 const COLLAPSED_HEIGHT = 240;
@@ -37,21 +43,25 @@ export function PullRequestDescription(props: {
   const gt = useGT();
   const messages = useMessages();
   const [bodyHeight, setBodyHeight] = useState<number>();
+  const reveal = useDisclosureLayout();
   const mediaContext = useContext(PullRequestMediaContext);
+  const changeRequest = useContext(ChangeRequestContext);
   const { themeVariables: colors } = useAppearancePreferences();
   const fadeColor = colors[Platform.OS === "android" ? "--color-sheet-solid" : "--color-screen"];
   const content = useMemo(() => {
     const document = parseMarkdownDocument(props.markdown);
+    const resolveUrl = (url: string) => resolvePullRequestMediaUrl(url, changeRequest);
     const content = pullRequestDescriptionContent(
       document,
-      splitPullRequestBody(props.markdown, markdownReferenceDefinitions),
+      splitPullRequestBody(props.markdown, markdownReferenceDefinitions, resolveUrl),
       messages,
+      resolveUrl,
     );
     return {
       ...content,
       attachments: content.attachments.filter((attachment) => !isBotBadgeImage(attachment.uri)),
     };
-  }, [props.markdown, messages]);
+  }, [props.markdown, messages, changeRequest]);
   const gallery: FilePreviewItem[] = content.attachments
     .filter((attachment) => attachment.kind === "image")
     .map((attachment) => {
@@ -66,12 +76,11 @@ export function PullRequestDescription(props: {
   return (
     <View className="gap-5">
       <View className="gap-3">
-        <PullRequestSectionHeading>
-          <T>Description</T>
-        </PullRequestSectionHeading>
         {hasBody ? (
           <View className="overflow-hidden">
-            <View
+            <Animated.View
+              // What follows is pushed off the screen at once, so only opening can be drawn out.
+              layout={expanded && canCollapse ? reveal : undefined}
               style={{
                 height: !expanded && canCollapse ? COLLAPSED_HEIGHT : (bodyHeight ?? 0),
                 overflow: "hidden",
@@ -86,7 +95,7 @@ export function PullRequestDescription(props: {
                   onTaskListChange={props.onTaskListChange}
                 />
               </View>
-            </View>
+            </Animated.View>
           </View>
         ) : (
           <Text className="text-sm text-foreground-muted">

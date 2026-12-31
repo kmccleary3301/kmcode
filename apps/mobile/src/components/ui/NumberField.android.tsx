@@ -33,7 +33,7 @@ export function NumberField(props: NumberFieldProps) {
         accessibilityLabel={gt`${{ label: props.label }}: ${{ value: props.formatValue?.(props.value) ?? props.value }}`}
         accessibilityLiveRegion="polite"
       >
-        {props.value}
+        {props.formatValue?.(props.value) ?? props.value}
       </AppText>
       <IconButton
         icon="plus"

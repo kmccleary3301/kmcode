@@ -1,4 +1,4 @@
-import { Pressable } from "react-native";
+import { PressScale } from "../../../components/ui/PressScale";
 import type { AppSymbolName } from "../../../components/ui/AppSymbol";
 import { Chip } from "../../../components/ui/Chip";
 import { Menu } from "../../../components/ui/Menu";
@@ -21,7 +21,7 @@ export function ListFilterMenu(props: {
       actions={props.actions}
       onPressAction={({ nativeEvent }) => props.onSelect(nativeEvent.event)}
     >
-      <Pressable
+      <PressScale
         accessibilityRole="button"
         accessibilityLabel={props.accessibilityLabel}
         accessibilityState={{ selected: Boolean(props.active) }}
@@ -35,7 +35,7 @@ export function ListFilterMenu(props: {
           glass
           colorScheme={themeAppearance}
         />
-      </Pressable>
+      </PressScale>
     </Menu>
   );
 }

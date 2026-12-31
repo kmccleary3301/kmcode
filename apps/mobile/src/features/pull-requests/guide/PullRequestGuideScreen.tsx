@@ -1,3 +1,4 @@
+import { RaisedSurface } from "../../../components/ui/RaisedSurface";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import type { FileDiffMetadata } from "@pierre/diffs";
@@ -23,8 +24,9 @@ import { PullRequestMarkdown, PullRequestMarkdownRepository } from "../PullReque
 import { usePullRequestDiff, type PullRequestParams } from "../usePullRequestDiff";
 import { ReviewGuideExcerpt } from "./ReviewGuideExcerpt";
 import { GuideNotice } from "./GuideNotice";
-import Animated from "react-native-reanimated";
-import { PR_ROW_ENTER, PR_ROW_EXIT, PR_ROW_LAYOUT } from "../pullRequestAnimations";
+import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
+import { useDisclosureLayout } from "../../../components/ui/ListMotion";
+import { FADE_IN, FADE_OUT } from "../../../components/ui/Motion";
 import { useEnvironmentQuery } from "../../../state/query";
 import { composerPullRequests } from "../../../state/pull-requests";
 import { usePullRequestPermissions } from "../usePullRequestPermissions";
@@ -52,48 +54,51 @@ export function PullRequestGuideContent({
   readonly params: PullRequestParams;
   readonly visible?: boolean;
 }) {
+  const layout = useDisclosureLayout();
   const navigation = useNavigation();
   const state = useReviewGuide(params, visible);
   const { guide, stale } = reviewGuideState(state.data);
   return (
-    <Animated.View layout={PR_ROW_LAYOUT} className="w-full max-w-[760px] self-center">
-      {!state.enabled ? (
-        <Text>
-          <T>Review guides are disabled for this server.</T>
-        </Text>
-      ) : (
-        <>
-          <GuideNotice state={state} />
-          {guide ? (
-            <Animated.View
-              key={`outline:${guide.headSha}:${guide.generatedAt}`}
-              layout={PR_ROW_LAYOUT}
-              entering={PR_ROW_ENTER}
-              exiting={PR_ROW_EXIT}
-            >
-              <GuideOutline
-                guide={guide}
-                onOpen={(position) =>
-                  navigation.dispatch(
-                    StackActions.push("PullRequestGuideStop", {
-                      ...params,
-                      position,
-                      guideHeadSha: guide.headSha,
-                      guideGeneratedAt: guide.generatedAt,
-                    }),
-                  )
-                }
-                onRewrite={
-                  state.canWrite && !state.running && !stale && !state.startError && !state.error
-                    ? () => void state.write()
-                    : undefined
-                }
-              />
-            </Animated.View>
-          ) : null}
-        </>
-      )}
-    </Animated.View>
+    <LayoutAnimationConfig skipEntering>
+      <Animated.View layout={layout} className="w-full max-w-[760px] self-center">
+        {!state.enabled ? (
+          <Text>
+            <T>Review guides are disabled for this server.</T>
+          </Text>
+        ) : (
+          <>
+            <GuideNotice state={state} />
+            {guide ? (
+              <Animated.View
+                key={`outline:${guide.headSha}:${guide.generatedAt}`}
+                layout={layout}
+                entering={FADE_IN}
+                exiting={FADE_OUT}
+              >
+                <GuideOutline
+                  guide={guide}
+                  onOpen={(position) =>
+                    navigation.dispatch(
+                      StackActions.push("PullRequestGuideStop", {
+                        ...params,
+                        position,
+                        guideHeadSha: guide.headSha,
+                        guideGeneratedAt: guide.generatedAt,
+                      }),
+                    )
+                  }
+                  onRewrite={
+                    state.canWrite && !state.running && !stale && !state.startError && !state.error
+                      ? () => void state.write()
+                      : undefined
+                  }
+                />
+              </Animated.View>
+            ) : null}
+          </>
+        )}
+      </Animated.View>
+    </LayoutAnimationConfig>
   );
 }
 
@@ -171,18 +176,18 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
             ) : (
               <>
                 <GuideNotice state={state} />
-                <Text className="text-2xl leading-8 font-t3-semibold">{stop.title}</Text>
+                <Text className="text-2xl font-t3-semibold">{stop.title}</Text>
                 <PullRequestMarkdown lineBreaks={false} markdown={stop.summary} />
                 {stop.attention ? (
-                  <View className="gap-3 rounded-xl border border-border bg-grouped-card p-4">
+                  <RaisedSurface className="gap-3 p-4">
                     <View className="flex-row items-center gap-2">
                       <SymbolView name="eye" size={17} tintColorClassName="accent-icon-muted" />
-                      <Text className="text-sm font-t3-semibold">
+                      <Text className="text-sm font-t3-medium">
                         {m(attentionLabels[stop.attention.kind])}
                       </Text>
                     </View>
                     <PullRequestMarkdown lineBreaks={false} markdown={stop.attention.note} />
-                  </View>
+                  </RaisedSurface>
                 ) : null}
                 {stale ? (
                   <Text className="text-sm text-foreground-muted">
@@ -210,16 +215,16 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
                 {diff.error ? <Text className="text-danger-foreground">{diff.error}</Text> : null}
                 {notes.length ? (
                   <View className="gap-4">
-                    <Text className="font-t3-semibold">
+                    <Text className="font-t3-medium">
                       <T>Notes on this stop</T>
                     </Text>
                     {notes.map(({ marker, note }) => (
                       <View key={marker} className="flex-row gap-3">
                         <View className="h-7 w-7 items-center justify-center rounded-lg bg-grouped-card">
-                          <Text className="text-xs font-t3-semibold">{marker}</Text>
+                          <Text className="text-xs font-t3-medium">{marker}</Text>
                         </View>
                         <View className="min-w-0 flex-1 gap-2">
-                          <Text className="font-t3-semibold">{note.title}</Text>
+                          <Text className="font-t3-medium">{note.title}</Text>
                           <Text className="text-xs text-foreground-muted">
                             {note.path.split("/").at(-1)}:{note.line}
                           </Text>
@@ -250,7 +255,7 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
                 ) : null}
                 {stop.questions.length ? (
                   <View className="gap-3">
-                    <Text className="font-t3-semibold">
+                    <Text className="font-t3-medium">
                       <T>Questions to consider</T>
                     </Text>
                     {stop.questions.map((question) => (
@@ -267,7 +272,7 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
                         ? gt`Finish review`
                         : gt`Finish tour`
                   }
-                  className="mt-2 flex-row items-center gap-4 border-t border-border-subtle pt-5 pb-2 active:opacity-60"
+                  className="mt-2 flex-row items-center gap-4 border-t-hairline border-border-subtle pt-5 pb-2 active:opacity-60"
                   onPress={() =>
                     guide && position < guide.stops.length - 1
                       ? navigation.dispatch(
@@ -291,7 +296,7 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
                         ? gt`Next · ${{ position: position + 2 }} of ${{ total: guide.stops.length }}`
                         : gt`End of guide`}
                     </Text>
-                    <Text className="text-base font-t3-semibold">
+                    <Text className="text-base font-t3-medium">
                       {guide && position < guide.stops.length - 1
                         ? guide.stops[position + 1]?.title
                         : canReview

@@ -9,8 +9,10 @@ export function PullRequestEntryRow({
   readonly children: ReactNode;
 }) {
   return (
-    <View className="flex-row gap-3">
-      <View className="relative w-8 items-center">{leading}</View>
+    <View className="flex-row gap-2">
+      <View className="relative items-center" style={{ width: 20 }}>
+        {leading}
+      </View>
       <View className="min-w-0 flex-1">{children}</View>
     </View>
   );

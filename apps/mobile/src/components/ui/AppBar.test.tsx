@@ -51,7 +51,7 @@ vi.mock("../../features/layout/native-mail-search-toolbar", () => ({
   NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED: false,
 }));
 vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
-  useAppearancePreferences: () => ({ themeVariables: {} }),
+  useAppearancePreferences: () => ({ appearance: { baseFontSize: 15 }, themeVariables: {} }),
 }));
 
 import { AppBar } from "./AppBar";

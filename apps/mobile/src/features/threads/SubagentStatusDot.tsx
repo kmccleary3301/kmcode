@@ -1,46 +1,73 @@
 import { View } from "react-native";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { MotionSwap, useMobileMotion } from "../../components/ui/Motion";
 import { cn } from "../../lib/cn";
-import type { SubagentRowTone } from "./threadAgentsPresentation";
+import type { MinimalAgentState, SubagentRowTone } from "./threadAgentsPresentation";
 
 const TONE_CLASS = {
-  working: "bg-adaptive-sky-600-400",
-  completed: "bg-adaptive-emerald-600-400",
-  failed: "bg-adaptive-rose-600-400",
+  completed: "bg-foreground-muted",
+  failed: "bg-danger-foreground",
   stopped: "bg-foreground-muted",
-} as const satisfies Record<SubagentRowTone, string>;
+} as const satisfies Record<Exclude<SubagentRowTone, "working">, string>;
 
 export const SUBAGENT_TONE_TEXT_CLASS = {
-  working: "text-adaptive-sky-600-400",
-  completed: "text-adaptive-emerald-600-400",
-  failed: "text-adaptive-rose-600-400",
+  working: "text-primary-text",
+  completed: "text-foreground-muted",
+  failed: "text-danger-foreground",
   stopped: "text-foreground-muted",
 } as const satisfies Record<SubagentRowTone, string>;
 
-export function SubagentStatusDot({
-  tone,
-  placement = "inline",
-  halo = false,
-}: {
-  readonly tone: SubagentRowTone;
-  readonly placement?: "inline" | "sheet";
-  /** A still, translucent ring that marks a running agent in a list. */
-  readonly halo?: boolean;
-}) {
-  const dot = (
-    <View
-      className={cn(
-        "shrink-0 rounded-full",
-        placement === "sheet" ? "h-2 w-2" : "h-1.5 w-1.5",
-        TONE_CLASS[tone],
-      )}
-    />
+/** A dot, or the working loader. Both fill the same slot, so a row keeps its place when it ends. */
+export function SubagentStatusDot({ tone }: { readonly tone: SubagentRowTone }) {
+  return (
+    <MotionSwap icon value={tone} className="size-3.5 shrink-0 items-center justify-center">
+      {(shown) =>
+        shown === "working" ? (
+          <SymbolView name="agent.working" size={15} tintColorClassName="accent-primary-text" />
+        ) : (
+          <View className={cn("h-2 w-2 rounded-full", TONE_CLASS[shown])} />
+        )
+      }
+    </MotionSwap>
   );
-  return halo && tone === "working" ? (
-    <View className="size-3.5 items-center justify-center rounded-full bg-adaptive-sky-500-a25-400-a25">
-      {dot}
-    </View>
-  ) : (
-    dot
+}
+
+const GLYPH = {
+  working: "agent.working",
+  completed: "checkmark",
+  pending: "clock",
+  waiting: "pause",
+  idle: "circle.dashed",
+  stopped: "stop.fill",
+  failed: "xmark",
+  disconnected: "wifi.slash",
+  input: "text.bubble",
+  approval: "checkmark.shield",
+} as const;
+
+export function AgentGlyph({ state }: { readonly state: MinimalAgentState }) {
+  const { reduced } = useMobileMotion();
+  return (
+    <MotionSwap
+      icon
+      value={state}
+      className="size-[16px] shrink-0 items-center justify-center"
+      aria-hidden
+    >
+      {(shown) => (
+        <SymbolView
+          name={reduced && shown === "working" ? "circle.dashed" : GLYPH[shown]}
+          size={14}
+          tintColorClassName={
+            shown === "failed"
+              ? "accent-danger-foreground"
+              : shown === "approval" || shown === "input"
+                ? "accent-warning-foreground"
+                : "accent-icon-muted"
+          }
+        />
+      )}
+    </MotionSwap>
   );
 }

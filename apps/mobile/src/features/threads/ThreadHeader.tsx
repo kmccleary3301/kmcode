@@ -8,9 +8,10 @@ import {
   threadTitleActions,
   threadTitleDeadline,
 } from "@t3tools/client-runtime/state/thread-list";
-import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";
@@ -27,7 +28,12 @@ import { useThreadListNow } from "./use-thread-list-now";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 import { AppBar } from "../../components/ui/AppBar";
-import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
+import type {
+  AppBarAction,
+  AppBarMenu,
+  AppBarMenuItem,
+  AppBarProps,
+} from "../../components/ui/AppBar.types";
 import {
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
@@ -45,6 +51,7 @@ export function ThreadHeader(props: {
   readonly title: string;
   readonly subtitle: string;
   readonly subtitleAccent?: boolean;
+  readonly subtitleMark?: AppBarProps["subtitleMark"];
   readonly gitControls: ThreadGitControlsProps;
   readonly activityMenu?: AppBarMenu | null;
   readonly onReturnToThread?: () => void;
@@ -75,6 +82,14 @@ export function ThreadHeader(props: {
   if (customFor !== null && customFor !== snoozeKey) setCustomFor(null);
   const titleMenu: AppBarMenuItem[] = [];
   if (thread && menu && serverConfig) {
+    const pin = menu.pin;
+    titleMenu.push({
+      id: pin,
+      ...(pin === "pinThread"
+        ? { title: gt({ context: "verb, thread action" })`Pin`, icon: "pin" }
+        : { title: gt({ context: "verb, thread action" })`Unpin`, icon: "pin.slash" }),
+      onPress: () => void triage[pin](thread),
+    });
     if (snoozeKey) {
       const date = new Date(now);
       const choices = threadTitleSnoozes(date, serverConfig.settings.snoozePresets, m);
@@ -129,31 +144,35 @@ export function ThreadHeader(props: {
       onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
     });
   }
-  if (props.cwd && serverConfig?.availableEditors.includes("devin")) {
-    actions.push({
-      accessibilityLabel: gt`Open in ${{ editor: "Devin" }}`,
-      icon: "desktopcomputer",
-      subtitle: serverConfig.environment.label,
-      overflowOnly: true,
-      disabled: !canOperate,
-      onPress: async () => {
-        if (!props.cwd || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
-          return;
-        const result = await openInEditor({
-          environmentId,
-          input: { cwd: props.cwd, editor: "devin" },
-        });
-        if (AsyncResult.isFailure(result)) {
-          Dialog.alert(gt`Open in ${{ editor: "Devin" }}`, String(Cause.squash(result.cause)));
+  const editorMenuItem: AppBarMenuItem | null =
+    props.cwd && serverConfig?.availableEditors.includes("devin")
+      ? {
+          id: "open-in-devin",
+          title: gt`Open in ${{ editor: "Devin" }}`,
+          icon: "desktopcomputer",
+          subtitle: serverConfig.environment.label,
+          disabled: !canOperate,
+          onPress: async () => {
+            if (!props.cwd || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+              return;
+            const result = await openInEditor({
+              environmentId,
+              input: { cwd: props.cwd, editor: "devin" },
+            });
+            if (AsyncResult.isFailure(result)) {
+              Dialog.alert(gt`Open in ${{ editor: "Devin" }}`, String(Cause.squash(result.cause)));
+            }
+          },
         }
-      },
-    });
-  }
-  const threadMenu =
-    gitMenu && props.activityMenu
-      ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
-      : (gitMenu ?? props.activityMenu);
-  const menus = [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu != null);
+      : null;
+  const menuItems = [
+    ...(props.activityMenu?.items ?? []),
+    ...(gitMenu?.items ?? []),
+    ...(terminalMenu?.items ?? []),
+    ...(editorMenuItem ? [editorMenuItem] : []),
+  ];
+  const menus: AppBarMenu[] =
+    menuItems.length > 0 ? [{ title: gt`More actions`, icon: "ellipsis", items: menuItems }] : [];
 
   const bar = (
     <AppBar
@@ -161,6 +180,7 @@ export function ThreadHeader(props: {
       titleMenu={{ items: titleMenu, paneWidth: panes.contentPaneWidth }}
       subtitle={props.subtitle}
       subtitleAccent={props.subtitleAccent}
+      subtitleMark={props.subtitleMark}
       onBackToList={goBack}
       backInSplitView={
         props.onReturnToThread

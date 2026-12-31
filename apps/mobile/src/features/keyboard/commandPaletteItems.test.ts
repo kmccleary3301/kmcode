@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+import { createPaletteDismissal } from "./palette-dismissal";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { filterCommandPaletteItems, type CommandPaletteItem } from "./commandPaletteItems";
 
@@ -44,4 +45,35 @@ describe("filterCommandPaletteItems", () => {
     ]);
     expect(keys(filterCommandPaletteItems(items, "keyboard short", [], NOW))).toEqual(["siva:one"]);
   });
+});
+
+it("dispatches an Android palette result once, without waiting for dismissal or a timer", () => {
+  vi.useFakeTimers();
+  try {
+    const palette = createPaletteDismissal(false);
+    const events: string[] = [];
+    const close = () =>
+      palette.close(
+        () => events.push("hide"),
+        () => events.push("open"),
+      );
+    close();
+    expect(events).toEqual(["hide", "open"]);
+    close();
+    palette.dismissed();
+    vi.advanceTimersByTime(400);
+    expect(events).toEqual(["hide", "open"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("waits for UIKit, then consumes the result even if a second dismissal arrives", () => {
+  const palette = createPaletteDismissal(true);
+  const open = vi.fn();
+  palette.close(() => {}, open);
+  expect(open).not.toHaveBeenCalled();
+  palette.dismissed();
+  palette.dismissed();
+  expect(open).toHaveBeenCalledTimes(1);
 });

@@ -1,3 +1,4 @@
+import { RowSeparator } from "../../components/ui/ListRowLayout";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import * as Application from "expo-application";
@@ -6,7 +7,8 @@ import * as Updates from "expo-updates";
 import { useAtomValue } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
@@ -202,7 +204,7 @@ function CrashReportsSetting() {
       <Text className="px-2 text-sm leading-normal text-foreground-muted">
         <T>
           When the app crashes or hits an error, it sends the error message, the stack trace, the
-          app version, and the device model and OS version to the T3 Code team. Each launch also
+          app version, and the device model and OS version to the KM Code team. Each launch also
           sends startup timings. Reports carry a random ID for this install.
         </T>
       </Text>
@@ -218,7 +220,7 @@ function ConnectionTracesSetting() {
         <ConnectionTracesSwitch />
       </SettingsSection>
       <Text className="px-2 text-sm leading-normal text-foreground-muted">
-        {gt`When the app connects to a computer through ${{ product: "T3 Connect" }}, it sends the T3 Code team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code.`}
+        {gt`When the app connects to a computer through ${{ product: "T3 Connect" }}, it sends the KM Code team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code.`}
       </Text>
     </View>
   );
@@ -247,7 +249,8 @@ function EmptyState(props: {
 function CrashRow(props: { readonly record: StartupCrashRecord; readonly first: boolean }) {
   const { record } = props;
   return (
-    <View className={props.first ? "gap-1.5 p-4" : "gap-1.5 border-t border-border-subtle p-4"}>
+    <View className="gap-1.5 p-4">
+      {props.first ? null : <RowSeparator />}
       <Text className="text-xs text-foreground-muted">
         {new Date(record.timestamp).toLocaleString()}
       </Text>

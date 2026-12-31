@@ -1,17 +1,18 @@
+import { RowSeparator } from "../../components/ui/ListRowLayout";
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { environmentIdsKey, resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import * as Dialog from "../../components/ui/Dialog";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import {
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type ProviderConsumeResetCreditOutcome,
-  type ProviderConsumeResetCreditInput,
-  type ServerProvider,
-  type ServerProviderResetCredits,
-  type ServerProviderUsageWindow,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProviderConsumeResetCreditOutcome,
+  ProviderConsumeResetCreditInput,
+  ServerProviderResetCredits,
+  ServerProviderUsageWindow,
+} from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   type ResetCreditChoice,
   paceOf,
@@ -23,13 +24,15 @@ import {
 import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { type ReactNode, use, useContext, useRef, useState } from "react";
-import { Atom } from "effect/reactivity";
-import { Pressable, View } from "react-native";
+import * as Atom from "effect/reactivity/Atom";
+import { View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { RowPressable } from "../../components/ui/RowPressable";
+import { PressScale } from "../../components/ui/PressScale";
 import { ProviderIcon } from "../../components/ProviderIcon";
-import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
+import { type MessageResolver } from "../../i18n/messages";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -85,9 +88,9 @@ function WindowRow(props: {
       <View
         className={
           remaining <= 10
-            ? "h-full rounded-full bg-red-500"
+            ? "h-full rounded-full bg-danger-foreground"
             : remaining <= 30
-              ? "h-full rounded-full bg-amber-500"
+              ? "h-full rounded-full bg-warning-foreground"
               : "h-full rounded-full bg-foreground"
         }
         style={[
@@ -169,8 +172,9 @@ function AccountInstanceLabel({ value }: { readonly value: string }) {
     );
   }
   return (
-    <Pressable
-      className="shrink active:opacity-60"
+    <PressScale
+      className="shrink"
+      contentClassName="shrink"
       accessibilityRole="button"
       accessibilityLabel={revealed ? gt`Hide account label` : gt`Reveal account label`}
       onPress={() => setRevealed((current) => !current)}
@@ -178,7 +182,7 @@ function AccountInstanceLabel({ value }: { readonly value: string }) {
       <Text className="text-xs text-foreground-tertiary" numberOfLines={1}>
         · {revealed ? value : "••••••@••••••"}
       </Text>
-    </Pressable>
+    </PressScale>
   );
 }
 
@@ -204,11 +208,8 @@ export function AccountLimits(props: {
   const externalUsage = limits.externalUsage;
   const padding = dense ? "px-4 py-3" : "p-4";
   return (
-    <View
-      className={
-        props.first ? `gap-3 ${padding}` : `gap-3 border-t border-border-subtle ${padding}`
-      }
-    >
+    <View className={`gap-3 ${padding}`}>
+      {props.first ? null : <RowSeparator />}
       <View className="flex-row items-center gap-2">
         <ProviderIcon provider={props.driver} size={16} />
         <View className="min-w-0 flex-1 flex-row items-baseline gap-2">
@@ -234,15 +235,15 @@ export function AccountLimits(props: {
         </View>
       )}
       {externalUsage ? (
-        <Pressable
+        <RowPressable
           accessibilityRole="link"
-          className="min-h-11 justify-center"
+          className="min-h-12 justify-center"
           onPress={() => void tryOpenExternalUrl(externalUsage.url)}
         >
-          <Text className="text-sm font-t3-medium text-primary">
+          <Text className="text-sm font-t3-medium text-primary-text">
             <T>Manage usage</T>
           </Text>
-        </Pressable>
+        </RowPressable>
       ) : null}
       {props.footer}
     </View>
@@ -281,17 +282,17 @@ export function ResetCredits(props: {
     const result = await consume({ environmentId, input: choice.input });
     setBusy(false);
     if (result._tag === "Success") {
-      setStatus(result.value.warning ?? resolveNow(OUTCOME_TEXT[result.value.outcome]));
+      setStatus(result.value.warning ?? m(OUTCOME_TEXT[result.value.outcome]));
       return;
     }
-    setStatus(resetCreditFailureText(result, resolveNow));
+    setStatus(resetCreditFailureText(result, m));
   };
 
   const confirm = (choice: ResetCreditChoice) => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
-    Dialog.alert(resolveNow(msg("Use a reset credit?")), choice.confirmDescription, [
-      { text: resolveNow(msg("Cancel")), style: "cancel" },
-      { text: resolveNow(msg("Use credit")), onPress: () => void redeem(choice) },
+    Dialog.alert(m(msg("Use a reset credit?")), choice.confirmDescription, [
+      { text: m(msg("Cancel")), style: "cancel" },
+      { text: m(msg("Use credit")), onPress: () => void redeem(choice) },
     ]);
   };
 
@@ -301,7 +302,7 @@ export function ResetCredits(props: {
         <View key={choice.key} className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
           <Text className="text-xs tabular-nums text-foreground-tertiary">{choice.summary}</Text>
           {choice.availableCount > 0 ? (
-            <Pressable
+            <PressScale
               accessibilityRole="button"
               accessibilityState={{ disabled: busy || !canManageProviders }}
               disabled={busy || !canManageProviders}
@@ -309,7 +310,7 @@ export function ResetCredits(props: {
               className={
                 dense
                   ? "rounded-full bg-subtle-strong px-2.5 py-1 disabled:opacity-[0.45]"
-                  : "min-h-[44px] justify-center rounded-full bg-subtle-strong px-3 py-1.5 disabled:opacity-[0.45]"
+                  : "min-h-12 justify-center rounded-full bg-subtle-strong px-3 py-1.5 disabled:opacity-[0.45]"
               }
             >
               <Text
@@ -321,7 +322,7 @@ export function ResetCredits(props: {
               >
                 {busy ? gt({ context: "reset credit is being used" })`Using…` : choice.actionLabel}
               </Text>
-            </Pressable>
+            </PressScale>
           ) : null}
         </View>
       ))}

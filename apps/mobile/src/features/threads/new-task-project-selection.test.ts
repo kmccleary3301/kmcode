@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -48,7 +48,7 @@ function makeProject(
 function makeScope(projects: ReadonlyArray<EnvironmentProject>): HomeProjectScope {
   return {
     key: "github.com/t3tools/t3code",
-    title: "T3 Code",
+    title: "KM Code",
     representative: projects[0]!,
     projects,
     projectRefs: projects.map((project) => ({
@@ -173,6 +173,7 @@ describe("newTaskDestination", () => {
         projectId: options.filtered.id,
       },
       lastProject: options.last,
+      onReadyMachine: (project) => project,
     });
   }
 

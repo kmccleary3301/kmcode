@@ -1,10 +1,11 @@
 import { useGT } from "gt-react-native";
-import { Pressable, ScrollView } from "react-native";
+import { ScrollView } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { PressScale } from "../../components/ui/PressScale";
 import { Chip } from "../../components/ui/Chip";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   HomeListFilterMenuEnvironment,
   HomeListFilterMenuProject,
@@ -95,7 +96,7 @@ export function ThreadListFilters(props: {
         }}
       />
       {props.selectedEnvironmentId !== null || props.selectedProjectKey !== null ? (
-        <Pressable
+        <PressScale
           accessibilityRole="button"
           accessibilityLabel={gt`Reset thread filters`}
           className="h-8 w-8 items-center justify-center"
@@ -105,7 +106,7 @@ export function ThreadListFilters(props: {
           }}
         >
           <SymbolView name="xmark.circle.fill" size={18} tintColorClassName="accent-icon-muted" />
-        </Pressable>
+        </PressScale>
       ) : null}
       {props.onToggleSelectionMode ? (
         <Chip

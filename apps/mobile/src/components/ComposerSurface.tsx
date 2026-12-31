@@ -1,9 +1,11 @@
-import { useState, type ReactNode } from "react";
-import { I18nManager, Platform, type ViewStyle } from "react-native";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { I18nManager, Platform, type ViewInstance, type ViewStyle } from "react-native";
 import Animated, {
   FadeIn,
+  FadeOut,
   type LayoutAnimationFunction,
   ReduceMotion,
+  useAnimatedReaction,
   useAnimatedStyle,
   useDerivedValue,
   useSharedValue,
@@ -24,6 +26,9 @@ import {
 import type { ScaledTextRole } from "../features/settings/appearance/useScaledTextRole";
 import { MOBILE_TYPOGRAPHY } from "../lib/typography";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
+import { MOBILE_MOTION } from "../lib/designTokens";
+import { MOBILE_EASING } from "../lib/easing";
+import { useMobileMotion } from "./ui/Motion";
 import { GlassSurface } from "./ui/GlassSurface";
 
 const COLLAPSED_EDITOR_DEFAULT_INSET = 6;
@@ -41,27 +46,38 @@ function collapsedEditorInset(text: ScaledTextRole): number {
 }
 
 const EXPANDED_EDITOR_INSET = 14;
+const EDITOR_LINES = 4;
 // Room under the expanded editor for the toolbar row.
 const EXPANDED_EDITOR_BOTTOM = 52;
 
-/** `hasContent`: a draft, or a placeholder that wraps (`placeholderHint`), so it may need the row. */
+/**
+ * `hasContent`: a draft, or a placeholder that wraps (`placeholderHint`), so it may need the row.
+ * `slotRef`: the view that reserves the editor's place in the row.
+ */
 export function useCompactComposerEditor(
   text: ScaledTextRole,
   hasContent: boolean,
-  animate: boolean,
+  animateLayout: boolean,
+  slotRef: { readonly current: Pick<ViewInstance, "measure"> | null },
 ) {
+  const { reduced } = useMobileMotion();
+  // On Android a sent draft flies out as its bubble, and the row it left closes at once behind it.
+  const animate = animateLayout && !reduced && (hasContent || Platform.OS !== "android");
   const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
   const [compactWidth, setCompactWidth] = useState(0);
   const contentHeight = contentSize.height;
   const rowWidth = useSharedValue(0);
   const editorX = useSharedValue(0);
+  const leadingWidth = useSharedValue<number | null>(null);
   const editorWidth = useSharedValue(0);
+  const rowRef = useRef<ViewInstance>(null);
+  const leadingRef = useRef<ViewInstance>(null);
   const inset =
     Platform.OS === "android" ? COLLAPSED_EDITOR_DEFAULT_INSET : collapsedEditorInset(text);
   const minimum = Math.max(INLINE_EDITOR_HEIGHT, Math.ceil(text.lineHeight) + 2 * inset);
   const height = Math.max(
     minimum,
-    Math.min(text.lineHeight * 4 + 2 * inset, contentHeight + 2 * inset),
+    Math.min(text.lineHeight * EDITOR_LINES + 2 * inset, contentHeight + 2 * inset),
   );
   // A line that fits the expanded editor may still overflow its compact slot.
   // Compare its measured width too so widening cannot trigger a collapse loop.
@@ -69,25 +85,67 @@ export function useCompactComposerEditor(
     hasContent &&
     (contentHeight > text.lineHeight * 1.5 ||
       (compactWidth > 0 && contentSize.width > compactWidth));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- layout events wait until JavaScript has mounted the feed, and the placeholder would come in long after the rest of the page
+  useLayoutEffect(() => {
+    if (isExpanded) return;
+    rowRef.current?.measure((_x, _y, width) => rowWidth.set(width));
+    leadingRef.current?.measure((_x, _y, width) => leadingWidth.set(width));
+    slotRef.current?.measure((x, _y, width) => {
+      editorX.set(x);
+      editorWidth.set(width);
+    });
+  }, [isExpanded, slotRef, rowWidth, leadingWidth, editorX, editorWidth]);
   const compactRowHeight = Math.max(44, minimum);
   const compactBottom = (compactRowHeight - minimum) / 2;
   const isRTL = I18nManager.isRTL;
-  const expandedRowHeight = height + EXPANDED_EDITOR_BOTTOM;
-  const expansion = useDerivedValue(() => {
-    const target = isExpanded ? 1 : 0;
-    return animate
-      ? withTiming(target, {
-          duration: COMPOSER_TRANSITION_DURATION_MS,
-          reduceMotion: ReduceMotion.System,
-        })
-      : target;
-  });
+  const textHeight = useSharedValue(height);
+  useAnimatedReaction(
+    () => height,
+    (next, previous) => {
+      if (previous === null || next === previous) return;
+      textHeight.set(
+        animate
+          ? withTiming(next, {
+              duration: MOBILE_MOTION.adjust,
+              easing: MOBILE_EASING.enter,
+              reduceMotion: ReduceMotion.System,
+            })
+          : next,
+      );
+    },
+    [height, animate],
+  );
+  const target = isExpanded ? 1 : 0;
+  const expansion = useSharedValue(target);
+  const expansionTarget = useSharedValue(target);
+  // Only a new target moves the editor. A send blurs it mid-collapse, and stopping to snap there
+  // would drop the composer, and the feed resting on it, in one frame.
+  useAnimatedReaction(
+    () => target,
+    (next) => {
+      if (next === expansionTarget.get()) return;
+      expansionTarget.set(next);
+      expansion.set(
+        animate
+          ? withTiming(next, {
+              duration: COMPOSER_TRANSITION_DURATION_MS,
+              easing: MOBILE_EASING.enter,
+              reduceMotion: ReduceMotion.System,
+            })
+          : next,
+      );
+    },
+    [target, animate],
+  );
   const editorStyle = useAnimatedStyle(() => {
+    // A locale change can mirror the row before I18nManager refreshes. The attachment
+    // control always precedes the input, so its measured width gives the logical start.
+    const leading = leadingWidth.value;
     const compactInsets = compactEditorInsets({
-      slotX: editorX.value,
+      slotX: leading ?? editorX.value,
       slotWidth: editorWidth.value,
       rowWidth: rowWidth.value,
-      isRTL,
+      isRTL: leading === null && isRTL,
     });
     const progress = expansion.value;
     // Hanging from the row top lets the text ride the growing edge and ignore the stale
@@ -100,26 +158,45 @@ export function useCompactComposerEditor(
       opacity: isExpanded || editorWidth.value > 0 ? 1 : 0,
       height,
       top: compactBottom * (1 - progress),
-      left: compactInsets.left + (EXPANDED_EDITOR_INSET - compactInsets.left) * progress,
-      // Snapping the far edge keeps the line from rewrapping while the near edge moves.
-      right: isExpanded ? EXPANDED_EDITOR_INSET : compactInsets.right,
+      // Android applies animated left and right as physical edges. Use logical edges so an RTL
+      // hint occupies the same measured slot as the draft, clear of both toolbar buttons.
+      start: compactInsets.left + (EXPANDED_EDITOR_INSET - compactInsets.left) * progress,
+      end: isExpanded ? EXPANDED_EDITOR_INSET : compactInsets.right,
     };
   });
-  const containerStyle = useAnimatedStyle(() => ({
-    height: compactRowHeight + (expandedRowHeight - compactRowHeight) * expansion.value,
-  }));
+  const rowHeight = useDerivedValue(
+    () =>
+      compactRowHeight +
+      (textHeight.value + EXPANDED_EDITOR_BOTTOM - compactRowHeight) * expansion.value,
+  );
+  const containerStyle = useAnimatedStyle(() => ({ height: rowHeight.value }));
   return {
     isExpanded,
+    rowHeight,
     containerStyle,
     // The expanded toolbar takes the row the text is leaving; reveal it once the text has lifted.
     // An entering animation hides it from its first frame, which a shared-value opacity cannot.
-    toolbarControlsEntering:
-      animate && isExpanded
+    // The compact one stands where the expanded one had its label, and waits for that to go. A
+    // sent draft leaves no content, so this one does not depend on it.
+    toolbarControlsEntering: isExpanded
+      ? animate
         ? FadeIn.delay(COMPOSER_TRANSITION_DURATION_MS / 2)
             .duration(COMPOSER_TRANSITION_DURATION_MS / 2)
             .reduceMotion(ReduceMotion.System)
+        : undefined
+      : animateLayout && !reduced
+        ? FadeIn.delay(MOBILE_MOTION.press / 2).duration(MOBILE_MOTION.adjust)
+        : undefined,
+    toolbarControlsExiting:
+      isExpanded && animateLayout && !reduced
+        ? FadeOut.duration(MOBILE_MOTION.press).easing(MOBILE_EASING.enter)
         : undefined,
     editorStyle,
+    rowRef,
+    leadingRef,
+    onLeadingLayout: (event: { nativeEvent: { layout: { width: number } } }) => {
+      leadingWidth.set(event.nativeEvent.layout.width);
+    },
     onRowLayout: (event: { nativeEvent: { layout: { width: number } } }) => {
       rowWidth.set(event.nativeEvent.layout.width);
     },
@@ -134,8 +211,9 @@ export function useCompactComposerEditor(
     },
     editorProps: {
       singleLineCentered: !isExpanded,
-      scrollEnabled: Platform.OS === "android" || contentHeight >= text.lineHeight * 4,
+      scrollEnabled: Platform.OS === "android" || contentHeight >= text.lineHeight * EDITOR_LINES,
       contentInsetVertical: inset,
+      growingLines: EDITOR_LINES,
       onContentSizeChange: (size: { width: number; height: number }) => {
         setContentSize(size);
       },
@@ -144,12 +222,13 @@ export function useCompactComposerEditor(
   };
 }
 
-export const COMPOSER_TRANSITION_DURATION_MS = 220;
+export const COMPOSER_TRANSITION_DURATION_MS = MOBILE_MOTION.enter;
 // Side panes animate dock width; nested horizontal transitions would make the surface trail the toolbar.
 const composerHeightTransition: LayoutAnimationFunction = (values) => {
   "worklet";
   const timing = {
     duration: COMPOSER_TRANSITION_DURATION_MS,
+    easing: MOBILE_EASING.enter,
     reduceMotion: ReduceMotion.System,
   };
   return {
@@ -181,13 +260,16 @@ export function ComposerSurface(props: {
   readonly tone?: "warning";
 }) {
   const colors = useUniwindTheme();
+  const shadow = colors["--color-raised-shadow"];
   const targetBorderRadius =
     typeof props.style.borderRadius === "number" ? props.style.borderRadius : 0;
-  const shouldAnimate = props.animateLayout !== false && Platform.OS !== "android";
+  const { reduced } = useMobileMotion();
+  const shouldAnimate = !reduced && props.animateLayout !== false && Platform.OS !== "android";
   const animatedBorderRadius = useDerivedValue(() =>
     shouldAnimate
       ? withTiming(targetBorderRadius, {
           duration: COMPOSER_TRANSITION_DURATION_MS,
+          easing: MOBILE_EASING.enter,
           reduceMotion: ReduceMotion.System,
         })
       : targetBorderRadius,
@@ -202,21 +284,19 @@ export function ComposerSurface(props: {
   // Animate every native frame or glass and content jump to final height inside the clip.
   return (
     <Animated.View
-      className={
-        Platform.OS === "android" ? undefined : "shadow-[0_6px_28px] shadow-adaptive-black-a15-a35"
-      }
       layout={layoutTransition}
       style={[
         animatedShapeStyle,
         {
           overflow: "hidden",
+          boxShadow: `0 2px 6px ${shadow}, 0 10px 28px ${shadow}`,
         },
       ]}
     >
       <AnimatedGlassSurface
         chrome="none"
-        fallbackColor={colors["--color-composer-surface"]}
-        fallbackClassName="border border-composer-border"
+        fallbackColor={colors["--color-raised"]}
+        fallbackClassName="border border-raised-border bg-raised"
         glassEffectStyle="regular"
         pointerEvents="none"
         tintColor="transparent"
@@ -227,7 +307,7 @@ export function ComposerSurface(props: {
       </AnimatedGlassSurface>
       <Animated.View
         collapsable={false}
-        className={props.tone === "warning" ? "bg-warning" : undefined}
+        className={props.tone === "warning" ? "bg-warning" : "bg-raised"}
         layout={layoutTransition}
         style={[props.style, animatedShapeStyle]}
       >

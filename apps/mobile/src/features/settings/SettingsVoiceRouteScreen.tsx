@@ -1,8 +1,11 @@
+import { useMobileMotion } from "../../components/ui/Motion";
+import { MOBILE_EASING } from "../../lib/easing";
+import { RowSeparator } from "../../components/ui/ListRowLayout";
 import { ReadAloudSection } from "./ReadAloudSection";
-import { msg, useGT, useMessages, type Msg } from "gt-react-native";
+import { type M, msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { getRecordingPermissionsAsync, requestRecordingPermissionsAsync } from "expo-audio";
 import { useNavigation } from "@react-navigation/native";
 import { useState } from "react";
@@ -12,8 +15,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { cn } from "../../lib/cn";
-import { m } from "../../i18n/messages";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import {
   isMicrophoneDevice,
@@ -35,10 +36,15 @@ import {
   voiceGrantAtom,
   hasEnvironmentVoiceCapture,
 } from "../voice-input/voiceDestination";
-import { EnvironmentVoiceStatus, LocalModelChoice, VoiceStatusRow } from "./VoiceModelSection";
+import {
+  EnvironmentVoiceStatus,
+  LocalModelChoice,
+  ModelMemorySection,
+  VoiceStatusRow,
+} from "./VoiceModelSection";
 import { CloudVoiceChoice, CloudVoiceSheet, CloudVoiceStatus } from "./CloudVoiceSection";
 import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsDragHandle } from "./components/SettingsDragHandle";
@@ -125,7 +131,7 @@ const UNAVAILABLE_EXPLANATION =
         "Dictation on this device needs iOS 26 or later, a supported device, and a supported language. Your keyboard’s dictation is separate.",
       );
 
-function saveDestination(id: EnvironmentId | null) {
+function saveDestination(id: EnvironmentId | null, m: M) {
   try {
     chooseVoiceDestination(id);
   } catch {
@@ -150,6 +156,7 @@ function EnvironmentChoice({
   /** Called instead of a local grant when the environment only offers cloud transcription. */
   onCloudOnly: () => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const local = useAtomValue(voiceConnectionAtom(environment.environmentId)) !== null;
   const cloud = useAtomValue(cloudVoiceConnectionAtom(environment.environmentId)) !== null;
@@ -174,7 +181,7 @@ function EnvironmentChoice({
           title: gt`Send microphone audio to ${{ environment: environment.label }}?`,
           message: gt`Finished recordings will be sent to ${{ destination: environment.displayUrl ?? environment.label }} for transcription. You can switch back to This device at any time.`,
           confirmText: gt`Use environment`,
-          onConfirm: () => saveDestination(environment.environmentId),
+          onConfirm: () => saveDestination(environment.environmentId, m),
         });
       }}
     />
@@ -189,6 +196,7 @@ function EnvironmentMethodSections({
   environment: EnvironmentPresentation;
   grant: VoiceGrant | null;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const [cloudOpen, setCloudOpen] = useState(false);
   const id = environment.environmentId;
@@ -204,9 +212,10 @@ function EnvironmentMethodSections({
           label={environment.label}
           selected={destination?.kind === "environment"}
           // The user already agreed to send audio to this environment.
-          onSelect={() => saveDestination(id)}
+          onSelect={() => saveDestination(id, m)}
         />
       </SettingsSection>
+      <ModelMemorySection environmentId={id} label={environment.label} />
       {cloudCapable ? (
         <SettingsSection title={gt`Cloud provider`}>
           <CloudVoiceChoice
@@ -278,7 +287,7 @@ export function SettingsVoiceRouteScreen() {
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         className="flex-1"
-        contentContainerClassName="gap-3 px-5 pt-4"
+        contentContainerClassName="gap-6 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         <SettingsSection>
@@ -298,7 +307,7 @@ export function SettingsVoiceRouteScreen() {
             selected={!grant && !sheetEnvironment}
             onPress={() => {
               setCloudSheet(null);
-              saveDestination(null);
+              saveDestination(null, m);
             }}
           />
           {hasEnvironmentVoiceCapture &&
@@ -350,7 +359,7 @@ export function SettingsVoiceRouteScreen() {
             footer={
               permission === "ask"
                 ? gt`Allow microphone access to record and to see your microphones.`
-                : gt`Turn on microphone access for ${{ product: "T3 Code" }} in Settings to use voice input.`
+                : gt`Turn on microphone access for ${{ product: "KM Code" }} in Settings to use voice input.`
             }
           >
             <SettingsActionRow
@@ -440,15 +449,16 @@ export function SettingsVoiceAdvancedRouteScreen() {
     <SettingsScreen title={gt`Advanced`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className="flex-1"
-        contentContainerClassName="gap-3 px-5 pt-4"
+        contentContainerClassName="gap-6 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {!hasEnvironmentVoiceCapture ? null : grantEnvironment ? (
           <EnvironmentMethodSections environment={grantEnvironment} grant={grant} />
         ) : environments.length > 0 ? (
-          <Text className="px-2 text-sm text-foreground-muted">
+          <Text className="px-4 text-sm text-foreground-muted">
             {gt`Choose an environment under Transcribe on to manage its models and cloud provider.`}
           </Text>
         ) : null}
@@ -519,12 +529,17 @@ function MicrophoneRow(props: {
   const kind = KINDS[entry.kind];
   const title = isMicrophoneDevice(entry) ? entry.name : m(kind.row);
   const { width: windowWidth } = useWindowDimensions();
+  const { reduced, enter } = useMobileMotion();
   const style = useAnimatedStyle(() => ({
     transform: [
       {
         translateY: lifted
           ? offset
-          : withTiming(offset, { duration: 160, reduceMotion: ReduceMotion.System }),
+          : withTiming(offset, {
+              duration: reduced ? 0 : enter,
+              easing: MOBILE_EASING.move,
+              reduceMotion: ReduceMotion.System,
+            }),
       },
     ],
     zIndex: lifted ? 1 : 0,
@@ -568,27 +583,23 @@ function MicrophoneRow(props: {
     <Reanimated.View
       style={style}
       onLayout={(event) => props.onHeight(event.nativeEvent.layout.height)}
-      className={cn(
-        props.position > 1 && !lifted && "border-t border-border-subtle",
-        lifted && "bg-grouped-card shadow-md",
-      )}
+      className={lifted ? "bg-grouped-card shadow-md" : undefined}
     >
+      {props.position > 1 && !lifted ? <RowSeparator /> : null}
       {onForget ? (
         <ThreadSwipeable
           backgroundColor="transparent"
-          fullSwipeAction="primary"
           fullSwipeWidth={windowWidth - 40}
-          onDelete={onForget}
-          primaryAction={{
-            accessibilityLabel: gt`Forget ${{ title }}`,
-            destructive: true,
-            icon: "trash",
-            label: gt({ context: "verb, forget a microphone" })`Forget`,
-            onPress: onForget,
-          }}
-          secondaryAction={null}
+          actions={[
+            {
+              accessibilityLabel: gt`Forget ${{ title }}`,
+              icon: "trash",
+              label: gt({ context: "verb, forget a microphone" })`Forget`,
+              tone: "danger",
+              onPress: onForget,
+            },
+          ]}
           threadKey={`microphone:${microphoneEntryKey(entry)}`}
-          threadTitle={title}
         >
           {() => row}
         </ThreadSwipeable>

@@ -7,6 +7,7 @@ import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -103,29 +104,28 @@ export function ThreadPullRequestsSheet(
 
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
-      <SheetHeader
-        title={title}
-        onClose={() => navigation.goBack()}
-        actions={
-          actions.canLink
-            ? [
+      <SheetHeader title={title} onClose={() => navigation.goBack()} />
+      <ScreenContent>
+        {content}
+        {actions.canLink ? (
+          <View className="px-5 pt-3" style={{ paddingBottom: Math.max(insets.bottom, 16) }}>
+            <Button
+              label={gt`${select(
+                { term },
                 {
-                  accessibilityLabel: gt`${select(
-                    { term },
-                    {
-                      mr: "Link merge request",
-                      cr: "Link change request",
-                      other: "Link pull request",
-                    },
-                  )}`,
-                  icon: "plus",
-                  onPress: actions.promptLink,
+                  mr: "Link merge request",
+                  cr: "Link change request",
+                  other: "Link pull request",
                 },
-              ]
-            : undefined
-        }
-      />
-      <ScreenContent>{content}</ScreenContent>
+              )}`}
+              icon="plus"
+              tone="primary"
+              fullWidth
+              onPress={actions.promptLink}
+            />
+          </View>
+        ) : null}
+      </ScreenContent>
     </View>
   );
 }

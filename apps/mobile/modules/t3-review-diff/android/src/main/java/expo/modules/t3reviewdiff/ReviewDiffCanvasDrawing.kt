@@ -61,10 +61,10 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
   fun fileHeaderIconRect(top: Int, bottom: Int, style: DiffStyle): RectF {
     val chevron = fileHeaderChevronRect(top, bottom, style)
     return RectF(
-      chevron.right + 8f * density,
-      chevron.top,
-      chevron.right + 28f * density,
-      chevron.bottom,
+      chevron.right + 4f * density,
+      chevron.centerY() - 6f * density,
+      chevron.right + 16f * density,
+      chevron.centerY() + 6f * density,
     )
   }
 
@@ -72,10 +72,10 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
     val centerY = (top + bottom) / 2f
     val right = width - style.fileHeaderHorizontalPaddingPx
     return RectF(
-      right - 20f * density,
-      centerY - 10f * density,
+      right - 18f * density,
+      centerY - 9f * density,
       right,
-      centerY + 10f * density,
+      centerY + 9f * density,
     )
   }
 
@@ -92,7 +92,7 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
   ) {
     borderPaint.style = Paint.Style.STROKE
     borderPaint.color = color
-    borderPaint.strokeWidth = 2f * density
+    borderPaint.strokeWidth = 1.6f * density
     borderPaint.strokeCap = Paint.Cap.ROUND
     borderPaint.strokeJoin = Paint.Join.ROUND
     val path = Path()
@@ -109,35 +109,30 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
     borderPaint.style = Paint.Style.FILL
   }
 
+  /** A dot in the change's color. A renamed file gets chevrons, since its color says nothing. */
   fun drawFileIcon(canvas: Canvas, rect: RectF, changeType: String) {
     val color = when (changeType) {
       "new" -> theme.addText
       "deleted" -> theme.deleteText
-      else -> theme.hunkText
+      else -> theme.mutedText
     }
-    borderPaint.style = Paint.Style.STROKE
-    borderPaint.color = color
-    borderPaint.strokeWidth = 2f * density
-    canvas.drawRoundRect(rect, 6f * density, 6f * density, borderPaint)
-
     if (changeType == "rename-pure" || changeType == "rename-changed" || changeType == "renamed") {
       drawRenameChevronIcon(canvas, rect, color)
     } else {
       backgroundPaint.color = color
-      canvas.drawCircle(rect.centerX(), rect.centerY(), 3f * density, backgroundPaint)
+      canvas.drawCircle(rect.centerX(), rect.centerY(), 3.5f * density, backgroundPaint)
     }
-    borderPaint.style = Paint.Style.FILL
   }
 
   fun drawViewedCheckbox(canvas: Canvas, rect: RectF, checked: Boolean) {
     if (checked) {
       backgroundPaint.color = theme.hunkText
-      canvas.drawRoundRect(rect, 6f * density, 6f * density, backgroundPaint)
+      canvas.drawRoundRect(rect, 5f * density, 5f * density, backgroundPaint)
     }
     borderPaint.style = Paint.Style.STROKE
-    borderPaint.color = if (checked) theme.hunkText else theme.mutedText
-    borderPaint.strokeWidth = 1.8f * density
-    canvas.drawRoundRect(rect, 6f * density, 6f * density, borderPaint)
+    borderPaint.color = if (checked) theme.hunkText else withAlpha(theme.mutedText, 150)
+    borderPaint.strokeWidth = 1.5f * density
+    canvas.drawRoundRect(rect, 5f * density, 5f * density, borderPaint)
     if (checked) {
       borderPaint.color = theme.background
       borderPaint.strokeWidth = 2f * density
@@ -410,21 +405,6 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
     else -> theme.mutedText
   }
 
-  fun drawDeleteStripes(
-    canvas: Canvas,
-    top: Int,
-    bottom: Int,
-    width: Float,
-    color: Int
-  ) {
-    backgroundPaint.color = color
-    var y = top.toFloat()
-    while (y < bottom) {
-      canvas.drawRect(0f, y, width, min(bottom.toFloat(), y + density), backgroundPaint)
-      y += 2f * density
-    }
-  }
-
   /** Highlights word diffs; [top]..[bottom] is the row's first visual line. */
   @Suppress("LongParameterList")
   fun drawWordDiffRanges(
@@ -572,6 +552,7 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
       path.lineTo(x, rect.centerY() + chevronHeight / 2f)
     }
     canvas.drawPath(path, borderPaint)
+    borderPaint.style = Paint.Style.FILL
   }
 
   private fun configureTextPaint(paint: Paint, color: Int, size: Float) {
@@ -624,7 +605,13 @@ private class ReviewDiffTypefaces(
   val italic: Typeface = fonts.getTypeface(codeFamily, Typeface.ITALIC, assets)
   val boldItalic: Typeface = fonts.getTypeface(codeFamily, Typeface.BOLD_ITALIC, assets)
   val ui: Typeface = fonts.getTypeface(uiFamily, Typeface.NORMAL, assets)
-  val uiBold: Typeface = fonts.getTypeface(uiBoldFamily, Typeface.BOLD, assets)
+
+  // A named weight is already the right face. Only the platform font needs the bold style.
+  val uiBold: Typeface = fonts.getTypeface(
+    uiBoldFamily,
+    if (uiBoldFamily == uiFamily) Typeface.BOLD else Typeface.NORMAL,
+    assets,
+  )
 
   fun matches(style: DiffStyle): Boolean =
     style.codeFontFamily == codeFamily &&

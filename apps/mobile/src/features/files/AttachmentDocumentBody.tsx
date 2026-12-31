@@ -1,11 +1,11 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import type { useAttachmentDocument } from "../../lib/attachmentDocument";
-import { HtmlRenderWebView } from "../threads/HtmlRenderWebView";
+import { HtmlRenderWebView, useHtmlRenderAppearance } from "../threads/HtmlRenderWebView";
 import { AudioFilePreview } from "./AudioFilePreview";
 import { DelimitedFilePreview } from "./DelimitedFilePreview";
 import { EpubFilePreview } from "./EpubFilePreview";
@@ -21,6 +21,31 @@ export function nativeViewerKind(kind: ReturnType<typeof useAttachmentDocument>[
   return null;
 }
 
+function ExpandedHtmlRender(props: {
+  readonly uri: string;
+  readonly title: string;
+  readonly attachmentId: string;
+  readonly initialEnhanced: boolean;
+  readonly loadEvents: ReturnType<typeof useAttachmentDocument>["loadEvents"] | undefined;
+  readonly onCite?: ((text: string) => boolean) | undefined;
+}) {
+  const { enhanced, setEnhanced } = useHtmlRenderAppearance(
+    props.attachmentId,
+    props.initialEnhanced,
+  );
+  return (
+    <HtmlRenderWebView
+      uri={props.uri}
+      title={props.title}
+      onCite={props.onCite}
+      enhanced={enhanced}
+      setEnhanced={setEnhanced}
+      nested={false}
+      {...props.loadEvents}
+    />
+  );
+}
+
 export function AttachmentDocumentBody(props: {
   readonly document: Pick<
     ReturnType<typeof useAttachmentDocument>,
@@ -33,10 +58,14 @@ export function AttachmentDocumentBody(props: {
     | "needsText"
     | "retry"
     | "revision"
-  >;
+  > &
+    Partial<Pick<ReturnType<typeof useAttachmentDocument>, "loadEvents">>;
   readonly name: string;
   readonly environmentId: EnvironmentId | null;
+  readonly onCite?: ((text: string) => boolean) | undefined;
   readonly htmlRender: boolean;
+  readonly htmlAppearance?: boolean;
+  readonly htmlAppearanceKey?: string;
   readonly nativeViewer: "pending" | "open" | "unavailable" | null;
   readonly nativeError: string | null;
   readonly onOpenNative: () => void;
@@ -91,15 +120,37 @@ export function AttachmentDocumentBody(props: {
   }
   if (!document.uri) return null;
   if (document.kind === "epub")
-    return <EpubFilePreview key={document.uri} uri={document.uri} name={props.name} />;
+    return (
+      <EpubFilePreview
+        key={document.uri}
+        uri={document.uri}
+        name={props.name}
+        {...document.loadEvents}
+      />
+    );
   if (document.kind === "audio") {
-    return <AudioFilePreview key={document.revision} uri={document.uri} onRetry={document.retry} />;
+    return (
+      <AudioFilePreview
+        key={document.revision}
+        uri={document.uri}
+        environmentId={props.environmentId}
+        onRetry={document.retry}
+      />
+    );
   }
   if (document.kind === "html") {
     return props.htmlRender ? (
-      <HtmlRenderWebView key={document.uri} uri={document.uri} title={props.name} nested={false} />
+      <ExpandedHtmlRender
+        key={`${document.uri}:${document.revision}`}
+        loadEvents={document.loadEvents}
+        uri={document.uri}
+        title={props.name}
+        attachmentId={props.htmlAppearanceKey ?? props.name}
+        initialEnhanced={props.htmlAppearance ?? false}
+        onCite={props.onCite}
+      />
     ) : (
-      <WorkspaceFileWebPreview uri={document.uri} />
+      <WorkspaceFileWebPreview uri={document.uri} {...document.loadEvents} />
     );
   }
   return (

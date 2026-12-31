@@ -1,4 +1,5 @@
-import type { ModelSelection, ProviderDriverKind } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { useGT, useMessages } from "gt-react-native";
 import {
   buildTraitsTriggerDisplay,
@@ -64,7 +65,6 @@ export function ComposerModelControl(props: {
         .join(", ")}
       size={props.size}
       disabled={props.disabled}
-      emphasized
       renderIcon={(size) =>
         badge?.showBadge ? (
           <ProviderInstanceIcon
@@ -72,6 +72,7 @@ export function ComposerModelControl(props: {
             provider={props.modelOption?.providerDriver}
             displayName={badge.displayName}
             accentColor={badge.accentColor}
+            badgeText={badge.initials}
             showBadge
             surfaceColor={props.surfaceColor}
             size={size}
@@ -79,7 +80,7 @@ export function ComposerModelControl(props: {
         ) : (
           <ProviderIcon
             iconUrl={props.modelOption?.providerIconUrl}
-            provider={props.modelOption?.providerDriver}
+            provider={props.modelOption?.providerDriver ?? props.provider}
             size={size}
           />
         )
@@ -87,7 +88,6 @@ export function ComposerModelControl(props: {
       label={providerNameLabel ?? shortLabel}
       labelEllipsizeMode={providerNameLabel ? "middle" : undefined}
       iconOnly={props.iconOnly}
-      suffixWidth={providerNameLabel ? 96 : undefined}
       suffix={
         providerNameLabel ? (
           <Text

@@ -1,0 +1,1654 @@
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdown.kt b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdown.kt
+index 0da2477..6e126df 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdown.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdown.kt
+@@ -10,7 +10,7 @@ import android.os.SystemClock
+ import android.util.Log
+ import android.view.Choreographer
+ import android.view.View
+-import android.view.ViewGroup
++import android.widget.TextView
+ import androidx.core.view.children
+ import com.facebook.react.bridge.Arguments
+ import com.facebook.react.bridge.ReadableMap
+@@ -31,7 +31,6 @@ import com.swmansion.enriched.markdown.segments.CodeBlockContainerView
+ import com.swmansion.enriched.markdown.segments.ContainerNodeView
+ import com.swmansion.enriched.markdown.segments.DynamicBlockProps
+ import com.swmansion.enriched.markdown.segments.MarkdownSegmentRenderer
+-import com.swmansion.enriched.markdown.segments.OverflowScrollView
+ import com.swmansion.enriched.markdown.segments.RenderedSegment
+ import com.swmansion.enriched.markdown.segments.SegmentViewConfig
+ import com.swmansion.enriched.markdown.segments.SegmentViewCreators
+@@ -118,7 +117,7 @@ class EnrichedMarkdown(
+   // not disposal: a view renders before its first attach and while detached.
+   private var isDisposed = false
+   internal val dirtyFlags = EnumSet.noneOf(DirtyFlag::class.java)
+-  private val textEffects = WeakHashMap<EnrichedMarkdownInternalText, StreamingEffectsAnimator>()
++  private val textEffects = WeakHashMap<TextView, StreamingEffectsAnimator>()
+   private var effectsConfig = StreamingEffects.Config()
+ 
+   // The stream ended and its last text has not been rendered yet: it still animates, then settles.
+@@ -164,7 +163,7 @@ class EnrichedMarkdown(
+       // A new stream: the one before it has ended, whether or not its last words drained or its
+       // final render applied.
+       if (streaming) streamEndPending = true
+-      emitStreamingEndIfPending()
++      emitStreamingEndIfPending(interrupted = true)
+       streaming = true
+       streamEnding = false
+       streamingEnded = false
+@@ -183,26 +182,28 @@ class EnrichedMarkdown(
+     streamEnding = true
+     streamEndPending = true
+     dirtyFlags += DirtyFlag.FORCE_HEIGHT
+-    finishStreamingAnimations()
+     settleTextSegments(except = null)
+-    hintOverflowingBlocks(this)
+   }
+ 
+-  // The scrollbar hints held back while streaming (OverflowScrollView.setOverflows). A nested
+-  // document hints when its own stream ends.
+-  private fun hintOverflowingBlocks(group: ViewGroup) {
+-    for (i in 0 until group.childCount) {
+-      when (val child = group.getChildAt(i)) {
+-        is OverflowScrollView -> child.hintOverflow()
+-        is EnrichedMarkdown -> Unit
+-        is ViewGroup -> hintOverflowingBlocks(child)
+-      }
+-    }
++  // A render from before the end can still apply after it. Only the last one may turn the fades off,
++  // or the words it brings would appear at once.
++  private fun onEndShown() {
++    streamEnding = false
++    emitStreamingEndIfPending()
+   }
+ 
+-  // After the first render scheduled once the stream ended: the last words are on screen.
+-  private fun emitStreamingEndIfPending() {
++  // A final render can still have transparent words. Wait for the last active
++  // reveal, including words that were already fading when the stream stopped.
++  private val checkEnd = Runnable { emitStreamingEndIfPending() }
++
++  private fun emitStreamingEndIfPending(interrupted: Boolean = false) {
+     if (!streamEndPending) return
++    removeCallbacks(checkEnd)
++    if (!interrupted && (blockSlotReveal.animating || textEffects.values.any { it.animating } ||
++        segmentViews.any { it.isAttachedToWindow && (it.alpha < 1f || (it is TableContainerView && it.fadingRows)) })) {
++      postOnAnimation(checkEnd)
++      return
++    }
+     streamEndPending = false
+     emitStreamingEndEvent()
+   }
+@@ -920,7 +921,7 @@ class EnrichedMarkdown(
+         )
+         if (paced) onPacedRenderApplied(SystemClock.uptimeMillis() - applyStart)
+         // A segment that missed a patch renders again in full (a new epoch): that render shows the end.
+-        if (!job.isStreaming && textRenderEpoch == epoch) emitStreamingEndIfPending()
++        if (!job.isStreaming && textRenderEpoch == epoch) onEndShown()
+       }
+     }
+   }
+@@ -944,7 +945,7 @@ class EnrichedMarkdown(
+       }
+     val epoch = textRenderEpoch
+     applyRenderedSegments(outcome.segments, outcome.hasPendingCodeBlock, EnumSet.copyOf(dirtyFlags), job.markdown)
+-    if (!job.isStreaming && textRenderEpoch == epoch) emitStreamingEndIfPending()
++    if (!job.isStreaming && textRenderEpoch == epoch) onEndShown()
+   }
+ 
+   // Trailing code block whose closing fence hasn't streamed in yet, if any.
+@@ -971,7 +972,6 @@ class EnrichedMarkdown(
+     val remeasure = DirtyFlag.REMEASURE in flags
+ 
+     val topologyChanged = applySegments(renderedSegments, reset)
+-    streamEnding = false
+     // The last text settles too once everything shown is finished: the next block is held back.
+     if (streaming) settleTextSegments(except = if (showsOnlyFinishedBlocks) null else segmentViews.lastOrNull())
+     // A view that missed a patch gets the whole text from a full render: forgetting its signature
+@@ -988,6 +988,7 @@ class EnrichedMarkdown(
+     // without an update; sync pending here to trigger its deferred highlight.
+     segmentViews.forEachIndexed { index, view ->
+       if (view is CodeBlockContainerView) {
++        view.washesColors = fadesArrivals()
+         view.pending = pendingCodeBlockSegment != null && index == segmentViews.size - 1
+       }
+     }
+@@ -1009,9 +1010,25 @@ class EnrichedMarkdown(
+         }
+       }
+     }
++    startFadesInView()
++    if (waitingFades.isNotEmpty()) postDelayed(startFades, HEIGHT_WAIT_MS)
+     if (remeasure) onImageLayoutChanged()
+   }
+ 
++  // The view gets the height for new content a commit later, and until then the clip in dispatchDraw
++  // hides it. A fade that ran behind the clip would be over by the time anyone saw it, so it waits.
++  private val waitingFades = ArrayList<() -> Unit>()
++  private val startFades =
++    Runnable {
++      waitingFades.forEach { it() }
++      waitingFades.clear()
++    }
++
++  private fun startFadesInView() {
++    // Yoga rounds the height to whole pixels.
++    if (waitingFades.isNotEmpty() && width > 0 && height + 1 >= computeSegmentsTotalHeight()) startFades.run()
++  }
++
+   private fun isMathContainerView(view: View): Boolean = mathContainerClass?.isInstance(view) == true
+ 
+   private fun isVideoContainerView(view: View): Boolean = videoContainerClass?.isInstance(view) == true
+@@ -1116,7 +1133,7 @@ class EnrichedMarkdown(
+           val previousWidths = tableView.shownColumnWidths
+           tableView.applyTableNode(segment.node)
+           if (fadesArrivals()) {
+-            tableView.animateNewRows(previousRowCount, BLOCK_FADE_DURATION_MS)
++            tableView.animateNewRows(previousRowCount, blockFadeDurationMs) { waitingFades += it }
+             // A wider cell widens its column smoothly, not in one jump.
+             tableView.animateColumnWidths(previousWidths, COLUMN_WIDTHS_DURATION_MS)
+           }
+@@ -1128,8 +1145,11 @@ class EnrichedMarkdown(
+ 
+         is RenderedSegment.CodeBlock -> {
+           (view as CodeBlockContainerView).apply {
++            val tailStart = textView.text.length
++            washesColors = fadesArrivals()
+             pending = segment === pendingCodeBlockSegment
+             applyCodeBlockNode(segment.node)
++            animateTextViewTail(textView, minOf(tailStart, textView.text.length))
+           }
+         }
+ 
+@@ -1150,7 +1170,23 @@ class EnrichedMarkdown(
+     override fun animateNewView(
+       view: View,
+       segment: RenderedSegment,
++      previous: View?,
+     ) {
++      if (previous != null && matchesKind(previous, segment)) {
++        if (view is EnrichedMarkdownInternalText && previous is EnrichedMarkdownInternalText) {
++          // Recreating a style is not an arrival. Keep the existing word
++          // reveals, and animate only text appended in the same render.
++          textEffects.remove(previous)?.let { effects ->
++            effects.retarget(view)
++            textEffects[view] = effects
++          }
++          animateTextViewTail(view, previous.text?.length ?: 0)
++        } else if (view is TableContainerView && previous is TableContainerView && fadesArrivals()) {
++          view.animateNewRows(previous.rowCount, blockFadeDurationMs, previous) { waitingFades += it }
++        }
++        if (previous.alpha < 1f) animateBlockViewFadeIn(view, previous.alpha)
++        return
++      }
+       when (segment) {
+         is RenderedSegment.Text -> animateTextViewTail(view as EnrichedMarkdownInternalText, 0)
+ 
+@@ -1170,16 +1206,17 @@ class EnrichedMarkdown(
+   // A text segment the reconciler drops frees its effects.
+   override fun onViewRemoved(child: View) {
+     super.onViewRemoved(child)
+-    if (child is EnrichedMarkdownInternalText) textEffects.remove(child)?.release()
++    val text = if (child is CodeBlockContainerView) child.textView else child as? EnrichedMarkdownInternalText
++    if (text != null) textEffects.remove(text)?.release()
+   }
+ 
+-  private fun effectsOf(view: EnrichedMarkdownInternalText): StreamingEffectsAnimator =
++  private fun effectsOf(view: TextView): StreamingEffectsAnimator =
+     textEffects.getOrPut(view) {
+       StreamingEffectsAnimator(view).also { it.configure(effectsConfig) }
+     }
+ 
+   private fun animateTextViewTail(
+-    view: EnrichedMarkdownInternalText,
++    view: TextView,
+     tailStart: Int,
+   ) {
+     if (!streaming && !streamEnding) return
+@@ -1204,16 +1241,21 @@ class EnrichedMarkdown(
+   }
+ 
+   // New streamed content fades in and slots grow in, unless the animation is 'none' or Reduce Motion is on.
+-  private fun fadesArrivals() = streaming && effectsConfig.type != StreamingEffects.Type.NONE && !isReducedMotionEnabled(context)
++  private fun fadesArrivals() = (streaming || streamEnding) && effectsConfig.type != StreamingEffects.Type.NONE && !isReducedMotionEnabled(context)
++
++  private val blockFadeDurationMs get() = (effectsConfig.durationSeconds * 1000).toLong()
+ 
+-  private fun animateBlockViewFadeIn(view: View) {
++  private fun animateBlockViewFadeIn(view: View, alpha: Float = 0f) {
+     if (!fadesArrivals()) return
+-    view.alpha = 0f
+-    view
+-      .animate()
+-      .alpha(1f)
+-      .setDuration(BLOCK_FADE_DURATION_MS)
+-      .start()
++    view.alpha = alpha
++    waitingFades += {
++      view
++        .animate()
++        .alpha(1f)
++        .setDuration((blockFadeDurationMs * Math.cbrt(1.0 - alpha)).toLong())
++        .setInterpolator(android.view.animation.DecelerateInterpolator(1.5f))
++        .start()
++    }
+   }
+ 
+   internal fun postToMain(action: Runnable) {
+@@ -1230,6 +1272,7 @@ class EnrichedMarkdown(
+     b: Int,
+   ) {
+     layoutSegments()
++    startFadesInView()
+     slotLayer.layout(0, 0, width, height)
+     highlightCoordinator.reportLayout()
+   }
+@@ -1331,6 +1374,9 @@ class EnrichedMarkdown(
+   // render that ignores the interrupt and posts afterwards, so drop those here
+   // and refuse further work instead of applying it to a view React has dropped.
+   fun cleanup() {
++    removeCallbacks(checkEnd)
++    removeCallbacks(startFades)
++    waitingFades.clear()
+     isDisposed = true
+     renderCoordinator.invalidate()
+     Choreographer.getInstance().removeFrameCallback(pacedFrame)
+@@ -1357,9 +1403,11 @@ class EnrichedMarkdown(
+     private const val HEALTHY_APPLIES_TO_RELAX = 8
+ 
+     private const val TAG = "EnrichedMarkdown"
+-    private const val BLOCK_FADE_DURATION_MS = 200L
+     private const val COLUMN_WIDTHS_DURATION_MS = 250L
+ 
++    // Longer than a commit takes on a busy phone; the fades then start wherever the view is.
++    private const val HEIGHT_WAIT_MS = 600L
++
+     // A signature practically no segment has (they are FNV hashes salted per kind).
+     private const val UNKNOWN_SIGNATURE = Long.MIN_VALUE
+   }
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownText.kt b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownText.kt
+index b410db1..fb0e5c0 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownText.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdownText.kt
+@@ -334,7 +334,7 @@ class EnrichedMarkdownText
+         // A new stream: the one before it has ended, whether or not its last words drained or its
+         // final render applied.
+         if (isStreaming) streamEndPending = true
+-        emitStreamingEndIfPending()
++        emitStreamingEndIfPending(interrupted = true)
+         isStreaming = true
+         streamEnding = false
+         previousTextLength = text?.length ?: 0
+@@ -359,9 +359,17 @@ class EnrichedMarkdownText
+       scheduleRenderIfNeeded()
+     }
+ 
+-    // After the first render scheduled once the stream ended: the last words are on screen.
+-    private fun emitStreamingEndIfPending() {
++    // A final render can still have transparent words. Wait for the last active
++    // reveal, including words that were already fading when the stream stopped.
++    private val checkEnd = Runnable { emitStreamingEndIfPending() }
++
++    private fun emitStreamingEndIfPending(interrupted: Boolean = false) {
+       if (!streamEndPending) return
++      removeCallbacks(checkEnd)
++      if (!interrupted && (effectsAnimator?.animating == true)) {
++        postOnAnimation(checkEnd)
++        return
++      }
+       streamEndPending = false
+       emitStreamingEndEvent()
+     }
+@@ -810,6 +818,7 @@ class EnrichedMarkdownText
+     }
+ 
+     fun cleanup() {
++      removeCallbacks(checkEnd)
+       renderCoordinator.invalidate()
+       executor.shutdownNow()
+       mainHandler.removeCallbacksAndMessages(null)
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/segments/BlockquoteContainerView.kt b/android/src/main/java/com/swmansion/enriched/markdown/segments/BlockquoteContainerView.kt
+index a7295d8..ca35939 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/segments/BlockquoteContainerView.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/segments/BlockquoteContainerView.kt
+@@ -188,7 +188,7 @@ class BlockquoteContainerView(
+   private fun showContextMenu(anchor: View): Boolean {
+     if (!parentConfig.dynamicProps.enableBlockContextMenu) return false
+     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+-    ContextMenuPopup.show(anchor, this) {
++    ContextMenuPopup.show(anchor, this, ContextMenuPopup.Appearance(parentConfig.style)) {
+       item(ContextMenuPopup.Icon.COPY, parentConfig.dynamicProps.copyLabel) {
+         if (cachedPlainText.isNotEmpty()) {
+           val text = if (parentConfig.dynamicProps.copiesLinksAsMarkdown) cachedLinkedPlainText else cachedPlainText
+@@ -384,6 +384,7 @@ class BlockquoteContainerView(
+     override fun animateNewView(
+       view: View,
+       segment: RenderedSegment,
++      previous: View?,
+     ) = Unit
+   }
+ 
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/segments/CodeBlockContainerView.kt b/android/src/main/java/com/swmansion/enriched/markdown/segments/CodeBlockContainerView.kt
+index 88c4ab1..e339a27 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/segments/CodeBlockContainerView.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/segments/CodeBlockContainerView.kt
+@@ -1,5 +1,6 @@
+ package com.swmansion.enriched.markdown.segments
+ 
++import android.animation.ValueAnimator
+ import android.content.ClipData
+ import android.content.ClipboardManager
+ import android.content.Context
+@@ -7,23 +8,25 @@ import android.graphics.Canvas
+ import android.graphics.ColorFilter
+ import android.graphics.Paint
+ import android.graphics.PixelFormat
+-import android.graphics.Typeface
+ import android.graphics.drawable.Drawable
+ import android.graphics.drawable.GradientDrawable
+-import android.os.Build
+ import android.text.Layout
+ import android.text.SpannableString
+ import android.text.StaticLayout
+ import android.text.TextPaint
+ import android.text.TextUtils
++import android.text.style.CharacterStyle
++import android.text.style.ForegroundColorSpan
+ import android.util.TypedValue
+ import android.view.GestureDetector
+ import android.view.MotionEvent
+ import android.view.View
+ import android.widget.FrameLayout
+ import android.widget.ImageView
++import android.widget.TextView
+ import androidx.appcompat.widget.AppCompatImageButton
+ import androidx.appcompat.widget.AppCompatTextView
++import androidx.core.graphics.ColorUtils
+ import com.swmansion.enriched.markdown.accessibility.AccessibilityLabels
+ import com.swmansion.enriched.markdown.highlight.RenderedTextProvider
+ import com.swmansion.enriched.markdown.parser.MarkdownASTNode
+@@ -55,7 +58,7 @@ import kotlin.math.roundToInt
+  */
+ class CodeBlockContainerView(
+   context: Context,
+-  styleConfig: StyleConfig,
++  private val styleConfig: StyleConfig,
+ ) : FrameLayout(context),
+   BlockSegmentView,
+   RenderedTextProvider {
+@@ -63,7 +66,7 @@ class CodeBlockContainerView(
+ 
+   private val inset = contentInset(codeBlockStyle)
+   private val borderW = borderPx(codeBlockStyle)
+-  private val headerH = headerHeight(codeBlockStyle)
++  private val headerH = headerHeight(codeBlockStyle, context)
+ 
+   // Header buttons are 48 dp touch targets (Android's minimum), reaching below the header but never
+   // past the first line of code (#1243).
+@@ -101,11 +104,38 @@ class CodeBlockContainerView(
+       if (field == value) return
+       field = value
+       copyButton.isEnabled = !value
++      if (!value && washesColors) washColorsIn()
+       // The reconciler can reuse an unchanged block without re-applying the
+       // node, so re-derive here to pick up highlighting once the block closes.
+       rebuildCodeText()
+     }
+ 
++  // The syntax colors come only once the fence closes. While a reply streams they wash in over the
++  // plain code instead of all landing in one frame.
++  var washesColors = false
++  private var washed = 1f
++
++  private fun washColorsIn() {
++    washed = 0f
++    ValueAnimator
++      .ofFloat(0f, 1f)
++      .apply {
++        duration = WASH_DURATION_MS
++        addUpdateListener {
++          washed = it.animatedFraction
++          textView.invalidate()
++        }
++      }.start()
++  }
++
++  private inner class WashedColorSpan(
++    private val color: Int,
++  ) : CharacterStyle() {
++    override fun updateDrawState(tp: TextPaint) {
++      tp.color = ColorUtils.blendARGB(codeBlockStyle.color, color, washed)
++    }
++  }
++
+   // Header wrap toggle next to copy; CodeBlockWrapState sets it from enableCodeBlockWrapToggle.
+   var showsWrapButton: Boolean = false
+     set(value) {
+@@ -129,7 +159,7 @@ class CodeBlockContainerView(
+   // Fired when the header toggle is pressed; the host flips [wrapped] and re-measures.
+   var onWrapToggle: ((CodeBlockContainerView) -> Unit)? = null
+ 
+-  private val textView =
++  internal val textView =
+     AppCompatTextView(context).apply {
+       includeFontPadding = false
+       setLineSpacing(0f, 1f)
+@@ -142,19 +172,15 @@ class CodeBlockContainerView(
+       setTextColor(codeBlockStyle.color)
+       val horizontalPad = (inset - borderW).coerceAtLeast(0)
+       setPadding(horizontalPad, inset, horizontalPad, inset)
+-      setOnLongClickListener { view -> showContextMenu(view) }
++      setOnLongClickListener { showCodeMenu() }
+     }
+ 
+   private val scrollView =
+     OverflowScrollView(context).apply {
+       overScrollMode = View.OVER_SCROLL_NEVER
+-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+-        horizontalScrollbarThumbDrawable =
+-          GradientDrawable().apply {
+-            setColor(secondaryColor(codeBlockStyle.color))
+-            cornerRadius = context.resources.displayMetrics.density * 2
+-          }
+-      }
++      // Code that runs past the edge fades out instead of being cut mid-letter.
++      isHorizontalFadingEdgeEnabled = true
++      setFadingEdgeLength(ceil(FADING_EDGE_DP * resources.displayMetrics.density).toInt())
+       addView(textView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+     }
+ 
+@@ -164,7 +190,7 @@ class CodeBlockContainerView(
+       maxLines = 1
+       ellipsize = TextUtils.TruncateAt.END
+       setTextSize(TypedValue.COMPLEX_UNIT_PX, codeBlockStyle.fontSize * HEADER_LABEL_SCALE)
+-      typeface = headerTypeface
++      typeface = createCodePaint(codeBlockStyle, context).typeface
+       setTextColor(secondaryColor(codeBlockStyle.color))
+     }
+ 
+@@ -227,7 +253,7 @@ class CodeBlockContainerView(
+         }
+       }
+     isLongClickable = true
+-    setOnLongClickListener { view -> showContextMenu(view) }
++    setOnLongClickListener { showCodeMenu() }
+     addView(scrollView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+     addView(languageView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+     addView(copyButton, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+@@ -263,8 +289,17 @@ class CodeBlockContainerView(
+     val plainCode = buildCodeText(code, codeBlockStyle)
+     if (!pending) {
+       CodeBlockHighlighter.highlight(plainCode, code, language, codeBlockStyle)
++      if (washed < 1f) {
++        for (span in plainCode.getSpans(0, plainCode.length, ForegroundColorSpan::class.java)) {
++          val start = plainCode.getSpanStart(span)
++          val end = plainCode.getSpanEnd(span)
++          plainCode.removeSpan(span)
++          plainCode.setSpan(WashedColorSpan(span.foregroundColor), start, end, SPAN_FLAGS_EXCLUSIVE_EXCLUSIVE)
++        }
++      }
+     }
+-    textView.text = plainCode
++    // Only a block that is still arriving takes spans later, for the words that fade in.
++    textView.setText(plainCode, if (pending || washed < 1f) TextView.BufferType.SPANNABLE else TextView.BufferType.NORMAL)
+   }
+ 
+   override fun onMeasure(
+@@ -368,9 +403,10 @@ class CodeBlockContainerView(
+ 
+   // Returns whether a menu was shown, so the long-press listener only consumes
+   // the event when there is one (a pending block has no menu yet).
+-  private fun showContextMenu(anchor: View): Boolean {
++  private fun showCodeMenu(): Boolean {
+     if (!dynamicProps.enableBlockContextMenu || pending) return false
+-    ContextMenuPopup.show(anchor, this) {
++    // The block, not the code pane inside it, which can be far wider than the screen.
++    ContextMenuPopup.show(this, this, ContextMenuPopup.Appearance(styleConfig)) {
+       item(ContextMenuPopup.Icon.COPY, dynamicProps.copyLabel) { copyCode() }
+       item(ContextMenuPopup.Icon.DOCUMENT, dynamicProps.copyAsMarkdownLabel) { copyFencedMarkdown() }
+     }
+@@ -421,7 +457,7 @@ class CodeBlockContainerView(
+     private val paint =
+       Paint(Paint.ANTI_ALIAS_FLAG).apply {
+         style = Paint.Style.STROKE
+-        strokeWidth = size / 20f
++        strokeWidth = size / 12f
+         strokeJoin = Paint.Join.ROUND
+         strokeCap = Paint.Cap.ROUND
+         this.color = color
+@@ -457,7 +493,7 @@ class CodeBlockContainerView(
+     private val paint =
+       Paint(Paint.ANTI_ALIAS_FLAG).apply {
+         style = Paint.Style.STROKE
+-        strokeWidth = size / 20f
++        strokeWidth = size / 12f
+         strokeJoin = Paint.Join.ROUND
+         strokeCap = Paint.Cap.ROUND
+         this.color = color
+@@ -501,13 +537,15 @@ class CodeBlockContainerView(
+     // is scaled up to land the drawn glyph at the same on-screen size.
+     private const val HEADER_ICON_SCALE = 1.08f
+ 
+-    private const val MIN_TOUCH_TARGET_DP = 48f
++    private const val FADING_EDGE_DP = 24f
++
++    private const val WASH_DURATION_MS = 220L
+ 
+-    private val headerTypeface: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
++    private const val MIN_TOUCH_TARGET_DP = 48f
+ 
+     private fun secondaryColor(color: Int): Int = (color and 0x00FFFFFF) or (0x99 shl 24)
+ 
+-    private fun dividerColor(color: Int): Int = (color and 0x00FFFFFF) or (0x33 shl 24)
++    private fun dividerColor(color: Int): Int = (color and 0x00FFFFFF) or (0x1A shl 24)
+ 
+     private fun contentInset(style: CodeBlockStyle): Int = ceil(style.padding + style.borderWidth).toInt()
+ 
+@@ -515,12 +553,11 @@ class CodeBlockContainerView(
+ 
+     // Header is the top content inset plus one label line; the code text
+     // view's own top inset then forms the single gap below the label.
+-    private fun headerHeight(style: CodeBlockStyle): Int {
+-      val paint =
+-        TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+-          textSize = style.fontSize * HEADER_LABEL_SCALE
+-          typeface = headerTypeface
+-        }
++    private fun headerHeight(
++      style: CodeBlockStyle,
++      context: Context,
++    ): Int {
++      val paint = createCodePaint(style, context).apply { textSize = style.fontSize * HEADER_LABEL_SCALE }
+       val metrics = paint.fontMetrics
+       return contentInset(style) + ceil(metrics.descent - metrics.ascent).toInt()
+     }
+@@ -556,7 +593,7 @@ class CodeBlockContainerView(
+     ): Float {
+       val style = config.codeBlockStyle
+       val inset = contentInset(style)
+-      val headerH = headerHeight(style)
++      val headerH = headerHeight(style, context)
+       val text = buildCodeText(CodeBlockNode.extractCode(node), style)
+       if (text.isEmpty()) return headerH + inset * 2f
+       val paint = createCodePaint(style, context)
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/segments/ContainerNodeView.kt b/android/src/main/java/com/swmansion/enriched/markdown/segments/ContainerNodeView.kt
+index 1eada79..3bfdca2 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/segments/ContainerNodeView.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/segments/ContainerNodeView.kt
+@@ -162,6 +162,9 @@ open class ContainerNodeView(
+     renderedSegments: List<RenderedSegment>,
+     reset: Boolean,
+   ): Boolean {
++    // A reset recreates all native views in document order, including
++    // already visible blocks. Pass each its previous view before detaching it.
++    var recreated = 0
+     val result =
+       SegmentReconciler.reconcile(
+         currentViews = segmentViews.toList(),
+@@ -171,7 +174,8 @@ open class ContainerNodeView(
+         matchesKind = segmentViewFactory::matchesKind,
+         createView = { segment ->
+           val view = segmentViewFactory.createView(segment)
+-          segmentViewFactory.animateNewView(view, segment)
++          val previous = if (reset) segmentViews.getOrNull(recreated++) else null
++          segmentViewFactory.animateNewView(view, segment, previous)
+           view
+         },
+         updateView = { view, segment -> segmentViewFactory.updateView(view, segment) },
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/segments/OverflowScrollView.kt b/android/src/main/java/com/swmansion/enriched/markdown/segments/OverflowScrollView.kt
+index e71f3cc..35e10fe 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/segments/OverflowScrollView.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/segments/OverflowScrollView.kt
+@@ -1,12 +1,13 @@
+ package com.swmansion.enriched.markdown.segments
+ 
+ import android.content.Context
++import android.view.ViewConfiguration
+ import android.widget.HorizontalScrollView
+-import com.swmansion.enriched.markdown.utils.common.findEnrichedMarkdownAncestor
+ 
+ /**
+- * Enables its scrollbar only once laid out with content wider than itself: a scrollbar enabled at
+- * attach fades out 1.2 s later and redraws every frame for 250 ms, even when nothing scrolls.
++ * Shows its scrollbar only while the reader scrolls it. Android also flashes the bar whenever the
++ * view attaches or comes back into sight, for 1.2 s and with a redraw of every frame as it fades.
++ * The faded edge already says there is more.
+  */
+ internal class OverflowScrollView(
+   context: Context,
+@@ -28,17 +29,13 @@ internal class OverflowScrollView(
+     if (detectsOverflow) setOverflows(canScrollHorizontally(1) || canScrollHorizontally(-1))
+   }
+ 
+-  /**
+-   * Shows the scrollbar briefly once content starts to overflow, as a hint. A stream appends blocks:
+-   * their hints wait for its end ([hintOverflow]).
+-   */
+   fun setOverflows(overflows: Boolean) {
+-    if (overflows == isHorizontalScrollBarEnabled) return
+-    isHorizontalScrollBarEnabled = overflows
+-    if (overflows && findEnrichedMarkdownAncestor()?.streaming != true) awakenScrollBars()
++    if (overflows != isHorizontalScrollBarEnabled) isHorizontalScrollBarEnabled = overflows
+   }
+ 
+-  fun hintOverflow() {
+-    if (isHorizontalScrollBarEnabled) awakenScrollBars()
+-  }
++  // Only the flash on arrival asks for longer than the delay after a scroll.
++  override fun awakenScrollBars(
++    startDelay: Int,
++    invalidate: Boolean,
++  ): Boolean = startDelay <= ViewConfiguration.getScrollDefaultDelay() && super.awakenScrollBars(startDelay, invalidate)
+ }
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/segments/SegmentHeightMeasurer.kt b/android/src/main/java/com/swmansion/enriched/markdown/segments/SegmentHeightMeasurer.kt
+index 44b1543..92fcb8a 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/segments/SegmentHeightMeasurer.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/segments/SegmentHeightMeasurer.kt
+@@ -13,6 +13,7 @@ import com.swmansion.enriched.markdown.utils.text.extensions.replaceMathSpansWit
+ import com.swmansion.enriched.markdown.utils.text.span.prepareWidthAwareSpans
+ import com.swmansion.enriched.markdown.utils.text.view.inViewSpanOrder
+ import kotlin.math.ceil
++import kotlin.math.roundToInt
+ 
+ /** A stack's height and, for the root stack, the widest text line (px). */
+ data class StackMeasurement(
+@@ -139,7 +140,7 @@ object SegmentHeightMeasurer {
+ 
+         is RenderedSegment.Table -> {
+           totalHeightPx += style.tableStyle.marginTop.toInt()
+-          totalHeightPx += TableContainerView.measureTableNodeHeight(segment.node, style, context)
++          totalHeightPx += TableContainerView.measureTableNodeHeight(segment.node, style, context, contentWidthPx.roundToInt())
+           maxContentWidthPx = contentWidthPx
+           if (includeBottomMargin) {
+             totalHeightPx += style.tableStyle.marginBottom.toInt()
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/segments/SegmentViewFactory.kt b/android/src/main/java/com/swmansion/enriched/markdown/segments/SegmentViewFactory.kt
+index 4972165..565397f 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/segments/SegmentViewFactory.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/segments/SegmentViewFactory.kt
+@@ -25,5 +25,6 @@ interface SegmentViewFactory {
+   fun animateNewView(
+     view: View,
+     segment: RenderedSegment,
++    previous: View?,
+   )
+ }
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/segments/TableContainerView.kt b/android/src/main/java/com/swmansion/enriched/markdown/segments/TableContainerView.kt
+index 90f02b8..e20f1b2 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/segments/TableContainerView.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/segments/TableContainerView.kt
+@@ -51,7 +51,9 @@ import com.swmansion.enriched.markdown.utils.text.span.prepareWidthAwareSpans
+ import com.swmansion.enriched.markdown.utils.text.view.LinkLongPressMovementMethod
+ import com.swmansion.enriched.markdown.utils.text.view.cancelJSTouchForLinkTap
+ import com.swmansion.enriched.markdown.views.ContextMenuPopup
++import java.text.BreakIterator
+ import kotlin.math.ceil
++import kotlin.math.floor
+ import kotlin.math.max
+ import kotlin.math.min
+ 
+@@ -85,6 +87,8 @@ class TableContainerView(
+   private val scrollView =
+     OverflowScrollView(context, detectsOverflow = false).apply {
+       overScrollMode = View.OVER_SCROLL_NEVER
++      isHorizontalFadingEdgeEnabled = true
++      setFadingEdgeLength((24 * resources.displayMetrics.density).toInt())
+       importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+       addView(
+         GridContainerView(context).apply {
+@@ -96,20 +100,38 @@ class TableContainerView(
+ 
+   val rowCount: Int get() = rows.size
+ 
++  val fadingRows get() = placedCells.any { it.view.alpha < 1f }
++
+   fun animateNewRows(
+     previousRowCount: Int,
+     durationMs: Long,
++    previous: TableContainerView? = null,
++    whenShown: (() -> Unit) -> Unit,
+   ) {
+-    if (rowCount <= previousRowCount) return
+-    // By row, not child index: the rows' accessibility overlays come first among the grid's children.
++    if (rowCount <= previousRowCount && previous == null) return
++    // A replacement has not been measured yet; it takes the place, and the width, of the last one.
++    if (fitWidth <= 0 && previous != null && previous.fitWidth > 0) {
++      fitWidth = previous.fitWidth
++      layoutRows()
++    }
++    // A style change can replace the grid while a row is fading. Carry the
++    // remaining part of its cubic ease-out across that replacement.
++    val carried = previous?.placedCells?.associate { cellPosition(it.row, it.column) to it.view.alpha }
+     for (cell in placedCells) {
+-      if (cell.row < previousRowCount) continue
+-      cell.view.alpha = 0f
+-      cell.view
+-        .animate()
+-        .alpha(1f)
+-        .setDuration(durationMs)
+-        .start()
++      val alpha = if (cell.row >= previousRowCount) 0f else carried?.get(cellPosition(cell.row, cell.column)) ?: continue
++      if (alpha >= 1f) continue
++      cell.view.alpha = alpha
++      // Rows that arrive together follow one another.
++      val turn = (cell.row - previousRowCount).coerceIn(0, MAX_STAGGERED_ROWS)
++      whenShown {
++        cell.view
++          .animate()
++          .alpha(1f)
++          .setStartDelay(turn * ROW_STAGGER_MS)
++          .setDuration((durationMs * Math.cbrt(1.0 - alpha)).toLong())
++          .setInterpolator(DecelerateInterpolator(1.5f))
++          .start()
++      }
+     }
+   }
+ 
+@@ -302,14 +324,20 @@ class TableContainerView(
+     columnCount = rows.maxOfOrNull { it.size } ?: 0
+     tableMarkdown = buildMarkdownFromRows()
+ 
++    if (fitWidth > 0) layoutRows()
++    if (isAttachedToWindow) resumeEmojiCompatWait()
++  }
++
++  // The width the columns share, from the last measure. Until the first one there is nothing to place.
++  private var fitWidth = 0
++
++  private fun layoutRows() {
+     val (widths, heights) = measureRows()
+     columnWidths = widths
+     rowHeights = heights
+     totalTableWidth = columnWidths.sum() + tableStyle.borderWidth
+     totalTableHeight = rowHeights.sum() + tableStyle.borderWidth
+-
+     renderGrid()
+-    if (isAttachedToWindow) resumeEmojiCompatWait()
+   }
+ 
+   // The column widths and row heights, measuring only the cells no earlier apply measured at these widths.
+@@ -320,6 +348,7 @@ class TableContainerView(
+       },
+       styleConfig,
+       context,
++      fitWidth,
+       rows.map { row -> row.map { it.measure } },
+     )
+ 
+@@ -731,7 +760,7 @@ class TableContainerView(
+   }
+ 
+   private fun remeasureForImageLoad() {
+-    if (rows.isEmpty()) return
++    if (rows.isEmpty() || fitWidth <= 0) return
+     // An image or chip resized in place: every cell is measured again.
+     rows.forEach { row -> row.forEach { it.measure.reset() } }
+     val (widths, heights) = measureRows()
+@@ -752,6 +781,11 @@ class TableContainerView(
+     heightSpec: Int,
+   ) {
+     val measuredWidth = MeasureSpec.getSize(widthSpec)
++    val available = measuredWidth - max(ceil(tableStyle.horizontalOverflow).toInt(), 0) * 2
++    if (available > 0 && available != fitWidth) {
++      fitWidth = available
++      if (rows.isNotEmpty()) layoutRows()
++    }
+     val measuredHeight = ceil(totalTableHeight).toInt()
+     scrollView.measure(
+       MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
+@@ -805,7 +839,7 @@ class TableContainerView(
+   private fun showContextMenu(anchor: View): Boolean {
+     if (!dynamicProps.enableBlockContextMenu) return false
+     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+-    ContextMenuPopup.show(anchor, this) {
++    ContextMenuPopup.show(anchor, this, ContextMenuPopup.Appearance(styleConfig)) {
+       item(ContextMenuPopup.Icon.COPY, dynamicProps.copyLabel) {
+         val linksAsMarkdown = dynamicProps.copiesLinksAsMarkdown
+         val plainText =
+@@ -847,6 +881,9 @@ class TableContainerView(
+     }
+ 
+   companion object {
++    private const val ROW_STAGGER_MS = 36L
++    private const val MAX_STAGGERED_ROWS = 4
++
+     /**
+      * Draws emoji the system font lacks (on older Android versions) with EmojiCompat's glyphs, as an
+      * AppCompatTextView would: cells are plain text views (see [CellTextView]). Done on the text itself, so
+@@ -882,24 +919,66 @@ class TableContainerView(
+       return spanned.getSpans(0, spanned.length, ImageSpan::class.java).any { !it.isInline }
+     }
+ 
++    // A column of text keeps about a dozen characters a line; more columns than that fits, scroll.
++    private const val READABLE_COLUMN_WIDTH_DP = 96f
++
+     // A cell's measurements, kept with its data from one apply to the next. The height is kept for the
+     // last width only: measuring sizes the cell's images and chips for that width, so a hit must mean
+     // they are still sized for it.
+     private class CellMeasure {
+       var effectiveWidth = Float.NaN
++      var narrowestWidth = Float.NaN
+       var heightWidth = -1
+       var height = 0f
+ 
+       fun reset() {
+         effectiveWidth = Float.NaN
++        narrowestWidth = Float.NaN
+         heightWidth = -1
+       }
+     }
+ 
++    // The widest piece of [text] a line cannot break: narrower than this, words split.
++    private fun narrowestWidth(
++      text: CharSequence,
++      paint: TextPaint,
++    ): Float {
++      if (cellHasBlockImage(text)) return Float.MAX_VALUE
++      val breaks = BreakIterator.getLineInstance().apply { setText(text.toString()) }
++      var widest = 0f
++      var start = breaks.first()
++      var end = breaks.next()
++      while (end != BreakIterator.DONE) {
++        var last = end
++        while (last > start && text[last - 1].isWhitespace()) last--
++        if (last > start) widest = max(widest, Layout.getDesiredWidth(text, start, last, paint))
++        start = end
++        end = breaks.next()
++      }
++      return ceil(widest)
++    }
++
++    // Columns wider together than [available] give up width, the widest first and none below its
++    // floor, and their text wraps.
++    private fun fitColumns(
++      widths: FloatArray,
++      floors: FloatArray,
++      available: Float,
++    ): FloatArray {
++      var (low, high) = 0f to widths.max()
++      repeat(16) {
++        val cap = (low + high) / 2
++        val total = widths.indices.sumOf { min(widths[it], max(cap, floors[it])).toDouble() }
++        if (total > available) high = cap else low = cap
++      }
++      return FloatArray(widths.size) { min(widths[it], max(floor(low), floors[it])) }
++    }
++
+     private fun computeTableDimensions(
+       texts: List<List<CharSequence>>,
+       config: StyleConfig,
+       context: Context,
++      availableWidth: Int,
+       // Per cell, like [texts]: what earlier applies measured, filled in by this one.
+       measures: List<List<CellMeasure>>? = null,
+     ): Pair<List<Float>, List<Float>> {
+@@ -913,7 +992,8 @@ class TableContainerView(
+           typeface = config.tableTypeface
+         }
+ 
+-      val columnWidths = FloatArray(texts.maxOfOrNull { it.size } ?: 0)
++      var columnWidths = FloatArray(texts.maxOfOrNull { it.size } ?: 0)
++      val bodyWidths = FloatArray(columnWidths.size)
+       texts.forEachIndexed { rowIndex, row ->
+         row.forEachIndexed { colIndex, cellText ->
+           val measure = measures?.get(rowIndex)?.get(colIndex)
+@@ -931,8 +1011,34 @@ class TableContainerView(
+               val textWidth: Float = (0 until layout.lineCount).maxOfOrNull { line -> layout.getLineWidth(line) } ?: 0f
+               (if (cellHasBlockImage(cellText)) maxColumnWidth else ceil(textWidth)).also { measure?.effectiveWidth = it }
+             }
+-          columnWidths[colIndex] =
+-            max(columnWidths[colIndex], min(max(effectiveWidth + horizontalPadding, minColumnWidth), maxColumnWidth + horizontalPadding))
++          val cellWidth = min(max(effectiveWidth + horizontalPadding, minColumnWidth), maxColumnWidth + horizontalPadding)
++          columnWidths[colIndex] = max(columnWidths[colIndex], cellWidth)
++          if (rowIndex > 0) bodyWidths[colIndex] = max(bodyWidths[colIndex], cellWidth)
++        }
++      }
++
++      val available = availableWidth - style.borderWidth
++      if (columnWidths.sum() > available) {
++        val floors = FloatArray(columnWidths.size) { min(bodyWidths[it], READABLE_COLUMN_WIDTH_DP * density) }
++        texts.forEachIndexed { rowIndex, row ->
++          row.forEachIndexed { colIndex, cellText ->
++            val measure = measures?.get(rowIndex)?.get(colIndex)
++            val narrowest =
++              measure?.narrowestWidth?.takeUnless { it.isNaN() }
++                ?: narrowestWidth(cellText, paint).also { measure?.narrowestWidth = it }
++            floors[colIndex] = max(floors[colIndex], min(columnWidths[colIndex], narrowest + horizontalPadding))
++          }
++        }
++        // A table that cannot fit keeps its widths and scrolls. One that can wraps its headings
++        // first: a long heading over short values must not take the room of a column of text.
++        if (floors.sum() <= available) {
++          val wanted = FloatArray(columnWidths.size) { max(bodyWidths[it], floors[it]) }
++          columnWidths =
++            if (wanted.sum() > available) {
++              fitColumns(wanted, floors, available)
++            } else {
++              fitColumns(columnWidths, wanted, available)
++            }
+         }
+       }
+ 
+@@ -971,6 +1077,7 @@ class TableContainerView(
+       node: MarkdownASTNode,
+       config: StyleConfig,
+       context: Context,
++      availableWidth: Int,
+     ): Float {
+       val tableStyle = config.tableStyle
+       val headerTypeface = config.tableHeaderTypeface ?: Typeface.DEFAULT_BOLD
+@@ -998,7 +1105,7 @@ class TableContainerView(
+           }
+         }
+       if (texts.isEmpty()) return 0f
+-      val (_, heights) = computeTableDimensions(texts, config, context)
++      val (_, heights) = computeTableDimensions(texts, config, context, availableWidth)
+       return heights.sum() + tableStyle.borderWidth
+     }
+   }
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/slots/BlockSlotRevealAnimator.kt b/android/src/main/java/com/swmansion/enriched/markdown/slots/BlockSlotRevealAnimator.kt
+index 5d916ba..93136d4 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/slots/BlockSlotRevealAnimator.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/slots/BlockSlotRevealAnimator.kt
+@@ -12,6 +12,7 @@ class BlockSlotRevealAnimator(
+ ) {
+   private val starts = HashMap<String, Long>()
+   private var scheduled = false
++  val animating get() = scheduled
+ 
+   // Set while onFrame runs, so one frame reads one time (same base as System.nanoTime).
+   private var frameTimeNanos = 0L
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/slots/BlockSlotRevealController.kt b/android/src/main/java/com/swmansion/enriched/markdown/slots/BlockSlotRevealController.kt
+index 5721da0..8d60b60 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/slots/BlockSlotRevealController.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/slots/BlockSlotRevealController.kt
+@@ -68,6 +68,8 @@ class BlockSlotRevealController(
+     pending.values.forEach { it.setReveal(0, null) }
+   }
+ 
++  val animating get() = animator.animating
++
+   fun cancel() = animator.cancel()
+ 
+   fun reset() {
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/ImageSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/ImageSpan.kt
+index 9a772a7..feafee7 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/spans/ImageSpan.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/spans/ImageSpan.kt
+@@ -434,7 +434,7 @@ class ImageSpan(
+   ) {
+     // A spoiler conceals text through the paint, which a drawable ignores, so the image fades with
+     // the text instead.
+-    val visibility = (text as? Spanned)?.spoilerTextAlpha(start, end) ?: 1f
++    val visibility = streamingVisibility(text, start, end) * ((text as? Spanned)?.spoilerTextAlpha(start, end) ?: 1f)
+     if (visibility <= 0f) return
+     val drawable = getDrawable()
+     canvas.withSave {
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/LinkIconSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/LinkIconSpan.kt
+index 8099315..f1be424 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/spans/LinkIconSpan.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/spans/LinkIconSpan.kt
+@@ -138,10 +138,15 @@ class LinkIconSpan(
+     paint: Paint,
+   ) {
+     val labelPaint = drawPaint.applyCharacterStyles(paint, text, start)
++    // The label already picked up the word fade through applyCharacterStyles.
++    // Its background and icon draw separately with their own paints.
++    val ink = streamingVisibility(text, start, start + 1)
++    if (ink <= 0f) return
+     // The line draws a run's background from the paint, which a replacement span draws itself.
+     // Like a text run's, it stays under a spoiler's cover.
+     if (labelPaint.bgColor != 0) {
+       backgroundPaint.color = labelPaint.bgColor
++      backgroundPaint.alpha = (backgroundPaint.alpha * ink).roundToInt()
+       // As wide as getSize reports, out to a whole pixel, so it meets the next run's background without a seam.
+       val right = ceil(x + ceil(slotWidth + labelPaint.measureText(text, start, end)))
+       canvas.drawRect(x, top.toFloat(), right, bottom.toFloat(), backgroundPaint)
+@@ -160,7 +165,7 @@ class LinkIconSpan(
+       rect.set(x, iconTop, x + it.width * scale, iconTop + it.height * scale)
+       rect.offset((fontSize - rect.width()) / 2, (fontSize - rect.height()) / 2)
+       iconPaint.colorFilter = style.iconTint
+-      iconPaint.alpha = (255 * visibility).roundToInt()
++      iconPaint.alpha = (255 * visibility * ink).roundToInt()
+       canvas.drawBitmap(it, null, rect, iconPaint)
+     }
+     canvas.drawText(text, start, end, x + slot, baseline, labelPaint)
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/LinkPillSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/LinkPillSpan.kt
+index 1bf9c98..8a69fb6 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/spans/LinkPillSpan.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/spans/LinkPillSpan.kt
+@@ -297,7 +297,7 @@ class LinkPillSpan(
+   ) {
+     // A spoiler conceals text through the paint, which a replacement span's paint never gets, and
+     // a pill under it would outline the hidden link: it fades in with the text instead.
+-    val visibility = (text as? Spanned)?.spoilerTextAlpha(start, end) ?: 1f
++    val visibility = streamingVisibility(text, start, end) * ((text as? Spanned)?.spoilerTextAlpha(start, end) ?: 1f)
+     if (visibility <= 0f) return
+     if (!startsPill(text, start)) return
+ 
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/OrderedListSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/OrderedListSpan.kt
+index 02b47cc..67b4ef5 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/spans/OrderedListSpan.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/spans/OrderedListSpan.kt
+@@ -41,11 +41,15 @@ class OrderedListSpan(
+     parentMarkerWidth = parentMarkerWidth,
+   ) {
+   companion object {
++    /** Part of the font size. With it a second digit fits between the column and the text. */
++    private const val SECOND_DIGIT_ROOM = 0.12f
++
+     private val sharedMarkerPaint = TextPaint().apply { isAntiAlias = true }
+ 
+     /**
+-     * How far the `99.` column every ordered list reserves must grow to fit each of [numbers].
+-     * Whole pixels, so the Int leading margins and the float marker positions agree at every depth.
++     * How far the column every ordered list reserves for numbers up to 99 must grow to fit each of
++     * [numbers]. Whole pixels, so the Int leading margins and the float marker positions agree at
++     * every depth.
+      */
+     fun measureExtraWidth(
+       listStyle: ListStyle,
+@@ -82,7 +86,13 @@ class OrderedListSpan(
+   }
+ 
+   private val markerTypeface = markerTypeface(listStyle, context)
+-  private val defaultMarkerWidth = listStyle.effectiveMarkerWidth(markerPaint(listStyle, markerTypeface).measureText("99."))
++
++  // One digit wide, so a short list starts where the prose around it does. A list that streams past
++  // nine must not move, so its second digit takes some of the gap instead.
++  private val defaultMarkerWidth =
++    markerPaint(listStyle, markerTypeface).run {
++      listStyle.effectiveMarkerWidth(measureText("9.") + textSize * SECOND_DIGIT_ROOM)
++    }
+ 
+   override fun getMarkerWidth(): Float = defaultMarkerWidth + markerExtraWidth
+ 
+@@ -104,10 +114,8 @@ class OrderedListSpan(
+   ) {
+     val markerPaint = markerPaint(listStyle, markerTypeface)
+     val text = if (dir < 0) ".$itemNumber" else "$itemNumber."
+-    val textWidth = markerPaint.measureText(text)
+-
+-    val markerRightEdge = x + (depth * marginLeft + ancestorMarkerOffset + getMarkerWidth()) * dir
+-    val markerX = if (dir > 0) markerRightEdge - textWidth else markerRightEdge
++    val columnStart = x + (depth * marginLeft + ancestorMarkerOffset) * dir
++    val markerX = if (dir > 0) columnStart else columnStart - markerPaint.measureText(text)
+ 
+     canvas.drawText(text, markerX, baseline.toFloat(), markerPaint)
+   }
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/StreamingEffectSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/StreamingEffectSpan.kt
+index 4ac3b16..b507729 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/spans/StreamingEffectSpan.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/spans/StreamingEffectSpan.kt
+@@ -1,5 +1,6 @@
+ package com.swmansion.enriched.markdown.spans
+ 
++import android.graphics.BlurMaskFilter
+ import android.os.Build
+ import android.text.Spanned
+ import android.text.TextPaint
+@@ -12,9 +13,16 @@ import android.text.style.CharacterStyle
+ class StreamingEffectSpan(
+   private val tint: Int,
+   private val tintAmount: Float,
+-  private val opacity: Float,
++  private var opacity: Float,
++  private var blur: BlurMaskFilter? = null,
+ ) : CharacterStyle() {
++  internal fun update(opacity: Float, blur: BlurMaskFilter?) {
++    this.opacity = opacity
++    this.blur = blur
++  }
++
+   override fun updateDrawState(tp: TextPaint) {
++    if (blur != null) tp.maskFilter = blur
+     tp.color = look(tp.color)
+     // Public from API 29; below that, and while it is 0, underlines are drawn in `color`.
+     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && tp.underlineColor != 0) {
+@@ -23,7 +31,7 @@ class StreamingEffectSpan(
+   }
+ 
+   /** How much of the characters shows: 1 as they are, 0 not at all. */
+-  internal val visibility = (1 + ((tint ushr 24) / 255f - 1) * tintAmount) * opacity
++  internal val visibility get() = (1 + ((tint ushr 24) / 255f - 1) * tintAmount) * opacity
+ 
+   private fun look(own: Int): Int {
+     fun channel(shift: Int): Float {
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/ThematicBreakSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/ThematicBreakSpan.kt
+index 32bcc72..83bed5e 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/spans/ThematicBreakSpan.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/spans/ThematicBreakSpan.kt
+@@ -41,6 +41,7 @@ class ThematicBreakSpan(
+     paint: Paint,
+   ) {
+     paint.withStyle(lineColor, lineHeight) {
++      paint.alpha = (paint.alpha * streamingVisibility(text, start, end)).toInt()
+       val lineY = top + marginTop + (lineHeight / 2f)
+ 
+       canvas.drawLine(0f, lineY, canvas.width.toFloat(), lineY, paint)
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/utils/text/StreamingEffectsAnimator.kt b/android/src/main/java/com/swmansion/enriched/markdown/utils/text/StreamingEffectsAnimator.kt
+index e90ccef..3062cc7 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/utils/text/StreamingEffectsAnimator.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/utils/text/StreamingEffectsAnimator.kt
+@@ -1,25 +1,38 @@
+ package com.swmansion.enriched.markdown.utils.text
+ 
++import android.graphics.BlurMaskFilter
+ import android.text.Spannable
+ import android.view.Choreographer
+ import android.widget.TextView
+ import com.swmansion.enriched.markdown.spans.StreamingEffectSpan
+ import com.swmansion.enriched.markdown.utils.common.isReducedMotionEnabled
++import com.swmansion.enriched.markdown.utils.text.view.repaintSpan
+ import java.lang.ref.WeakReference
++import kotlin.math.sqrt
++import kotlin.math.roundToInt
+ 
+ /**
+  * Draws a text view's newest characters with the core's effects: one [StreamingEffectSpan] per
+- * run of equal looks, replaced each frame while the looks change. The text is otherwise untouched.
++ * run of equal looks. Fade spans stay attached until their words settle or the text changes.
+  */
+ class StreamingEffectsAnimator(
+   textView: TextView,
+ ) : Choreographer.FrameCallback {
+-  private val viewRef = WeakReference(textView)
++  private var viewRef = WeakReference(textView)
+   private val effects = StreamingEffects()
+   private val runs = StreamingEffectRuns()
+   private val spans = mutableListOf<StreamingEffectSpan>()
+   private var frameScheduled = false
++  val animating get() = frameScheduled
+   private var finished = false
++  // Quantize the mask, not time or alpha. Reusing glyph masks keeps the cache bounded.
++  private val masks = arrayOfNulls<BlurMaskFilter>(13)
++  private fun mask(amount: Float, size: Float): BlurMaskFilter? {
++    val step = (amount * masks.lastIndex).roundToInt()
++    if (step == 0) return null
++    return masks[step] ?: BlurMaskFilter(size * 0.22f * step / masks.lastIndex, BlurMaskFilter.Blur.NORMAL)
++      .also { masks[step] = it }
++  }
+   private var config = StreamingEffects.Config()
+ 
+   var type = StreamingEffects.Type.FADE
+@@ -27,6 +40,7 @@ class StreamingEffectsAnimator(
+ 
+   /** Starts over with [config]: 'none' shows what still animates at once. */
+   fun configure(config: StreamingEffects.Config) {
++    clearSpans()
+     this.config = config
+     configureEffects()
+     refresh()
+@@ -53,6 +67,14 @@ class StreamingEffectsAnimator(
+     refresh()
+   }
+ 
++  // A link-style change can replace the native TextView in a running stream.
++  // Keep the word clock and move only its span targets to the replacement.
++  fun retarget(view: TextView) {
++    clearSpans()
++    viewRef = WeakReference(view)
++    masks.fill(null)
++  }
++
+   fun release() {
+     if (frameScheduled) Choreographer.getInstance().removeFrameCallback(this)
+     frameScheduled = false
+@@ -88,18 +110,31 @@ class StreamingEffectsAnimator(
+   private fun applyLooks(time: Double) {
+     val textView = viewRef.get() ?: return
+     val spannable = textView.text as? Spannable ?: return
+-    clearSpans()
+-    textView.invalidate()
+-    val range = effects.animatedRange(time) ?: return
++    val range = effects.animatedRange(time) ?: return clearSpans()
++    var used = 0
++    if (type != StreamingEffects.Type.FADE) clearSpans()
+     runs.split(
+       spannable,
+       range,
+       { start, count, tints, tintAmounts, opacities -> effects.looks(start, count, time, tints, tintAmounts, opacities) },
+     ) { start, end, tint, tintAmount, opacity ->
+-      val span = StreamingEffectSpan(tint, tintAmount, opacity)
+-      spannable.setSpan(span, start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+-      spans.add(span)
++      // The core supplies quadratic ease-out. Ink eases out cubically, sharpness trails it.
++      val fading = type == StreamingEffects.Type.FADE
++      val remaining = if (fading) sqrt(1f - opacity) else 0f
++      val alpha = if (fading) 1f - remaining * remaining * remaining else opacity
++      val blur = if (fading && alpha > 0f) mask(1f - opacity, textView.textSize) else null
++      val span = spans.getOrNull(used) ?: StreamingEffectSpan(tint, tintAmount, alpha).also { spans.add(it) }
++      span.update(alpha, blur)
++      if (spannable.getSpanStart(span) != start || spannable.getSpanEnd(span) != end) {
++        spannable.setSpan(span, start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
++      } else {
++        // A selectable TextView caches the glyphs of each DynamicLayout block.
++        // Changing our paint alone leaves that display list frozen until the next edit.
++        spannable.repaintSpan(span)
++      }
++      used++
+     }
++    while (spans.size > used) spannable.removeSpan(spans.removeAt(spans.lastIndex))
+   }
+ 
+   private fun clearSpans() {
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/views/ContextMenuPopup.kt b/android/src/main/java/com/swmansion/enriched/markdown/views/ContextMenuPopup.kt
+index 8526f26..47720c6 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/views/ContextMenuPopup.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/views/ContextMenuPopup.kt
+@@ -20,6 +20,8 @@ import android.widget.ImageView
+ import android.widget.LinearLayout
+ import android.widget.PopupWindow
+ import android.widget.TextView
++import androidx.core.graphics.ColorUtils
++import com.swmansion.enriched.markdown.styles.StyleConfig
+ import kotlin.math.roundToInt
+ 
+ object ContextMenuPopup {
+@@ -49,12 +51,33 @@ object ContextMenuPopup {
+     val onClick: () -> Unit,
+   )
+ 
++  /** The block's own colors and font, so the menu belongs to the theme the text is drawn in. */
++  class Appearance(
++    styleConfig: StyleConfig,
++  ) {
++    val foreground: Int = opaque(styleConfig.codeBlockStyle.color)
++    val background: Int = opaqueOver(styleConfig.codeBlockStyle.backgroundColor, foreground)
++    val typeface: Typeface? = styleConfig.tableTypeface
++
++    private fun opaque(color: Int): Int = color or (0xFF shl 24)
++
++    // A translucent block tint needs a solid base, light under dark text and dark under light text.
++    private fun opaqueOver(
++      color: Int,
++      text: Int,
++    ): Int {
++      val base = if (ColorUtils.calculateLuminance(text) < 0.5) Color.WHITE else Color.BLACK
++      return ColorUtils.compositeColors(color, base)
++    }
++  }
++
+   private var density = 1f
+   private val Float.dp get() = (this * density).roundToInt()
+ 
+   fun show(
+     anchor: View,
+     parent: View,
++    appearance: Appearance,
+     block: Builder.() -> Unit,
+   ) {
+     activePopup?.dismiss()
+@@ -68,18 +91,16 @@ object ContextMenuPopup {
+       LinearLayout(context).apply {
+         orientation = LinearLayout.VERTICAL
+         elevation = 12f.dp.toFloat()
+-        setPadding(4f.dp, 12f.dp, 4f.dp, 12f.dp)
++        setPadding(0, 6f.dp, 0, 6f.dp)
++        clipToOutline = true
+         background =
+           GradientDrawable().apply {
+-            setColor(Color.WHITE)
+-            cornerRadius = 14f.dp.toFloat()
++            setColor(appearance.background)
++            cornerRadius = 20f.dp.toFloat()
+           }
+       }
+ 
+-    builder.items.forEachIndexed { index, item ->
+-      if (index > 0) container.addView(createDivider(context))
+-      container.addView(createMenuItemView(context, item))
+-    }
++    builder.items.forEach { item -> container.addView(createMenuItemView(context, item, appearance)) }
+ 
+     val popup =
+       PopupWindow(
+@@ -143,6 +164,7 @@ object ContextMenuPopup {
+   private fun createMenuItemView(
+     context: Context,
+     item: MenuItem,
++    appearance: Appearance,
+   ) = LinearLayout(context).apply {
+     orientation = LinearLayout.HORIZONTAL
+     gravity = Gravity.CENTER_VERTICAL
+@@ -157,8 +179,7 @@ object ContextMenuPopup {
+ 
+     addView(
+       ImageView(context).apply {
+-        setImageDrawable(createIconDrawable(item.icon))
+-        setColorFilter(Color.parseColor("#333333"))
++        setImageDrawable(createIconDrawable(item.icon, appearance.foreground))
+       },
+       LinearLayout.LayoutParams(20f.dp, 20f.dp),
+     )
+@@ -167,8 +188,8 @@ object ContextMenuPopup {
+       TextView(context).apply {
+         text = item.label
+         textSize = 16f
+-        setTextColor(Color.parseColor("#1C1C1E"))
+-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
++        setTextColor(appearance.foreground)
++        typeface = appearance.typeface
+       },
+       LinearLayout
+         .LayoutParams(
+@@ -183,34 +204,23 @@ object ContextMenuPopup {
+     }
+   }
+ 
+-  private fun createDivider(context: Context) =
+-    View(context).apply {
+-      setBackgroundColor(Color.parseColor("#E5E5EA"))
+-      layoutParams =
+-        LinearLayout
+-          .LayoutParams(
+-            ViewGroup.LayoutParams.MATCH_PARENT,
+-            1f.dp.coerceAtLeast(1),
+-          ).apply {
+-            setMargins(16f.dp, 0, 16f.dp, 0)
+-          }
+-    }
+-
+-  private fun createIconDrawable(icon: Icon): Drawable =
++  private fun createIconDrawable(
++    icon: Icon,
++    tint: Int,
++  ): Drawable =
+     object : Drawable() {
+       private val paint =
+         Paint(Paint.ANTI_ALIAS_FLAG).apply {
+           style = Paint.Style.STROKE
+-          strokeWidth = 1.5f * density
++          strokeWidth = 1.67f * density
+           strokeJoin = Paint.Join.ROUND
+           strokeCap = Paint.Cap.ROUND
+-          color = Color.parseColor("#333333")
++          color = tint
+         }
+ 
+       private val copyGlyph = CopyGlyph()
+ 
+-      // COPY mirrors SF Symbol doc.on.doc, DOCUMENT mirrors doc.text; the copy
+-      // glyph is shared with the header button in CodeBlockContainerView.
++      // The copy glyph is shared with the header button in CodeBlockContainerView.
+       override fun draw(canvas: Canvas) {
+         val u = bounds.width() / 24f
+         if (icon == Icon.COPY) {
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/views/CopyGlyph.kt b/android/src/main/java/com/swmansion/enriched/markdown/views/CopyGlyph.kt
+index b1a4df0..878080e 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/views/CopyGlyph.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/views/CopyGlyph.kt
+@@ -3,41 +3,19 @@ package com.swmansion.enriched.markdown.views
+ import android.graphics.Canvas
+ import android.graphics.Paint
+ import android.graphics.Path
+-import android.graphics.PorterDuff
+-import android.graphics.PorterDuffXfermode
++import android.graphics.RectF
+ 
+ /**
+- * Draws the copy glyph so Android matches the SF Symbol doc.on.doc rendered on
+- * iOS: two portrait document pages with a folded (dog-eared) top-right corner,
+- * a front page in the lower-left laid over a back page in the upper-right.
++ * Two overlapping rounded squares on a 24-unit grid. The one behind is drawn only where it shows,
++ * so the glyph reads the same on any background.
+  *
+- * The back page is punched out where the front page (plus a hairline of
+- * clearance) covers it, so the front reads as sitting on top exactly as the SF
+- * Symbol does, instead of both outlines crossing. The clear is done inside an
+- * offscreen layer so the punched region reveals whatever background the drawable
+- * sits on, without the glyph needing to know that color.
+- *
+- * One instance is held per drawable rather than shared: the paths and clear
+- * paint are reused across draws to keep draw() allocation-free, and two drawables
+- * of different sizes must not share those buffers. All coordinates use a 24-unit
+- * grid scaled to the drawable width, matching the grid the iOS symbol is authored
+- * on.
++ * One instance is held per drawable: the path and rects are reused across draws, and drawables of
++ * different sizes must not share them.
+  */
+ internal class CopyGlyph {
+   private val back = Path()
+-  private val front = Path()
+-  private val backFold = Path()
+-  private val frontFold = Path()
+-
+-  // Color and colorFilter are irrelevant under PorterDuff.CLEAR; only the
+-  // widened stroke (set per draw) matters, so this is configured once.
+-  private val clearPaint =
+-    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+-      style = Paint.Style.FILL_AND_STROKE
+-      strokeJoin = Paint.Join.ROUND
+-      strokeCap = Paint.Cap.ROUND
+-      xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+-    }
++  private val front = RectF()
++  private val corner = RectF()
+ 
+   fun draw(
+     canvas: Canvas,
+@@ -45,57 +23,20 @@ internal class CopyGlyph {
+     stroke: Paint,
+   ) {
+     val u = width / 24f
+-    val fold = 4f * u
+-    val corner = 2f * u
+-
+-    buildPage(back, 9 * u, 1 * u, 20 * u, 17 * u, fold, corner)
+-    buildPage(front, 3 * u, 7 * u, 14 * u, 23 * u, fold, corner)
+-    buildFold(backFold, 20 * u, 1 * u, fold)
+-    buildFold(frontFold, 14 * u, 7 * u, fold)
+-    clearPaint.strokeWidth = stroke.strokeWidth * 3f
+-
+-    val saved = canvas.saveLayer(0f, 0f, width, width, null)
++    val radius = 2 * u
++    front.set(8 * u, 8 * u, 22 * u, 22 * u)
++    canvas.drawRoundRect(front, radius, radius, stroke)
++
++    back.rewind()
++    back.moveTo(4 * u, 16 * u)
++    corner.set(2 * u, 12 * u, 6 * u, 16 * u)
++    back.arcTo(corner, 90f, 90f)
++    back.lineTo(2 * u, 4 * u)
++    corner.set(2 * u, 2 * u, 6 * u, 6 * u)
++    back.arcTo(corner, 180f, 90f)
++    back.lineTo(14 * u, 2 * u)
++    corner.set(12 * u, 2 * u, 16 * u, 6 * u)
++    back.arcTo(corner, 270f, 90f)
+     canvas.drawPath(back, stroke)
+-    canvas.drawPath(backFold, stroke)
+-    canvas.drawPath(front, clearPaint)
+-    canvas.drawPath(front, stroke)
+-    canvas.drawPath(frontFold, stroke)
+-    canvas.restoreToCount(saved)
+-  }
+-
+-  // A page outline whose top-right corner is cut back by fold, with the other
+-  // three corners rounded by corner.
+-  private fun buildPage(
+-    path: Path,
+-    l: Float,
+-    t: Float,
+-    r: Float,
+-    b: Float,
+-    fold: Float,
+-    corner: Float,
+-  ) {
+-    path.rewind()
+-    path.moveTo(l, t + corner)
+-    path.quadTo(l, t, l + corner, t)
+-    path.lineTo(r - fold, t)
+-    path.lineTo(r, t + fold)
+-    path.lineTo(r, b - corner)
+-    path.quadTo(r, b, r - corner, b)
+-    path.lineTo(l + corner, b)
+-    path.quadTo(l, b, l, b - corner)
+-    path.close()
+-  }
+-
+-  // The two inner edges of the folded-over corner, at the page's top-right.
+-  private fun buildFold(
+-    path: Path,
+-    r: Float,
+-    t: Float,
+-    fold: Float,
+-  ) {
+-    path.rewind()
+-    path.moveTo(r - fold, t)
+-    path.lineTo(r - fold, t + fold)
+-    path.lineTo(r, t + fold)
+   }
+ }
+diff --git a/android/src/math/java/com/swmansion/enriched/markdown/segments/MathContainerView.kt b/android/src/math/java/com/swmansion/enriched/markdown/segments/MathContainerView.kt
+index 98ccf97..dee7f35 100644
+--- a/android/src/math/java/com/swmansion/enriched/markdown/segments/MathContainerView.kt
++++ b/android/src/math/java/com/swmansion/enriched/markdown/segments/MathContainerView.kt
+@@ -24,7 +24,7 @@ import kotlin.math.ceil
+ 
+ class MathContainerView(
+   context: Context,
+-  styleConfig: StyleConfig,
++  private val styleConfig: StyleConfig,
+ ) : FrameLayout(context),
+   BlockSegmentView {
+   private val mathStyle: MathStyle = styleConfig.mathStyle
+@@ -113,7 +113,7 @@ class MathContainerView(
+   private fun showContextMenu(anchor: View): Boolean {
+     if (!dynamicProps.enableBlockContextMenu) return false
+     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+-    ContextMenuPopup.show(anchor, this) {
++    ContextMenuPopup.show(anchor, this, ContextMenuPopup.Appearance(styleConfig)) {
+       item(ContextMenuPopup.Icon.COPY, dynamicProps.copyLabel) {
+         clipboard.setPrimaryClip(ClipData.newPlainText("Math", cachedLatex))
+       }
+diff --git a/android/src/math/java/com/swmansion/enriched/markdown/spans/MathInlineSpan.kt b/android/src/math/java/com/swmansion/enriched/markdown/spans/MathInlineSpan.kt
+index 5c5b994..bada116 100644
+--- a/android/src/math/java/com/swmansion/enriched/markdown/spans/MathInlineSpan.kt
++++ b/android/src/math/java/com/swmansion/enriched/markdown/spans/MathInlineSpan.kt
+@@ -110,7 +110,7 @@ class MathInlineSpan(
+   ) {
+     // The platform gives a replacement span a paint without the spoiler's transparency applied,
+     // so concealment is read from the text instead.
+-    val visibility = (text as? Spanned)?.spoilerTextAlpha(start, end) ?: 1f
++    val visibility = streamingVisibility(text, start, end) * ((text as? Spanned)?.spoilerTextAlpha(start, end) ?: 1f)
+     if (visibility <= 0f) return
+ 
+     prepareResources()
+diff --git a/android/src/video/java/com/swmansion/enriched/markdown/segments/VideoContainerView.kt b/android/src/video/java/com/swmansion/enriched/markdown/segments/VideoContainerView.kt
+index 975df13..c3801b9 100644
+--- a/android/src/video/java/com/swmansion/enriched/markdown/segments/VideoContainerView.kt
++++ b/android/src/video/java/com/swmansion/enriched/markdown/segments/VideoContainerView.kt
+@@ -81,7 +81,7 @@ class VideoContainerView(
+   private fun showContextMenu(anchor: android.view.View): Boolean {
+     val url = currentUrl ?: return false
+     if (!dynamicProps.enableBlockContextMenu || url.isEmpty()) return false
+-    ContextMenuPopup.show(anchor, this) {
++    ContextMenuPopup.show(anchor, this, ContextMenuPopup.Appearance(styleConfig)) {
+       item(ContextMenuPopup.Icon.COPY, dynamicProps.copyLabel) { copyToClipboard(url) }
+       item(ContextMenuPopup.Icon.DOCUMENT, dynamicProps.copyAsMarkdownLabel) { copyToClipboard(videoMarkdown(url)) }
+     }
+diff --git a/cpp/parser/StreamingEffects.cpp b/cpp/parser/StreamingEffects.cpp
+index 9983506..4a4568c 100644
+--- a/cpp/parser/StreamingEffects.cpp
++++ b/cpp/parser/StreamingEffects.cpp
+@@ -104,11 +104,21 @@ void StreamingEffects::noteArrival(size_t start, size_t end, double time, std::u
+       units_.back().end = start + i;
+     }
+   }
++  // The parser can commit several words on the same frame. Offset the ink inside that
++  // frame batch too, even when a stalled render or the final repair exposes a longer tail.
++  const auto first = units_.size();
+   while (i < text.size()) {
+     size_t next = wordEnd(text, i);
+     units_.push_back({start + i, start + next, time});
+     i = next;
+   }
++  const auto count = units_.size() - first;
++  if (count == 0) return;
++  const double prior = first == 0 ? time : std::max(time, units_[first - 1].time);
++  const double gap = std::min(0.016, std::max(0.0, time + 0.12 - prior) / count);
++  for (size_t j = first; j < units_.size(); j++) {
++    units_[j].time = prior + gap * (j - first);
++  }
+ }
+ 
+ void StreamingEffects::finish(double time) {
+diff --git a/cpp/parser/StreamingPacer.cpp b/cpp/parser/StreamingPacer.cpp
+index d59f00b..c0c6bee 100644
+--- a/cpp/parser/StreamingPacer.cpp
++++ b/cpp/parser/StreamingPacer.cpp
+@@ -25,11 +25,11 @@ bool startsLineAfter(std::u16string_view text, bool lineStart) {
+ // this far behind; a held word, or markdown held for one (`- `, `## `), shows after this long
+ // without the rest; what is waiting when the stream ends shows within this long.
+ constexpr double kMaxSpread = 1.0;
+-constexpr double kMaxLag = 1.0;
++constexpr double kMaxLag = 0.64;
+ constexpr double kTailHold = 0.5;
+-constexpr double kDrain = 0.2;
++constexpr double kDrain = 0.25;
+ // The first chunk, with no gap to learn from yet, spreads over this long.
+-constexpr double kFirstSpread = 0.05;
++constexpr double kFirstSpread = 0.066;
+ constexpr double kNever = std::numeric_limits<double>::infinity();
+ 
+ // Whether a word is only markdown waiting for the word after it: a list marker (`-`, `1.`), a
+@@ -66,8 +66,8 @@ bool waitsForNextWord(std::u16string_view word) {
+ } // namespace
+ 
+ bool StreamingPacer::update(std::u16string_view text, bool streaming, bool smooth, double time) {
+-  // The first text shows at once.
+-  bool continues = !text_.empty() && text.substr(0, text_.size()) == std::u16string_view(text_);
++  // The client enables smooth pacing only for live insertions, including their first packet.
++  bool continues = text.substr(0, text_.size()) == std::u16string_view(text_);
+   if (smooth && (streaming || streaming_ || draining_) && continues) {
+     if (text.size() > text_.size()) {
+       append(text_.size(), text.substr(text_.size()), time);
+@@ -172,15 +172,24 @@ void StreamingPacer::append(size_t start, std::u16string_view added, double time
+   } else if (!hadTail || stepped > 0) {
+     tailSince_ = time;
+   }
+-  schedule(time, std::min(std::max(time + arrivalGap_.value_or(kFirstSpread), lastWaiting), time + kMaxLag));
++  // Keep an even beat through packet boundaries. A batch can shorten the beat to catch up,
++  // but a long silence must not turn the next pair of words into a long pause.
++  const double beat = std::min(kFirstSpread, std::max(0.016, arrivalGap_.value_or(kFirstSpread)));
++  const double spread = std::min(kMaxLag, beat * steps_.size());
++  schedule(time, std::clamp(lastWaiting, time + spread, time + kMaxLag));
+ }
+ 
+ // Spreads the steps still waiting evenly from `from` to `until`, the first one at once.
+ void StreamingPacer::schedule(double from, double until) {
+   auto waiting = std::find_if(steps_.begin(), steps_.end(), [&](const Step &step) { return step.time > from; });
+   size_t count = static_cast<size_t>(steps_.end() - waiting);
++  if (!count) return;
++  const double beat = (until - from) / static_cast<double>(count);
++  // Do not pull the next word forward on every packet (especially on 120 Hz displays).
++  const double first = std::min(waiting->time, from + beat);
++  const double start = waiting->time == kNever ? from : first;
+   for (size_t i = 0; waiting != steps_.end(); ++waiting, ++i) {
+-    waiting->time = from + (until - from) * static_cast<double>(i) / static_cast<double>(count);
++    waiting->time = start + beat * static_cast<double>(i);
+   }
+ }
+ 
+@@ -202,7 +211,8 @@ void StreamingPacer::finish(double time) {
+     tail_.clear();
+     tailSince_.reset();
+   }
+-  schedule(time, std::min(lastWaiting, time + kDrain));
++  // A trailing partial word can be the only pending step, or part of a final packet.
++  schedule(time, std::min(std::max(lastWaiting, time + kFirstSpread), time + kDrain));
+ }
+ 
+ size_t StreamingPacer::revealed(double time) const {
+diff --git a/t3-fork.json b/t3-fork.json
+index 4f28ca6..60e8cea 100644
+--- a/t3-fork.json
++++ b/t3-fork.json
+@@ -2,5 +2,6 @@
+   "repository": "https://github.com/pingdotgg/enriched-markdown",
+   "commit": "cc403e259d7b68e8135d408f177ddb2be1510387",
+   "upstreamCommit": "44f1d1342ab2d5eb86c8311557e7a816f25b24cc",
+-  "version": "1.2.0-t3.21"
++  "version": "1.2.0-t3.21",
++  "localPatch": "react-native-enriched-markdown-km4.patch"
+ }

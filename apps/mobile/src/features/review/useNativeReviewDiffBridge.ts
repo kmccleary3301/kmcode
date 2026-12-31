@@ -17,12 +17,14 @@ export function useNativeReviewDiffBridge(input: {
   readonly viewedFileIds: ReadonlyArray<string>;
   readonly selectedRowIds: ReadonlyArray<string>;
   readonly canHighlight: boolean;
+  readonly placement?: "screen" | "card";
 }) {
   const {
     canHighlight,
     collapsedFileIds,
     data,
     diff,
+    placement = "screen",
     sectionId,
     selectedRowIds,
     threadKey,
@@ -38,8 +40,8 @@ export function useNativeReviewDiffBridge(input: {
   );
 
   const theme = useMemo(
-    () => createNativeReviewDiffTheme(scheme, themeId, appTheme),
-    [appTheme, scheme, themeId],
+    () => createNativeReviewDiffTheme(scheme, appTheme, placement),
+    [appTheme, placement, scheme],
   );
   const collapsedFileIdsSet = useMemo(() => new Set(collapsedFileIds), [collapsedFileIds]);
   const rowsJson = useMemo(() => JSON.stringify(data.rows), [data.rows]);

@@ -1,6 +1,3 @@
-import { Platform } from "react-native";
-import { useResolveClassNames } from "uniwind";
-
 import { AppActivityIndicator } from "./AppActivityIndicator";
 import { ListRowLayout, type ListRowContentProps } from "./ListRowLayout";
 import { RowPressable } from "./RowPressable";
@@ -12,19 +9,17 @@ export function ListActionRow(
     readonly onPress: () => void;
   },
 ) {
-  const rippleStyle = useResolveClassNames("bg-subtle-strong");
   const disabled = Boolean(props.disabled || props.loading);
   return (
     <RowPressable
       accessibilityRole="button"
       accessibilityLabel={props.label}
-      accessibilityHint={props.description}
+      accessibilityHint={props.problem ?? props.description}
       accessibilityState={{ disabled, busy: Boolean(props.loading) }}
       disabled={disabled}
       onPress={props.onPress}
-      android_ripple={{ color: rippleStyle.backgroundColor }}
-      unstable_pressDelay={Platform.OS === "android" ? 50 : undefined}
-      className="bg-grouped-card"
+
+      className="bg-transparent"
     >
       <ListRowLayout
         {...props}

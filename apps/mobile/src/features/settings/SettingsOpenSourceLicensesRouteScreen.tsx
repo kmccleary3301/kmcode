@@ -1,6 +1,6 @@
 import { T, useGT, useMessages } from "gt-react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
-import { useSearchToolbarInset } from "../../components/ui/useBarInset";
+import { useSearchListBottomInset } from "../../components/ui/useBarInset";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { LegendList } from "@legendapp/list/react-native";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
@@ -12,7 +12,8 @@ import {
   type ThirdPartyLicenseEntry,
 } from "@t3tools/shared/thirdPartyLicenses";
 import { useMemo, useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Pressable, View } from "react-native";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -24,13 +25,14 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { getMobileThirdPartyLicenses } from "./mobileThirdPartyLicenses";
 
 function useMobileThirdPartyLicenses() {
+  const m = useMessages();
   return useMemo(() => {
     try {
-      return getMobileThirdPartyLicenses();
+      return getMobileThirdPartyLicenses(m);
     } catch {
       return null;
     }
-  }, []);
+  }, [m]);
 }
 
 function LicenseRow(props: {
@@ -38,7 +40,7 @@ function LicenseRow(props: {
   readonly onPress: () => void;
 }) {
   return (
-    <View className="border-b border-border">
+    <View className="border-b-hairline border-border-subtle">
       <ListRow
         label={props.entry.name}
         description={[props.entry.version, props.entry.license].filter(Boolean).join(" · ")}
@@ -52,7 +54,6 @@ export function SettingsOpenSourceLicensesRouteScreen() {
   const gt = useGT();
   const messages = useMessages();
   const navigation = useNavigation();
-  const insets = useSafeAreaInsets();
   const [query, setQuery] = useState("");
   const search = {
     value: query,
@@ -61,7 +62,7 @@ export function SettingsOpenSourceLicensesRouteScreen() {
     accessibilityLabel: gt`Search open-source licenses`,
     clearAccessibilityLabel: gt`Clear package search`,
   };
-  const searchInset = useSearchToolbarInset(search);
+  const paddingBottom = useSearchListBottomInset(search);
   const manifest = useMobileThirdPartyLicenses();
   const entries = manifest?.entries ?? [];
   const filteredEntries = filterThirdPartyLicenseEntries(entries, query, messages);
@@ -94,8 +95,7 @@ export function SettingsOpenSourceLicensesRouteScreen() {
         renderScrollComponent={NativeScrollView}
         className="flex-1"
         contentContainerStyle={{
-          paddingBottom:
-            searchInset + (Platform.OS === "ios" ? 18 : Math.max(insets.bottom, 18) + 18),
+          paddingBottom,
         }}
         contentInsetAdjustmentBehavior="automatic"
         data={filteredEntries}
@@ -146,7 +146,7 @@ export function SettingsOpenSourceLicenseRouteScreen({ route }: LicenseDetailPro
       <ScrollView
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerClassName="gap-5 px-5 pt-4"
+        contentContainerClassName="gap-5 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
         showsVerticalScrollIndicator={false}
       >
@@ -178,11 +178,11 @@ export function SettingsOpenSourceLicenseRouteScreen({ route }: LicenseDetailPro
           ) : null}
         </View>
 
-        <View className="overflow-hidden rounded-[24px] border-continuous bg-grouped-card p-4">
+        <RaisedSurface className="overflow-hidden p-4">
           <Text selectable className="font-mono text-base leading-normal text-foreground">
             {entry.noticeText}
           </Text>
-        </View>
+        </RaisedSurface>
       </ScrollView>
     </SettingsScreen>
   );

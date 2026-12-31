@@ -1,6 +1,8 @@
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { useAtomValue } from "@effect/atom-react";
 import { mediaReferenceFileName, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import { makePullRequestMediaKindAtom } from "@t3tools/client-runtime/pull-request-markdown";
+import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import { fetch } from "expo/fetch";
 import { useGT } from "gt-react-native";
 import { createContext, useContext, useState } from "react";
@@ -16,7 +18,6 @@ import { Pressable, View } from "react-native";
 import { Image } from "expo-image";
 import { AppText } from "../../components/ui/AppText";
 import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
-import { assetImageCacheKey } from "../../lib/assetImageSource";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { MediaVideoPlayer } from "../../components/MediaVideoPlayer";
 import { VideoAttachmentTile } from "../../components/VideoAttachmentTile";
@@ -132,6 +133,7 @@ export function PullRequestMedia(props: {
     ...media.source,
     name,
     mimeType: videoMime,
+    sourceIdentifier: props.url,
     actionsSource: videoActionsSource,
   };
   return (
@@ -180,14 +182,14 @@ export function PullRequestImageAttachment(props: {
         className="gap-2 active:opacity-70"
         style={{ width: 176 }}
       >
-        <View className="overflow-hidden rounded-2xl border border-border-subtle bg-grouped-card">
+        <RaisedSurface className="overflow-hidden rounded-2xl">
           <Image
             source={media.uri ? { uri: media.uri, cacheKey: media.cacheKey } : null}
             style={{ width: 174, height: 112 }}
             contentFit="contain"
             cachePolicy="memory-disk"
           />
-        </View>
+        </RaisedSurface>
         <AppText numberOfLines={1} className="text-xs text-foreground-muted">
           {props.caption}
         </AppText>

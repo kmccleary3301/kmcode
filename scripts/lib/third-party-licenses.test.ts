@@ -100,6 +100,24 @@ describe("third-party license generation", () => {
     });
   });
 
+  it("includes transitive notices through an aliased native workspace", async () => {
+    const fixture = await createFixture();
+    await writeJson(fixture.appManifest, {
+      dependencies: { "@t3tools/shared": "workspace:@t3tools/mobile-shared@*" },
+    });
+    await writeJson(NodePath.join(fixture.root, "node_modules/@t3tools/shared/package.json"), {
+      name: "@t3tools/mobile-shared",
+      dependencies: { "demo-dependency": "1.2.3" },
+    });
+    const manifest = await generateThirdPartyLicenseManifest({
+      configFile: fixture.configFile,
+      packageManifests: [{ bundle: "mobile", path: fixture.appManifest }],
+    });
+    expect(manifest.entries).toContainEqual(
+      expect.objectContaining({ name: "demo-dependency", bundles: ["mobile"] }),
+    );
+  });
+
   it("fails when a production package has no distributable notice text", async () => {
     const fixture = await createFixture();
     await NodeFSP.rm(NodePath.join(fixture.dependencyRoot, "LICENSE"));

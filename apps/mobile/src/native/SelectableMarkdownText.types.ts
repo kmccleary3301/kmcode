@@ -15,6 +15,8 @@ export interface NativeMarkdownTextStyle {
   readonly contextChipBorderColor?: string;
   readonly fontSize: number;
   readonly lineHeight: number;
+  /** Space between paragraphs. Half a line when omitted. */
+  readonly paragraphSpacing?: number;
   readonly fontFamily: string;
   readonly headingFontFamily: string;
   readonly boldFontFamily: string;
@@ -73,6 +75,7 @@ export interface MarkdownLinkCustomization {
 
 export interface SelectableMarkdownTextProps {
   readonly markdown: string;
+  readonly streaming?: boolean | undefined;
   readonly userMessage?: boolean;
   readonly textStyle: NativeMarkdownTextStyle;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
@@ -92,6 +95,7 @@ export interface SelectableMarkdownTextProps {
   readonly contextClipboardFragment?: string;
   readonly renderImage?: MarkdownImageRenderer;
   readonly fileEmbedLabel?: (href: string, standalone: boolean) => string | null;
+  readonly localFileLinks?: boolean;
   /** The host's `windowsDrivePaths` capability; `false` leaves inline `C:\x` as code. */
   readonly windowsDrivePaths?: boolean;
   readonly resolveImageSource?: MarkdownImageSourceResolver;

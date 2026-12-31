@@ -1,11 +1,12 @@
-import { msg } from "gt-react-native";
+import { mFallback, msg } from "gt-react-native";
 import type { ViewStyle } from "react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { MobileThemeVariables } from "../../lib/mobileTheme";
 
-export const THREAD_LIST_ROW_CONTENT_CLASS_NAME = "px-3 py-2.5";
-export const THREAD_LIST_FOLDER_ROW_CONTENT_CLASS_NAME = "pl-[37px] pr-3";
+// With the 8dp row margin this puts content on the 16dp line the header and cards use.
+export const THREAD_LIST_ROW_CONTENT_CLASS_NAME = "px-[8px] py-2.5";
+export const THREAD_LIST_FOLDER_ROW_CONTENT_CLASS_NAME = "pl-[35px] pr-[8px]";
 export const THREAD_LIST_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME = "pl-[30px] pr-3";
 export const THREAD_LIST_ROW_DIVIDERS = false;
 export const THREAD_LIST_SIDEBAR_ROW_STYLE = {
@@ -19,10 +20,13 @@ export const THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE = {
   marginHorizontal: 8,
   marginVertical: 2,
 } satisfies ViewStyle;
+/** The same inset row outside the sidebar, for lists that share the thread list's look. */
+export const THREAD_LIST_ROW_CONTAINER_STYLE: ViewStyle | undefined =
+  THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE;
 
 export const THREAD_LIST_GROUP_INSETS = {
-  headingClassName: "pl-3",
-  railClassName: "left-3",
+  headingClassName: "pl-[8px]",
+  railClassName: "left-[8px]",
   // Match the inset around each Android row so the chevron stays above the rail.
   marginLeft: THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE.marginHorizontal,
 };
@@ -37,7 +41,10 @@ export const selectedThreadRowColors = {
   mutedIconTintClassName: "accent-thread-selected-foreground-muted",
 };
 
-export function getThreadListNewBranchMenuTitle(branch: string, resolve: MessageResolver = m) {
+export function getThreadListNewBranchMenuTitle(
+  branch: string,
+  resolve: MessageResolver = mFallback,
+) {
   return resolve(msg`New thread on ${{ branch }}`);
 }
 

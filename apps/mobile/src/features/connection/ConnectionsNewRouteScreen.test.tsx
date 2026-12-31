@@ -30,10 +30,7 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("react-native-svg", () => ({
   default: Children,
-  Defs: Children,
-  RadialGradient: Children,
-  Rect: () => null,
-  Stop: () => null,
+  Path: () => null,
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
 vi.mock("@react-navigation/native", () => ({
@@ -52,6 +49,19 @@ vi.mock("expo-haptics", () => ({
   notificationAsync: harness.haptics,
   NotificationFeedbackType: { Success: "success", Error: "error" },
 }));
+vi.mock("react-native-reanimated", async () => {
+  const { View } = await import("react-native");
+  return { default: { View }, LayoutAnimationConfig: View };
+});
+vi.mock("../../components/ui/Motion", () => ({
+  FADE_IN: undefined,
+  FADE_OUT: undefined,
+  fadeStyle: (visible: boolean) => ({ opacity: visible ? 1 : 0 }),
+}));
+vi.mock("../../components/ui/PressScale", async () => {
+  const { Pressable } = await import("react-native");
+  return { PressScale: Pressable };
+});
 vi.mock("../../components/ui/ListRow", () => ({ ListRow: () => null }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
@@ -73,11 +83,12 @@ vi.mock("../../components/ui/AppText", () => ({
     />
   ),
 }));
+vi.mock("../../components/ui/RaisedSurface", () => ({ RaisedSurface: Children }));
 vi.mock("../../components/ui/FrostedCutout", () => ({ FrostedCutout: () => null }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
-  useAppearancePreferences: () => ({ themeAppearance: "dark" }),
+  useAppearancePreferences: () => ({ themeAppearance: "dark", themeVariables: {} }),
 }));
 vi.mock("../settings/components/SettingsScreen", () => ({
   SettingsScreen: ({

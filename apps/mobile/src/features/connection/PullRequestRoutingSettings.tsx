@@ -9,9 +9,13 @@ import {
   type PullRequestRoutingPermission,
 } from "@t3tools/client-runtime/connection";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
+import Animated from "react-native-reanimated";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { DisclosureTurn, FADE_IN, FADE_OUT } from "../../components/ui/Motion";
+import { RowPressable } from "../../components/ui/RowPressable";
+import { useDisclosureLayout } from "../../components/ui/ListMotion";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { environmentCatalog } from "../../connection/catalog";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -49,19 +53,21 @@ export function PullRequestRoutingSettings() {
   const update = useAtomCommand(environmentCatalog.setPullRequestRoutingPermission);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  if (catalog.entries.size === 0) return null;
+  const layout = useDisclosureLayout();
+  // Routing shares between environments, so one alone has nothing to choose.
+  if (catalog.entries.size < 2) return null;
 
   return (
     <View className="mt-5 gap-3">
-      <SettingsSection title={gt`Pull request routing`}>
+      <SettingsSection separated title={gt`Pull request routing`}>
         {[...catalog.entries.values()].map((entry) => {
           const environmentId = entry.target.environmentId;
           const selected = pullRequestRoutingPermissionFor(entry, permissions);
           const disabled =
             !catalog.isReady || saving || pullRequestRoutingConnectionKey(entry) === null;
           return (
-            <View key={environmentId}>
-              <Pressable
+            <Animated.View key={environmentId} layout={layout} className="overflow-hidden">
+              <RowPressable
                 accessibilityRole="button"
                 accessibilityLabel={gt`${{ environment: entry.target.label }} pull request routing`}
                 accessibilityState={{ expanded: expanded === environmentId }}
@@ -69,7 +75,7 @@ export function PullRequestRoutingSettings() {
                 onPress={() => setExpanded(expanded === environmentId ? null : environmentId)}
               >
                 <View className="min-w-0 flex-1 gap-0.5">
-                  <Text className="text-base font-t3-bold text-foreground">
+                  <Text className="text-base font-t3-medium text-foreground">
                     {entry.target.label}
                   </Text>
                   <Text className="text-xs text-foreground-muted" numberOfLines={1}>
@@ -79,14 +85,17 @@ export function PullRequestRoutingSettings() {
                 <Text className="text-sm text-foreground-muted">
                   {m(options.find((option) => option.value === selected)?.label ?? "")}
                 </Text>
-                <SymbolView
-                  name={expanded === environmentId ? "chevron.up" : "chevron.down"}
-                  size={12}
-                  tintColorClassName="accent-icon-muted"
-                />
-              </Pressable>
-              {expanded === environmentId
-                ? options.map((option) => (
+                <DisclosureTurn expanded={expanded === environmentId}>
+                  <SymbolView
+                    name="chevron.right"
+                    size={12}
+                    tintColorClassName="accent-icon-muted"
+                  />
+                </DisclosureTurn>
+              </RowPressable>
+              {expanded === environmentId ? (
+                <Animated.View entering={FADE_IN} exiting={FADE_OUT}>
+                  {options.map((option) => (
                     <ListChoiceRow
                       key={option.value}
                       label={m(option.label)}
@@ -105,13 +114,14 @@ export function PullRequestRoutingSettings() {
                         });
                       }}
                     />
-                  ))
-                : null}
-            </View>
+                  ))}
+                </Animated.View>
+              ) : null}
+            </Animated.View>
           );
         })}
       </SettingsSection>
-      <Text className="px-2 text-sm text-foreground-muted">
+      <Text className="px-4 text-sm text-foreground-muted">
         {gt`Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client.`}
       </Text>
     </View>

@@ -35,8 +35,7 @@ export function createStartupCrashRecord(
   componentStack?: string,
   now = Date.now(),
 ): StartupCrashRecord {
-  const description =
-    error instanceof Error ? `${error.name}: ${error.message}`.trim() : String(error);
+  const description = error instanceof Error ? Error.prototype.toString.call(error) : String(error);
   const errorStack = error instanceof Error ? (error.stack ?? "") : "";
   const rawStack = [errorStack, componentStack ?? ""]
     .filter((part) => part.trim().length > 0)
@@ -81,7 +80,7 @@ export function formatStartupCrashReport(
   records: ReadonlyArray<StartupCrashRecord>,
   app: { readonly version: string; readonly build?: string },
 ): string {
-  const header = app.build ? `T3 Code ${app.version} (${app.build})` : `T3 Code ${app.version}`;
+  const header = app.build ? `KM Code ${app.version} (${app.build})` : `KM Code ${app.version}`;
   // oxlint-disable-next-line t3code/no-untranslated-copy -- crash report text shared with maintainers
   if (records.length === 0) return `${header}\nNo startup crashes recorded.`;
   return [

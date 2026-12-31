@@ -1,6 +1,6 @@
 import { useGT } from "gt-react-native";
 import { type RefObject, use, useRef, useState } from "react";
-import { Keyboard, type TextInputInstance, View } from "react-native";
+import { Keyboard, type TextInputInstance, useWindowDimensions, View } from "react-native";
 import { useHardwareBack } from "../../lib/backHandler";
 import { useToolbarLayout } from "./useToolbarLayout";
 import { BottomSheetContext } from "./BottomSheetContext";
@@ -10,10 +10,17 @@ import { useSidebarToggle } from "../../features/layout/useSidebarToggle";
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
 import { InspectorCloseContext } from "../../features/layout/inspector-bar-store";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
-import { AndroidHeaderIconButton, AndroidScreenHeader } from "./AndroidScreenHeader.android";
+import {
+  AndroidHeaderIconButton,
+  AndroidScreenHeader,
+  AppBarEdgeFade,
+} from "./AndroidScreenHeader.android";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
+import { resolveScaledTextRole } from "../../lib/appearancePreferences";
+import { cn } from "../../lib/cn";
 import { SymbolView } from "./AppSymbol";
 import { AppText } from "./AppText";
+import { MotionSwap } from "./Motion";
 import { ScreenHeaderButton } from "./ScreenHeaderButton.android";
 import { Button } from "./Button";
 import { SearchField } from "./SearchField";
@@ -84,14 +91,17 @@ function SearchableAppBar(props: AppBarProps & { readonly search: AppBarSearch }
 function AppBarView(props: AppBarProps & { readonly searchState?: SearchState }) {
   const gt = useGT();
   const { search, searchState } = props;
+  const { fontScale, width: windowWidth } = useWindowDimensions();
   const inFormSheet = use(RoutedFormSheetContext);
   const { height, paddingTop, paddingBottom } = useToolbarLayout(props.sheet || inFormSheet);
-  const { themeVariables } = useAppearancePreferences();
+  const { appearance, themeVariables, transcriptStyle } = useAppearancePreferences();
   const inWorkspace = useHasWorkspaceAppBar();
   const sidebarToggle = useSidebarToggle();
   const closeInspector = use(InspectorCloseContext);
   // A bottom sheet owns the pull at its top, so refresh needs a button there.
   const inBottomSheet = use(BottomSheetContext);
+  // Every sheet closes at the same corner. A docked inspector keeps its button at the far edge.
+  const closeInspectorLeads = closeInspector !== null && inBottomSheet && !props.onBack;
   const inline = search?.mode === "inline";
   const searching = searchState?.searching === true;
   const actions = props.refresh
@@ -155,7 +165,72 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     );
   }
 
+  // What fits on one line between the bar's buttons and the chevron, at about half an em a letter.
+  // The two sizes are a step apart, so moving from thread to thread does not change the look of the bar.
+  const titleSize = resolveScaledTextRole("body", appearance.baseFontSize).fontSize;
+  const titleFitsOneLine = props.title.length * titleSize * 0.55 <= windowWidth - 180;
   const titleMenu = props.titleMenu?.items;
+  const minimal = titleMenu !== undefined && transcriptStyle === "minimal";
+  // A new thread has no actions until the server knows it. Its title reads the same either way.
+  const threadTitle = titleMenu ? (
+    <>
+      <View nativeID="session-page" className="flex-row items-center gap-1.5">
+        {/* Outside minimal a long title takes a second line where the bar has room for it. Naming
+            a thread must not move the page under the bar. */}
+        <AppText
+          numberOfLines={minimal || fontScale > 1.15 || titleFitsOneLine ? 1 : 2}
+          style={minimal ? { letterSpacing: -0.08, includeFontPadding: false } : undefined}
+          className={cn(
+            "shrink font-t3-medium text-foreground",
+            minimal ? "text-sm" : titleFitsOneLine ? "text-base" : "text-sm",
+          )}
+        >
+          {props.title}
+        </AppText>
+        <View style={{ opacity: titleMenu.length > 0 ? 1 : 0 }}>
+          <SymbolView
+            name="chevron.down"
+            size={minimal ? 13 : 12}
+            tintColorClassName="accent-icon-muted"
+          />
+        </View>
+      </View>
+      {props.subtitle ? (
+        <MotionSwap
+          nativeID="session-page"
+          value={props.subtitle}
+          roll
+          style={minimal ? { marginTop: 1 } : undefined}
+        >
+          {(subtitle) => (
+            <View className="flex-row items-center gap-1">
+              {props.subtitleMark ? (
+                <SymbolView
+                  name={props.subtitleMark}
+                  size={13}
+                  tintColorClassName="accent-foreground-muted"
+                />
+              ) : null}
+              <AppText
+                textRole="label"
+                ellipsizeMode={minimal ? "middle" : "tail"}
+                style={
+                  minimal ? { fontSize: 13, lineHeight: 18, includeFontPadding: false } : undefined
+                }
+                numberOfLines={1}
+                className={cn(
+                  "shrink",
+                  props.subtitleAccent ? "text-primary-text" : "text-foreground-muted",
+                )}
+              >
+                {subtitle}
+              </AppText>
+            </View>
+          )}
+        </MotionSwap>
+      ) : null}
+    </>
+  ) : null;
   const titleContent = titleMenu?.length ? (
     <AndroidAnchoredMenu
       // The popup retains its submenu until the available actions or their date change.
@@ -164,28 +239,15 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
           "items" in item ? [item.id, ...item.items.map((choice) => choice.id)] : item.id,
         )
         .join("/")}
+      className={minimal ? "min-h-[44px] justify-center" : undefined}
       accessibilityLabel={[props.title, props.subtitle].filter(Boolean).join(", ")}
       actions={menuActionsFromAppBarItems(titleMenu)}
       onPressAction={({ nativeEvent }) => selectMenuItem(titleMenu, nativeEvent.event)}
     >
-      <View className="flex-row items-center gap-1.5">
-        <AppText textRole="title" numberOfLines={1} className="shrink text-header-foreground">
-          {props.title}
-        </AppText>
-        <SymbolView name="chevron.down" size={12} tintColorClassName="accent-icon-muted" />
-      </View>
-      {props.subtitle ? (
-        <AppText
-          textRole="label"
-          numberOfLines={1}
-          className={props.subtitleAccent ? "text-primary-text" : "text-foreground-muted"}
-        >
-          {props.subtitle}
-        </AppText>
-      ) : null}
+      {threadTitle}
     </AndroidAnchoredMenu>
   ) : (
-    props.titleContent
+    (threadTitle ?? props.titleContent)
   );
   const menuView = props.menus?.map((menu) => (
     <AndroidAnchoredMenu
@@ -194,9 +256,18 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       title={menu.status ?? menu.title}
       onPressAction={({ nativeEvent }) => selectMenuItem(menu.items, nativeEvent.event)}
     >
-      {(open) => (
-        <ScreenHeaderButton accessibilityLabel={menu.title} icon={menu.icon} onPress={open} />
-      )}
+      {(open) =>
+        minimal ? (
+          <AndroidHeaderIconButton
+            minimal
+            accessibilityLabel={menu.title}
+            icon={menu.icon}
+            onPress={open}
+          />
+        ) : (
+          <ScreenHeaderButton accessibilityLabel={menu.title} icon={menu.icon} onPress={open} />
+        )
+      }
     </AndroidAnchoredMenu>
   ));
   const confirmButton = props.confirm ? (
@@ -215,7 +286,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       <NativeStackScreenOptions
         options={{
           ...(props.matchSearchSurface
-            ? { contentStyle: { backgroundColor: themeVariables["--color-header"] } }
+            ? { contentStyle: { backgroundColor: themeVariables["--color-screen"] } }
             : undefined),
           headerShown: false,
           title: props.title,
@@ -225,6 +296,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     );
   const header = (
     <AndroidScreenHeader
+      minimal={minimal}
       title={props.title}
       titleContent={titleContent}
       subtitle={props.subtitle}
@@ -233,15 +305,24 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       leading={
         (props.onClose ? (
           <AndroidHeaderIconButton
+            minimal={minimal}
             accessibilityLabel={props.closeAccessibilityLabel ?? gt`Close`}
             icon="xmark"
             onPress={props.onClose}
+          />
+        ) : closeInspectorLeads ? (
+          <AndroidHeaderIconButton
+            minimal={minimal}
+            accessibilityLabel={gt`Close`}
+            icon="xmark"
+            onPress={closeInspector}
           />
         ) : undefined) ??
         props.leading ??
         // Only a real button: any leading content takes the bar's navigation slot.
         (sidebarToggle && !props.sheet ? (
           <AndroidHeaderIconButton
+            minimal={minimal}
             accessibilityLabel={sidebarToggle.accessibilityLabel}
             icon={sidebarToggle.icon}
             onPress={sidebarToggle.onPress}
@@ -263,13 +344,17 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
           : actions
       }
       trailing={
-        menuView?.length || props.trailing || props.confirm || closeInspector ? (
+        menuView?.length ||
+        props.trailing ||
+        props.confirm ||
+        (closeInspector && !closeInspectorLeads) ? (
           <>
             {menuView}
             {props.trailing}
             {confirmButton}
-            {closeInspector ? (
+            {closeInspector && !closeInspectorLeads ? (
               <AndroidHeaderIconButton
+                minimal={minimal}
                 accessibilityLabel={gt`Close inspector`}
                 icon="xmark"
                 onPress={closeInspector}
@@ -297,14 +382,18 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       {options}
       {searching ? (
         <View
-          className="border-b border-header-border bg-header"
+          className={
+            props.hideBottomBorder === false
+              ? "border-b-hairline border-border-subtle bg-screen"
+              : "bg-screen"
+          }
           // Match Material TopAppBar's 4dp icon inset on sides with an action button; pad bare field sides to 16dp.
           style={{
             paddingTop,
             paddingBottom,
             paddingStart: hasLeadingSearchControl ? 4 : 16,
             paddingEnd: hasTrailingSearchControl ? 4 : 16,
-            borderBottomWidth: props.hideBottomBorder ? 0 : undefined,
+            borderBottomWidth: props.hideBottomBorder === false ? undefined : 0,
           }}
         >
           <View className="flex-row items-center gap-1" style={{ height }}>
@@ -341,6 +430,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
             {menuView}
             {inline ? confirmButton : null}
           </View>
+          <AppBarEdgeFade />
         </View>
       ) : (
         header

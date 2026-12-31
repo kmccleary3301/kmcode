@@ -1,26 +1,24 @@
+import { Button } from "../../components/ui/Button";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
+import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
+import { serverUpdateFailureText, splitMoreInfoLink } from "@t3tools/client-runtime/state/server";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import {
-  AuthProvidersManageScope,
-  AuthOrchestrationReadScope,
-  type EnvironmentId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeOptions";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useRef, useState } from "react";
 import { View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { m } from "../../i18n/messages";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
@@ -35,6 +33,7 @@ import { ConnectionEnvironmentRow } from "../connection/ConnectionEnvironmentRow
 import { EnvironmentRoutesSection } from "./EnvironmentRoutesSection";
 import { OutdatedServerUpdateSection } from "./OutdatedServerUpdateSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
+import { ListRow } from "../../components/ui/ListRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
@@ -113,6 +112,11 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const supportUrl = managedPolicy?.supportUrl;
   // The server refuses checks and installs; say so instead of offering them.
   const updatesDenial = managedUpdatesDenial(managedPolicy, messages);
+  const parsedError = error ? splitMoreInfoLink(error) : null;
+  const updateFailure =
+    updateState.status === "failed"
+      ? splitMoreInfoLink(serverUpdateFailureText(updateState, messages))
+      : null;
 
   async function run(label: string, action: () => Promise<void>) {
     if (pendingRef.current) return;
@@ -131,7 +135,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
       const cause = squashAtomCommandFailure(result);
       setError(
         cause instanceof Error
-          ? (errorDisplayMessage(cause, m) ?? cause.message)
+          ? (errorDisplayMessage(cause, messages) ?? cause.message)
           : gt`The action could not be completed. Try again.`,
       );
     }
@@ -146,8 +150,8 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
         ? gt`Update ${{ environment: environment.environmentLabel }}?`
         : gt`Update environment?`,
       capabilities.serverSelfUpdate === "desktop-managed"
-        ? gt`Install ${{ product: "T3 Code" }} ${{ version: targetVersion }}. The desktop app will close and relaunch. Running threads may be interrupted.`
-        : gt`Install ${{ product: "T3 Code" }} ${{ version: targetVersion }}. The server will restart and reconnect. Running threads may be interrupted.`,
+        ? gt`Install ${{ product: "KM Code" }} ${{ version: targetVersion }}. The desktop app will close and relaunch. Running threads may be interrupted.`
+        : gt`Install ${{ product: "KM Code" }} ${{ version: targetVersion }}. The server will restart and reconnect. Running threads may be interrupted.`,
       [
         { text: gt`Cancel`, style: "cancel" },
         {
@@ -212,7 +216,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
         className="flex-1"
-        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerClassName="gap-6 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {!environment ? (
@@ -221,7 +225,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
           </Text>
         ) : (
           <>
-            <SettingsSection title={gt`Connection`}>
+            <SettingsSection separated title={gt`Connection`}>
               <ConnectionEnvironmentRow
                 environment={environment}
                 expanded={connectionExpanded}
@@ -229,7 +233,6 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 onReconnect={connections.onReconnectEnvironment}
                 onRemove={connections.onRemoveEnvironmentPress}
                 onSetEnabled={connections.onSetEnvironmentEnabled}
-                onSetPinned={connections.onSetEnvironmentPinned}
                 onUpdate={connections.onUpdateEnvironment}
               />
               <SettingsSwitchRow
@@ -249,17 +252,25 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 navigation.navigate("SettingsEnvironmentNew", { routeFor: environmentId })
               }
             />
+            <SettingsSection>
+              <ListRow
+                icon="person.2"
+                label={gt`Sharing & access`}
+                description={gt`Clients and pairing links`}
+                onPress={() => navigation.navigate("SettingsAccess", { scope: environmentId })}
+              />
+            </SettingsSection>
             {outdated ? (
               <OutdatedServerUpdateSection
                 environmentId={environmentId}
                 label={environment.environmentLabel}
               />
             ) : !connected ? (
-              <Text className="px-2 text-sm text-foreground-muted">
+              <Text className="px-4 text-sm text-foreground-muted">
                 <T>Connect this environment to manage it.</T>
               </Text>
             ) : !allowed ? (
-              <Text className="px-2 text-sm text-foreground-muted">
+              <Text className="px-4 text-sm text-foreground-muted">
                 {AsyncResult.isFailure(sessionResult) || session === null || !session.authenticated
                   ? sessionPermissionsUnavailableMessage(
                       {
@@ -273,15 +284,27 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                   : gt`This connection does not have permission to manage the environment.`}
               </Text>
             ) : null}
-            {error ? (
-              <Text selectable className="px-2 text-sm text-danger-foreground">
-                {error}
+            {parsedError ? (
+              <Text selectable className="px-4 text-sm text-danger-foreground">
+                {parsedError.text}
+                {parsedError.moreInfoUrl ? (
+                  <>
+                    {" "}
+                    <Text
+                      accessibilityRole="link"
+                      className="underline"
+                      onPress={() => void tryOpenExternalUrl(parsedError.moreInfoUrl!)}
+                    >
+                      {gt`More info`}
+                    </Text>
+                  </>
+                ) : null}
               </Text>
             ) : null}
-            {notice ? <Text className="px-2 text-sm text-foreground-muted">{notice}</Text> : null}
+            {notice ? <Text className="px-4 text-sm text-foreground-muted">{notice}</Text> : null}
             {config && !outdated ? (
               <>
-                <SettingsSection title="T3 Code">
+                <SettingsSection separated title="KM Code">
                   <View className="gap-1 p-4">
                     <Text className="text-base text-foreground">
                       <T>
@@ -304,9 +327,9 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                           ? gt`Restarting and reconnecting…`
                           : gt`Downloading update…`}
                       </Text>
-                    ) : updateState.status === "failed" ? (
+                    ) : updateFailure ? (
                       <Text selectable className="text-sm text-danger-foreground">
-                        {serverUpdateFailureText(updateState, messages)}
+                        {updateFailure.text}
                       </Text>
                     ) : null}
                     {checkedRelease && !updatesDenial ? (
@@ -322,10 +345,17 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       <Text className="text-sm text-foreground-muted">
                         {capabilities?.serverSelfUpdate === "desktop-managed"
                           ? gt`Update the desktop app on this machine.`
-                          : gt`Update and restart ${{ product: "T3 Code" }} on this machine.`}
+                          : gt`Update and restart ${{ product: "KM Code" }} on this machine.`}
                       </Text>
                     ) : null}
                   </View>
+                  {updateFailure?.moreInfoUrl ? (
+                    <SettingsActionRow
+                      icon="safari"
+                      label={gt`More info`}
+                      onPress={() => void tryOpenExternalUrl(updateFailure.moreInfoUrl!)}
+                    />
+                  ) : null}
                   {supportUrl ? (
                     <SettingsActionRow
                       icon="questionmark.bubble"
@@ -362,7 +392,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     />
                   ) : null}
                 </SettingsSection>
-                <SettingsSection title={gt`Providers`}>
+                <SettingsSection separated title={gt`Providers`}>
                   <SettingsActionRow
                     icon="arrow.clockwise"
                     label={gt`Refresh providers`}
@@ -396,17 +426,37 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                             <Text className="min-w-0 flex-1 text-base font-t3-medium text-foreground">
                               {provider.displayName ?? provider.driver}
                             </Text>
+                            {canUpdateEnvironmentProvider(provider) ? (
+                              <Button
+                                label={gt({ context: "verb, install an update" })`Update`}
+                                accessibilityLabel={gt`Update ${{ provider: provider.displayName ?? provider.driver }}`}
+                                size="compact"
+                                disabled={
+                                  providerUpdateBlocked ||
+                                  updatingProviders.has(provider.instanceId) ||
+                                  !canManageProviders
+                                }
+                                loading={updatingProviders.has(provider.instanceId)}
+                                onPress={() => requestProviderUpdate(provider)}
+                              />
+                            ) : null}
                           </View>
                           <Text className="text-sm text-foreground-muted">
                             {provider.versionAdvisory?.latestVersion
                               ? gt`${{
                                   version: provider.installed
                                     ? (provider.version ?? gt`Version unknown`)
-                                    : gt`Not installed`,
+                                    : provider.driver !== "acpRegistry" &&
+                                        isProviderCheckPending(provider)
+                                      ? gt`Checking…`
+                                      : gt`Not installed`,
                                 }} · Latest ${{ latest: provider.versionAdvisory.latestVersion }}`
                               : provider.installed
                                 ? (provider.version ?? gt`Version unknown`)
-                                : gt`Not installed`}
+                                : provider.driver !== "acpRegistry" &&
+                                    isProviderCheckPending(provider)
+                                  ? gt`Checking…`
+                                  : gt`Not installed`}
                           </Text>
                           {provider.updateState && provider.updateState.status !== "idle" ? (
                             <Text
@@ -444,19 +494,6 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                             </Text>
                           ) : null}
                         </View>
-                        {canUpdateEnvironmentProvider(provider) ? (
-                          <SettingsActionRow
-                            icon="arrow.up.circle"
-                            label={gt`Update ${{ provider: provider.displayName ?? provider.driver }}`}
-                            disabled={
-                              providerUpdateBlocked ||
-                              updatingProviders.has(provider.instanceId) ||
-                              !canManageProviders
-                            }
-                            loading={updatingProviders.has(provider.instanceId)}
-                            onPress={() => requestProviderUpdate(provider)}
-                          />
-                        ) : null}
                       </View>
                     ))}
                 </SettingsSection>

@@ -1,9 +1,8 @@
 import type { ComponentProps, ReactNode } from "react";
-import { Platform, Pressable, View } from "react-native";
-
-import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { View } from "react-native";
 import { cn } from "../../lib/cn";
 import { AppText } from "./AppText";
+import { RowPressable } from "./RowPressable";
 import { SymbolView } from "./AppSymbol";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 
@@ -17,7 +16,7 @@ export function NavigationRow({
   trailing,
   className,
   ...props
-}: Omit<ComponentProps<typeof Pressable>, "children"> & {
+}: Omit<ComponentProps<typeof RowPressable>, "children"> & {
   readonly title: string;
   readonly titleClassName?: string;
   readonly subtitle?: string | null;
@@ -26,14 +25,12 @@ export function NavigationRow({
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;
 }) {
-  const { themeVariables } = useAppearancePreferences();
   const { smallIconSize } = useAndroidControlSizing();
   return (
-    <Pressable
+    <RowPressable
       accessibilityRole="button"
       accessibilityLabel={[title, subtitle].filter(Boolean).join(", ")}
-      android_ripple={{ color: themeVariables["--color-subtle-strong"] }}
-      unstable_pressDelay={Platform.OS === "android" ? 50 : undefined}
+
       {...props}
       className={cn(
         "flex-row items-center gap-4 overflow-hidden bg-card px-4 py-3",
@@ -62,6 +59,6 @@ export function NavigationRow({
       ) : !props.disabled ? (
         <SymbolView name="chevron.right" size={smallIconSize} tintColorClassName="accent-chevron" />
       ) : null}
-    </Pressable>
+    </RowPressable>
   );
 }

@@ -24,16 +24,16 @@ export function ContentBand(props: ContentBandProps) {
 export function ContentStatus(props: ContentStatusProps) {
   if (props.loading) {
     return (
-      <View className="items-center gap-3 border-b border-border bg-card px-4 py-6">
+      <View className="items-center gap-3 border-b-hairline border-border-subtle bg-card px-4 py-6">
         <AppActivityIndicator size="small" />
         <Text className="text-xs text-foreground-muted">{props.detail}</Text>
       </View>
     );
   }
   return (
-    <View className="border-b border-border bg-card px-4 py-5">
+    <View className="border-b-hairline border-border-subtle bg-card px-4 py-5">
       {props.title ? (
-        <Text className="text-sm font-t3-bold text-foreground">{props.title}</Text>
+        <Text className="text-sm font-t3-medium text-foreground">{props.title}</Text>
       ) : null}
       <Text className="text-xs leading-normal text-foreground-muted">{props.detail}</Text>
     </View>

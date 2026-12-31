@@ -1,5 +1,5 @@
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -7,11 +7,9 @@ import { SelectionRow } from "../../components/ui/SelectionRow";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { shouldCheckoutNewTaskBranch } from "./new-task-context-presentation";
 import type { VcsRef } from "@t3tools/client-runtime/state/vcs";
-import {
-  AuthSourceControlWriteScope,
-  resolveEnvironmentMachineKind,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { LegendList } from "@legendapp/list/react-native";
 import {
   isAtomCommandInterrupted,
@@ -20,13 +18,18 @@ import {
 import * as Haptics from "expo-haptics";
 import { useNavigation } from "@react-navigation/native";
 import { T, useGT, useMessages, Var } from "gt-react-native";
-import { m } from "../../i18n/messages";
+
 import { useRef, useState, type ReactNode } from "react";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import { Platform, Pressable, ScrollView, View } from "react-native";
+import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
+import { RowPressable } from "../../components/ui/RowPressable";
+import { DisclosureTurn, FADE_IN, FADE_OUT } from "../../components/ui/Motion";
+import { useDisclosureLayout } from "../../components/ui/ListMotion";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -69,6 +72,7 @@ function EnvironmentPickerRow(props: {
   const gt = useGT();
   const messages = useMessages();
   const [expanded, setExpanded] = useState(false);
+  const layout = useDisclosureLayout();
   const { presentation } = useEnvironmentPresentation(props.environmentId);
   const { diagnosis, state } = useConnectionDiagnosis(props.environmentId, presentation);
   const { onReconnectEnvironment } = useRemoteConnections();
@@ -77,15 +81,24 @@ function EnvironmentPickerRow(props: {
     diagnosis?.headline ??
     (connection ? environmentStatusText({ ...connection, error: null }, messages) : gt`Offline`);
   return (
-    <View className={cn("bg-grouped-card", !props.isLast && "border-b border-border-subtle")}>
+    <Animated.View
+      layout={layout}
+      className={cn(
+        "overflow-hidden bg-raised",
+        !props.isLast && "border-b-hairline border-border-subtle",
+      )}
+    >
       <View className="flex-row items-center">
-        <Pressable
+        <RowPressable
           accessibilityRole="radio"
           accessibilityLabel={`${props.title}, ${status}`}
           accessibilityState={{ checked: props.selected }}
           disabled={props.disabled}
           onPress={props.onPress}
-          className="min-h-16 flex-1 flex-row items-center gap-3 px-4 py-3 active:bg-subtle"
+          className={cn(
+            "min-h-16 flex-1 flex-row items-center gap-3 px-4 py-3",
+            props.selected && "bg-primary/[0.08]",
+          )}
         >
           <EnvironmentMachineSymbol
             kind={resolveEnvironmentMachineKind(presentation?.serverConfig ?? null)}
@@ -104,9 +117,9 @@ function EnvironmentPickerRow(props: {
             </View>
           </View>
           {props.selected ? (
-            <SymbolView name="checkmark" size={16} tintColorClassName="accent-icon" />
+            <SymbolView name="checkmark" size={16} tintColorClassName="accent-primary-text" />
           ) : null}
-        </Pressable>
+        </RowPressable>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={
@@ -133,15 +146,13 @@ function EnvironmentPickerRow(props: {
           onPress={() => setExpanded(!expanded)}
           className="min-h-11 min-w-11 items-center justify-center active:opacity-65"
         >
-          <SymbolView
-            name={expanded ? "chevron.up" : "chevron.down"}
-            size={13}
-            tintColorClassName="accent-icon-muted"
-          />
+          <DisclosureTurn expanded={expanded} to={180}>
+            <SymbolView name="chevron.down" size={13} tintColorClassName="accent-icon-muted" />
+          </DisclosureTurn>
         </Pressable>
       </View>
       {expanded ? (
-        <View className="gap-3 px-4 pb-4">
+        <Animated.View entering={FADE_IN} exiting={FADE_OUT} className="gap-3 px-4 pb-4">
           {diagnosis ? (
             <ConnectionDiagnosisDetails hostLabel={props.title} diagnosis={diagnosis} />
           ) : (
@@ -160,9 +171,9 @@ function EnvironmentPickerRow(props: {
               onPress={() => onReconnectEnvironment(props.environmentId)}
             />
           ) : null}
-        </View>
+        </Animated.View>
       ) : null}
-    </View>
+    </Animated.View>
   );
 }
 
@@ -192,17 +203,7 @@ function ToggleRow(props: {
 }
 
 function PickerSurface(props: { readonly children: ReactNode }) {
-  return (
-    <View
-      className={
-        Platform.OS === "android"
-          ? "overflow-hidden rounded-[28px] bg-grouped-card"
-          : "overflow-hidden rounded-2xl bg-grouped-card"
-      }
-    >
-      {props.children}
-    </View>
-  );
+  return <RaisedSurface className="overflow-hidden">{props.children}</RaisedSurface>;
 }
 
 export function NewTaskEnvironmentPickerRouteScreen() {
@@ -255,15 +256,17 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           {pinnedEnvironments.length > 0 ? (
             <>
               <View className="gap-2">
-                <Text className="px-1 text-xs font-t3-bold uppercase text-foreground-muted">
-                  <T context="section heading for pinned environments">Pinned</T>
+                <Text className="px-1 text-sm font-t3-medium text-foreground-muted">
+                  {gt({ context: "section heading for pinned environments" })`Pinned`}
                 </Text>
                 {renderRows(pinnedEnvironments)}
               </View>
               {otherEnvironments.length > 0 ? (
                 <View className="gap-2">
-                  <Text className="px-1 text-xs font-t3-bold uppercase text-foreground-muted">
-                    <T context="section heading for unpinned environments">Other environments</T>
+                  <Text className="px-1 text-sm font-t3-medium text-foreground-muted">
+                    {gt({
+                      context: "section heading for unpinned environments",
+                    })`Other environments`}
                   </Text>
                   {renderRows(otherEnvironments)}
                 </View>
@@ -279,6 +282,7 @@ export function NewTaskEnvironmentPickerRouteScreen() {
 }
 
 export function NewTaskBranchPickerRouteScreen() {
+  const m = useMessages();
   const gt = useGT();
   const flow = useNewTaskFlow();
   const canWriteSourceControl = useEnvironmentScope(
@@ -344,7 +348,9 @@ export function NewTaskBranchPickerRouteScreen() {
         const error = squashAtomCommandFailure(result);
         Dialog.alert(
           gt`Could not switch branch`,
-          errorDisplayMessage(error, m) ?? gt`The branch could not be checked out.`,
+          gitCommandErrorDetail(error) ??
+            errorDisplayMessage(error, m) ??
+            gt`The branch could not be checked out.`,
         );
       }
       return;
@@ -548,7 +554,7 @@ export function BranchPickerScreen(props: {
       isLast={index === props.branches.length - 1}
       onPress={() => props.onSelect(item)}
       selected={selectedBranchName === item.name}
-      subtitle={branchBadgeLabel({ branch: item, project: props.project }, m)?.toUpperCase()}
+      subtitle={branchBadgeLabel({ branch: item, project: props.project }, m) ?? undefined}
       title={item.name}
     />
   );
@@ -557,7 +563,7 @@ export function BranchPickerScreen(props: {
     <View
       className={cn(
         "mb-3 overflow-hidden",
-        Platform.OS === "android" ? "rounded-[28px]" : "rounded-2xl",
+        Platform.OS === "android" ? "rounded-[20px]" : "rounded-2xl",
       )}
     >
       <ToggleRow
@@ -639,7 +645,7 @@ export function BranchPickerScreen(props: {
         onBack={() => navigation.goBack()}
         search={search}
       />
-      <ScreenContent>{branchContent}</ScreenContent>
+      <ScreenContent avoidsKeyboard>{branchContent}</ScreenContent>
     </View>
   );
 }

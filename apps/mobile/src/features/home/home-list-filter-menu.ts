@@ -1,13 +1,14 @@
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
-import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 
-import { msg } from "gt-react-native";
+import { mFallback, msg } from "gt-react-native";
 
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { WorkspaceEnvironment } from "../../state/workspaceModel";
 
 export interface HomeListFilterMenuEnvironment {
@@ -54,7 +55,7 @@ export function buildHomeListFilterMenuItems(
     readonly onProjectChange: (projectKey: string | null) => void;
     readonly onSelectThreads?: () => void;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mFallback,
 ): AppBarMenuItem[] {
   const items: AppBarMenuItem[] = [
     ...(props.onSelectThreads
@@ -70,6 +71,7 @@ export function buildHomeListFilterMenuItems(
     {
       id: "environment",
       title: resolve(msg({ context: "filter menu heading" })`Environment`),
+      icon: "server.rack",
       items: [
         {
           id: "all-environments",
@@ -92,6 +94,7 @@ export function buildHomeListFilterMenuItems(
     items.push({
       id: "project",
       title: resolve(msg({ context: "filter menu heading" })`Project`),
+      icon: "folder",
       items: [
         {
           id: "project:all",

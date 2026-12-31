@@ -1,7 +1,7 @@
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -60,10 +60,10 @@ export function SettingsFollowUpRouteScreen() {
       contentInsetAdjustmentBehavior="automatic"
       showsVerticalScrollIndicator={false}
       className="flex-1"
-      contentContainerClassName="gap-6 px-5 pt-4"
+      contentContainerClassName="gap-6 px-4 pt-3"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
     >
-      <View className="gap-3">
+      <View className="gap-2">
         <SettingsSection title={gt`While the agent is running`}>
           {FOLLOW_UP_OPTIONS.map((option, index) => (
             <SettingsChoiceRow
@@ -79,7 +79,7 @@ export function SettingsFollowUpRouteScreen() {
             />
           ))}
         </SettingsSection>
-        <Text className="px-2 text-sm text-foreground-muted">
+        <Text className="px-4 text-sm text-foreground-muted">
           <T>
             Long-press the send button to use the other option for a single message. With a hardware
             keyboard, hold <Var>{Platform.OS === "android" ? "Ctrl" : "Command"}</Var> while

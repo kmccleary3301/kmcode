@@ -1,11 +1,12 @@
+import { RowSeparator } from "../../components/ui/ListRowLayout";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { T, useGT, plural, part } from "gt-react-native";
+import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import * as Dialog from "../../components/ui/Dialog";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
@@ -15,15 +16,19 @@ import {
   deriveProjectGroupLabel,
   type ProjectGroup,
 } from "@t3tools/client-runtime/state/project-grouping";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  type EnvironmentProject,
+  shellSnapshotSequence,
+} from "@t3tools/client-runtime/state/shell";
 import { useNavigation } from "@react-navigation/native";
 import { useRef, useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { projectEnvironment } from "../../state/projects";
-import { useThreadShells } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentShell } from "../../state/shell";
+import { environmentThreadShells } from "../../state/threads";
 import {
   clearComposerDraft,
   composerDraftsAtom,
@@ -39,15 +44,17 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
+import { ListRow } from "../../components/ui/ListRow";
+import { EmptyState } from "../../components/ui/EmptyState";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { leaveSettingsPage } from "./settings-navigation";
+import { useHardwareBack } from "../../lib/backHandler";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { DEFAULT_SETTINGS_PAGE } from "../layout/workspace/workspace-tab-navigation";
 import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
-import { m } from "../../i18n/messages";
 
 export function SettingsProjectOverviewRouteScreen() {
   const gt = useGT();
@@ -73,15 +80,24 @@ export function SettingsProjectOverviewRouteScreen() {
     selectProject,
     getSelectedProjectKey,
   } = useSettingsEnvironmentFilter();
+  // Opened from the list on this page. The filter would keep every other page on the project too.
+  const [openedKey, setOpenedKey] = useState<string | null>(null);
   // The filter can move to another project while a removal is still running.
   const finishProjectRemoval = (projectKey: string | null) => {
-    if (getSelectedProjectKey() !== projectKey) return;
+    setOpenedKey((current) => (current === projectKey ? null : current));
+    if (projectKey === null || getSelectedProjectKey() !== projectKey) return;
     if (navigation.isFocused())
       leaveSettingsPage(navigation, workspaceHasColumns(), DEFAULT_SETTINGS_PAGE);
     // Otherwise the filter keeps pointing at the removed project as an unavailable one.
     selectProject(null);
   };
-  const group = projectGroups.find((entry) => entry.key === selectedProjectKey);
+  const projectKey = selectedProjectKey ?? openedKey;
+  const closeOpened = () => setOpenedKey(null);
+  useHardwareBack(selectedProjectKey === null && openedKey !== null, () => {
+    closeOpened();
+    return true;
+  });
+  const group = projectGroups.find((entry) => entry.key === projectKey);
   const selectedEnvironmentIds = new Set(selectedTargets.map((entry) => entry.environmentId));
   const members =
     group?.members
@@ -89,20 +105,23 @@ export function SettingsProjectOverviewRouteScreen() {
       .filter((project) => selectedEnvironmentIds.has(project.environmentId)) ?? [];
 
   return (
-    <SettingsScreen title={gt`Projects`} menus={[environmentMenu]}>
+    <SettingsScreen
+      title={gt`Projects`}
+      menus={[environmentMenu]}
+      onBack={selectedProjectKey === null && openedKey !== null ? closeOpened : undefined}
+    >
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className="flex-1"
-        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerClassName="gap-6 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        {selectedProjectKey === null ? (
-          <Text className="px-2 text-base text-foreground-muted">
-            <T>Choose a project with the filter above to manage its name, checkouts and removal.</T>
-          </Text>
+        {projectKey === null ? (
+          <ProjectList groups={projectGroups} onSelect={setOpenedKey} />
         ) : !group || members.length === 0 ? (
-          <Text className="px-2 text-base text-foreground-muted">
+          <Text className="px-4 text-base text-foreground-muted">
             <T>
               This project has no checkout on the selected connected environments. Change the filter
               above.
@@ -110,7 +129,7 @@ export function SettingsProjectOverviewRouteScreen() {
           </Text>
         ) : (
           <ProjectOverviewContent
-            key={`${selectedProjectKey}:${members.map((member) => member.id).join(",")}`}
+            key={`${projectKey}:${members.map((member) => member.id).join(",")}`}
             members={members}
             group={group}
             connectedTargets={availableTargets}
@@ -120,12 +139,55 @@ export function SettingsProjectOverviewRouteScreen() {
             setIsRemoving={setIsRemoving}
             startRemoval={startRemoval}
             finishRemoval={finishRemoval}
-            projectKey={selectedProjectKey}
+            projectKey={projectKey}
             onProjectRemoved={finishProjectRemoval}
           />
         )}
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+function ProjectList(props: {
+  readonly groups: readonly ProjectGroup[];
+  readonly onSelect: (projectKey: string) => void;
+}) {
+  const gt = useGT();
+  if (props.groups.length === 0) {
+    return (
+      <EmptyState
+        title={gt`No projects yet`}
+        detail={gt`Add a project when you start a new thread.`}
+      />
+    );
+  }
+  return (
+    <SettingsSection separated>
+      {props.groups.map((group) => {
+        const members = group.members.map((member) => member.project);
+        const representative = members[0]!;
+        return (
+          <ListRow
+            key={group.key}
+            leading={
+              <ProjectFavicon
+                environmentId={representative.environmentId}
+                projectTitle={representative.title}
+                workspaceRoot={representative.workspaceRoot}
+                faviconPath={representative.faviconPath}
+                projectIcon={representative.projectIcon}
+                size={24}
+              />
+            }
+            label={deriveProjectGroupLabel({ groupKey: group.key, representative, members })}
+            description={representative.workspaceRoot}
+            oneLine
+            detail={members.length > 1 ? String(members.length) : undefined}
+            onPress={() => props.onSelect(group.key)}
+          />
+        );
+      })}
+    </SettingsSection>
   );
 }
 
@@ -143,6 +205,7 @@ function ProjectOverviewContent(props: {
   readonly projectKey: string | null;
   readonly onProjectRemoved: (projectKey: string | null) => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const { isRemoving, setIsRemoving, startRemoval, finishRemoval } = props;
   const representative = props.members[0]!;
@@ -153,7 +216,6 @@ function ProjectOverviewContent(props: {
   });
   const [draftName, setDraftName] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const threads = useThreadShells();
   const allMembers = props.group.members.map((member) => member.project);
   const removableEnvironments = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
   const canRemoveGroup = props.members.every((member) =>
@@ -235,6 +297,7 @@ function ProjectOverviewContent(props: {
   const removeMembers = (members: readonly EnvironmentProject[]) => {
     if (!checkRemovalAccess(members) || !startRemoval()) return;
     const projectKey = props.projectKey;
+    const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
     const plan = planProjectRemoval(
       {
         members: members.map((member) => ({
@@ -248,6 +311,10 @@ function ProjectOverviewContent(props: {
         displayName,
         threads,
         unloadedThreadCount: readUnloadedThreadCount(members, threads),
+        snapshotSequence: (environmentId) =>
+          shellSnapshotSequence(
+            appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)),
+          ),
       },
       m,
     );
@@ -265,7 +332,11 @@ function ProjectOverviewContent(props: {
             if (!checkRemovalAccess([member])) return;
             const result = await deleteProject({
               environmentId: member.environmentId,
-              input: { projectId: member.id, force: true },
+              input: {
+                projectId: member.id,
+                force: true,
+                ...plan.confirmedThreads(member),
+              },
             });
             if (result._tag === "Failure") {
               if (!isAtomCommandInterrupted(result)) {
@@ -354,7 +425,7 @@ function ProjectOverviewContent(props: {
           <View className="flex-row items-center gap-3">
             <AppTextInput
               accessibilityLabel={gt`Project name`}
-              className="min-h-11 min-w-0 flex-1 rounded-xl border-continuous bg-card px-3 text-base text-foreground"
+              className="min-w-0 flex-1"
               value={draftName ?? displayName}
               onChangeText={setDraftName}
               onSubmitEditing={saveName}
@@ -374,7 +445,7 @@ function ProjectOverviewContent(props: {
       </SettingsSection>
 
       {canOrganize ? (
-        <SettingsSection title={gt`Organize`}>
+        <SettingsSection separated title={gt`Organize`}>
           <SettingsSwitchRow
             icon="pin"
             label={gt({ context: "verb, keep the project at the top" })`Pin`}
@@ -407,10 +478,8 @@ function ProjectOverviewContent(props: {
             (entry) => entry.environmentId === member.environmentId,
           );
           return (
-            <View
-              key={`${member.environmentId}:${member.id}`}
-              className={index === 0 ? "gap-1 p-4" : "gap-1 border-t border-border-subtle p-4"}
-            >
+            <View key={`${member.environmentId}:${member.id}`} className="gap-1 p-4">
+              {index > 0 ? <RowSeparator /> : null}
               <Text
                 className={
                   Platform.OS === "android"
@@ -495,16 +564,13 @@ function RemoveCheckoutAction(props: {
   const gt = useGT();
   const canRemove = useEnvironmentScope(props.member.environmentId, AuthOrchestrationOperateScope);
   return (
-    <Pressable
-      accessibilityRole="button"
+    <Button
+      label={gt`Remove checkout`}
       accessibilityLabel={gt`Remove checkout ${{ path: props.member.workspaceRoot }}`}
+      tone="danger"
+      size="compact"
       disabled={props.disabled || !canRemove}
       onPress={props.onPress}
-      className="self-start rounded-full border border-border bg-card px-3 py-1.5 disabled:opacity-40"
-    >
-      <Text className="font-t3-medium text-xs text-danger-foreground">
-        <T>Remove checkout</T>
-      </Text>
-    </Pressable>
+    />
   );
 }

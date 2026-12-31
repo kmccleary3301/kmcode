@@ -1,15 +1,16 @@
 import { type KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
-import { DEFAULT_TERMINAL_ID, type ProjectScript } from "@t3tools/contracts";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import { DEFAULT_TERMINAL_ID } from "@t3tools/contracts/terminal";
 import { fileBasename, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
 import { nextTerminalId } from "@t3tools/shared/terminalLabels";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
-import { msg } from "gt-react-native";
+import { mFallback, msg } from "gt-react-native";
 
 import type { AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 
@@ -47,7 +48,7 @@ export function getTerminalStatusLabel(
     readonly status: TerminalMenuSession["status"];
     readonly hasRunningSubprocess?: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mFallback,
 ): string {
   if (input.status === "running") {
     return input.hasRunningSubprocess
@@ -89,7 +90,7 @@ export function buildTerminalMenuSessions(
     readonly workspaceRoot: string | null;
     readonly currentSession?: TerminalMenuSession | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mFallback,
 ): ReadonlyArray<TerminalMenuSession> {
   const sessionsById = new Map<string, TerminalMenuSession>();
 
@@ -180,7 +181,7 @@ export interface ThreadTerminalMenuInput {
 
 export function buildThreadTerminalMenu(
   props: ThreadTerminalMenuInput,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mFallback,
 ): AppBarMenu | null {
   if (!props.canOpenTerminal) return null;
   const terminalItems: AppBarMenuItem[] = [
@@ -206,31 +207,18 @@ export function buildThreadTerminalMenu(
       id: "terminal-new",
       title: resolve(msg("Open new terminal")),
       icon: "plus",
-      subtitle: resolve(msg("Start another shell for this thread")),
       disabled: !props.canOperateTerminal,
       onPress: props.onOpenNewTerminal,
     },
   ];
-  const scriptItems: AppBarMenuItem[] =
-    props.projectScripts.length > 0
-      ? props.projectScripts.map((script) => ({
-          id: `script-${script.id}`,
-          title: projectScriptMenuLabel(script, resolve),
-          icon: projectScriptMenuIcon(script.icon),
-          subtitle: script.command,
-          disabled: !props.canOperateTerminal,
-          onPress: () => void props.onRunProjectScript(script),
-        }))
-      : [
-          {
-            id: "script-none",
-            title: resolve(msg("No project scripts")),
-            icon: "play",
-            subtitle: resolve(msg("This project has no saved scripts yet")),
-            disabled: true,
-            onPress: () => {},
-          },
-        ];
+  const scriptItems: AppBarMenuItem[] = props.projectScripts.map((script) => ({
+    id: `script-${script.id}`,
+    title: projectScriptMenuLabel(script, resolve),
+    icon: projectScriptMenuIcon(script.icon),
+    subtitle: script.command,
+    disabled: !props.canOperateTerminal,
+    onPress: () => void props.onRunProjectScript(script),
+  }));
   return {
     title: resolve(msg("Terminal")),
     icon: "terminal",
@@ -241,11 +229,7 @@ export function buildThreadTerminalMenu(
         inline: true,
         items: terminalItems,
       },
-      {
-        id: "scripts",
-        inline: true,
-        items: scriptItems,
-      },
+      ...(scriptItems.length > 0 ? [{ id: "scripts", inline: true, items: scriptItems }] : []),
     ],
   };
 }

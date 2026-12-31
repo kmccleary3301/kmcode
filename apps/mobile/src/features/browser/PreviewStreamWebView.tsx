@@ -12,7 +12,8 @@ import {
   type PreviewStreamInput,
   type PreviewStreamSelectMenu,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
-import type { EnvironmentId, PreviewStreamHostSetup } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewStreamHostSetup } from "@t3tools/contracts/preview";
 import {
   useEffectEvent,
   useImperativeHandle,
@@ -21,17 +22,18 @@ import {
   useState,
   type Ref,
 } from "react";
-import { msg, useGT, useMessages } from "gt-react-native";
-import { Platform, Pressable, TextInput, View } from "react-native";
+import { type M, getMessages, msg, useGT, useMessages } from "gt-react-native";
+import { Platform, Pressable, View } from "react-native";
 import { LegendList } from "@legendapp/list/react-native";
 import { WebView } from "react-native-webview";
 import * as Clipboard from "expo-clipboard";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 
-import { AppText } from "../../components/ui/AppText";
+import { AppText, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { Sheet } from "../../components/ui/Sheet";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { PdfPreview } from "../../components/PdfPreview";
-import { m } from "../../i18n/messages";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import { removeDocumentPickerCacheFiles } from "../../lib/composerImages";
 import { beginForegroundHandoff } from "../../lib/foreground-handoff";
@@ -99,13 +101,16 @@ async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean)
       body,
       credentials: chooser.credentials ? "include" : "omit",
     });
-    if (!response.ok) throw new Error((await response.text()) || m(msg("The upload was refused.")));
+    if (!response.ok)
+      throw new Error(
+        (await response.text()) || (await getMessages())(msg("The upload was refused.")),
+      );
   } finally {
     await removeDocumentPickerCacheFiles(stagedUris);
   }
 }
 
-function offerDownload(download: PreviewStreamDownload) {
+function offerDownload(download: PreviewStreamDownload, m: M) {
   Dialog.alert(m(msg`Downloaded ${{ fileName: download.fileName }}`), undefined, [
     { text: m(msg("Not now")), style: "cancel" },
     {
@@ -287,8 +292,10 @@ function PreviewStreamDocumentView({
         () => setFileChooser((current) => (current === chooser ? null : current)),
         (cause: unknown) =>
           Dialog.alert(
-            m(msg("Could not send the files to the page")),
-            cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : undefined,
+            messages(msg("Could not send the files to the page")),
+            cause instanceof Error
+              ? (errorDisplayMessage(cause, messages) ?? cause.message)
+              : undefined,
           ),
       )
       .finally(() => setUploadingChooser((current) => (current === chooser ? null : current)));
@@ -305,7 +312,7 @@ function PreviewStreamDocumentView({
       (text) => {
         if (text) command({ type: "text", text });
       },
-      () => Dialog.alert(m(msg("Could not read the clipboard"))),
+      () => Dialog.alert(messages(msg("Could not read the clipboard"))),
     );
   const clearBootstrapTimer = () => {
     if (bootstrapTimer.current === null) return;
@@ -326,7 +333,7 @@ function PreviewStreamDocumentView({
     setStatus("error");
   };
   const bootstrapTimedOut = useEffectEvent(() =>
-    fail(m(msg("Browser viewer could not start. Reconnect to try again."))),
+    fail(messages(msg("Browser viewer could not start. Reconnect to try again."))),
   );
   const streamEnded = useEffectEvent(() => {
     onStreamingChange?.(false);
@@ -362,7 +369,7 @@ function PreviewStreamDocumentView({
   }));
   const processTerminated = () => {
     if (!active.current || failed.current) return;
-    if (!onRecoverProcess()) fail(m(msg("Browser viewer stopped. Reconnect to try again.")));
+    if (!onRecoverProcess()) fail(messages(msg("Browser viewer stopped. Reconnect to try again.")));
   };
   return (
     <View className="flex-1" style={{ backgroundColor: background }}>
@@ -400,8 +407,12 @@ function PreviewStreamDocumentView({
           allowsPictureInPictureMediaPlayback
           mediaPlaybackRequiresUserAction={false}
           style={{ flex: 1, backgroundColor: background }}
-          onError={() => fail(m(msg("Browser viewer could not load. Reconnect to try again.")))}
-          onHttpError={() => fail(m(msg("Browser viewer could not load. Reconnect to try again.")))}
+          onError={() =>
+            fail(messages(msg("Browser viewer could not load. Reconnect to try again.")))
+          }
+          onHttpError={() =>
+            fail(messages(msg("Browser viewer could not load. Reconnect to try again.")))
+          }
           onContentProcessDidTerminate={processTerminated}
           onRenderProcessGone={processTerminated}
           onShouldStartLoadWithRequest={(request) =>
@@ -425,18 +436,20 @@ function PreviewStreamDocumentView({
               case "unauthorized":
                 if (!onUnauthorized()) {
                   fail(
-                    m(msg("This session can't open the browser stream. Reconnect to try again.")),
+                    messages(
+                      msg("This session can't open the browser stream. Reconnect to try again."),
+                    ),
                   );
                 }
                 return;
               case "gone":
                 setGone(true);
-                fail(m(msg("This tab was closed.")));
+                fail(messages(msg("This tab was closed.")));
                 onGone?.();
                 return;
               case "hostSetup":
                 setHostSetup({ need: message.need, command: message.command });
-                fail(previewStreamHostSetupMessage(message, m));
+                fail(previewStreamHostSetupMessage(message, messages));
                 return;
               case "viewport":
                 onViewport?.(message);
@@ -445,10 +458,10 @@ function PreviewStreamDocumentView({
                 onScrollDirection?.(message.direction);
                 return;
               case "clipboard":
-                void Clipboard.setStringAsync(message.text).catch(() => undefined);
+                copyTextWithHaptic(message.text);
                 return;
               case "download":
-                offerDownload(message);
+                offerDownload(message, messages);
                 return;
               case "fileChooser":
                 setFileChooser(message.chooser);
@@ -462,7 +475,7 @@ function PreviewStreamDocumentView({
               case "status":
                 if (message.status !== "connecting") clearBootstrapTimer();
                 if (message.status === "error") {
-                  fail(message.detail ?? m(msg("Browser stream failed.")));
+                  fail(message.detail ?? messages(msg("Browser stream failed.")));
                   return;
                 }
                 setStatus(message.status);
@@ -484,14 +497,14 @@ function PreviewStreamDocumentView({
         ) : null}
       </View>
       {!compact && fileChooser && control?.controller === "you" ? (
-        <View className="absolute inset-x-3 top-16 gap-3 rounded-xl border border-secondary-border bg-secondary p-4">
-          <AppText className="text-sm text-secondary-foreground">
+        <RaisedSurface floating className="absolute inset-x-3 top-16 gap-3 p-4">
+          <AppText className="text-sm text-foreground">
             {fileChooser.multiple ? gt`The page asks for files.` : gt`The page asks for a file.`}
           </AppText>
           <View className="flex-row justify-end gap-3">
             <Button
               label={gt`Cancel`}
-              tone="text"
+              tone="quiet"
               disabled={fileChooserBusy}
               onPress={() => answerFileChooser(false)}
             />
@@ -502,7 +515,7 @@ function PreviewStreamDocumentView({
               onPress={() => answerFileChooser(true)}
             />
           </View>
-        </View>
+        </RaisedSurface>
       ) : null}
       {!compact && selectMenu && control?.controller === "you" ? (
         <Sheet
@@ -539,16 +552,13 @@ function PreviewStreamDocumentView({
         </Sheet>
       ) : null}
       {!compact && control?.dialog ? (
-        <View className="absolute inset-x-3 top-16 gap-3 rounded-xl border border-secondary-border bg-secondary p-4">
-          <AppText className="text-sm text-secondary-foreground">{control.dialog.message}</AppText>
+        <RaisedSurface floating className="absolute inset-x-3 top-16 gap-3 p-4">
+          <AppText className="text-sm text-foreground">{control.dialog.message}</AppText>
           {control.controller === "you" ? (
             <>
               {control.dialog.type === "prompt" ? (
                 <TextInput
                   accessibilityLabel={gt`Dialog response`}
-                  className="rounded-lg border border-input-border bg-input px-3 py-2 text-foreground"
-                  placeholderTextColorClassName="accent-placeholder"
-                  selectionColorClassName="accent-focus/32"
                   value={promptText}
                   onChangeText={setPromptText}
                 />
@@ -559,10 +569,7 @@ function PreviewStreamDocumentView({
                     accessibilityLabel={gt`Username`}
                     autoCapitalize="none"
                     autoCorrect={false}
-                    className="min-h-[48px] rounded-lg border border-input-border bg-input px-3 py-2 text-foreground android:min-h-[50px]"
                     placeholder={gt`Username`}
-                    placeholderTextColorClassName="accent-placeholder"
-                    selectionColorClassName="accent-focus/32"
                     value={promptText}
                     onChangeText={setPromptText}
                   />
@@ -571,10 +578,7 @@ function PreviewStreamDocumentView({
                     autoCapitalize="none"
                     autoCorrect={false}
                     secureTextEntry
-                    className="min-h-[48px] rounded-lg border border-input-border bg-input px-3 py-2 text-foreground android:min-h-[50px]"
                     placeholder={gt`Password`}
-                    placeholderTextColorClassName="accent-placeholder"
-                    selectionColorClassName="accent-focus/32"
                     value={password}
                     onChangeText={setPassword}
                   />
@@ -583,7 +587,7 @@ function PreviewStreamDocumentView({
               <View className="flex-row justify-end gap-3">
                 <Button
                   label={gt({ context: "rejects a page dialog" })`Dismiss`}
-                  tone="text"
+                  tone="quiet"
                   onPress={() =>
                     command({
                       type: "dialog",
@@ -617,7 +621,7 @@ function PreviewStreamDocumentView({
               {gt`Take control to respond.`}
             </AppText>
           )}
-        </View>
+        </RaisedSurface>
       ) : null}
       {status !== "streaming" ? (
         <View
@@ -637,12 +641,12 @@ function PreviewStreamDocumentView({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={gt`Copy ${{ command: hostSetup.command }}`}
-              className="w-full flex-row items-center gap-2 rounded-xl border border-secondary-border bg-secondary px-4 py-3"
+              className="w-full flex-row items-center gap-2 rounded-2xl bg-subtle px-4 py-3"
               onPress={() => {
-                void Clipboard.setStringAsync(hostSetup.command).catch(() => undefined);
+                copyTextWithHaptic(hostSetup.command);
               }}
             >
-              <AppText selectable className="flex-1 font-mono text-sm text-secondary-foreground">
+              <AppText selectable className="flex-1 font-mono text-sm text-foreground">
                 {hostSetup.command}
               </AppText>
               <AppText className="text-xs text-foreground-muted">

@@ -1,5 +1,5 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -14,6 +14,7 @@ import { issueCommandError, useIssueAccess } from "./issuePresentation";
 type IssueEditParams = IssueParams & { readonly field: "title" | "body" };
 
 export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
+  const m = useMessages();
   const params = route.params;
   const gt = useGT();
   const navigation = useNavigation();
@@ -42,6 +43,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
         ...target,
         input: { ...target.input, ...(isTitle ? { title: value.trim() } : { body: value }) },
       }),
+      m,
     );
     inFlight.current = false;
     setBusy(false);
@@ -74,17 +76,12 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
         autoFocus
         accessibilityLabel={isTitle ? gt`Issue title` : gt`Issue description`}
         placeholder={isTitle ? gt({ context: "issue title field" })`Title` : gt`Write in Markdown…`}
-        placeholderTextColorClassName="accent-foreground-muted"
         maxLength={isTitle ? 1024 : 65536}
         value={value}
         onChangeText={setDraft}
         returnKeyType={isTitle ? "done" : undefined}
         onSubmitEditing={isTitle ? () => void save() : undefined}
-        className={
-          isTitle
-            ? "min-h-12 rounded-[20px] bg-grouped-card px-4 text-base text-foreground"
-            : "min-h-48 rounded-[20px] bg-grouped-card p-4 text-base text-foreground"
-        }
+        className={isTitle ? undefined : "min-h-48"}
         style={isTitle ? undefined : { textAlignVertical: "top" }}
       />
       {detail && !allowed ? (

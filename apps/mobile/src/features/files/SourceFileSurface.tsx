@@ -1,8 +1,8 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
-import { T, useGT } from "gt-react-native";
+import { useGT } from "gt-react-native";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ComponentType } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
@@ -186,15 +186,14 @@ function useSourceFileModel(props: SourceFileSurfaceProps) {
 }
 
 function SourceHighlightStatusView(props: { readonly status: SourceHighlightStatus }) {
+  const gt = useGT();
   if (props.status === "highlighting") {
     return <LoadingStrip />;
   }
   if (props.status === "error") {
     return (
-      <View className="border-b border-border bg-card px-4 py-2">
-        <Text className="text-2xs font-t3-medium uppercase text-foreground-muted">
-          <T>Plain text</T>
-        </Text>
+      <View className="border-b-hairline border-border-subtle bg-card px-4 py-2">
+        <Text className="text-2xs font-t3-medium text-foreground-muted">{gt`Plain text`}</Text>
       </View>
     );
   }
@@ -225,7 +224,7 @@ function NativeSourceFileSurface(
   const columnMetrics = useNativeColumnLayoutMetrics();
   const safeArea = columnMetrics?.safeArea ?? insets;
   const { codeSurface, codeWordBreak, nativeSourceStyle } = useAppearanceCodeSurface();
-  const { themeAppearance, themeId } = useAppearancePreferences();
+  const { themeAppearance } = useAppearancePreferences();
   const appTheme = useUniwindTheme();
   const { width: viewportWidth } = useWindowDimensions();
   const { rowsJson, status, targetIndex, tokens } = useSourceFileModel(props);
@@ -235,14 +234,16 @@ function NativeSourceFileSurface(
   const selectedRowIdsJson = JSON.stringify(
     hasSelection ? selectedRowIds : targetIndex === null ? [] : [nativeSourceRowId(targetIndex)],
   );
-  const themeJson = JSON.stringify(createNativeReviewDiffTheme(themeAppearance, themeId, appTheme));
+  const themeJson = JSON.stringify(
+    createNativeReviewDiffTheme(themeAppearance, appTheme, props.embedded ? "card" : "screen"),
+  );
   const styleJson = JSON.stringify(nativeSourceStyle);
   const contentWidth = codeWordBreak
     ? Math.max(240, viewportWidth - codeSurface.gutterWidth - 24)
     : NATIVE_SOURCE_CONTENT_WIDTH;
 
   return (
-    <View className="relative flex-1 bg-sheet">
+    <View className="relative flex-1">
       <SourceHighlightStatusView status={status} />
       <NativeView
         collapsable={false}
@@ -277,6 +278,7 @@ function NativeSourceFileSurface(
 }
 
 function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
+  const gt = useGT();
   const usesAutomaticInsets = Platform.OS === "ios" && !props.embedded;
   const insets = useSafeAreaInsets();
   const appTheme = useUniwindTheme();
@@ -391,6 +393,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
           fontSize: codeSurface.fontSize,
           rowHeight: codeSurface.rowHeight,
           wordBreak: codeWordBreak,
+          longLineNote: gt`This line is too long for screen readers. Disable line wrapping to read it.`,
         }),
       }}
       originWhitelist={["*"]}
@@ -452,7 +455,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
   );
 
   return (
-    <View className="relative flex-1 bg-sheet">
+    <View className="relative flex-1">
       {usesWebSelection ? null : <SourceHighlightStatusView status={status} />}
       {usesLineList ? (
         codeWordBreak ? (

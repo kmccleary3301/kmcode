@@ -1,3 +1,4 @@
+import { RowSeparator } from "../../components/ui/ListRowLayout";
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -5,17 +6,22 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Platform, Pressable, ScrollView, View } from "react-native";
+import { Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { AppBar } from "../../components/ui/AppBar";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
+import { RowPressable } from "../../components/ui/RowPressable";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
+import { cn } from "../../lib/cn";
 import { useProject, useProjects } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
@@ -51,7 +57,7 @@ export function MissingWorkspaceCard({
     });
 
   return (
-    <View className="mb-2 gap-2 rounded-2xl border border-warning-border bg-warning p-3">
+    <View className="mb-2 gap-2 rounded-2xl bg-warning p-3">
       <Text accessibilityRole="alert" className="font-t3-medium text-warning-foreground">
         <T>Workspace folder missing</T>
       </Text>
@@ -70,7 +76,9 @@ export function MissingWorkspaceCard({
               )
             }
           />
-          <Button label={gt`Continue without project`} onPress={() => open("scratch")} />
+          {thread.lineage.sideChat !== true ? (
+            <Button label={gt`Continue without project`} onPress={() => open("scratch")} />
+          ) : null}
         </View>
       ) : null}
       <Button
@@ -152,45 +160,77 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
         </View>
       ) : null}
       {mode === "project" ? (
-        <View className="gap-2">
-          {projects.map((project) => (
-            <Pressable
+        <RaisedSurface className="overflow-hidden">
+          {projects.map((project, index) => (
+            <RowPressable
               key={project.id}
               accessibilityRole="radio"
-              accessibilityState={{ checked: selection === project.id }}
+              accessibilityLabel={`${project.title}, ${project.workspaceRoot}`}
+              accessibilityState={{ checked: selection === project.id, disabled: pending }}
               disabled={pending}
               onPress={() => setSelection(project.id)}
-              className={
-                selection === project.id
-                  ? "rounded-xl border border-primary bg-subtle p-3"
-                  : "rounded-xl border border-subtle-strong p-3"
-              }
+              className={cn(
+                "min-h-16 flex-row items-center gap-3 bg-raised px-4 py-3",
+                selection === project.id && "bg-primary/[0.08]",
+              )}
             >
-              <Text className="font-t3-medium">{project.title}</Text>
-              <Text className="font-mono text-xs text-foreground-secondary">
-                {project.workspaceRoot}
-              </Text>
-            </Pressable>
+              {index > 0 ? <RowSeparator /> : null}
+              <View className="min-w-0 flex-1 gap-1">
+                <View className="flex-row items-center gap-2">
+                  <ProjectFavicon
+                    environmentId={project.environmentId}
+                    faviconPath={project.faviconPath}
+                    projectIcon={project.projectIcon}
+                    projectTitle={project.title}
+                    size={18}
+                    workspaceRoot={project.workspaceRoot}
+                  />
+                  <Text className="min-w-0 flex-1 font-t3-medium" numberOfLines={1}>
+                    {project.title}
+                  </Text>
+                </View>
+                <Text className="font-mono text-xs text-foreground-secondary" numberOfLines={2}>
+                  {project.workspaceRoot}
+                </Text>
+              </View>
+              {selection === project.id ? (
+                <SymbolView name="checkmark" size={16} tintColorClassName="accent-primary-text" />
+              ) : null}
+            </RowPressable>
           ))}
           {!current?.isScratch ? (
-            <Pressable
+            <RowPressable
               accessibilityRole="radio"
-              accessibilityState={{ checked: selection === "scratch" }}
+              accessibilityLabel={gt`No project`}
+              accessibilityState={{ checked: selection === "scratch", disabled: pending }}
               disabled={pending}
               onPress={() => setSelection("scratch")}
-              className={
-                selection === "scratch"
-                  ? "rounded-xl border border-primary bg-subtle p-3"
-                  : "rounded-xl border border-subtle-strong p-3"
-              }
+              className={cn(
+                "min-h-12 flex-row items-center gap-3 bg-raised px-4 py-3",
+                selection === "scratch" && "bg-primary/[0.08]",
+              )}
             >
-              <Text className="font-t3-medium">
+              {projects.length > 0 ? <RowSeparator /> : null}
+              <SymbolView
+                name="text.bubble"
+                size={18}
+                tintColorClassName="accent-icon-muted"
+                type="monochrome"
+              />
+              <Text className="flex-1 font-t3-medium">
                 <T>No project</T>
               </Text>
-            </Pressable>
+              {selection === "scratch" ? (
+                <SymbolView name="checkmark" size={16} tintColorClassName="accent-primary-text" />
+              ) : null}
+            </RowPressable>
           ) : null}
-        </View>
+        </RaisedSurface>
       ) : null}
+    </ScrollView>
+  );
+  const footer = (
+    <View className="gap-3 px-5 pt-3" style={{ paddingBottom: Math.max(insets.bottom, 16) }}>
       {error ? (
         <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
           {error}
@@ -204,17 +244,23 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
         disabled={mode === "project" && selection === null}
         fullWidth
       />
-    </ScrollView>
+    </View>
   );
   return Platform.OS === "ios" ? (
     <View collapsable={false} className="flex-1 bg-sheet">
       <SheetHeader presentation="native" title={title} onClose={close} />
-      {content}
+      <ScreenContent>
+        {content}
+        {footer}
+      </ScreenContent>
     </View>
   ) : (
     <View collapsable={false} className="flex-1 bg-header">
       <AppBar sheet title={title} hideBottomBorder onBack={close} />
-      <ScreenContent>{content}</ScreenContent>
+      <ScreenContent>
+        {content}
+        {footer}
+      </ScreenContent>
     </View>
   );
 }

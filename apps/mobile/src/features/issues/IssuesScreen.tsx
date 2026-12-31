@@ -1,5 +1,9 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
+import { AnimatedLegendList } from "@legendapp/list/reanimated";
+import { MotionStage } from "../../components/ui/Motion";
+import { SCROLL_EDGE_FADE } from "../../lib/designTokens";
+import { useListMotion } from "../../components/ui/ListMotion";
+import type { LegendListRef } from "@legendapp/list/react-native";
 import {
   applyIssueContinuations,
   groupIssues,
@@ -14,15 +18,16 @@ import {
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   IssueInvolvement,
   IssueListCursors,
   IssueListInput,
   IssueListSort,
   IssueListState,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+} from "@t3tools/contracts/issue";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { use, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Keyboard, Platform, ScrollView, View } from "react-native";
@@ -37,7 +42,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { usePaneRole } from "../../components/ui/Pane";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useContentTopInset } from "../../components/ui/useBarInset";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { type MessageResolver } from "../../i18n/messages";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
@@ -79,10 +84,9 @@ const SORTS = {
   updated: msg("Recently updated"),
   created: msg({ context: "sort order" })`Newest`,
 } as const satisfies Record<IssueListSort, string | Msg>;
-// A 12dp inset keeps 16dp chips concentric with Android's 28dp ScreenContent corner.
 const FILTER_ROW_STYLE =
   Platform.OS === "android"
-    ? { paddingHorizontal: 12, paddingTop: 12, paddingBottom: 8, gap: 8 }
+    ? { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 8, gap: 8 }
     : { paddingHorizontal: 16, paddingTop: 2, paddingBottom: 10, gap: 8 };
 
 function choices<Value extends string>(
@@ -196,7 +200,7 @@ export function IssuesScreen(
     if (!AsyncResult.isFailure(result)) return result.value;
     const failure = squashAtomCommandFailure(result);
     return {
-      failure: failure instanceof Error ? failure.message : m(msg("The next page failed.")),
+      failure: failure instanceof Error ? failure.message : messages(msg("The next page failed.")),
     };
   };
   const [rereadPages] = useState(createIssuePageRereader);
@@ -394,9 +398,26 @@ export function IssuesScreen(
         }
       : null;
 
+  const listMotion = useListMotion({
+    hasRows: entries.length > 0,
+    searching: tab.searchMode !== "resting",
+  });
   const content = (
-    <View className={sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}>
-      <LegendList
+    <MotionStage
+      phase={
+        entries.length
+          ? "rows"
+          : list.awaitingFirstAnswer
+            ? "loading"
+            : list.error
+              ? "error"
+              : "empty"
+      }
+      className={sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}
+    >
+      <AnimatedLegendList
+        itemLayoutAnimation={listMotion}
+        fadingEdgeLength={SCROLL_EDGE_FADE}
         ref={listRef}
         data={entries}
         extraData={selectedKey}
@@ -407,7 +428,7 @@ export function IssuesScreen(
         onEndReachedThreshold={0.5}
         refreshControl={
           <RefreshControl
-            refreshing={list.isPending && list.answers.length > 0}
+            refreshing={list.isPending && (list.answers.length > 0 || !list.awaitingFirstAnswer)}
             onRefresh={list.refresh}
             // The list already accounts for the navigation header in its content inset.
             progressViewOffset={Platform.OS === "ios" ? 60 : undefined}
@@ -601,7 +622,7 @@ export function IssuesScreen(
           ) : undefined
         }
         ListEmptyComponent={
-          list.isPending && list.answers.length === 0 ? (
+          list.awaitingFirstAnswer && list.answers.length === 0 ? (
             <View className="items-center py-12">
               <AppActivityIndicator colorClassName="accent-icon" />
             </View>
@@ -636,7 +657,7 @@ export function IssuesScreen(
                         : capable.length > 0
                           ? gt`Reconnect to load issues.`
                           : environments.length > 0
-                            ? gt`Update the environment's T3 Code server to browse issues.`
+                            ? gt`Update the environment's KM Code server to browse issues.`
                             : gt`Add an environment in Settings to browse its issues.`)
                 }
                 variant="plain"
@@ -645,7 +666,7 @@ export function IssuesScreen(
           )
         }
       />
-    </View>
+    </MotionStage>
   );
   return props.renderFrame ? props.renderFrame(headerMenu, content) : content;
 }

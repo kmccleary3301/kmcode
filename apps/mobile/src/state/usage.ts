@@ -1,24 +1,25 @@
+import { AuthProvidersManageScope, AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthProvidersManageScope,
-  AuthDiagnosticsReadScope,
   USAGE_CONTRACT_VERSION,
-  type EnvironmentId,
   type UsageAccessRequest,
   type UsageProviderKind,
   type UsageSummary,
   type UsageSummaryInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import {
   refreshUsage,
   usageSummaryInput,
   withoutUsageProviders,
 } from "@t3tools/client-runtime/state/usage";
 import {
+  mayAskForUsageAccess,
   resolveUsageAccess,
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { mFallback, msg, useMessages } from "gt-react-native";
 import { use, useCallback, useMemo } from "react";
 
@@ -37,6 +38,8 @@ export interface EnvironmentUsageStatus {
   readonly canReadDiagnostics: boolean;
   /** Agents still waiting for a usage access answer that this session may save. */
   readonly accessRequests: readonly UsageAccessRequest[];
+  /** Whether an answer is needed is still unknown, so usage must not show yet. */
+  readonly accessPending: boolean;
   readonly error: string | null;
   readonly summary: UsageSummary | null;
 }
@@ -65,6 +68,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           isConnected: presentation.connection.phase === "connected",
           ...access,
           accessRequests: [],
+          accessPending: false,
           summary: null,
         });
         continue;
@@ -79,6 +83,8 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         }),
       );
       const summary = AsyncResult.getOrElse(result, () => null);
+      const canAnswer = sessionHasScope(sessionResult, AuthProvidersManageScope);
+      const config = get(serverEnvironment.configValueAtom(environmentId));
       statuses.push({
         environmentId,
         label: presentation.entry.target.label,
@@ -88,11 +94,12 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         accessRequests:
           (summary?.accessRequests?.length ?? 0) === 0
             ? []
-            : unansweredUsageAccessRequests({
-                canAnswer: sessionHasScope(sessionResult, AuthProvidersManageScope),
-                summary,
-                config: get(serverEnvironment.configValueAtom(environmentId)),
-              }),
+            : unansweredUsageAccessRequests({ canAnswer, summary, config }),
+        accessPending:
+          summary === null &&
+          result._tag !== "Failure" &&
+          canAnswer &&
+          (config === null || mayAskForUsageAccess(config)),
         error: result._tag === "Failure" ? msg("This environment could not report usage.") : null,
         summary,
       });
@@ -110,6 +117,7 @@ const usageEnvironmentsAtom = Atom.make((get): readonly EnvironmentUsageStatus[]
     isConnected: presentation.connection.phase === "connected",
     canReadDiagnostics: false,
     accessRequests: [],
+    accessPending: false,
     error: null,
     summary: null,
   })),

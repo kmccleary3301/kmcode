@@ -2,7 +2,10 @@ import { NativeThemeHost } from "./NativeThemeHost.android";
 import { LoadingIndicator } from "@expo/ui/jetpack-compose";
 import { size as composeSize } from "@expo/ui/jetpack-compose/modifiers";
 import { StyleSheet, View, type ActivityIndicatorProps } from "react-native";
+import Animated from "react-native-reanimated";
 import { useResolveClassNames, withUniwind } from "uniwind";
+
+import { WAIT_IN } from "./Motion";
 
 function AndroidActivityIndicator({
   animating = true,
@@ -31,12 +34,14 @@ function AndroidActivityIndicator({
         style={{ width: diameter, height: diameter }}
       >
         {animating ? (
-          <NativeThemeHost ignoreSafeAreaKeyboardInsets style={{ flex: 1 }}>
-            <LoadingIndicator
-              color={color ?? primaryColor}
-              modifiers={[composeSize(diameter, diameter)]}
-            />
-          </NativeThemeHost>
+          <Animated.View entering={WAIT_IN} style={{ flex: 1 }}>
+            <NativeThemeHost ignoreSafeAreaKeyboardInsets style={{ flex: 1 }}>
+              <LoadingIndicator
+                color={color ?? primaryColor}
+                modifiers={[composeSize(diameter, diameter)]}
+              />
+            </NativeThemeHost>
+          </Animated.View>
         ) : null}
       </View>
     </View>

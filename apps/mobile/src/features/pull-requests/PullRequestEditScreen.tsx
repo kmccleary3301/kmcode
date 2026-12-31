@@ -4,9 +4,9 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import type { PullRequestComment } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
-import { useGT, select } from "gt-react-native";
+import type { PullRequestComment } from "@t3tools/contracts/pullRequest";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { useMessages, useGT, select } from "gt-react-native";
 import { useRef, useState } from "react";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -18,7 +18,6 @@ import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff"
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
-import { m } from "../../i18n/messages";
 
 export type PullRequestEditParams = PullRequestParams &
   (
@@ -33,6 +32,7 @@ export type PullRequestEditParams = PullRequestParams &
   );
 
 export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEditParams>) {
+  const m = useMessages();
   const params = route.params;
   const navigation = useNavigation();
   const target = pullRequestTarget(params);
@@ -187,17 +187,12 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
             ? gt({ context: "field placeholder" })`Title`
             : gt`Write in Markdown…`
         }
-        placeholderTextColorClassName="accent-foreground-muted"
         maxLength={params.field === "title" ? 1024 : 65536}
         value={value}
         onChangeText={setDraft}
         returnKeyType={params.field === "title" ? "done" : undefined}
         onSubmitEditing={params.field === "title" ? () => void save() : undefined}
-        className={
-          params.field === "title"
-            ? "min-h-12 rounded-[20px] bg-grouped-card px-4 text-base text-foreground"
-            : "min-h-48 rounded-[20px] bg-grouped-card p-4 text-base text-foreground"
-        }
+        className={params.field === "title" ? undefined : "min-h-48"}
         style={params.field === "title" ? undefined : { textAlignVertical: "top" }}
       />
       {readOnlyReason ? (

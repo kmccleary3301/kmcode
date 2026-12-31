@@ -37,6 +37,21 @@ export function fencedCodeMarkdown(code: string, language: string): string {
   return `${fence}${language}\n${code}\n${fence}`;
 }
 
+const PREVIEW_SOURCE_LANGUAGES: Readonly<Record<string, string>> = {
+  react: "tsx",
+  mdx: "md",
+  "stream-mdx": "md",
+  d3: "js",
+  three: "js",
+};
+
+/** The language a runnable fence is written in: `tsx-preview` holds TSX, `d3-preview` JavaScript. */
+export function previewSourceLanguage(fence: string): string {
+  if (!fence.endsWith("-preview")) return fence;
+  const name = fence.slice(0, -"-preview".length);
+  return PREVIEW_SOURCE_LANGUAGES[name] ?? name;
+}
+
 type CodeFenceRenderer =
   | { readonly kind: "mermaid" }
   | { readonly kind: "math" }

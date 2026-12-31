@@ -1,8 +1,8 @@
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import type { EnvironmentThreadStatus } from "@t3tools/client-runtime/state/threads";
-import { msg } from "gt-react-native";
+import { type M, mFallback, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export type ThreadContentPresentation =
   | { readonly kind: "ready" }
@@ -17,13 +17,18 @@ export type ThreadContentPresentation =
 export const THREAD_CONTENT_READY: ThreadContentPresentation = { kind: "ready" };
 const THREAD_CONTENT_LOADING: ThreadContentPresentation = { kind: "loading" };
 
-export function projectThreadContentPresentation(input: {
-  readonly hasDetail: boolean;
-  readonly detailError: string | null;
-  readonly detailDeleted: boolean;
-  readonly connectionState: EnvironmentConnectionPhase;
-  readonly resolve?: MessageResolver;
-}): ThreadContentPresentation {
+export function projectThreadContentPresentation(
+  input: {
+    readonly hasDetail: boolean;
+    readonly detailError: string | null;
+    readonly detailDeleted: boolean;
+    readonly connectionState: EnvironmentConnectionPhase;
+    /** Whether this device is still looking for its own copy. */
+    readonly reading: boolean;
+    readonly resolve?: MessageResolver;
+  },
+  m: M = mFallback,
+): ThreadContentPresentation {
   const resolve = input.resolve ?? m;
   if (input.hasDetail) {
     return THREAD_CONTENT_READY;
@@ -43,6 +48,7 @@ export function projectThreadContentPresentation(input: {
     };
   }
   if (
+    input.reading ||
     input.connectionState === "connected" ||
     input.connectionState === "connecting" ||
     input.connectionState === "reconnecting"
@@ -60,7 +66,7 @@ export function threadSyncStatusLabel(
   status: EnvironmentThreadStatus,
   presentation: ThreadContentPresentation["kind"],
   hasError: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mFallback,
 ): string | null {
   if (status !== "empty" && status !== "cached" && status !== "synchronizing") return null;
   if (presentation === "ready") {

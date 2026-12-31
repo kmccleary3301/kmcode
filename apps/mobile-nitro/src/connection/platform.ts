@@ -29,6 +29,7 @@ import {
 import { appAtomRegistry } from "../state/registry.ts";
 import { resolveNitroApplicationActiveWakeup } from "./appStateWakeups.ts";
 import * as EnvironmentCache from "./cache.ts";
+import * as EnvironmentOwnedData from "./environmentOwnedData.ts";
 
 const unsupported = (feature: string) =>
   new ConnectionBlockedError({
@@ -182,7 +183,7 @@ const layerCapabilities = Layer.succeedContext(
       ClientCapabilities.ClientPresentation.of({
         metadata: {
           // oxlint-disable-next-line t3code/no-untranslated-copy -- product name, stored by the server
-          label: "T3 Code Nitro",
+          label: "KM Code Nitro",
           deviceType: "mobile",
           os: Platform.OS === "android" ? "Android" : "iOS",
           surface: "mobile",
@@ -218,4 +219,5 @@ export const layer = Layer.mergeAll(
   layerPlatformConnectionSource,
   EnvironmentCache.layer,
   EnvironmentCache.queryStoreLayer,
+  EnvironmentOwnedData.layer,
 );

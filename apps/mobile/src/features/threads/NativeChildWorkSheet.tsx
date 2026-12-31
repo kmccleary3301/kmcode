@@ -1,9 +1,9 @@
+import { useMinimalTranscript } from "./SubagentRow";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   OrchestrationV2GetNativeChildWorkResult,
   OrchestrationV2NativeChildWork,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { T, useGT } from "gt-react-native";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -40,7 +40,7 @@ export function NativeChildWorkSheet(props: {
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{
           gap: 16,
-          paddingHorizontal: 20,
+          paddingHorizontal: 16,
           paddingTop: 12,
           paddingBottom: Math.max(20, insets.bottom),
         }}
@@ -79,9 +79,10 @@ export function NativeChildWorkSheet(props: {
 function NativeChild(props: { readonly child: OrchestrationV2NativeChildWork }) {
   const gt = useGT();
   const { child } = props;
+  const minimal = useMinimalTranscript();
   return (
     <View className="gap-2">
-      <Text className="font-t3-bold text-sm text-foreground">{child.role || gt`Subagent`}</Text>
+      <Text className="font-t3-medium text-sm text-foreground">{child.role || gt`Subagent`}</Text>
       <Text selectable className="font-sans text-sm text-foreground-secondary">
         {child.prompt}
       </Text>
@@ -95,22 +96,42 @@ function NativeChild(props: { readonly child: OrchestrationV2NativeChildWork }) 
           <T>No transcript yet.</T>
         </Text>
       ) : (
-        <View className="gap-2 border-l border-border ps-3">
+        <View
+          className={
+            minimal
+              ? "gap-2 rounded-xl border border-border p-3"
+              : "gap-2 border-l border-border ps-3"
+          }
+        >
           {child.steps.map((step) => (
             <View key={step.index} className="gap-1">
-              <Text className="font-t3-bold text-xs text-foreground-secondary">
+              <Text className="font-t3-medium text-xs text-foreground-secondary">
                 {stepLabel(step.type)}
                 {step.status !== null && step.status !== "DONE"
                   ? ` · ${stepLabel(step.status)}`
                   : ""}
               </Text>
               {step.toolCalls.length === 0 ? null : (
-                <Text selectable className="font-mono text-xs text-foreground">
+                <Text
+                  selectable
+                  className={
+                    minimal
+                      ? "font-mono text-[13px] leading-[19px] text-foreground"
+                      : "font-mono text-xs text-foreground"
+                  }
+                >
                   {step.toolCalls.map((call) => `${call.name} ${call.input}`).join("\n")}
                 </Text>
               )}
               {step.text === null ? null : (
-                <Text selectable className="font-mono text-xs text-foreground">
+                <Text
+                  selectable
+                  className={
+                    minimal
+                      ? "font-mono text-[13px] leading-[19px] text-foreground"
+                      : "font-mono text-xs text-foreground"
+                  }
+                >
                   {step.text}
                 </Text>
               )}

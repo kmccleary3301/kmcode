@@ -4,9 +4,12 @@ const PENDING_USER_INPUT_VERTICAL_GAP = 12;
 
 export const ESTIMATED_KEYBOARD_HEIGHT = 336;
 
-/** Card transitions and feed insets must share timing to avoid drift. */
-export const USER_INPUT_TOGGLE_DURATION_MS = 220;
-
+export function pendingUserInputStep(
+  index: number,
+  total: number,
+): { readonly current: number; readonly total: number } | null {
+  return total > 1 ? { current: index + 1, total } : null;
+}
 export function derivePendingUserInputMaxHeight(input: {
   readonly windowHeight: number;
   readonly keyboardHeight: number;

@@ -1,11 +1,12 @@
 import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 
 import { Button } from "../../components/ui/Button";
 import {
   WORKTREE_SETUP_STAGE_ORDER,
   type WorktreeSetupSnapshot,
   type WorktreeSetupStage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/worktreeSetup";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { Platform, Pressable, ScrollView, View } from "react-native";
@@ -35,6 +36,7 @@ function Elapsed({
   live: boolean;
 }) {
   const m = useMessages();
+  const locale = useFormattingLocale();
   const start = Date.parse(startedAt ?? "");
   const running = live && !endedAt;
   const now = useVisibleElapsedClock(running && Number.isFinite(start) ? start : null);
@@ -42,7 +44,7 @@ function Elapsed({
   if (!Number.isFinite(duration)) return null;
   return (
     <Text className="text-2xs text-foreground-secondary" style={{ fontVariant: ["tabular-nums"] }}>
-      {running ? formatLiveDuration(duration, m) : formatDuration(Math.max(0, duration), m)}
+      {running ? formatLiveDuration(duration, m, locale) : formatDuration(Math.max(0, duration), m)}
     </Text>
   );
 }
@@ -110,7 +112,7 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps & SetupDetailsCon
 
   return (
     <View accessibilityLabel={gt`Worktree setup`} className="py-1">
-      <View className="min-h-11 flex-row items-center gap-2 border-b border-border px-1">
+      <View className="min-h-11 flex-row items-center gap-2 px-1">
         <HeaderLabel label={label} active={running && !detailsOpen} failed={failed} />
         <Elapsed startedAt={snapshot.startedAt} endedAt={snapshot.endedAt} live={running} />
         <Pressable
@@ -168,7 +170,7 @@ export function WorktreeSetupFoldChip(props: WorktreeSetupCardProps & SetupDetai
       accessibilityLabel={gt`Background setup is still running: ${{ scriptName }}. Show setup progress.`}
       onPress={props.onOpenDetails}
       hitSlop={8}
-      className="ml-2 min-w-0 max-w-[55%] flex-row items-center gap-1 rounded-full border border-border px-2 py-1 active:opacity-70"
+      className="ml-2 min-w-0 max-w-[55%] flex-row items-center gap-1 rounded-full bg-subtle px-2.5 py-1 active:opacity-70"
     >
       <AppActivityIndicator
         size={Platform.OS === "android" ? 12 : "small"}
@@ -237,7 +239,7 @@ export function WorktreePreparingHeader() {
   const gt = useGT();
   return (
     <View className="py-1">
-      <View className="min-h-11 flex-row items-center border-b border-border px-1">
+      <View className="min-h-11 flex-row items-center px-1">
         <HeaderLabel label={gt`Setting up worktree…`} active />
       </View>
       <View className="pt-1 pb-2">
@@ -322,7 +324,7 @@ export function WorktreeSetupDetails({
           </Text>
         ) : null}
         {canCancel ? (
-          <View className="mt-3 flex-row items-center justify-end gap-4 border-t border-border pt-1">
+          <View className="mt-3 flex-row items-center justify-end gap-2 pt-1">
             <Button
               label={gt`Cancel setup`}
               tone="danger"
@@ -447,8 +449,8 @@ function OutputTail({ lines, failed }: { lines: ReadonlyArray<string>; failed: b
       accessibilityLabel={gt`Setup script output`}
       className={
         failed
-          ? "mb-2 ml-8 rounded-md border border-danger-border bg-danger px-3 py-2"
-          : "mb-2 ml-8 rounded-md border border-border bg-card-alt px-3 py-2"
+          ? "mb-2 ml-8 rounded-xl bg-danger px-3 py-2"
+          : "mb-2 ml-8 rounded-xl bg-subtle px-3 py-2"
       }
     >
       {OUTPUT_TAIL_SLOTS.map((slot) => (

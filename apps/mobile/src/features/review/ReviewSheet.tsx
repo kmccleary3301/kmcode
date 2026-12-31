@@ -1,12 +1,13 @@
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
-import type { ReviewSectionItem } from "./reviewModel";
+import { getReviewSectionIdForCheckpoint, type ReviewSectionItem } from "./reviewModel";
 import { useReviewHeaderPresentation } from "./useReviewHeaderPresentation";
 import { T, useGT, Var, plural, part as gtPart } from "gt-react-native";
 import {
@@ -17,7 +18,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { Pressable, ScrollView, type NativeSyntheticEvent, StyleSheet, View } from "react-native";
+import { ScrollView, type NativeSyntheticEvent, StyleSheet, View } from "react-native";
+import Animated from "react-native-reanimated";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useReduceMotionEnabled } from "../../lib/appState";
@@ -26,6 +28,8 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { BAR_OUT, FADE_IN } from "../../components/ui/Motion";
+import { PressScale } from "../../components/ui/PressScale";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import {
@@ -205,11 +209,10 @@ function ReviewHeader(
 const SHOWCASE_ENABLED = process.env.EXPO_PUBLIC_SHOWCASE === "1";
 
 const ReviewNotice = function ReviewNotice(props: { readonly notice: string }) {
+  const gt = useGT();
   return (
     <ContentBand tone="warning">
-      <Text className="text-xs font-t3-bold uppercase text-warning-foreground">
-        <T>Partial diff</T>
-      </Text>
+      <Text className="text-xs font-t3-medium text-warning-foreground">{gt`Partial diff`}</Text>
       <Text className="text-xs leading-normal text-warning-foreground">{props.notice}</Text>
     </ContentBand>
   );
@@ -228,7 +231,9 @@ export function ReviewSelectionActionBar(props: {
 
   if (!action.onOpenComment && !action.onQuote) {
     return (
-      <View
+      <Animated.View
+        entering={FADE_IN}
+        exiting={BAR_OUT}
         pointerEvents="box-none"
         style={{
           position: "absolute",
@@ -247,12 +252,12 @@ export function ReviewSelectionActionBar(props: {
             tintColorClassName="accent-primary-foreground"
             type="monochrome"
           />
-          <Text className="text-base font-t3-bold text-primary-foreground">{action.title}</Text>
+          <Text className="text-base font-t3-medium text-primary-foreground">{action.title}</Text>
         </View>
-        <Pressable
+        <PressScale
           accessibilityRole="button"
           accessibilityLabel={gt`Clear line selection`}
-          className="h-12 w-12 items-center justify-center rounded-full bg-primary"
+          contentClassName="h-12 w-12 items-center justify-center rounded-full bg-primary"
           onPress={props.onClear}
         >
           <SymbolView
@@ -261,13 +266,15 @@ export function ReviewSelectionActionBar(props: {
             tintColorClassName="accent-primary-foreground"
             type="monochrome"
           />
-        </Pressable>
-      </View>
+        </PressScale>
+      </Animated.View>
     );
   }
 
   return (
-    <View
+    <Animated.View
+      entering={FADE_IN}
+      exiting={BAR_OUT}
       pointerEvents="box-none"
       style={{
         position: "absolute",
@@ -276,10 +283,10 @@ export function ReviewSelectionActionBar(props: {
         bottom: Math.max(props.bottomInset, 10) + 14,
       }}
     >
-      <View className="gap-2.5 rounded-[22px] border border-border bg-card p-3">
+      <RaisedSurface floating className="gap-2.5 p-3">
         <View className="flex-row items-center gap-2 pl-1">
           <View className="min-w-0 flex-1 flex-row items-center gap-2">
-            <Text className="font-mono text-xs font-t3-bold text-foreground" numberOfLines={1}>
+            <Text className="font-mono text-xs font-t3-medium text-foreground" numberOfLines={1}>
               {action.title}
             </Text>
             {action.subtitle ? (
@@ -288,11 +295,11 @@ export function ReviewSelectionActionBar(props: {
               </Text>
             ) : null}
           </View>
-          <Pressable
+          <PressScale
             accessibilityRole="button"
             accessibilityLabel={gt`Clear line selection`}
             hitSlop={8}
-            className="h-7 w-7 items-center justify-center rounded-full bg-subtle-strong"
+            contentClassName="h-7 w-7 items-center justify-center rounded-full bg-subtle-strong"
             onPress={props.onClear}
           >
             <SymbolView
@@ -301,15 +308,16 @@ export function ReviewSelectionActionBar(props: {
               tintColorClassName="accent-foreground-muted"
               type="monochrome"
             />
-          </Pressable>
+          </PressScale>
         </View>
 
         <View className="flex-row gap-2">
           {action.onQuote ? (
-            <Pressable
+            <PressScale
               accessibilityRole="button"
               accessibilityLabel={gt`Quote selection in composer`}
-              className="h-11 flex-1 flex-row items-center justify-center gap-2 rounded-full bg-primary px-4"
+              className="flex-1"
+              contentClassName="h-11 flex-row items-center justify-center gap-2 rounded-full bg-primary px-4"
               onPress={action.onQuote}
             >
               <SymbolView
@@ -318,16 +326,17 @@ export function ReviewSelectionActionBar(props: {
                 tintColorClassName="accent-primary-foreground"
                 type="monochrome"
               />
-              <Text className="text-sm font-t3-bold text-primary-foreground">
+              <Text className="text-sm font-t3-medium text-primary-foreground">
                 {gt({ context: "verb, quotes selected code into the prompt" })`Quote`}
               </Text>
-            </Pressable>
+            </PressScale>
           ) : null}
           {action.onOpenComment ? (
-            <Pressable
+            <PressScale
               accessibilityRole="button"
               accessibilityLabel={gt`Comment on selection`}
-              className="h-11 flex-1 flex-row items-center justify-center gap-2 rounded-full border border-border bg-sheet px-4"
+              className="flex-1"
+              contentClassName="h-11 flex-row items-center justify-center gap-2 rounded-full bg-subtle px-4"
               onPress={action.onOpenComment}
             >
               <SymbolView
@@ -336,14 +345,14 @@ export function ReviewSelectionActionBar(props: {
                 tintColorClassName="accent-foreground"
                 type="monochrome"
               />
-              <Text className="text-sm font-t3-bold text-foreground">
+              <Text className="text-sm font-t3-medium text-foreground">
                 {gt({ context: "verb, adds a comment on selected code" })`Comment`}
               </Text>
-            </Pressable>
+            </PressScale>
           ) : null}
         </View>
-      </View>
-    </View>
+      </RaisedSurface>
+    </Animated.View>
   );
 }
 
@@ -360,6 +369,9 @@ const ReviewFileNavigatorRow = function ReviewFileNavigatorRow(props: {
   readonly onSelectFile: (fileId: string | null) => void;
 }) {
   const { file, selected, onSelectFile } = props;
+  const separator = file.path.lastIndexOf("/");
+  const name = separator < 0 ? file.path : file.path.slice(separator + 1);
+  const directory = separator < 0 ? null : file.path.slice(0, separator);
   const handlePress = () => {
     onSelectFile(selected ? null : file.id);
   };
@@ -369,22 +381,27 @@ const ReviewFileNavigatorRow = function ReviewFileNavigatorRow(props: {
       <Text
         className={
           selected
-            ? "text-xs font-t3-bold text-foreground"
+            ? "text-xs font-t3-medium text-foreground"
             : "text-xs font-t3-medium text-foreground-secondary"
         }
         numberOfLines={2}
       >
-        {file.path}
+        {name}
       </Text>
+      {directory ? (
+        <Text className="text-2xs text-foreground-muted" numberOfLines={1}>
+          {directory}
+        </Text>
+      ) : null}
       {file.additions > 0 || file.deletions > 0 ? (
         <View className="mt-1 flex-row gap-2">
           {file.additions > 0 ? (
-            <Text className="text-2xs font-t3-bold text-adaptive-emerald-700-300">
+            <Text className="text-2xs font-t3-medium text-diff-added">
               +{formatDiffCount(file.additions)}
             </Text>
           ) : null}
           {file.deletions > 0 ? (
-            <Text className="text-2xs font-t3-bold text-adaptive-rose-700-300">
+            <Text className="text-2xs font-t3-medium text-diff-removed">
               −{formatDiffCount(file.deletions)}
             </Text>
           ) : null}
@@ -483,6 +500,9 @@ function ReviewFileNavigator({ files, sectionId, onSelectFile, ref }: ReviewFile
 type ReviewSheetProps = StaticScreenProps<{
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  /** A turn's changed file to open at, from a chat file link's Open diff. */
+  readonly turnCount?: number;
+  readonly path?: string;
 }>;
 
 export function ReviewSheet(props: ReviewSheetProps) {
@@ -494,7 +514,12 @@ export function ReviewSheet(props: ReviewSheetProps) {
   const selectDetail = useSelectWorkspaceDetail();
   const insets = useSafeAreaInsets();
   const { themeAppearance: selectedTheme } = useAppearancePreferences();
-  const { environmentId, threadId } = props.route.params;
+  const {
+    environmentId,
+    threadId,
+    turnCount: initialTurnCount,
+    path: initialPath,
+  } = props.route.params;
   const environment = useEnvironmentPresentation(environmentId);
   const retryEnvironment = useRetryEnvironment();
   const isEnvironmentReady = environment.presentation?.connection.phase === "connected";
@@ -531,6 +556,13 @@ export function ReviewSheet(props: ReviewSheetProps) {
     repositorySelection !== null && repositorySelection.sectionId === selectedSection?.id
       ? (repositoryGroups?.find((group) => group.key === repositorySelection.key) ?? null)
       : null;
+  // A file link's Open diff names a file of one turn; it stays shown even as a hidden test file.
+  const initialFilePath =
+    initialTurnCount !== undefined &&
+    selectedSection?.id ===
+      getReviewSectionIdForCheckpoint({ checkpointTurnCount: initialTurnCount })
+      ? initialPath
+      : undefined;
   const {
     headerDiffSummary,
     nativeReviewDiffData,
@@ -548,6 +580,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     selectedSection,
     draftMessage,
     draftContext,
+    includePath: initialFilePath,
     repositoryFilter:
       selectedRepository === null || repositoryGroups === undefined
         ? null
@@ -579,6 +612,10 @@ export function ReviewSheet(props: ReviewSheetProps) {
     if (isRefreshing) setFallbackScrollViewKey((key) => key + 1);
   }
   const reviewFileNavigatorRef = useRef<ReviewFileNavigatorHandle>(null);
+  const initialFileId =
+    initialFilePath === undefined
+      ? undefined
+      : nativeReviewDiffData.files.find((file) => file.path === initialFilePath)?.id;
   const reviewFiles = parsedDiff.kind === "files" ? parsedDiff.files : [];
   // Hidden files keep their viewed and expanded state for when they are shown again.
   const fileVisibility = useReviewFileVisibility({
@@ -747,7 +784,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     if (error) {
       children.push(
         <ContentBand key="review-error">
-          <Text className="text-sm font-t3-bold text-foreground">
+          <Text className="text-sm font-t3-medium text-foreground">
             <T>Review unavailable</T>
           </Text>
           <Text className="text-xs leading-normal text-foreground-muted">{error}</Text>
@@ -891,6 +928,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
                     collapsedFileIdsJson={nativeBridge.collapsedFileIdsJson}
                     collapsedCommentIdsJson={nativeBridge.collapsedCommentIdsJson}
                     contentResetKey={`${reviewCache.threadKey}:${reviewContentKey}`}
+                    initialFileId={initialFileId ?? ""}
                     contentWidth={NATIVE_REVIEW_DIFF_CONTENT_WIDTH}
                     contentInsetTop={listHeader ? 0 : topContentInset}
                     contentInsetBottom={effectiveBottomContentInset}

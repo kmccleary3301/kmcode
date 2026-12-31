@@ -4,8 +4,9 @@
   "src": [
     "src/**/*.{ts,tsx}",
     "../mobile-nitro/src/**/*.{ts,tsx}",
-    "../../packages/client-runtime/src/**/*.{ts,tsx}",
-    "../../packages/shared/src/**/*.{ts,tsx}",
+    "../../packages/mobile-client-runtime/src/**/*.{ts,tsx}",
+    "../../packages/mobile-shared/src/**/*.{ts,tsx}",
+    "!../../packages/{mobile-client-runtime,mobile-shared}/src/**/*.test.{ts,tsx}",
     "!**/*.test.{ts,tsx}",
     "!../mobile-nitro/src/**/*.test.{ts,tsx}"
   ],

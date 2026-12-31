@@ -18,5 +18,12 @@ export function RefreshControl(props: RefreshControlProps) {
       </View>
     );
   }
-  return <NativeRefreshControl {...props} />;
+  // Left to itself the disc is white, also on a dark page.
+  return (
+    <NativeRefreshControl
+      colorsClassName="accent-foreground-muted"
+      progressBackgroundColorClassName="accent-raised"
+      {...props}
+    />
+  );
 }

@@ -24,6 +24,8 @@ const TEST_CONFIG_PACKAGES = [
   "apps/server",
   "apps/web",
   "packages/client-runtime",
+  "packages/mobile-client-runtime",
+  "packages/mobile-shared",
 ];
 
 // `vp test run <file>` from the repo root hands each file to its package's
@@ -596,13 +598,16 @@ export default defineConfig({
         rules: { "t3code/no-dom-test-environment": "error" },
       },
       {
-        files: ["packages/client-runtime/src/state/**", "apps/{web,mobile,desktop}/src/**"],
+        files: [
+          "packages/{client-runtime,mobile-client-runtime}/src/state/**",
+          "apps/{web,mobile,desktop}/src/**",
+        ],
         rules: { "t3code/no-rpc-permission-bypass": ["error", { allowRawClientAccess: false }] },
       },
       {
         files: [
-          "packages/client-runtime/src/state/runtime.ts",
-          "packages/client-runtime/src/state/vcsAction.ts",
+          "packages/{client-runtime,mobile-client-runtime}/src/state/runtime.ts",
+          "packages/{client-runtime,mobile-client-runtime}/src/state/vcsAction.ts",
         ],
         rules: {
           "t3code/no-rpc-permission-bypass": [
@@ -621,18 +626,20 @@ export default defineConfig({
         rules: { "t3code/no-rpc-permission-bypass": ["error", { allowRawClientAccess: true }] },
       },
       {
-        files: ["packages/client-runtime/src/connection/outdatedHostUpdate.ts"],
+        files: [
+          "packages/{client-runtime,mobile-client-runtime}/src/connection/outdatedHostUpdate.ts",
+        ],
         rules: { "t3code/no-rpc-permission-bypass": "off" },
       },
       {
         files: [
-          "packages/client-runtime/src/rpc/**",
+          "packages/{client-runtime,mobile-client-runtime}/src/rpc/**",
           "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
         ],
         rules: { "t3code/no-rpc-permission-bypass": "off" },
       },
       {
-        files: ["packages/shared/src/HostProcess.ts"],
+        files: ["packages/{shared,mobile-shared}/src/HostProcess.ts"],
         rules: { "t3code/no-global-process-runtime": "off" },
       },
       {
@@ -846,7 +853,7 @@ export default defineConfig({
           "apps/web/src/**",
           "apps/mobile/src/**",
           "apps/mobile-nitro/src/**",
-          "packages/client-runtime/src/**",
+          "packages/{client-runtime,mobile-client-runtime}/src/**",
         ],
         excludeFiles: [
           "**/*.{test,spec,story,bench}.{ts,tsx}",
@@ -854,7 +861,7 @@ export default defineConfig({
           "**/*.test-fixtures.ts",
           "**/{test-fixtures,*TestFixtures}.ts",
           "apps/mobile/src/features/development/**",
-          "packages/client-runtime/src/rpc/**",
+          "packages/{client-runtime,mobile-client-runtime}/src/rpc/**",
         ],
         rules: { "t3code/no-untranslated-copy": "error" },
       },
@@ -886,9 +893,9 @@ export default defineConfig({
         // ESNext types allow APIs absent from Hermes; restrict shared client code, exempting Node tests.
         files: [
           "apps/mobile/src/**",
-          "packages/client-runtime/src/**",
-          "packages/contracts/src/**",
-          "packages/shared/src/**",
+          "packages/{client-runtime,mobile-client-runtime}/src/**",
+          "packages/{contracts,mobile-contracts}/src/**",
+          "packages/{shared,mobile-shared}/src/**",
         ],
         excludeFiles: ["**/*.{test,story}.{ts,tsx}"],
         rules: { "t3code/no-hermes-unsupported-apis": "error" },
@@ -923,6 +930,7 @@ export default defineConfig({
           "apps/mobile/src/features/settings/SettingsEnvironmentsRouteScreen.tsx",
           "apps/mobile/src/features/threads/ThreadComposer.tsx",
           "apps/mobile/src/components/ComposerSurface.tsx",
+          "apps/mobile/src/components/ComposerToolbar.tsx",
           "apps/mobile/src/features/threads/ThreadFeed.tsx",
           "apps/mobile/src/features/threads/ThreadQueueControl.tsx",
           "apps/mobile/src/features/review/ReviewCommentCard.tsx",

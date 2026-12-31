@@ -1,23 +1,25 @@
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
-import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { useAtomMount } from "@effect/atom-react";
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
-  EMPTY_ENVIRONMENT_THREAD_STATE,
-  type EnvironmentThreadState,
+  startIdleThreadPageSaver,
   createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
 import { createSteadyShellAtoms } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Atom from "effect/reactivity/Atom";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
+import { makeThreadRowPreviewRefresh } from "./thread-row-previews";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   pendingThreadCreationOutcomesAtom,
   selectThreadCreationDetail,
@@ -38,7 +40,6 @@ export const olderSettledThreads = createOlderSettledThreadAtoms(
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
-  environmentShell.statusAtom,
   environmentShell.commandHistoryAtom,
 );
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
@@ -160,22 +161,39 @@ export function startOpeningEnvironmentThread(environmentId: EnvironmentId, thre
   setTimeout(release, OPENING_THREAD_HOLD_MS);
 }
 
-const EMPTY_THREAD_STATE_ATOM = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE)).pipe(
-  Atom.withLabel("mobile-environment-thread:empty"),
-);
-
-export function useEnvironmentThread(
-  environmentId: EnvironmentId | null,
-  threadId: ThreadId | null,
-): EnvironmentThreadState {
-  const result = useAtomValue(
-    environmentId !== null && threadId !== null
-      ? environmentThreads.stateAtom(environmentId, threadId)
-      : EMPTY_THREAD_STATE_ATOM,
+const saveLatestThreadPage = (
+  { environmentId, threadId }: ScopedThreadRef,
+  options?: { readonly refresh: boolean },
+) =>
+  void runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.saveLatestPage,
+    { environmentId, input: { threadId, ...options } },
+    { reportFailure: false },
   );
-  const state = AsyncResult.getOrElse(
-    result,
-    () => EMPTY_ENVIRONMENT_THREAD_STATE,
-  ) as EnvironmentThreadState;
-  return state;
-}
+
+/** Saves each listed thread's latest page as it stops working, whatever screen shows. */
+export const installIdleThreadPages = () =>
+  startIdleThreadPageSaver({
+    registry: appAtomRegistry,
+    threadsAtom: environmentThreadShells.liveNavigationThreadShellsAtom,
+    save: (ref) => saveLatestThreadPage(ref),
+  });
+
+const listedThreadsWhileOnScreenAtom = Atom.make((get) =>
+  get(threadListOnScreen.flag) ? get(steadyNavigationThreadShellsAtom) : null,
+).pipe(Atom.withLabel("mobile-listed-threads-while-on-screen"));
+
+/** While a thread list shows, fetches what each working thread last said, and any missing line. */
+export const installThreadRowPreviews = () => {
+  const refresh = makeThreadRowPreviewRefresh((ref) =>
+    saveLatestThreadPage(ref, { refresh: true }),
+  );
+  return appAtomRegistry.subscribe(
+    listedThreadsWhileOnScreenAtom,
+    (threads) => {
+      if (threads !== null) refresh(threads);
+    },
+    { immediate: true },
+  );
+};

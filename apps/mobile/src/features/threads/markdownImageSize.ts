@@ -1,6 +1,21 @@
 export const MARKDOWN_IMAGE_MAX_WIDTH = 480;
 const MARKDOWN_IMAGE_MAX_HEIGHT = 480;
 
+interface ImageSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+/** The pictures shown since launch keep their shape, so the page does not move when it opens again. */
+const seenSizes = new Map<string, ImageSize>();
+export const seenImageSize = (key: string) => seenSizes.get(key) ?? null;
+export function rememberImageSize(key: string, size: ImageSize) {
+  const seen = seenSizes.get(key);
+  // A later load reports the bitmap as sampled for its frame, not the picture's own size.
+  if (seen && Math.abs((seen.width * size.height) / (seen.height * size.width) - 1) < 0.02) return;
+  seenSizes.set(key, size);
+}
+
 export interface MarkdownImageDisplaySize {
   readonly width: number;
   readonly height: number;

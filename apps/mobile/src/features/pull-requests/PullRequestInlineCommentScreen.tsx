@@ -1,11 +1,11 @@
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Dialog from "../../components/ui/Dialog";
 import { useFocusEffect, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
-import { View } from "react-native";
-import type { PullRequestReviewPosition } from "@t3tools/contracts";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
+import type { PullRequestReviewPosition } from "@t3tools/contracts/pullRequest";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { uuidv4 } from "../../lib/uuid";
@@ -110,12 +110,12 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
         />
       }
     >
-      <View className="gap-2 rounded-[20px] bg-grouped-card p-4">
+      <RaisedSurface className="gap-2 p-4">
         <Text className="font-mono text-xs text-foreground-muted">{params.path}</Text>
         <Text selectable className="font-mono text-xs">
           {params.code}
         </Text>
-      </View>
+      </RaisedSurface>
       <PullRequestCompletionSuggestions completions={completions} />
       <TextInput
         multiline
@@ -126,11 +126,10 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
         autoFocus
         accessibilityLabel={gt`Inline review comment`}
         placeholder={gt`Write feedback on this line…`}
-        placeholderTextColorClassName="accent-foreground-muted"
         maxLength={65536}
         value={body}
         onChangeText={setBody}
-        className="min-h-32 rounded-[20px] bg-grouped-card p-4 text-base text-foreground"
+        className="min-h-32"
         style={{ textAlignVertical: "top" }}
       />
       <Text className="text-xs text-foreground-muted">

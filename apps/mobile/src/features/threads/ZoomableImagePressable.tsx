@@ -1,7 +1,8 @@
 import { useEffectEvent, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Platform, Pressable, StyleSheet } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
+import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 
 const MAX_INLINE_ZOOM = 6;
 // Below UIScrollView's drag hysteresis, so a zoomed pan wins over the feed scroll.
@@ -69,7 +70,7 @@ function IosZoomableImagePressable({
           scale: event.scale,
           pointers: event.numberOfPointers,
         });
-        runOnJS(markGestured)();
+        scheduleOnRN(markGestured);
       })
       .onUpdate((event) => {
         const frame = size.get();
@@ -114,7 +115,7 @@ function IosZoomableImagePressable({
           translationX: event.translationX,
           translationY: event.translationY,
         });
-        runOnJS(markGestured)();
+        scheduleOnRN(markGestured);
       })
       .onUpdate((event) => {
         if (pinching.get()) {

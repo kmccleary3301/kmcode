@@ -1,35 +1,38 @@
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import * as Option from "effect/Option";
 import * as Speech from "expo-speech";
 import { plural, part, T, useGT } from "gt-react-native";
-import { ScrollView, TextInput, View } from "react-native";
+import { ScrollView, View } from "react-native";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthSettingsWriteScope,
-  CLOUD_SPEECH_PROVIDER_NAMES,
   CloudSpeechSynthesisProvider,
   READ_ALOUD_LABELS,
   READ_ALOUD_SPEEDS,
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
-  type CloudSpeechKeys,
-  type EnvironmentId,
+  WORD_TIMING_MODEL_ID,
   type ReadAloudSettings,
   type SpeechSynthesisCatalog,
-  WORD_TIMING_MODEL_ID,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/readAloud";
+import { CLOUD_SPEECH_PROVIDER_NAMES, type CloudSpeechKeys } from "@t3tools/contracts/speech";
 import {
   cancelSpeechSynthesisModelDownload,
   downloadSpeechSynthesisModel,
   getCloudSpeechKeys,
   getSpeechSynthesisModels,
+  isSpeechModelBusyError,
   removeSpeechSynthesisModel,
   setCloudSpeechKey,
+  speechModelDownloadErrorDetail,
 } from "@t3tools/client-runtime/voice-input";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironments } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
-import { AppText as Text } from "../../components/ui/AppText";
+import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { ListSection } from "../../components/ui/ListSection";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
@@ -89,18 +92,24 @@ export function ReadAloudSection() {
   const [error, setError] = useState("");
   const [key, setKey] = useState("");
   const keyRequestVersion = useRef(0);
+  const installSourceVersion = useRef(0);
   const state = useSyncExternalStore(
     readAloudController.subscribe,
     readAloudController.getSnapshot,
   );
   const change = (patch: Partial<ReadAloudSettings>) => {
     readAloudController.stop();
-    if (patch.provider !== undefined || patch.environmentId !== undefined) {
+    const readAloud = { ...settings, ...patch };
+    if (
+      readAloud.provider !== settings.provider ||
+      readAloud.environmentId !== settings.environmentId
+    ) {
       keyRequestVersion.current++;
+      installSourceVersion.current++;
       setKey("");
       setError("");
     }
-    void savePreferences({ readAloud: { ...settings, ...patch } });
+    void savePreferences({ readAloud });
   };
   const cloud = catalog.apiKeyProvider !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read installed system voices from the native speech engine.
@@ -179,6 +188,7 @@ export function ReadAloudSection() {
   const changeInstall = (action: "download" | "cancel" | "remove", target = selectedTarget) => {
     if (!prepared || !target) return;
     const requestKey = target.key;
+    const sourceVersion = installSourceVersion.current;
     if (action === "download") setInstalling(requestKey);
     setError("");
     void runSpeech(
@@ -188,15 +198,20 @@ export function ReadAloudSection() {
           ? cancelSpeechSynthesisModelDownload(prepared, target.id)
           : removeSpeechSynthesisModel(prepared, target.id),
     )
-      .then(
-        () => {},
-        () =>
-          setError(
-            action === "download"
-              ? gt`Could not download the model. Check the environment’s connection and disk space.`
-              : gt`Could not change the model. Try again.`,
-          ),
-      )
+      .catch((cause) => {
+        if (sourceVersion !== installSourceVersion.current) return;
+        if (isSpeechModelBusyError(cause)) {
+          const busy = gt`Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.`;
+          setError((current) => current || busy);
+          return;
+        }
+        setError(
+          action === "download"
+            ? (speechModelDownloadErrorDetail(cause) ??
+                gt`Could not download the model. Check the environment’s connection and disk space.`)
+            : gt`Could not change the model. Try again.`,
+        );
+      })
       .finally(() => {
         if (action === "download")
           setInstalling((current) => (current === requestKey ? null : current));
@@ -256,6 +271,7 @@ export function ReadAloudSection() {
   return (
     <>
       <ListSection
+        separated
         title={gt`Read aloud`}
         footer={gt`Hosted providers receive response text through your selected environment, use API billing, and share keys with dictation. A local model runs on that environment. Playback stops when you leave the thread.`}
       >
@@ -323,7 +339,7 @@ export function ReadAloudSection() {
                   ? readAloudController.stop()
                   : void readAloudController.start(
                       "preview",
-                      gt`This is T3 Code. Your agent’s response is ready to read aloud.`,
+                      gt`This is KM Code. Your agent’s response is ready to read aloud.`,
                       settings,
                     )
               }
@@ -333,6 +349,7 @@ export function ReadAloudSection() {
       </ListSection>
       {install && prepared && selectedModel && (
         <ListSection
+          separated
           title={gt`Local model`}
           footer={gt`Runs on the selected environment, so replies are read without leaving it.`}
         >
@@ -367,6 +384,7 @@ export function ReadAloudSection() {
       )}
       {wordTiming && prepared && settings.provider !== "off" && (
         <ListSection
+          separated
           title={gt`Word timing`}
           footer={gt`Follows each spoken word exactly and starts reading right at the word you pick. Without it, the highlight is estimated. The model is for non-commercial use only.`}
         >
@@ -434,7 +452,6 @@ export function ReadAloudSection() {
               autoComplete="off"
               textContentType="none"
               importantForAutofill="no"
-              className="rounded-lg border border-border-subtle px-3 py-2 text-foreground"
               value={key}
               onChangeText={setKey}
             />
@@ -481,7 +498,7 @@ export function ReadAloudSection() {
         </ListSection>
       )}
       {(error || keyWarning || catalogError || previewError) && (
-        <Text accessibilityRole="alert" className="text-sm text-danger">
+        <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
           {error || keyWarning || catalogError || previewError}
         </Text>
       )}
@@ -501,11 +518,12 @@ export function ReadAloudSection() {
           {/* Starts below the sheet's translucent header, which otherwise covers the first row. */}
           <ScrollView
             contentInsetAdjustmentBehavior="automatic"
-            contentContainerClassName="gap-3 px-5 pt-2 pb-8"
+            keyboardShouldPersistTaps="handled"
+            contentContainerClassName="gap-6 px-4 pt-3 pb-8"
           >
             {sheet === "source" ? (
               <>
-                <ListSection>
+                <ListSection separated>
                   {(["off", "system"] as const).map((provider) => (
                     <ListChoiceRow
                       key={provider}
@@ -523,10 +541,17 @@ export function ReadAloudSection() {
                   ))}
                 </ListSection>
                 {environments.length > 0 && (
-                  <ListSection title={gt`On an environment`}>
+                  <ListSection separated title={gt`On an environment`}>
                     {environments.map((environment) => (
                       <ListChoiceRow
                         key={environment.environmentId}
+                        leading={
+                          <EnvironmentMachineSymbol
+                            kind={resolveEnvironmentMachineKind(environment.serverConfig)}
+                            size={22}
+                            tintColorClassName="accent-icon-muted"
+                          />
+                        }
                         label={environment.label}
                         selected={
                           settings.provider === "local" &&
@@ -547,6 +572,7 @@ export function ReadAloudSection() {
                 )}
                 {environments.map((environment) => (
                   <ListSection
+                    separated
                     key={environment.environmentId}
                     title={gt`Cloud via ${{ environment: environment.label }}`}
                   >
@@ -565,7 +591,7 @@ export function ReadAloudSection() {
                 ))}
               </>
             ) : sheet === "speed" ? (
-              <ListSection>
+              <ListSection separated>
                 {READ_ALOUD_SPEEDS.map((speed) => (
                   <ListChoiceRow
                     key={speed}
@@ -606,7 +632,6 @@ export function ReadAloudSection() {
                     onChangeText={(voice) => change({ voice })}
                     autoCapitalize="none"
                     autoCorrect={false}
-                    className="rounded-lg border border-border-subtle px-3 py-2 text-foreground"
                   />
                 </View>
                 <ListChoiceRow

@@ -1,10 +1,12 @@
+import { RowSeparator } from "../../components/ui/ListRowLayout";
 import { T, useGT } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import { type EnvironmentMachineKind, resolveEnvironmentMachineKind } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMemo } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -74,7 +76,7 @@ export function SettingsClientStorageRouteScreen() {
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         className="flex-1"
-        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerClassName="gap-6 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         <SettingsSection title={gt`Environment caches`}>
@@ -152,14 +154,14 @@ export function SettingsClientStorageRouteScreen() {
               onPress={confirmClearAll}
             />
           </SettingsSection>
-          <Text className="px-2 text-sm leading-normal text-foreground-muted">
+          <Text className="px-4 text-sm leading-normal text-foreground-muted">
             <T>
               Clearing caches never removes environment connections, credentials, account data, or
               appearance preferences.
             </T>
           </Text>
           {AsyncResult.isFailure(summaryResult) || AsyncResult.isFailure(clearResult) ? (
-            <Text selectable className="px-2 text-sm text-danger-foreground">
+            <Text selectable className="px-4 text-sm text-danger-foreground">
               <T>Client storage is temporarily unavailable. Try again after restarting the app.</T>
             </Text>
           ) : null}
@@ -179,7 +181,8 @@ function CacheEnvironmentRow(props: {
 }) {
   const gt = useGT();
   return (
-    <View className={props.first ? undefined : "border-t border-border"}>
+    <View>
+      {props.first ? null : <RowSeparator />}
       <SettingsActionRow
         icon={ENVIRONMENT_MACHINE_SYMBOLS[props.machine]}
         label={props.environmentLabel}

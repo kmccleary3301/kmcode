@@ -29,7 +29,7 @@ export function KeyboardSheetBody(props: KeyboardSheetBodyProps) {
           offset={{ closed: 0, opened: 0 }}
         >
           <View
-            className="flex-row items-center gap-3 border-t border-border bg-sheet px-5 pt-2"
+            className="flex-row items-center gap-3 border-t-hairline border-border-subtle bg-sheet px-5 pt-2"
             style={{ paddingBottom: Math.max(insets.bottom, 10) }}
           >
             {props.toolbar}

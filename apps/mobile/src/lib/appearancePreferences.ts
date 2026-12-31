@@ -146,18 +146,20 @@ export function resolveMobileCodeSurface(codeFontSize: number): ResolvedMobileCo
 export function resolveMarkdownFontSizes(baseFontSize: number): ResolvedMarkdownFontSizes {
   const m = normalizeBaseFontSize(baseFontSize);
   const scale = m / DEFAULT_BASE_FONT_SIZE;
-  const codeBlockFontSize = Math.max(10, Math.round(13 * scale));
+  const codeBlockFontSize = Math.max(10, Math.round(12 * scale));
 
   return {
-    s: Math.max(10, Math.round(14 * scale)),
+    s: Math.max(10, Math.round(13 * scale)),
     m,
     h1: Math.max(16, Math.round(21 * scale)),
-    h2: Math.max(14, Math.round(19 * scale)),
-    h3: Math.max(13, Math.round(17 * scale)),
-    h4: Math.max(12, Math.round(15 * scale)),
-    h5: Math.max(12, Math.round(15 * scale)),
-    h6: Math.max(12, Math.round(15 * scale)),
-    bodyLineHeight: Math.max(18, Math.round(MOBILE_TYPOGRAPHY.body.lineHeight * scale)),
+    h2: Math.max(14, Math.round(18 * scale)),
+    h3: Math.max(13, Math.round(16 * scale)),
+    // Never smaller than the text they introduce.
+    h4: m,
+    h5: m,
+    h6: m,
+    // Looser than the interface's body role: replies are read, not scanned.
+    bodyLineHeight: Math.max(18, m * 1.5),
     codeBlockFontSize,
     codeBlockLineHeight: codeBlockFontSize + 6,
   };
@@ -213,7 +215,12 @@ export function resolveComposerTextRole(
   os: string,
 ) {
   if (os !== "ios") return role;
-  return { fontSize: role.fontSize * fontScale, lineHeight: role.lineHeight * fontScale };
+  // At fractional line heights, the hint can make a one-line suggestion look
+  // multiline to the iOS editor. It then reports zero width and the composer loops.
+  return {
+    fontSize: role.fontSize * fontScale,
+    lineHeight: Math.ceil(role.lineHeight * fontScale),
+  };
 }
 
 export function resolveNativeMarkdownTypography(baseFontSize: number): NativeMarkdownTypography {

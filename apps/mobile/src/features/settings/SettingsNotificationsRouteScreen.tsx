@@ -1,12 +1,9 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { getMessages, msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import {
-  AuthRelayConfigureScope,
-  AuthRelayWriteScope,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { AuthRelayConfigureScope, AuthRelayWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { readEnvironmentScope } from "../../state/session";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
@@ -18,11 +15,10 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Linking, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { m as resolveMessage } from "../../i18n/messages";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import {
@@ -93,6 +89,7 @@ const updateEnvironmentPreference = Effect.fn("updateEnvironmentPreference")(fun
   environmentId: EnvironmentId,
   enabled: boolean,
 ) {
+  const resolveMessage = yield* Effect.promise(() => getMessages());
   const exit = yield* Effect.exit(
     updateLiveActivityPreference.run(appAtomRegistry, { environmentId, input: enabled }),
   );
@@ -110,6 +107,7 @@ const linkEnvironmentWithPreference = Effect.fn("linkEnvironmentWithPreference")
   environmentId: EnvironmentId,
   input: { readonly clerkToken: string; readonly liveActivitiesEnabled: boolean },
 ) {
+  const resolveMessage = yield* Effect.promise(() => getMessages());
   const exit = yield* Effect.exit(
     linkLiveActivityEnvironment.run(appAtomRegistry, { environmentId, input }),
   );
@@ -196,7 +194,7 @@ export function SettingsNotificationsRouteScreen() {
       <SettingsScreen title={gt`Notifications`}>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerClassName="px-5 pt-4"
+          contentContainerClassName="px-4 pt-3"
         >
           <Text className="text-base text-foreground-muted">
             {gt`Notifications require ${{ product: "T3 Connect" }} in this app build.`}
@@ -275,7 +273,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
         Dialog.alert(
           gt`Notifications unavailable`,
           error instanceof Error
-            ? (errorDisplayMessage(error, resolveMessage) ?? error.message)
+            ? (errorDisplayMessage(error, m) ?? error.message)
             : gt`Could not request notification permission.`,
         );
       }
@@ -362,7 +360,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
         Dialog.alert(
           gt`Ongoing activity unavailable`,
           error instanceof Error
-            ? (errorDisplayMessage(error, resolveMessage) ?? error.message)
+            ? (errorDisplayMessage(error, m) ?? error.message)
             : gt`Could not enable agent notifications.`,
         );
         return;
@@ -390,7 +388,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
           ? gt`Ongoing activity unavailable`
           : gt`Live Activities unavailable`,
         error instanceof Error
-          ? (errorDisplayMessage(error, resolveMessage) ?? error.message)
+          ? (errorDisplayMessage(error, m) ?? error.message)
           : gt`Could not enable agent activity updates.`,
       );
       return;
@@ -428,7 +426,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             ? gt`Ongoing activity unavailable`
             : gt`Live Activities unavailable`,
           error instanceof Error
-            ? (errorDisplayMessage(error, resolveMessage) ?? error.message)
+            ? (errorDisplayMessage(error, m) ?? error.message)
             : gt`Could not enable agent activity updates.`,
         );
       }
@@ -470,7 +468,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
 
     Dialog.alert(
       gt`Disable notifications`,
-      gt`Open system Settings to disable notifications for ${{ product: "T3 Code" }}.`,
+      gt`Open system Settings to disable notifications for ${{ product: "KM Code" }}.`,
       [
         { text: gt`Cancel`, style: "cancel" },
         { text: gt`Open Settings`, onPress: () => void Linking.openSettings() },
@@ -520,7 +518,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
           ? gt`Ongoing activity unavailable`
           : gt`Live Activities unavailable`,
         error instanceof Error
-          ? (errorDisplayMessage(error, resolveMessage) ?? error.message)
+          ? (errorDisplayMessage(error, m) ?? error.message)
           : gt`Could not turn off agent activity updates.`,
       );
       return;
@@ -572,12 +570,12 @@ function ConfiguredSettingsNotificationsRouteScreen() {
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         className="flex-1"
-        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerClassName="gap-6 px-4 pt-3"
         contentContainerStyle={{
           paddingBottom: Math.max(insets.bottom, 18) + 18,
         }}
       >
-        <SettingsSection title={gt`Agent activity`}>
+        <SettingsSection separated title={gt`Agent activity`}>
           <SettingsSwitchRow
             icon="bell.badge"
             label={gt`Device Notifications`}
@@ -648,7 +646,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
                 void openAndroidLiveUpdateSettings().catch(() => {
                   Dialog.alert(
                     gt`Couldn't open Settings`,
-                    gt`Open Android Settings, select ${{ product: "T3 Code" }}, then enable Live Updates in Notifications.`,
+                    gt`Open Android Settings, select ${{ product: "KM Code" }}, then enable Live Updates in Notifications.`,
                   );
                 });
               }}

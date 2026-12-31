@@ -1,3 +1,5 @@
+import { useEnvironmentSymbol } from "../../state/environmentSymbol";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Platform, ScrollView } from "react-native";
@@ -50,10 +52,9 @@ const resolveOptions = <Key extends string>(
   Object.fromEntries(
     Object.entries<string | Msg>(options).map(([key, title]) => [key, resolve(title)]),
   );
-// A 12dp inset keeps 16dp chips concentric with Android's 28dp ScreenContent corner.
 const ROW_STYLE =
   Platform.OS === "android"
-    ? { paddingHorizontal: 12, paddingTop: 12, paddingBottom: 8, gap: 8 }
+    ? { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 8, gap: 8 }
     : { paddingHorizontal: 16, paddingTop: 2, paddingBottom: 10, gap: 8 };
 const id = (field: string, value: string) => JSON.stringify([field, value]);
 function choices(field: string, options: Readonly<Record<string, string>>, selected: string) {
@@ -76,7 +77,7 @@ export interface PullRequestFilterMenu {
  * the call so both the pills and the header it frames read the same menu.
  */
 export function usePullRequestListFilters(props: {
-  readonly environments: readonly { id: string; label: string }[];
+  readonly environments: readonly { id: EnvironmentId; label: string }[];
   readonly environmentId: string | null;
   readonly onEnvironmentChange: (id: string | null) => void;
   readonly value: PullRequestListControls;
@@ -267,6 +268,7 @@ export function usePullRequestListFilters(props: {
     ...(author && author !== "me" ? [author] : []),
     ...props.authors,
   ]).slice(0, 60);
+  const symbolOf = useEnvironmentSymbol();
   const environmentActions = choices(
     "environment",
     Object.fromEntries([
@@ -274,7 +276,12 @@ export function usePullRequestListFilters(props: {
       ...props.environments.map((environment) => [environment.id, environment.label]),
     ]),
     props.environmentId ?? "",
-  );
+  ).map((action) => {
+    const environment = props.environments.find(
+      (candidate) => id("environment", candidate.id) === action.id,
+    );
+    return environment === undefined ? action : { ...action, image: symbolOf(environment.id) };
+  });
   const stateActions = choices("state", resolveOptions(STATES, m), value.state);
   const involvementActions = choices(
     "involvement",

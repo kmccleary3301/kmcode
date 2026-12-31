@@ -1,5 +1,6 @@
 import { usePaneRole } from "../../components/ui/Pane";
 import { Button } from "../../components/ui/Button";
+import { SCROLL_EDGE_FADE } from "../../lib/designTokens";
 import {
   applyPullRequestFilterChange,
   parsePullRequestQuery,
@@ -7,7 +8,16 @@ import {
   typedAuthorsConflict,
 } from "@t3tools/client-runtime/pull-request-query";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
+import { AnimatedLegendList } from "@legendapp/list/reanimated";
+import { MotionStage } from "../../components/ui/Motion";
+import {
+  ListCell,
+  ListDepartures,
+  useEmptiedRows,
+  useListArrivals,
+  useListMotion,
+} from "../../components/ui/ListMotion";
+import type { LegendListRef } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { use, useMemo, useRef, useState, type ReactNode } from "react";
@@ -181,6 +191,12 @@ export function PullRequestsScreen(
         environment.connectionState === "connected",
     ),
   );
+  // The header names the projects that refused the search, so an empty list is not "No results".
+  const searchFailed =
+    query !== "" &&
+    connectedTargets.length > 0 &&
+    result.error === null &&
+    result.data.errors.length > 0;
   const { actions, select, busyKey } = usePullRequestListActions(
     connectedTargets.map((target) => target.environmentId),
     result.updateEntry,
@@ -247,7 +263,7 @@ export function PullRequestsScreen(
   });
   const filters = usePullRequestListFilters({
     environments: environments.map((item) => ({
-      id: String(item.environmentId),
+      id: item.environmentId,
       label: item.environmentLabel,
     })),
     environmentId,
@@ -285,22 +301,52 @@ export function PullRequestsScreen(
         labelColors,
       }),
   });
-  const renderPullRequest = ({ item }: { readonly item: EnvironmentPullRequestListEntry }) => (
-    <PullRequestListRow
-      item={item}
-      onSelect={selectPullRequest}
-      getActions={actions}
-      onAction={select}
-      busy={busyKey === pullRequestKey(item)}
-      selected={selectedKey === pullRequestKey(item)}
-      sidebar={sidebar}
-    />
+  const placeOfRow = (key: string) => {
+    const state = listRef.current?.getState();
+    const position = state?.positionByKey(key);
+    return state && position !== undefined ? position - state.scroll : undefined;
+  };
+  const arrivals = useListArrivals(
+    entries.map((entry) => ({ key: pullRequestKey(entry) })),
+    tab.searchMode === "resting" && !result.continued,
+    { placeOf: placeOfRow, followLoader: true },
   );
+  const rows = useEmptiedRows(entries, tab.searchMode === "resting", arrivals);
+  const renderPullRequest = ({ item }: { readonly item: EnvironmentPullRequestListEntry }) => (
+    <ListCell arrivals={arrivals} id={pullRequestKey(item)}>
+      <PullRequestListRow
+        item={item}
+        onSelect={selectPullRequest}
+        getActions={actions}
+        onAction={select}
+        busy={busyKey === pullRequestKey(item)}
+        selected={selectedKey === pullRequestKey(item)}
+        sidebar={sidebar}
+      />
+    </ListCell>
+  );
+  const listMotion = useListMotion({
+    hasRows: entries.length > 0,
+    searching: tab.searchMode !== "resting",
+  });
   const list = (
-    <View className={sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}>
-      <LegendList
+    <MotionStage
+      phase={
+        entries.length
+          ? "rows"
+          : result.isPending
+            ? "loading"
+            : result.error || searchFailed
+              ? "error"
+              : "empty"
+      }
+      className={sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}
+    >
+      <AnimatedLegendList
+        itemLayoutAnimation={listMotion}
+        fadingEdgeLength={SCROLL_EDGE_FADE}
         ref={listRef}
-        data={entries}
+        data={rows}
         extraData={`${selectedKey}:${busyKey}`}
         keyExtractor={pullRequestKey}
         itemsAreEqual={pullRequestListRowsAreEqual}
@@ -429,7 +475,7 @@ export function PullRequestsScreen(
             <View className="items-center py-12">
               <AppActivityIndicator colorClassName="accent-icon" />
             </View>
-          ) : (
+          ) : searchFailed ? null : (
             <View className="px-8 py-12">
               <EmptyState
                 title={
@@ -457,7 +503,8 @@ export function PullRequestsScreen(
           )
         }
       />
-    </View>
+      <ListDepartures arrivals={arrivals} />
+    </MotionStage>
   );
   return props.renderFrame ? props.renderFrame(filters.headerMenu, list) : list;
 }

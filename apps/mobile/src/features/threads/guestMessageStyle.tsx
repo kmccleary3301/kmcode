@@ -9,7 +9,7 @@ export function GuestMessageName(props: { readonly name: string }) {
   return (
     <Text
       accessibilityLabel={gt`${{ name: props.name }} (guest)`}
-      className="mb-1 pr-1 font-t3-medium text-2xs text-adaptive-fuchsia-600-300"
+      className="mb-1 pr-1 font-t3-medium text-2xs text-primary-text"
       numberOfLines={1}
     >
       {props.name}
@@ -29,4 +29,4 @@ export function GuestBubbleTint() {
 
 /** A pending guest bubble has a dashed edge and no fill. */
 export const GUEST_PENDING_BUBBLE_CLASS_NAME =
-  "min-w-0 rounded-[20px] border border-dashed border-adaptive-fuchsia-500-a50-300-a40 bg-transparent px-3.5 py-2.5";
+  "min-w-0 rounded-[20px] border border-dashed border-primary-text/50 bg-transparent px-3.5 py-2.5";

@@ -13,6 +13,10 @@ const screen = vi.hoisted(() => ({
 vi.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
+vi.mock("react-native-reanimated", () => ({
+  default: { View: ({ children }: { children: ReactNode }) => <div>{children}</div> },
+}));
+vi.mock("../../components/ui/Motion", () => ({ BAR_OUT: undefined }));
 vi.mock("../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { children: ReactNode }) => children,
 }));

@@ -11,8 +11,11 @@ import {
   type AtomCommandResult,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
-import { pullRequestConversationThreads, type PullRequestThreadComment } from "@t3tools/contracts";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import {
+  pullRequestConversationThreads,
+  type PullRequestThreadComment,
+} from "@t3tools/contracts/pullRequest";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { ScrollView, View, type ScrollViewInstance } from "react-native";
@@ -23,7 +26,8 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { AppBar } from "../../components/ui/AppBar";
 import { Button } from "../../components/ui/Button";
 import { GlassSurface } from "../../components/ui/GlassSurface";
-import { compareTimestamps, relativeTime } from "../../lib/time";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
+import { compareTimestamps } from "../../lib/time";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
@@ -35,7 +39,6 @@ import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { pullRequestReviewKey } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
-import { m } from "../../i18n/messages";
 
 export function PullRequestDiscussionScreen({
   route,
@@ -108,7 +111,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
       const cause = squashAtomCommandFailure(result);
       setError(
         cause instanceof Error
-          ? (errorDisplayMessage(cause, m) ?? cause.message)
+          ? (errorDisplayMessage(cause, messages) ?? cause.message)
           : gt`The provider could not complete this action.`,
       );
     }
@@ -207,7 +210,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
             contentInsetAdjustmentBehavior="automatic"
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{
-              padding: 20,
+              padding: 16,
               paddingBottom: canReply ? composerHeight + bottomInset + 24 : 24,
             }}
           >
@@ -258,17 +261,17 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                 }}
                 className={
                   anchor !== null && pullRequestAnchorMatchesUrl(anchor, comment.url)
-                    ? "-mx-3 gap-3 rounded-2xl border border-primary bg-primary/10 px-3 py-4"
-                    : "gap-3 border-b border-border-subtle py-4"
+                    ? "-mx-2 gap-3 rounded-2xl bg-primary/10 px-2 py-4"
+                    : "gap-3 border-b-hairline border-border-subtle py-4"
                 }
               >
                 <View className="flex-row items-center gap-2">
-                  <PullRequestAvatar actor={comment.author} size={28} />
+                  <PullRequestAvatar actor={comment.author} size={22} />
                   <Text className="min-w-0 flex-1 text-sm font-t3-medium">
                     {comment.author?.login ?? gt`Unknown author`}
                   </Text>
                   <Text className="text-2xs text-foreground-muted">
-                    {relativeTime(comment.createdAt, undefined, messages)}
+                    {formatCompactRelativeTime(comment.createdAt, messages)}
                   </Text>
                 </View>
                 <PullRequestMarkdown markdown={comment.body} />

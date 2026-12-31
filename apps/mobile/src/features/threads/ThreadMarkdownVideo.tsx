@@ -23,6 +23,7 @@ export function ThreadMarkdownVideo(props: {
   const gt = useGT();
   const { source } = props;
   const feedVisible = useContext(ThreadMediaVisibleContext);
+  const retainRow = useContext(ThreadMediaRetainContext);
   const visible = props.thumbnailVisible ?? feedVisible;
   const thumbnailKey = props.thumbnailKey ?? mediaVideoThumbnailKey(source);
   const asset = useAssetUrlState(
@@ -48,6 +49,7 @@ export function ThreadMarkdownVideo(props: {
       thumbnailVisible={visible}
       visible={visible}
       onPlaybackStart={props.onPlaybackStart}
+      onOpenChange={retainRow}
       unavailable={"resource" in source && asset._tag === "Failure"}
       unavailableDetail={
         asset._tag === "Failure" && asset.reason === "missing-file-access"

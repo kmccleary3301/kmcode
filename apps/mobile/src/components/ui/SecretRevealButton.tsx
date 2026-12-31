@@ -1,5 +1,5 @@
 import { useGT } from "gt-react-native";
-import { Pressable } from "react-native";
+import { PressScale } from "./PressScale";
 
 import { SymbolView } from "./AppSymbol";
 
@@ -10,8 +10,10 @@ export function SecretRevealButton(props: {
 }) {
   const gt = useGT();
   return (
-    <Pressable
+    <PressScale
       onPress={props.onPress}
+      // In a sheet, iOS reports a touch twice, and the row around it would take the second.
+      cancelable={false}
       hitSlop={6}
       accessibilityRole="button"
       accessibilityLabel={props.revealed ? gt`Hide secret` : gt`Show secret`}
@@ -22,6 +24,6 @@ export function SecretRevealButton(props: {
         size={18}
         tintColorClassName="accent-icon-muted"
       />
-    </Pressable>
+    </PressScale>
   );
 }

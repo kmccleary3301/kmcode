@@ -1,13 +1,16 @@
 import { useIsFocused } from "@react-navigation/native";
-import type { EnvironmentId, PreviewSessionSnapshot, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import * as Option from "effect/Option";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
-import Animated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
+import { FADE_IN, FADE_OUT } from "../../components/ui/Motion";
+import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { PressScale } from "../../components/ui/PressScale";
 import { useAppForeground } from "../../lib/appState";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { browserTabTitle } from "./browserTabs";
@@ -16,8 +19,6 @@ import { useThreadServerBrowserTabs } from "../../state/preview";
 import { usePreparedConnection } from "../../state/session";
 
 const PLAYER_LONG_SIDE = 184;
-const PLAYER_ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
-const PLAYER_EXITING = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
 
 export function ThreadBrowserFloat(props: {
   readonly environmentId: EnvironmentId;
@@ -64,17 +65,20 @@ export function ThreadBrowserFloat(props: {
     onOpen(tabId);
   };
   const close = () => setTabId(null);
-  if (!tab || !focused) return null;
   return (
-    <FloatingBrowserPlayer
-      environmentId={props.environmentId}
-      threadId={props.threadId}
-      tab={tab}
-      live={foreground}
-      top={props.top}
-      onOpen={open}
-      onClose={close}
-    />
+    <LayoutAnimationConfig skipEntering>
+      {!tab || !focused ? null : (
+        <FloatingBrowserPlayer
+          environmentId={props.environmentId}
+          threadId={props.threadId}
+          tab={tab}
+          live={foreground}
+          top={props.top}
+          onOpen={open}
+          onClose={close}
+        />
+      )}
+    </LayoutAnimationConfig>
   );
 }
 
@@ -99,9 +103,9 @@ function FloatingBrowserPlayer(props: {
   const background = themeVariables["--color-sheet-solid"];
   return (
     <Animated.View
-      entering={PLAYER_ENTERING}
-      exiting={PLAYER_EXITING}
-      className="absolute right-3 z-30 overflow-hidden rounded-2xl border border-border shadow-md shadow-black/20"
+      entering={FADE_IN}
+      exiting={FADE_OUT}
+      className="absolute right-3 z-30 overflow-hidden rounded-2xl shadow-md shadow-black/20"
       style={{ top: props.top, width, height, backgroundColor: background }}
     >
       <Pressable
@@ -130,15 +134,16 @@ function FloatingBrowserPlayer(props: {
           />
         </View>
       </Pressable>
-      <Pressable
+      <PressScale
         accessibilityRole="button"
         accessibilityLabel={gt`Close floating preview`}
         hitSlop={8}
         onPress={props.onClose}
-        className="absolute right-1.5 top-1.5 size-6 items-center justify-center rounded-full bg-black/55"
+        className="absolute right-1.5 top-1.5"
+        contentClassName="size-6 items-center justify-center rounded-full bg-black/55"
       >
         <SymbolView name="xmark" size={11} tintColor="#ffffff" type="monochrome" />
-      </Pressable>
+      </PressScale>
     </Animated.View>
   );
 }

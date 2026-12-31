@@ -46,7 +46,8 @@ export function GlassSurface({
   style,
   ...props
 }: GlassSurfaceProps) {
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, themeVariables } = useAppearancePreferences();
+  const raisedShadow = themeVariables["--color-raised-shadow"];
   const isDarkMode = themeAppearance === "dark";
   const supportsGlass = Platform.OS === "ios" && isGlassEffectAPIAvailable();
   const hasShadow = chrome !== "none" && Platform.OS !== "android";
@@ -89,13 +90,28 @@ export function GlassSurface({
       {...props}
       ref={ref}
       className={cn(
-        chrome === "none" ? "border-0 border-transparent" : "border border-border",
+        chrome === "none"
+          ? "border-0 border-transparent"
+          : Platform.OS === "android"
+            ? "border border-raised-border"
+            : "border border-border",
         fallbackClassName,
         className,
       )}
-      style={[surfaceStyle, style]}
+      style={[
+        surfaceStyle,
+        Platform.OS === "android" && chrome !== "none"
+          ? { boxShadow: `0 2px 6px ${raisedShadow}, 0 10px 28px ${raisedShadow}` }
+          : undefined,
+        style,
+      ]}
     >
-      <GlassBackdrop fallbackColor={fallbackColor} />
+      <GlassBackdrop
+        fallbackColor={
+          fallbackColor ??
+          (Platform.OS === "android" ? themeVariables["--color-raised"] : undefined)
+        }
+      />
       {children}
     </View>
   );

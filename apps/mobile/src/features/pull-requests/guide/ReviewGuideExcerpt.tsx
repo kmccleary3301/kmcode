@@ -1,8 +1,9 @@
-import { useGT, useMessages } from "gt-react-native";
+import { RaisedSurface } from "../../../components/ui/RaisedSurface";
+import { useGT, useMessages, useLocale } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import type { FileDiffMetadata } from "@pierre/diffs";
-import type { PullRequestReviewGuideExcerpt } from "@t3tools/contracts";
+import type { PullRequestReviewGuideExcerpt } from "@t3tools/contracts/pullRequestReviewGuide";
 import { excerptRows, fileDiffRows, rowsToPatch } from "@t3tools/client-runtime/review-guide-tour";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -31,11 +32,14 @@ export function ReviewGuideExcerpt({
   const messages = useMessages();
   const { nativeReviewDiffStyle, codeWordBreak } = useAppearanceCodeSurface();
   const { themeAppearance } = useAppearancePreferences();
+  const locale = useLocale();
   const slice = excerptPatch(file, excerpt);
   const data = (() => {
-    const parsed = buildNativeReviewDiffData(
-      buildReviewParsedDiff(slice, `guide:${excerpt.path}:${excerpt.start}`, messages),
-    );
+    const parsed = buildNativeReviewDiffData({
+      parsedDiff: buildReviewParsedDiff(slice, `guide:${excerpt.path}:${excerpt.start}`, messages),
+      locale,
+      resolve: messages,
+    });
     return {
       ...parsed,
       rows: parsed.rows.filter((row) => row.kind !== "file" && row.kind !== "hunk"),
@@ -50,6 +54,7 @@ export function ReviewGuideExcerpt({
     viewedFileIds: EMPTY_IDS,
     selectedRowIds: EMPTY_IDS,
     canHighlight: true,
+    placement: "card",
   });
   const [measuredHeight, setMeasuredHeight] = useState<{ key: string; height: number } | null>(
     null,
@@ -61,12 +66,12 @@ export function ReviewGuideExcerpt({
       {excerpt.caption.trim() ? (
         <PullRequestMarkdown lineBreaks={false} markdown={excerpt.caption} />
       ) : null}
-      <View className="overflow-hidden rounded-lg border border-border-subtle">
+      <RaisedSurface className="overflow-hidden rounded-2xl">
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Open ${{ path: excerpt.path }} at line ${{ line: excerpt.start }} in full diff`}
           onPress={onOpen}
-          className="min-h-11 flex-row items-center gap-3 border-b border-border-subtle px-3 py-2 active:opacity-60"
+          className="min-h-11 flex-row items-center gap-3 border-b-hairline border-border-subtle px-3 py-2 active:opacity-60"
         >
           <Text
             className="min-w-0 flex-1 text-xs text-foreground-muted"
@@ -122,7 +127,7 @@ export function ReviewGuideExcerpt({
               : gt`${{ location: `${excerpt.path}:${excerpt.start}–${excerpt.end}` }} is not in the loaded diff.`}
           </Text>
         )}
-      </View>
+      </RaisedSurface>
     </View>
   );
 }

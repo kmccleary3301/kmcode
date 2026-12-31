@@ -55,6 +55,14 @@ describe("GitHub change request URLs", () => {
     ).toBe("https://github.com/pull/1/pull/43");
   });
 
+  it("links to artifacts on github.com but not Enterprise or lookalike hosts", () => {
+    expect(definition.changeRequestArtifactsUrl("https://github.com/acme/web/pull/7/")).toBe(
+      "https://github.com/acme/web/pull/7/artifacts",
+    );
+    expect(definition.changeRequestArtifactsUrl("https://ghe.test/acme/web/pull/7")).toBeNull();
+    expect(definition.changeRequestArtifactsUrl("https://github.com.test/a/b/pull/7")).toBeNull();
+  });
+
   it("turns GitHub's shared issue route into a pull request candidate", () => {
     const candidate = (url: string) =>
       definition.changeRequestUrlFromReferenceAutolink(new URL(url));

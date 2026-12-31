@@ -155,10 +155,14 @@ describe("orchestration V2 contracts", () => {
     expect(
       decodeOrchestrationV2TurnItemJson({
         ...legacy,
+        nativeAgentId: "scout-1",
+        completionPercent: 45,
         liveContent: { kind: "assistant", text: "Checking files" },
       }),
     ).toMatchObject({
       type: "subagent",
+      nativeAgentId: "scout-1",
+      completionPercent: 45,
       liveContent: { kind: "assistant", text: "Checking files" },
     });
     expect(() =>

@@ -174,6 +174,8 @@ function readyBoundary(scan: AssistantTextScan): number {
 // Long enough to ride out normal gaps between chunks; short enough that text written before a
 // long tool call or background wait does not look lost.
 const ASSISTANT_IDLE_FLUSH_MS = 800;
+// Each delivered snapshot is persisted. Bound writes even for providers emitting one token at a time.
+const LIVE_INTERVAL_MS = 125;
 
 type StreamedMessage = {
   readonly id: string;
@@ -254,6 +256,24 @@ export function makeAssistantStreamingFilter(
     if (mode === "turn") return { delivered: null };
     const previous = tracks.get(key);
     const delivered = previous?.text ?? "";
+    if (mode === "live") {
+      // Show the first text immediately. Newer chunks replace a pending snapshot without
+      // pushing its deadline back, even if the provider never pauses between words.
+      const dueAt = previous ? previous.at + LIVE_INTERVAL_MS : now;
+      if (message.text === delivered) {
+        return previous?.held
+          ? { delivered: null, key, track: { ...previous, held: null } }
+          : { delivered: null };
+      }
+      if (previous && now < dueAt) {
+        return { delivered: null, key, track: { ...previous, held: event, dueAt } };
+      }
+      return {
+        delivered: event,
+        key,
+        track: { text: message.text, at: now, held: null, dueAt, scan: EMPTY_SCAN },
+      };
+    }
     const hold = (scan = previous?.scan ?? EMPTY_SCAN) => ({
       delivered: null,
       key,

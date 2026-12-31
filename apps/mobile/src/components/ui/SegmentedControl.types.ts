@@ -8,7 +8,8 @@ export interface SegmentedControlProps<Value extends number | string> {
   readonly onSelect: (value: Value) => void;
   /** Compact uses a 32-point capsule; default uses 36 points on iOS and 40 on Android. */
   readonly size?: "default" | "compact";
-  readonly variant?: "standalone" | "card";
+  /** Media is for controls over a picture or video, which are light on dark in every theme. */
+  readonly variant?: "standalone" | "card" | "media";
   readonly role?: "tab" | "button";
   readonly className?: string;
 }

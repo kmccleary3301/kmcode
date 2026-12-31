@@ -5,10 +5,11 @@ import {
   finishIssueCommentPost,
   issueCommentDraftAtom,
 } from "@t3tools/client-runtime/state/issues";
-import type { EnvironmentId, IssueCommentAudience } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { IssueCommentAudience } from "@t3tools/contracts/issue";
+import { useMessages, useGT } from "gt-react-native";
 import { useContext, useRef, useState } from "react";
-import { Platform, View } from "react-native";
+import { Platform, View, type ViewInstance } from "react-native";
 import Animated from "react-native-reanimated";
 
 import {
@@ -26,7 +27,9 @@ import {
 } from "../../components/ComposerSurface";
 import { ComposerActionButton, ComposerInlineControl } from "../../components/ComposerToolbar";
 import { AppText as Text } from "../../components/ui/AppText";
+import { EdgeFade } from "../../components/ui/EdgeFade";
 import { Menu } from "../../components/ui/Menu";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
 import {
   ComposerDictationButton,
@@ -61,6 +64,7 @@ export function IssueCommentComposer(props: {
   readonly onHeightChange: (height: number) => void;
   readonly onFocusChange: (focused: boolean) => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const registry = useContext(RegistryContext);
   const draftAtom = issueCommentDraftAtom(props.environmentId, props.issueUrl);
@@ -71,12 +75,16 @@ export function IssueCommentComposer(props: {
   const bodyText = useComposerTextRole();
   const textStyle = useComposerTextStyle(bodyText);
   const chrome = useComposerChrome();
+  const screenColor = useAppearancePreferences().themeVariables["--color-screen"];
   const [focused, setFocused] = useState(false);
   // Animate only while typing, as the thread composer does; a restored draft lands in place.
-  const compactEditor = useCompactComposerEditor(
+  const slotRef = useRef<ViewInstance>(null);
+  // Apart from the rest, so React Compiler keeps this component; see ThreadComposer.
+  const { rowRef: compactRowRef, ...compactEditor } = useCompactComposerEditor(
     bodyText,
     draft.length > 0,
-    Platform.OS === "ios" && focused,
+    focused,
+    slotRef,
   );
   const [contentHeight, setContentHeight] = useState(0);
   const twoLineEditorHeight = Math.max(
@@ -93,7 +101,7 @@ export function IssueCommentComposer(props: {
     onChangeDraftMessage: changeDraft,
     onChangeSelection: setSelection,
   });
-  const voicePresentation = resolveVoiceComposerPresentation(voiceInput.state);
+  const voicePresentation = resolveVoiceComposerPresentation(voiceInput.state, m);
   // The bars cover the draft from the start of recording until the transcript lands.
   const dictationCoversDraft =
     !voiceInput.draftHadText &&
@@ -251,17 +259,29 @@ export function IssueCommentComposer(props: {
   return (
     <Animated.View
       onLayout={(event) => props.onHeightChange(event.nativeEvent.layout.height)}
-      className={Platform.OS === "android" ? "bg-screen px-[12px]" : "px-[12px]"}
+      className="px-[12px]"
       style={{ paddingTop: 6, paddingBottom: props.bottomInset + COMPOSER_BOTTOM_GUTTER }}
     >
-      <View
-        className={
-          Platform.OS === "android"
-            ? "hidden"
-            : "absolute inset-0 bg-linear-to-b from-screen/0 via-screen/60 to-screen/90"
-        }
-        pointerEvents="none"
-      />
+      {Platform.OS === "android" ? (
+        <>
+          <EdgeFade
+            edge="bottom"
+            color={screenColor}
+            style={{ position: "absolute", top: -24, left: 0, right: 0, height: 24 }}
+          />
+          {/* Reaches past the gesture bar, so no line of the issue shows under the field. */}
+          <View
+            pointerEvents="none"
+            className="absolute inset-x-0 top-0 bg-screen"
+            style={{ bottom: -64 }}
+          />
+        </>
+      ) : (
+        <View
+          className="absolute inset-0 bg-linear-to-b from-screen/0 via-screen/60 to-screen/90"
+          pointerEvents="none"
+        />
+      )}
       <View className="w-full self-center" style={{ maxWidth: props.contentMaxWidth }}>
         {dictationLevelFloats ? (
           <View pointerEvents="none" className="absolute inset-x-0 bottom-full z-10 pb-2">
@@ -313,10 +333,11 @@ export function IssueCommentComposer(props: {
                   </View>
                 </View>
               ) : (
-                <View onLayout={compactEditor.onRowLayout}>
+                <View ref={compactRowRef} onLayout={compactEditor.onRowLayout}>
                   <View className="flex-row items-end">
                     <View style={{ width: EDITOR_LEADING_INSET - 8 }} />
                     <Animated.View
+                      ref={slotRef}
                       className="min-w-0 flex-1"
                       onLayout={compactEditor.onEditorLayout}
                       style={[

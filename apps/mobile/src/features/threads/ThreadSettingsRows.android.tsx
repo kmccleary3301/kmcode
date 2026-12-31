@@ -1,13 +1,25 @@
-import { RadioIndicator } from "../../components/ui/RadioIndicator";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { ModelRowContent, type ModelRowProps } from "./ThreadSettingsRows.shared";
+
+function SelectedCheckmark(props: { readonly selected: boolean }) {
+  return props.selected ? (
+    <SymbolView
+      name="checkmark"
+      size={17}
+      tintColorClassName="accent-icon"
+      type="monochrome"
+      weight="semibold"
+    />
+  ) : null;
+}
 
 export function ModelRow(props: ModelRowProps) {
   return (
     <ModelRowContent
       {...props}
-      labelNumberOfLines={2}
+      subtitleNumberOfLines={2}
       minimumHeight={56}
-      leadingSelection={<RadioIndicator selected={props.selected} />}
+      trailingSelection={<SelectedCheckmark selected={props.selected} />}
     />
   );
 }

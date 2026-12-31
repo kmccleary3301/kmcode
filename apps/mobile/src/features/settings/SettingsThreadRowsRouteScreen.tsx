@@ -3,6 +3,7 @@ import {
   hasDefaultThreadSwipes,
   DEFAULT_THREAD_SWIPES,
   THREAD_SWIPE_ACTIONS,
+  thirdThreadSwipe,
 } from "@t3tools/client-runtime/state/thread-list";
 import { Menu } from "../../components/ui/Menu";
 import { SettingsRow } from "./components/SettingsRow";
@@ -30,8 +31,9 @@ import {
   previewThreads,
   seededPreviewRandom,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
-import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
@@ -39,11 +41,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Button } from "../../components/ui/Button";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { Sheet } from "../../components/ui/Sheet";
 import { cn } from "../../lib/cn";
-import { relativeTime } from "../../lib/time";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { presentThreadPr } from "../../state/thread-pr-presentation";
@@ -94,6 +97,7 @@ function useSampleChipContent(): ThreadRowItemContent {
       workspaceRoot: null,
       faviconPath: null,
     },
+    projectDisplayName: "t3code",
     branch: "t3/mobile-workflows",
     isWorktree: true,
     issues: [{ displayKey: "#41" }, { displayKey: "#42" }],
@@ -118,16 +122,27 @@ function useSampleChipContent(): ThreadRowItemContent {
         showBadge: false,
       },
       iconUrl: null,
-      nameLabel: null,
     },
     subagents: 2,
-    timeLabel: relativeTime(new Date(SAMPLE_NOW - 3 * HOUR).toISOString(), SAMPLE_NOW, m),
+    timeLabel: formatCompactRelativeTime(
+      new Date(SAMPLE_NOW - 3 * HOUR).toISOString(),
+      m,
+      SAMPLE_NOW,
+    ),
+    activity: {
+      kind: "message",
+      text: gt({
+        context: "sample thread activity in row layout settings",
+      })`Checked the latest changes`,
+      subagentCount: 2,
+    },
     metrics,
     tone: {
       text: "text-foreground-tertiary",
       icon: "accent-foreground-tertiary",
       mutedIcon: "accent-foreground-muted",
       time: "text-foreground-tertiary",
+      activity: "text-foreground-secondary",
       providerSurfaceColor: undefined,
     },
   };
@@ -263,12 +278,9 @@ export function SettingsThreadRowsRouteScreen() {
     snooze: gt({ context: "verb, thread action" })`Snooze`,
   };
   const swipeRows = [
-    { slot: "full", title: gt`Full swipe`, choices: THREAD_SWIPE_ACTIONS },
-    {
-      slot: "secondary",
-      title: gt`Second button`,
-      choices: THREAD_SWIPE_ACTIONS.filter((id) => id !== swipes.full),
-    },
+    { slot: "full", title: gt`Short pull`, action: swipes.full },
+    { slot: "secondary", title: gt`Longer pull`, action: swipes.secondary },
+    { slot: "third", title: gt`Longest pull`, action: thirdThreadSwipe(swipes) },
   ] as const;
   const layout = resolveSidebarRowLayout(
     AsyncResult.isSuccess(preferences) ? (preferences.value.threadRowLayout ?? {}) : {},
@@ -302,7 +314,7 @@ export function SettingsThreadRowsRouteScreen() {
     <SettingsScreen title={gt`Thread rows`}>
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerClassName="gap-6 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
         scrollEnabled={!dragging}
       >
@@ -329,39 +341,14 @@ export function SettingsThreadRowsRouteScreen() {
               </Text>
             </Pressable>
           </View>
-          <View className="flex-row gap-2 px-0.5">
-            {([false, true] as const).map((value) => {
-              const active = showsEnvironments === value;
-              const label = value ? gt`Multiple environments` : gt`One environment`;
-              return (
-                <Pressable
-                  key={String(value)}
-                  accessibilityRole="button"
-                  accessibilityLabel={label}
-                  accessibilityState={{ selected: active }}
-                  onPress={() => setSeveral(value)}
-                  className={cn(
-                    "flex-1 items-center rounded-full border px-3 py-1.5 active:opacity-70",
-                    active
-                      ? "border-primary bg-grouped-card"
-                      : "border-transparent bg-grouped-card/60",
-                  )}
-                >
-                  <Text
-                    numberOfLines={1}
-                    className={cn(
-                      "text-xs",
-                      active
-                        ? "font-t3-bold text-foreground"
-                        : "font-t3-medium text-foreground-muted",
-                    )}
-                  >
-                    {label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <SegmentedControl
+            options={[
+              { value: "one", label: gt`One environment` },
+              { value: "several", label: gt`Multiple environments` },
+            ]}
+            selected={showsEnvironments ? "several" : "one"}
+            onSelect={(value) => setSeveral(value === "several")}
+          />
           <SettingsSection>
             <ScrollView
               nestedScrollEnabled
@@ -378,14 +365,15 @@ export function SettingsThreadRowsRouteScreen() {
                   variant="card"
                   pinned={sample.pinned}
                   wokeAt={sample.wokeAt}
-                  timeLabel={relativeTime(
+                  timeLabel={formatCompactRelativeTime(
                     resolveThreadActivityTimestamp(sample.thread) ?? sample.thread.createdAt,
-                    previewNow,
                     m,
+                    previewNow,
                   )}
                   snoozePresetMinute={undefined}
                   resolvedSnoozePresets={undefined}
                   project={sample.project}
+                  projectDisplayName={sample.project.title}
                   projectIconFallbacks={undefined}
                   providers={previewProviders}
                   providerInstance={resolveThreadProviderInstance(previewProviders, sample.thread)}
@@ -502,17 +490,18 @@ export function SettingsThreadRowsRouteScreen() {
           />
         </View>
         <SettingsSection
+          separated
           title={gt`Swipe actions`}
-          footer={gt`A full swipe runs the first button. Snooze opens a time picker.`}
+          footer={gt`Pull a session left and let go on the one you want. A quick flick shows them all.`}
         >
-          {swipeRows.map(({ slot, title, choices }) => (
+          {swipeRows.map(({ slot, title, action }) => (
             <Menu
               key={slot}
               title={title}
-              actions={choices.map((id) => ({
+              actions={THREAD_SWIPE_ACTIONS.map((id) => ({
                 id,
                 title: swipeLabels[id],
-                state: id === swipes[slot] ? ("on" as const) : ("off" as const),
+                state: id === action ? ("on" as const) : ("off" as const),
               }))}
               onPressAction={({ nativeEvent }) => {
                 const id = nativeEvent.event;
@@ -529,10 +518,10 @@ export function SettingsThreadRowsRouteScreen() {
             >
               <SettingsRow
                 disabled={!ready}
-                icon={slot === "full" ? "arrow.left" : "ellipsis"}
+                icon="arrow.left"
                 label={title}
                 valuePosition="trailing"
-                value={swipeLabels[swipes[slot]]}
+                value={swipeLabels[action]}
               />
             </Menu>
           ))}
@@ -610,7 +599,7 @@ function ItemFormSheet(props: {
     <Sheet title={gt`Show ${{ item: name }} as`} onClose={props.onClose}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerClassName="gap-4 px-5 pt-2 pb-8"
+        contentContainerClassName="gap-4 px-4 pt-3 pb-8"
       >
         <View className="flex-row gap-2.5">
           {forms.map((form) => (
@@ -627,10 +616,10 @@ function ItemFormSheet(props: {
                   >
                     {props.token.id === "title" ? (
                       <View className="flex-1">
-                        {threadRowItemNode({ ...props.token, form }, props.content)}
+                        {threadRowItemNode({ ...props.token, form }, props.content, m)}
                       </View>
                     ) : (
-                      threadRowItemNode({ ...props.token, form }, props.content)
+                      threadRowItemNode({ ...props.token, form }, props.content, m)
                     )}
                   </View>
                 </View>

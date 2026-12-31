@@ -1,18 +1,20 @@
+import { createPaletteDismissal } from "./palette-dismissal";
+import { pageCommand, pagePointer } from "../layout/workspace/page-input";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
 import { useNavigation } from "@react-navigation/native";
 import {
-  claimThreadOpen,
   filterSearchableThreads,
+  leadFor,
   nextShownOrder,
-  threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
-import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
+import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
 import {
   foldSearchQuery,
+  isMessageWordMatch,
   PALETTE_MESSAGE_LIMIT,
   projectSearchPathTerm,
   rankMessageMatches,
@@ -22,12 +24,13 @@ import {
 } from "@t3tools/shared/paletteSearch";
 import { searchMatchHintLabel } from "@t3tools/shared/paletteSearchCopy";
 import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   Text as NativeText,
   TextInput,
@@ -49,19 +52,25 @@ import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useNativeLayoutMetrics } from "../../native/native-layout-metrics";
 import { T3KeyboardCommands } from "../../native/T3KeyboardCommands";
 import {
+  readThreadShell,
+  usePaletteThreadShells,
   useProjects,
-  useServerConfigs,
-  useThreadShell,
-  useVisibleThreadShells,
+  useQuietThreadShell,
 } from "../../state/entities";
+import { readNewThreadProject } from "../../state/new-thread-project";
+import { environmentPresentations } from "../../state/presentation";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useThreadSearch } from "../../state/queries";
-import { requestThreadMessageJump } from "../threads/threadMessageJump";
+import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { useCanMoveThreads } from "../../state/threadHandoff";
 import { useCanMoveThreadWorkspace } from "../threads/useThreadWorkspace";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  threadCanChangeProject,
+  threadCanStartHandoff,
+} from "@t3tools/client-runtime/state/peerLinks";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { serverEnvironment } from "../../state/server";
@@ -69,10 +78,8 @@ import { useWorkspaceEnvironments } from "../../state/workspace";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { ThreadSearchMatchExcerpt } from "../threads/thread-search-match";
-import { pickTriageEnvironment } from "../triage/triageTarget";
 import { useStartTriage } from "../triage/useStartTriage";
-import { useNewTaskFlow } from "../threads/new-task-flow-provider";
-import { useActiveNewTask } from "../../state/active-new-task";
+import { useActiveNewTaskEnvironmentId } from "../../state/active-new-task";
 import {
   filterCommandPaletteItems,
   nextPaletteIndex,
@@ -86,6 +93,7 @@ import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
+import { threadOpens } from "../../state/threadOpens";
 
 const PALETTE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "commandPalette",
@@ -94,7 +102,7 @@ const PALETTE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "palettePrevious",
   ...THREAD_JUMP_KEYBINDING_COMMANDS,
 ];
-const ROW_MIN_HEIGHT = 50;
+const ROW_MIN_HEIGHT = 56;
 
 const ACTION_ICONS: Record<string, AppSymbolName> = {
   newTask: "square.and.pencil",
@@ -126,9 +134,7 @@ function PaletteRow(props: {
   readonly searchQuery: string;
   readonly onSelect: () => void;
 }) {
-  const foregroundClassName = props.selected
-    ? "text-thread-selected-foreground"
-    : "text-foreground";
+  const foregroundClassName = props.selected ? "text-primary-text" : "text-foreground";
   const mutedForegroundClassName = props.selected
     ? "text-thread-selected-foreground-muted"
     : "text-foreground-muted";
@@ -165,7 +171,7 @@ function PaletteRow(props: {
       onPress={props.onSelect}
       className={cn(
         "mx-2 flex-row items-center gap-3 rounded-xl px-3 py-1",
-        props.selected && "bg-thread-selected",
+        props.selected && "bg-primary/[0.08]",
       )}
       style={{ minHeight: ROW_MIN_HEIGHT }}
     >
@@ -251,15 +257,13 @@ export function CommandPalette(props: {
   const runCommand = props.onCommand;
   const projects = useProjects();
   const sidebarOrderedProjects = useProjectsInSidebarOrder(projects);
-  const threads = useVisibleThreadShells();
+  const threads = usePaletteThreadShells();
   const activeThreadRef = parseActiveThreadPath(props.pathname);
-  const activeThread = useThreadShell(activeThreadRef);
+  const activeThread = useQuietThreadShell(activeThreadRef);
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const boringSidebarEnabled = useAtomValue(mobilePreferencesAtom, (prefs) =>
-    AsyncResult.isSuccess(prefs) && prefs.value.labsWarningAccepted
-      ? prefs.value.boringSidebarEnabled === true
-      : null,
+    AsyncResult.isSuccess(prefs) ? prefs.value.boringSidebarEnabled === true : null,
   );
   const environments = useWorkspaceEnvironments();
   const { savedConnectionsById } = useSavedRemoteConnections();
@@ -268,8 +272,7 @@ export function CommandPalette(props: {
   const [now] = useState(() => Date.now());
   const [selection, setSelection] = useState<string | null>(null);
   const [visible, setVisible] = useState(true);
-  const pendingAction = useRef<(() => void) | null>(null);
-  const closing = useRef(false);
+  const [dismissal] = useState(() => createPaletteDismissal(Platform.OS === "ios"));
   const inputRef = useRef<TextInputInstance>(null);
   const listRef = useRef<LegendListRef>(null);
   const { width, height } = useWindowDimensions();
@@ -302,11 +305,10 @@ export function CommandPalette(props: {
     query.startsWith(">") ? "" : query,
     environmentLabels === undefined ? {} : { environmentLabels },
   );
-  const serverConfigs = useServerConfigs();
+  // Without providers, so a provider status push leaves the palette alone.
+  const serverConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
   const startTriage = useStartTriage();
-  const newTaskFlow = useNewTaskFlow();
-  const draftEnvironmentId =
-    useActiveNewTask() === null ? null : (newTaskFlow.selectedProject?.environmentId ?? null);
+  const draftEnvironmentId = useActiveNewTaskEnvironmentId();
   const triageEnvironmentId = pickTriageEnvironment({
     // The route names the machine even before the thread shell loads.
     onScreen: activeThreadRef?.environmentId ?? draftEnvironmentId,
@@ -392,6 +394,13 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsScheduledTasks"),
       },
       {
+        key: "tools",
+        kind: "action",
+        title: gt`MCP servers`,
+        searchTerms: ["tools", "mcp", "sign in", "oauth"],
+        run: () => openSettings(navigation, "SettingsTools"),
+      },
+      {
         key: "usage",
         kind: "action",
         title: gt({ context: "command, opens usage settings" })`Usage`,
@@ -447,18 +456,20 @@ export function CommandPalette(props: {
         kind: "action",
         title: gt`New thread in ${{ project: activeProject.title }}`,
         searchTerms: ["new task", "chat", "create"],
-        run: () =>
+        run: () => {
+          const project = readNewThreadProject(activeProject);
           selectDetail({
             name: "Thread",
             params: {
               draft: {
                 requestId: uuidv4(),
-                environmentId: activeProject.environmentId,
-                projectId: activeProject.id,
-                title: activeProject.title,
+                environmentId: project.environmentId,
+                projectId: project.id,
+                title: project.title,
               },
             },
-          }),
+          });
+        },
       });
     }
     if (activeThreadRef) {
@@ -466,8 +477,8 @@ export function CommandPalette(props: {
         ["files", gt`Go to file`, ["open", "files", "browse", "search"]],
         ["agents", gt`Agents`, ["subagents", "agents", "workers"]],
         ["terminal", gt`Open terminal`, ["shell", "console"]],
-        ["review", gt`Review changes`, ["diff", "git", "pull request"]],
-        ["copyThreadReference", gt`Copy PR link or thread`, ["reference", "clipboard"]],
+        ["review", gt`Review changes`, ["diff", "git", "pull request", "merge request"]],
+        ["copyThreadReference", gt`Copy PR link or thread`, ["mr", "reference", "clipboard"]],
       ] as const;
       actions.push(
         ...threadActions.map(([command, title, searchTerms]) => ({
@@ -490,8 +501,7 @@ export function CommandPalette(props: {
       if (
         canMoveWorkspace &&
         activeThread != null &&
-        activeThread.lineage.relationshipToParent !== "subagent" &&
-        threadCanStartHandoff(activeThread.handoff) &&
+        threadCanChangeProject(activeThread) &&
         threadRuntimeCanArchive(activeThread.runtime)
       ) {
         actions.push({
@@ -557,7 +567,7 @@ export function CommandPalette(props: {
           .map((label) => `\u2068${label}\u2069`)
           .join(" · "),
         searchTerms: [],
-        threadSearch: threadSearchSubject(
+        threadSearch: threadOpens.subject(
           thread,
           project?.isScratch ? null : project?.title,
           environments.length > 1 ? environment : null,
@@ -623,9 +633,16 @@ export function CommandPalette(props: {
     search.query,
     rankedMessageKeys,
     PALETTE_MESSAGE_LIMIT,
-    { locked: selection !== null || search.isSettled },
+    {
+      locked: selection !== null || search.isSettled,
+      canLead: (key) =>
+        isMessageWordMatch(contentMatchByKey.get(key)?.quality) &&
+        (activeThread == null ||
+          key !== scopedThreadKey(activeThread.environmentId, activeThread.id)),
+    },
   );
   if (messageOrder !== shownOrder) setShownOrder(messageOrder);
+  const leadKey = leadFor(messageOrder, query);
   const messageMatchKeys = useMemo(
     () => messageOrder.keys.slice(0, messageOrder.shown),
     [messageOrder.keys, messageOrder.shown],
@@ -637,13 +654,14 @@ export function CommandPalette(props: {
       messageMatchKeys,
       now,
       search.query === query.trim() ? contentMatchByKey : undefined,
+      leadKey,
     );
     // Recent threads leave out the open one, which would always lead them.
     const activeKey = activeThread
       ? scopedThreadKey(activeThread.environmentId, activeThread.id)
       : null;
     return query.trim() ? ranked : ranked.filter((item) => item.key !== activeKey);
-  }, [activeThread, contentMatchByKey, items, messageMatchKeys, now, query, search.query]);
+  }, [activeThread, contentMatchByKey, items, messageMatchKeys, leadKey, now, query, search.query]);
   const runResult = (item: CommandPaletteResult) => {
     const thread =
       item.kind === "thread" && query.trim() && !query.startsWith(">")
@@ -652,17 +670,20 @@ export function CommandPalette(props: {
           )
         : undefined;
     // A message result opens the thread at that message.
-    const messageId = item.fromMessages ? contentMatchByKey.get(item.key)?.messageId : undefined;
-    if (messageId) requestThreadMessageJump(item.key, messageId);
+    const match = item.fromMessages ? contentMatchByKey.get(item.key) : undefined;
+    if (match?.messageId) requestThreadMessageJump(item.key, match.messageId, match.snippet);
     // A pick sends its open with the query, always, so the server records it;
     // the thread screen then skips its own open. The open thread is no pick.
-    if (thread && !item.secondary) claimThreadOpen(thread.environmentId, thread.id, Date.now());
+    if (thread && !item.secondary) threadOpens.claim(thread.environmentId, thread.id, Date.now());
     if (thread && thread.lastVisitedAt !== undefined && !item.secondary) {
       void visitThread({
         environmentId: thread.environmentId,
         input: {
           threadId: thread.id,
-          visitedAt: thread.updatedAt,
+          // The palette's rows hold `updatedAt` through streaming ticks.
+          visitedAt:
+            readThreadShell({ environmentId: thread.environmentId, threadId: thread.id })
+              ?.updatedAt ?? thread.updatedAt,
           opened: true,
           searchQuery: pickedQuery(query),
         },
@@ -688,35 +709,21 @@ export function CommandPalette(props: {
     }
   }, [selectedIndex, selectedKey]);
 
-  const dismissed = useRef(false);
-  const dismissFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const handleDismissed = () => {
-    if (dismissFallback.current !== null) clearTimeout(dismissFallback.current);
-    dismissFallback.current = null;
-    if (dismissed.current) return;
-    dismissed.current = true;
-    // Present navigation sheets only after UIKit has dismissed this modal.
-    props.onClose();
-    pendingAction.current?.();
-  };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the dismiss fallback timer on unmount
-  useEffect(
-    () => () => {
-      if (dismissFallback.current !== null) clearTimeout(dismissFallback.current);
-    },
-    [],
-  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discard any pending UIKit dismissal when this palette unmounts
+  useEffect(() => dismissal.dispose, [dismissal]);
 
   function close(run?: () => void) {
-    if (closing.current) return;
-    closing.current = true;
-    pendingAction.current = run ?? null;
-    setVisible(false);
-    // iOS may drop onDismiss during presentation or competing sheets; a fallback clears stale palette state.
-    dismissFallback.current = setTimeout(handleDismissed, 400);
+    dismissal.close(
+      () => setVisible(false),
+      () => {
+        props.onClose();
+        run?.();
+      },
+    );
   }
 
   function onCommand(command: HardwareKeyboardCommand) {
+    pageCommand();
     if (command === "commandPalette" || command === "paletteDismiss") {
       close();
     } else if (command === "paletteNext" || command === "palettePrevious") {
@@ -734,12 +741,12 @@ export function CommandPalette(props: {
     <Modal
       visible={visible}
       transparent
-      animationType="fade"
+      animationType={Platform.OS === "android" ? "none" : "fade"}
       onShow={() => inputRef.current?.focus()}
       onRequestClose={() => close()}
-      onDismiss={handleDismissed}
+      onDismiss={dismissal.dismissed}
     >
-      <GestureHandlerRootView className="flex-1">
+      <GestureHandlerRootView className="flex-1" onTouchStart={pagePointer}>
         <T3KeyboardCommands enabledCommands={PALETTE_COMMANDS} onCommand={onCommand}>
           <KeyboardAvoidingView
             behavior="padding"
@@ -767,8 +774,8 @@ export function CommandPalette(props: {
                 borderRadius: 20,
               }}
             >
-              <View className="px-3 pb-2.5 pt-3.5">
-                <View className="min-h-[38px] flex-row items-center gap-1.5 pr-2.5 pl-[11px]">
+              <View className="px-3 pb-3 pt-3.5">
+                <View className="min-h-12 flex-row items-center gap-2 rounded-xl border border-subtle-strong bg-subtle px-3">
                   <SymbolView
                     name="magnifyingglass"
                     size={15}
@@ -783,7 +790,7 @@ export function CommandPalette(props: {
                     autoCorrect={false}
                     autoCapitalize="none"
                     clearButtonMode="while-editing"
-                    className="min-h-[34px] flex-1 px-0 py-0 font-sans text-base text-foreground"
+                    className="min-h-[42px] flex-1 px-0 py-0 font-sans text-base text-foreground"
                     value={query}
                     onChangeText={(value) => {
                       setQuery(value);
@@ -795,6 +802,7 @@ export function CommandPalette(props: {
                     returnKeyType="go"
                     submitBehavior="submit"
                     onSubmitEditing={() => {
+                      pageCommand();
                       const item = results[selectedIndex];
                       if (item) close(() => runResult(item));
                     }}
@@ -834,7 +842,7 @@ export function CommandPalette(props: {
                 }
                 renderItem={({ item, index }) => (
                   <>
-                    {item.fromMessages && !results[index - 1]?.fromMessages ? (
+                    {item.fromMessages && !item.leads && !results[index - 1]?.fromMessages ? (
                       <Text
                         className="px-5 pt-2 text-xs text-foreground-muted"
                         style={{ minHeight: 26 }}

@@ -1,13 +1,13 @@
-import { msg } from "gt-react-native";
+import { mFallback, msg } from "gt-react-native";
 
 import type { StatusTone } from "../../components/StatusPill";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { RemoteClientConnectionState } from "../../lib/connection";
 
 export function connectionTone(
   state: RemoteClientConnectionState,
   awaitingApproval?: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mFallback,
 ): StatusTone {
   if (state === "reconnecting" && awaitingApproval) {
     return {
@@ -20,8 +20,8 @@ export function connectionTone(
     case "connected":
       return {
         label: resolve(msg({ context: "connection status" })`Connected`),
-        pillClassName: "bg-adaptive-emerald-500-a12-a16",
-        textClassName: "text-adaptive-emerald-700-300",
+        pillClassName: "bg-diff-added-surface",
+        textClassName: "text-success",
       };
     case "reconnecting":
       return {

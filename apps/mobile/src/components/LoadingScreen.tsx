@@ -22,13 +22,13 @@ export function LoadingScreen(props: {
     >
       <StatusBar barStyle={colorScheme === "dark" ? "light-content" : "dark-content"} />
       <View className="flex-1 items-center justify-center gap-5 px-6">
-        <BrandMark compact />
+        <BrandMark />
         {messagePlacement === "above-spinner" ? (
-          <Text className="font-t3-bold text-lg text-foreground">{props.message}</Text>
+          <Text className="font-t3-medium text-lg text-foreground">{props.message}</Text>
         ) : null}
         <AppActivityIndicator size="large" />
         {messagePlacement === "below-spinner" ? (
-          <Text className="font-t3-bold text-lg text-foreground">{props.message}</Text>
+          <Text className="font-t3-medium text-lg text-foreground">{props.message}</Text>
         ) : null}
       </View>
     </View>

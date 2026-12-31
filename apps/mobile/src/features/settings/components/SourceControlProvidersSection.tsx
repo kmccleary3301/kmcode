@@ -11,10 +11,10 @@ import {
   type SourceControlHostCredentials,
   type SourceControlHostSettings,
 } from "@t3tools/client-runtime/source-control-clients";
-import type { EnvironmentId, SettingsSecretValue } from "@t3tools/contracts";
-import * as Option from "effect/Option";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import { useNavigation } from "@react-navigation/native";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { type M, msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Platform, View } from "react-native";
 import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
@@ -22,7 +22,6 @@ import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import { SecretTextInput } from "../../../components/ui/SecretTextInput";
-import { m } from "../../../i18n/messages";
 import { useEnvironmentQuery } from "../../../state/query";
 import { serverEnvironment } from "../../../state/server";
 import { sourceControlEnvironment } from "../../../state/sourceControl";
@@ -30,10 +29,11 @@ import { useAtomCommand } from "../../../state/use-atom-command";
 import { ConnectionFormField } from "../../connection/ConnectionFormField";
 import { SourceControlIcon } from "../../projects/SourceControlIcon";
 import type { SettingsTarget } from "../settings-environment-filter";
+import * as Dialog from "../../../components/ui/Dialog";
 import { SettingsProviderRow } from "./SettingsProviderRow";
 import { SettingsSection } from "./SettingsSection";
 
-const saveFailure = (result: Parameters<typeof squashAtomCommandFailure>[0]) => {
+const saveFailure = (result: Parameters<typeof squashAtomCommandFailure>[0], m: M) => {
   const error = squashAtomCommandFailure(result);
   return error instanceof Error ? error.message : m(msg("The settings could not be saved."));
 };
@@ -112,19 +112,20 @@ function EnvironmentProviders(props: {
               />
             }
             label={item.label}
-            detail={Option.getOrNull(item.version)}
             description={sourceControlProviderSummary(item, messages)}
             ready={sourceControlProviderReady(item)}
             separated={index > 0}
-            {...(definition?.credentials || definition?.settings
-              ? {
-                  onPress: () =>
-                    navigation.navigate("SettingsSourceControlProvider", {
-                      environmentId,
-                      kind: item.kind,
-                    }),
-                }
-              : {})}
+            onPress={() => {
+              // A host with nothing to set up here still explains how to make it work.
+              if (!definition?.credentials && !definition?.settings) {
+                Dialog.alert(item.label, sourceControlProviderSummary(item, messages));
+                return;
+              }
+              navigation.navigate("SettingsSourceControlProvider", {
+                environmentId,
+                kind: item.kind,
+              });
+            }}
             toggle={{
               accessibilityLabel: gt`Offer ${{ provider: item.label }} when adding or publishing a project`,
               value: isSourceControlProviderOffered(offered, item.kind),
@@ -149,6 +150,7 @@ export function SourceControlTokenForm(props: {
   readonly disabled: boolean;
   readonly onSaved: () => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const { definition, credentials } = props;
   const { environmentId } = props.environment;
@@ -190,7 +192,7 @@ export function SourceControlTokenForm(props: {
     });
     setSaving(false);
     if (result._tag !== "Success") {
-      setFailure(saveFailure(result));
+      setFailure(saveFailure(result, m));
       return;
     }
     setDraft("");
@@ -280,6 +282,7 @@ export function SourceControlHostFieldsForm(props: {
   readonly disabled: boolean;
   readonly onSaved: () => void;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const { definition } = props;
   const { environmentId } = props.environment;
@@ -308,7 +311,7 @@ export function SourceControlHostFieldsForm(props: {
     });
     setSaving(false);
     if (result._tag !== "Success") {
-      setFailure(saveFailure(result));
+      setFailure(saveFailure(result, m));
       return;
     }
     setDrafts({});
@@ -324,9 +327,7 @@ export function SourceControlHostFieldsForm(props: {
         <View key={field.key} className="gap-1.5">
           {field.secret ? (
             <>
-              <Text className="text-2xs font-t3-bold tracking-[0.8px] uppercase text-foreground-muted">
-                {field.label}
-              </Text>
+              <Text className="text-xs font-t3-medium text-foreground-muted">{field.label}</Text>
               <SecretTextInput
                 accessibilityLabel={field.label}
                 placeholder={

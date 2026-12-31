@@ -1,5 +1,5 @@
 import * as Dialog from "../../components/ui/Dialog";
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { CHATGPT_USAGE_URL, usesChatGptSharing } from "@t3tools/shared/usageLimits";
 import { T, useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
@@ -30,7 +30,7 @@ export function ChatGptSharingStatus({ provider }: { provider: ServerProvider | 
         }}
       >
         <ProviderIcon provider="codex" size={14} />
-        <Text className="text-xs text-foreground-muted">
+        <Text className="text-xs text-success">
           <T>Using ChatGPT plan</T>
         </Text>
       </Pressable>
@@ -39,7 +39,7 @@ export function ChatGptSharingStatus({ provider }: { provider: ServerProvider | 
         className="min-h-11 justify-center"
         onPress={() => void tryOpenExternalUrl(CHATGPT_USAGE_URL)}
       >
-        <Text className="text-xs font-t3-medium text-primary">
+        <Text className="text-xs font-t3-medium text-primary-text">
           <T>Manage usage</T>
         </Text>
       </Pressable>

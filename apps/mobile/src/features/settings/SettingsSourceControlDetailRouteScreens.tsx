@@ -9,11 +9,9 @@ import {
   sourceControlClients,
   sourceControlProviderSummary,
 } from "@t3tools/client-runtime/source-control-clients";
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type SourceControlProviderKind,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Option from "effect/Option";
 import { T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
@@ -65,7 +63,7 @@ function DetailPage(props: { readonly title: string; readonly children: ReactNod
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         className="flex-1"
-        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerClassName="gap-6 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {props.children}
@@ -75,7 +73,7 @@ function DetailPage(props: { readonly title: string; readonly children: ReactNod
 }
 
 const Unavailable = () => (
-  <Text className="px-2 text-base text-foreground-muted">
+  <Text className="px-4 text-base text-foreground-muted">
     <T>Connect this environment to change its settings.</T>
   </Text>
 );
@@ -111,7 +109,7 @@ export function SettingsSourceControlProviderRouteScreen({
       ) : (
         <>
           {item ? (
-            <Text selectable className="px-2 text-sm text-foreground-muted">
+            <Text selectable className="px-4 text-sm text-foreground-muted">
               {[Option.getOrNull(item.version), sourceControlProviderSummary(item, messages)]
                 .filter(Boolean)
                 .join(" · ")}
@@ -197,7 +195,7 @@ export function SettingsIssueTrackerRouteScreen({
         <Unavailable />
       ) : (
         <>
-          <Text selectable className="px-2 text-sm text-foreground-muted">
+          <Text selectable className="px-4 text-sm text-foreground-muted">
             {issueTrackerSummary(tracker, issueTrackerBindings(query.data), messages)}
           </Text>
           <SettingsSection title={tracker.credential.label}>

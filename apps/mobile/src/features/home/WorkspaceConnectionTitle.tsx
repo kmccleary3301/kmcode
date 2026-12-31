@@ -6,6 +6,7 @@ import { useGT, useMessages } from "gt-react-native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { MotionSwap } from "../../components/ui/Motion";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
 import { useDeadlinePassed } from "../../lib/clock";
@@ -18,11 +19,20 @@ import {
 
 const STATUS_SHOW_DELAY_MS = 800;
 const FADE_IN_MS = 250;
+/** A connection comes up a moment before its threads start to sync. The title waits that out. */
+const STATUS_GAP_MS = 300;
 
 type ConnectionStatus = WorkspaceConnectionStatusPresentation & {
   /** Only while the status first appears. A header that shows it later shows it at once. */
   readonly fadeIn: boolean;
 };
+
+interface StatusRun {
+  readonly since: number;
+  readonly last: WorkspaceConnectionStatusPresentation;
+  readonly syncs: boolean;
+  readonly endedAt: number | null;
+}
 
 const ConnectionStatusContext = createContext<ConnectionStatus | null>(null);
 
@@ -38,27 +48,46 @@ export function WorkspaceConnectionStatusProvider(props: { readonly children: Re
   // The syncing set is already delayed, so it shows without the delay below.
   const syncingRows = useAtomValue(syncingThreadsEnvironmentIdsAtom).size > 0;
   const presentation = workspaceConnectionStatusPresentation(state, m, syncingRows);
-  const hasStatus = presentation !== null;
-  // When the current status run began; a gap in the status restarts the delay.
-  const [statusSince, setStatusSince] = useState(() => (hasStatus ? Date.now() : null));
-  if (hasStatus !== (statusSince !== null)) {
-    // oxlint-disable-next-line react/purity -- Reads the clock only in the render-phase adjustment that runs when the status appears.
-    setStatusSince(hasStatus ? Date.now() : null);
+  const syncs =
+    state.networkStatus !== "offline" &&
+    state.hasReadyEnvironment &&
+    state.hasSyncingConnectedEnvironment &&
+    state.hasLoadedShellSnapshot;
+  // When the current status run began, and when it ended; a longer gap restarts the delay.
+  const [run, setRun] = useState<StatusRun | null>(() =>
+    presentation === null ? null : { since: Date.now(), last: presentation, syncs, endedAt: null },
+  );
+  const gapOver = useDeadlinePassed(
+    run === null || run.endedAt === null ? null : run.endedAt + STATUS_GAP_MS,
+  );
+  // oxlint-disable react/purity -- Reads the clock only in the render-phase adjustments that run when the status appears or goes.
+  if (presentation === null) {
+    if (run?.endedAt === null) setRun({ ...run, endedAt: Date.now() });
+    else if (run !== null && gapOver) setRun(null);
+  } else if (run === null || run.endedAt !== null || run.last.title !== presentation.title) {
+    setRun({ since: run?.since ?? Date.now(), last: presentation, syncs, endedAt: null });
   }
-  const since = hasStatus ? statusSince : null;
+  // oxlint-enable react/purity
+  const since = run?.since ?? null;
+  const present = presentation ?? run?.last ?? null;
   const fadeStarted = useDeadlinePassed(since === null ? null : since + STATUS_SHOW_DELAY_MS);
   const fadeEnded = useDeadlinePassed(
     since === null ? null : since + STATUS_SHOW_DELAY_MS + FADE_IN_MS,
   );
 
   const status =
-    presentation === null
+    present === null
       ? null
-      : presentation.syncing
-        ? { ...presentation, fadeIn: false }
+      : present.syncing
+        ? { ...present, fadeIn: false }
         : since === null || !fadeStarted
           ? null
-          : { ...presentation, fadeIn: !fadeEnded };
+          : {
+              ...present,
+              // The same words, said before the syncing set has them, look the same as well.
+              syncing: presentation === null ? run?.syncs === true : syncs,
+              fadeIn: !fadeEnded,
+            };
   return <ConnectionStatusContext value={status}>{props.children}</ConnectionStatusContext>;
 }
 
@@ -114,19 +143,12 @@ export function WorkspaceConnectionTitle(props: {
   const size = props.size ?? "navbar";
   const { scale } = useAndroidControlSizing();
 
-  if (status === null) {
-    return props.grow ? (
-      <View style={{ alignItems: "center", flex: 1, flexDirection: "row", minWidth: 0 }}>
-        {props.brand}
-      </View>
+  const icon = Math.round((size === "pageTitle" ? 17 : 15) * scale);
+  const shown =
+    status === null ? (
+      props.brand
     ) : (
-      <>{props.brand}</>
-    );
-  }
-
-  return (
-    <StatusFadeIn animate={status.fadeIn} grow={props.grow} maxWidth={props.maxWidth}>
-      {/* Syncing clears by itself, so it is a status, not a button. */}
+      // Syncing clears by itself, so it is a status, not a button.
       <Pressable
         accessibilityHint={status.syncing ? undefined : gt`Opens environment settings`}
         accessibilityLabel={status.label}
@@ -143,21 +165,18 @@ export function WorkspaceConnectionTitle(props: {
       >
         {status.syncing ? (
           <SymbolView
-            name="arrow.triangle.2.circlepath"
-            size={Math.round((size === "pageTitle" ? 17 : 15) * scale)}
+            name="connection.syncing"
+            size={icon}
             tintColorClassName="accent-primary-text"
             type="monochrome"
           />
-        ) : status.showsProgress ? (
-          <AppActivityIndicator
-            colorClassName={"accent-icon-muted"}
-            size={Platform.OS === "android" ? Math.round(20 * scale) : "small"}
-          />
+        ) : status.showsProgress && Platform.OS !== "android" ? (
+          <AppActivityIndicator colorClassName="accent-icon-muted" size="small" />
         ) : (
           <SymbolView
-            name="wifi.slash"
-            size={Math.round((size === "pageTitle" ? 17 : 15) * scale)}
-            tintColorClassName={"accent-icon-muted"}
+            name={status.showsProgress ? "connection.waiting" : "wifi.slash"}
+            size={icon}
+            tintColorClassName="accent-icon-muted"
             type="monochrome"
           />
         )}
@@ -169,9 +188,33 @@ export function WorkspaceConnectionTitle(props: {
           numberOfLines={1}
           style={{ flexShrink: 1, fontSize: (size === "pageTitle" ? 20 : 16) * scale }}
         >
-          {status.label}
+          {status.title}
         </Text>
       </Pressable>
-    </StatusFadeIn>
+    );
+
+  if (Platform.OS === "android")
+    return (
+      <MotionSwap
+        value={status?.title ?? ""}
+        pressable
+        className="justify-center"
+        style={[{ maxWidth: props.maxWidth }, props.grow && { flex: 1, minWidth: 0 }]}
+      >
+        {() => <View className="flex-row items-center">{shown}</View>}
+      </MotionSwap>
+    );
+  if (status !== null)
+    return (
+      <StatusFadeIn animate={status.fadeIn} grow={props.grow} maxWidth={props.maxWidth}>
+        {shown}
+      </StatusFadeIn>
+    );
+  return props.grow ? (
+    <View style={{ alignItems: "center", flex: 1, flexDirection: "row", minWidth: 0 }}>
+      {shown}
+    </View>
+  ) : (
+    shown
   );
 }

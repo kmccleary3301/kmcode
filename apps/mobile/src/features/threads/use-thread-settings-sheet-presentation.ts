@@ -1,4 +1,5 @@
 import { useRef, useState, type RefObject } from "react";
+import { Platform } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 
 import type { ComposerEditorHandle } from "../../components/ComposerEditor";
@@ -50,8 +51,11 @@ export function useThreadSettingsSheetPresentation(input: {
     focusRestoreIdRef.current += 1;
     clearDismissRestoreTimer();
     restorePendingRef.current = false;
+    // Android keeps the editor focused after its keyboard is put away, and focus would raise it again.
     restoreFocusAfterDismissRef.current =
-      phase === "restoring" || isEditorFocusedRef.current || KeyboardController.isVisible();
+      phase === "restoring" ||
+      KeyboardController.isVisible() ||
+      (Platform.OS !== "android" && isEditorFocusedRef.current);
     setPhase("opening");
 
     const openingId = openingIdRef.current + 1;

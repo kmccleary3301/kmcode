@@ -1,72 +1,162 @@
 import { T } from "gt-react-native";
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import Animated from "react-native-reanimated";
+import { useMobileMotion } from "../../components/ui/Motion";
+import { MOBILE_TRANSITION } from "../../lib/easing";
+import { FOLD_OPEN_MS, FOLD_CLOSE_MS } from "./work-log-layout";
 import {
+  Platform,
   Pressable,
+  useWindowDimensions,
   View,
-  type ColorValue,
   type LayoutChangeEvent,
   type ViewInstance,
 } from "react-native";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { AppText as Text } from "../../components/ui/AppText";
+import { EdgeFade } from "../../components/ui/EdgeFade";
 
 const FOLDED_HEIGHT = 176;
+const MAX_CACHED_FOLD_DECISIONS = 500;
 
 // Fold only when opening at least doubles what is on screen, matching web's useTallEnoughToFold.
 const isTallEnoughToFold = (height: number) => height >= FOLDED_HEIGHT * 2;
 
+// Remember fold decisions per message and layout geometry so remounted rows start at their final
+// folded height (including the toggle button) instead of shifting scroll when re-entering view.
+const foldDecisionCache = new Map<string, boolean>();
+
+interface FoldMeasurement {
+  readonly cacheKey: string | null;
+  readonly tallEnough: boolean | undefined;
+}
+
+function recordFoldHeight(
+  cacheKey: string | null,
+  foldAfter: number | undefined,
+  widthBucket: number,
+  width: number,
+  height: number,
+  setMeasurement: (updater: (previous: FoldMeasurement) => FoldMeasurement) => void,
+): void {
+  if (!Number.isFinite(height) || height <= 0) return;
+  const nextTallEnough =
+    foldAfter === undefined ? isTallEnoughToFold(height) : height > foldAfter + 1;
+  // A row laid out wider than its key's width still gets its fold; only the cache skips it.
+  if (cacheKey !== null && width <= widthBucket + 2) {
+    if (!foldDecisionCache.has(cacheKey) && foldDecisionCache.size >= MAX_CACHED_FOLD_DECISIONS) {
+      const oldestKey = foldDecisionCache.keys().next().value;
+      if (oldestKey !== undefined) foldDecisionCache.delete(oldestKey);
+    }
+    foldDecisionCache.set(cacheKey, nextTallEnough);
+  }
+  setMeasurement((previous) =>
+    previous.cacheKey === cacheKey && previous.tallEnough === nextTallEnough
+      ? previous
+      : { cacheKey, tallEnough: nextTallEnough },
+  );
+}
+
 export function CollapsibleUserMessageBody(props: {
+  readonly collapsedHeight?: number | undefined;
+  readonly foldKey: string | null;
+  readonly availableWidth: number;
+  readonly typographyKey: string;
   readonly collapsible: boolean;
   readonly expanded: boolean;
   readonly onToggle: () => void;
-  readonly bubbleColor: ColorValue;
+  readonly bubbleColor: string;
   readonly children: ReactNode;
 }) {
-  const gradientId = `user-message-fade-${useId().replaceAll(":", "")}`;
+  const { fontScale } = useWindowDimensions();
+  const { reduced } = useMobileMotion();
+  const foldAfter =
+    props.collapsedHeight === undefined ? undefined : Math.ceil(props.collapsedHeight * fontScale);
+  const [bodyHeight, setBodyHeight] = useState(0);
   const contentRef = useRef<ViewInstance>(null);
-  const [tallEnough, setTallEnough] = useState(false);
+  const widthBucket =
+    Number.isFinite(props.availableWidth) && props.availableWidth > 0
+      ? Math.round(props.availableWidth)
+      : 0;
+  const cacheKey =
+    props.foldKey !== null && widthBucket > 0
+      ? `${props.foldKey}\0${widthBucket}\0${props.typographyKey}\0${foldAfter ?? ""}`
+      : null;
+  const cachedDecision = cacheKey !== null ? foldDecisionCache.get(cacheKey) : undefined;
+  const [measurement, setMeasurement] = useState<FoldMeasurement>({
+    cacheKey,
+    tallEnough: cachedDecision,
+  });
+  const tallEnough = measurement.cacheKey === cacheKey ? measurement.tallEnough : cachedDecision;
+  const canCollapse = props.collapsible && tallEnough === true;
+  const collapsed = canCollapse && !props.expanded;
+  // Clip unmeasured and folded bodies at FOLDED_HEIGHT with overflow: "scroll" so Yoga clips the
+  // outer box without constraining the child's main-axis height; rows never unfold then shrink.
+  const clipped = props.collapsible && !props.expanded && tallEnough !== false;
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the fold depends on the rendered height; measuring before paint avoids one unfolded frame
   useLayoutEffect(() => {
-    const height = contentRef.current?.getBoundingClientRect().height;
-    if (height !== undefined) setTallEnough(isTallEnoughToFold(height));
-  }, []);
-  const canCollapse = props.collapsible && tallEnough;
-  const collapsed = canCollapse && !props.expanded;
+    if (!props.collapsible || tallEnough !== undefined) return;
+    const rect = contentRef.current?.getBoundingClientRect();
+    if (rect !== undefined) {
+      recordFoldHeight(cacheKey, foldAfter, widthBucket, rect.width, rect.height, setMeasurement);
+    }
+  }, [cacheKey, props.collapsible, tallEnough, widthBucket, foldAfter]);
 
   return (
     <View>
-      <View style={collapsed ? { maxHeight: FOLDED_HEIGHT, overflow: "hidden" } : undefined}>
+      {/* A new body clips for one commit. Android can collapse this view between its creation and
+          the next commit, then mount into a view it already deleted. */}
+      <Animated.View
+        collapsable={false}
+        style={
+          foldAfter !== undefined && props.collapsible
+            ? {
+                maxHeight: clipped ? foldAfter : bodyHeight || undefined,
+                overflow: "scroll",
+                transitionProperty: "maxHeight",
+                transitionTimingFunction: MOBILE_TRANSITION.settle,
+                transitionDuration:
+                  Platform.OS === "android" || reduced || !canCollapse
+                    ? 0
+                    : props.expanded
+                      ? FOLD_OPEN_MS
+                      : FOLD_CLOSE_MS,
+              }
+            : clipped
+              ? { maxHeight: FOLDED_HEIGHT, overflow: "scroll" }
+              : undefined
+        }
+      >
         <View
           ref={contentRef}
           onLayout={(event: LayoutChangeEvent) => {
-            // Folded, Yoga reports the clipped height, which would read as short and unfold it in a loop.
-            if (!collapsed) setTallEnough(isTallEnoughToFold(event.nativeEvent.layout.height));
+            if (!props.collapsible) return;
+            const { height, width } = event.nativeEvent.layout;
+            if (foldAfter !== undefined) setBodyHeight(height);
+            recordFoldHeight(cacheKey, foldAfter, widthBucket, width, height, setMeasurement);
           }}
         >
           {props.children}
         </View>
         {collapsed ? (
-          <View pointerEvents="none" className="absolute inset-x-0 bottom-0 h-7">
-            <Svg width="100%" height="100%">
-              <Defs>
-                <LinearGradient id={gradientId} x1="0%" x2="0%" y1="0%" y2="100%">
-                  <Stop offset={0} stopColor={props.bubbleColor} stopOpacity={0} />
-                  <Stop offset={1} stopColor={props.bubbleColor} stopOpacity={1} />
-                </LinearGradient>
-              </Defs>
-              <Rect width="100%" height="100%" fill={`url(#${gradientId})`} />
-            </Svg>
-          </View>
+          <EdgeFade
+            edge="bottom"
+            color={props.bubbleColor}
+            className="absolute inset-x-0 bottom-0 h-7"
+          />
         ) : null}
-      </View>
+      </Animated.View>
       {canCollapse ? (
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ expanded: props.expanded }}
           onPress={props.onToggle}
-          className="mt-1.5 min-h-11 items-end justify-center active:opacity-70"
+          // The label sits as far from the bubble's edge as the text above it. The slop keeps the
+          // touch target at 44.
+          hitSlop={8}
+          className="-mb-1 mt-1 min-h-7 items-end justify-center active:opacity-70"
         >
-          <Text className="font-t3-medium text-xs text-user-bubble-foreground-muted">
+          <Text className="font-t3-medium text-sm text-user-bubble-foreground-muted">
             {props.expanded ? <T>Show less</T> : <T>Show full message</T>}
           </Text>
         </Pressable>

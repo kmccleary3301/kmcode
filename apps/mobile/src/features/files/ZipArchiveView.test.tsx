@@ -1,10 +1,10 @@
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
-import type { ServerConfig } from "@t3tools/contracts";
+import type { ServerConfig } from "@t3tools/contracts/server";
 
-import type { ZipTreeRow } from "./zipTree";
+import type { ZipTreeRow } from "@t3tools/client-runtime/zip/tree";
 
 const files = vi.hoisted(() => new Map<string, Uint8Array>());
 const navigation = vi.hoisted(() => ({ remove: null as (() => void) | null }));
@@ -17,6 +17,7 @@ vi.mock("../../state/entities", () => ({
   useEnvironmentServerConfig: () => ({ environment: { capabilities: server.capabilities } }),
 }));
 vi.mock("../../state/assets", () => ({
+  useNewSession: () => undefined,
   useRefreshAssetUrl: () => server.refresh,
   useFreshAssetUrl: () => AsyncResult.success({ url: "file:///first.zip", authorizedAt: 0 }),
 }));
@@ -57,8 +58,8 @@ vi.mock("react-native", () => {
     ),
   };
 });
-vi.mock("@legendapp/list/react-native", () => ({
-  LegendList: (props: {
+vi.mock("@legendapp/list/reanimated", () => ({
+  AnimatedLegendList: (props: {
     readonly data: ZipTreeRow[];
     readonly ListHeaderComponent: ReactNode;
     readonly ListEmptyComponent: ReactNode;
@@ -132,6 +133,21 @@ vi.mock("../../components/ui/useBarInset", () => ({
   useContentBottomInset: () => 0,
 }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("react-native-reanimated", async () => {
+  const { View } = await import("react-native");
+  return { default: { View }, LayoutAnimationConfig: View };
+});
+vi.mock("../../components/ui/ListMotion", () => ({ useListMotion: () => undefined }));
+vi.mock("../../components/ui/Motion", () => ({
+  DisclosureTurn: ({ children }: { readonly children?: ReactNode }) => children,
+  FADE_IN: undefined,
+  FADE_OUT: undefined,
+  fadeStyle: (visible: boolean) => ({ opacity: visible ? 1 : 0 }),
+}));
+vi.mock("../../components/ui/PressScale", async () => {
+  const { Pressable } = await import("react-native");
+  return { PressScale: Pressable };
+});
 vi.mock("../../components/ui/Progress", () => ({ Progress: () => null }));
 vi.mock("../../components/PierreEntryIcon", () => ({ PierreEntryIcon: () => null }));
 vi.mock("../../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
@@ -144,6 +160,9 @@ vi.mock("./EpubFilePreview", () => ({ EpubFilePreview: () => null }));
 vi.mock("./FileMarkdownPreview", () => ({ FileMarkdownPreview: () => null }));
 vi.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: () => null }));
 vi.mock("../threads/HtmlRenderWebView", () => ({ HtmlRenderWebView: () => null }));
+vi.mock("../voice-input/VoiceInputProvider", () => ({
+  useGlobalVoiceInput: () => ({ pendingSendOwnerKey: null }),
+}));
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({
     appearance: { codeWordBreak: false },
@@ -219,10 +238,11 @@ it("opens an oversized ZIP chat attachment after the user confirms", async () =>
     fileAttachments: { maxUploadBytes: 1024 },
   };
   const { fetch } = await import("expo/fetch");
+  const archive = Uint8Array.from(files.get("file:///first.zip")!);
   vi.mocked(fetch, { partial: true }).mockImplementation(async () => ({
     ok: true,
-    headers: new Headers(),
-    body: new Response(Uint8Array.from(files.get("file:///first.zip")!)).body,
+    headers: new Headers({ "content-length": String(archive.byteLength) }),
+    body: new Response(archive).body,
   }));
   await act(async () =>
     screen.root.render(

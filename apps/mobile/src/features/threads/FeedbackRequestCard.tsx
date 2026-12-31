@@ -1,5 +1,5 @@
 import { T, msg, useMessages, useGT } from "gt-react-native";
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import {
   feedbackCardPreview,
   feedbackConversationHint,
@@ -14,18 +14,19 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  AgentFeedbackPreview,
-  EnvironmentId,
-  OrchestrationV2ProjectedTurnItem,
-} from "@t3tools/contracts";
+import type { AgentFeedbackPreview } from "@t3tools/contracts/agentFeedback";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
+import Animated from "react-native-reanimated";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
+import { FADE_IN, FADE_OUT } from "../../components/ui/Motion";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -65,7 +66,11 @@ export function FeedbackRequestCard(props: {
           {m(TITLE)} · {display.label}
         </Text>
       </Pressable>
-      {open ? <FeedbackPreview preview={item.preview} /> : null}
+      {open ? (
+        <Animated.View entering={FADE_IN} exiting={FADE_OUT}>
+          <FeedbackPreview preview={item.preview} />
+        </Animated.View>
+      ) : null}
     </View>
   );
 }
@@ -84,6 +89,7 @@ function PendingFeedbackRequest(props: {
     serverEnvironment.answerFeedbackRequest.permissionAtom(props.environmentId),
   );
   const [submitting, setSubmitting] = useState(false);
+  const [submittingReply, setSubmittingReply] = useState<"send" | "decline" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [includeConversation, setIncludeConversation] = useState(false);
   // Two taps can land before a re-render; this guard is synchronous.
@@ -93,6 +99,7 @@ function PendingFeedbackRequest(props: {
     if (inFlight.current) return;
     inFlight.current = true;
     setSubmitting(true);
+    setSubmittingReply(reply);
     setError(null);
     const result = await answer({
       environmentId: props.environmentId,
@@ -105,9 +112,10 @@ function PendingFeedbackRequest(props: {
     }).finally(() => {
       inFlight.current = false;
       setSubmitting(false);
+      setSubmittingReply(null);
     });
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
-    pipe(
+    Function.pipe(
       squashAtomCommandFailure(result),
       (failure) => feedbackRequestFailureMessage(failure, m),
       setError,
@@ -115,9 +123,9 @@ function PendingFeedbackRequest(props: {
   };
 
   return (
-    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+    <RaisedSurface floating className="mb-3 gap-3 p-5">
       <View className="gap-1">
-        <Text className="font-t3-bold text-base text-foreground">
+        <Text className="font-t3-medium text-lg text-foreground">
           <T>Send this report to the T3 team?</T>
         </Text>
         <Text className="font-sans text-xs text-foreground-muted">
@@ -156,16 +164,18 @@ function PendingFeedbackRequest(props: {
         label={gt`Send`}
         tone="primary"
         fullWidth
+        loading={submittingReply === "send"}
         disabled={submitting || !canAnswer}
         onPress={() => void send("send")}
       />
       <Button
         label={gt`Don't send`}
-        tone="text"
+        tone="quiet"
+        loading={submittingReply === "decline"}
         disabled={submitting || !canAnswer}
         onPress={() => void send("decline")}
       />
-    </View>
+    </RaisedSurface>
   );
 }
 
@@ -195,8 +205,9 @@ function FeedbackPreview({ preview }: { readonly preview: AgentFeedbackPreview }
               {feedbackTraceSummary(preview.trace, m)} · {outlineOpen ? gt`Hide` : gt`Show`}
             </Text>
           </Pressable>
-          {outlineOpen
-            ? feedbackTraceLines(preview.trace, m).map((entry) => (
+          {outlineOpen ? (
+            <Animated.View entering={FADE_IN} exiting={FADE_OUT}>
+              {feedbackTraceLines(preview.trace, m).map((entry) => (
                 <View key={entry.key} className="gap-0.5">
                   <Text className="font-mono text-xs text-foreground-muted">{entry.line}</Text>
                   {entry.text !== undefined ? (
@@ -205,8 +216,9 @@ function FeedbackPreview({ preview }: { readonly preview: AgentFeedbackPreview }
                     </Text>
                   ) : null}
                 </View>
-              ))
-            : null}
+              ))}
+            </Animated.View>
+          ) : null}
         </View>
       ) : null}
     </View>

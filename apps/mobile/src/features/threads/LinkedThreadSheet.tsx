@@ -20,7 +20,7 @@ import {
   transitionThreadHistoryAutoLoad,
   type ThreadHistoryAutoLoadState,
 } from "@t3tools/client-runtime/state/threads";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import type * as React from "react";
@@ -37,6 +37,7 @@ import {
   buildThreadFeed,
   createThreadFeedCache,
   formatItemFullDetail,
+  workEntryRowLabel,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -47,6 +48,7 @@ import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import type { LinkedThreadRouteParams } from "./linkedThreadRoute";
 import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
+import { CommandOutputNotice } from "./thread-command-output";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 function ActivityRow(props: {
@@ -54,6 +56,7 @@ function ActivityRow(props: {
   readonly target: LinkedThreadTarget;
 }) {
   const { activity, target } = props;
+  const m = useMessages();
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const row = activity.projectedItem;
@@ -105,26 +108,28 @@ function ActivityRow(props: {
     : !activity.fetchesDetail
       ? turnItemOutputText(row.item)
       : fetchedItem
-        ? (turnItemOutputText(fetchedItem) ?? gt`No output.`)
+        ? (turnItemOutputText(fetchedItem) ?? (call === null && body ? null : gt`No output.`))
         : fetched.error
           ? gt`Couldn't load output: ${{ error: fetched.error }}`
           : fetched.data
             ? gt`Output is no longer available.`
             : gt`Loading output…`;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ expanded: open }}
-      disabled={!activity.canExpand}
-      onPress={() => setOpen(!open)}
-      className="active:opacity-70"
-    >
-      <Text
-        numberOfLines={open ? undefined : 1}
-        className={`font-mono text-xs ${activity.status === "failure" ? "text-danger-foreground" : "text-foreground-muted"}`}
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        disabled={!activity.canExpand}
+        onPress={() => setOpen(!open)}
+        className={open ? "min-h-[44px] justify-center active:opacity-70" : "active:opacity-70"}
       >
-        {activity.summary}
-      </Text>
+        <Text
+          numberOfLines={open ? undefined : 1}
+          className={`font-mono text-xs ${activity.status === "failure" ? "text-danger-foreground" : "text-foreground-muted"}`}
+        >
+          {activity.toolLike ? workEntryRowLabel(activity.workEntry, open, m) : activity.summary}
+        </Text>
+      </Pressable>
       {body ? (
         <View className="mt-1 rounded-lg bg-subtle p-2">
           <Text selectable className="font-mono text-xs text-foreground-muted">
@@ -139,12 +144,15 @@ function ActivityRow(props: {
           </Text>
         </View>
       ) : null}
+      {open && shownItem.type === "command_execution" && shownItem.savedOutputPath !== undefined ? (
+        <CommandOutputNotice path={shownItem.savedOutputPath} />
+      ) : null}
       {open && fetched.error ? (
         <View className="mt-1.5 self-start">
           <Button size="compact" tone="secondary" label={gt`Try again`} onPress={fetched.refresh} />
         </View>
       ) : null}
-    </Pressable>
+    </View>
   );
 }
 
@@ -190,10 +198,7 @@ function FailureCard(props: {
 }) {
   const gt = useGT();
   return (
-    <View
-      accessibilityLiveRegion="polite"
-      className="gap-1 rounded-2xl border border-danger-border bg-danger px-3.5 py-3"
-    >
+    <View accessibilityLiveRegion="polite" className="gap-1 rounded-2xl bg-danger px-3.5 py-3">
       <Text className="font-t3-medium text-sm text-danger-foreground">{props.failure.title}</Text>
       <Text className="text-sm text-danger-foreground">
         {props.failure.detail}
@@ -228,7 +233,7 @@ function LinkedThreadComposer(props: {
       {props.notice}
       <ReadOnlyComposerBar>
         <View accessible className="min-w-0 flex-1 gap-0.5">
-          <Text numberOfLines={1} className="font-t3-bold text-sm text-foreground">
+          <Text numberOfLines={1} className="font-t3-medium text-sm text-foreground">
             <T>Read-only</T>
           </Text>
           <Text numberOfLines={1} className="font-sans text-xs text-foreground-secondary">
@@ -615,7 +620,7 @@ export function LinkedThreadView(props: {
               ) : connectState.phase === "unreachable" ? (
                 <View
                   accessibilityLiveRegion="polite"
-                  className="gap-1 rounded-2xl border border-danger-border bg-danger px-3.5 py-3"
+                  className="gap-1 rounded-2xl bg-danger px-3.5 py-3"
                 >
                   <Text className="font-t3-medium text-sm text-danger-foreground">
                     {gt`${{ label: connectState.label }} is not reachable from this device`}

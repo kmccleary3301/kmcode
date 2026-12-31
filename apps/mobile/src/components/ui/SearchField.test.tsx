@@ -12,9 +12,6 @@ vi.mock("react-native", async () => {
   const { useLayoutEffect, useState } = await import("react");
   return {
     View: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-    Pressable: ({ children, onPress }: { children: React.ReactNode; onPress: () => void }) => (
-      <button onClick={onPress}>{children}</button>
-    ),
     TextInput: (props: { value: string; onChangeText: (text: string) => void }) => {
       const [lastNativeText, setLastNativeText] = useState(props.value);
       nativeInput.type = (text) => {
@@ -32,6 +29,18 @@ vi.mock("react-native", async () => {
     },
   };
 });
+vi.mock("react-native-reanimated", () => ({
+  default: {
+    View: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  },
+  LayoutAnimationConfig: ({ children }: { children: React.ReactNode }) => children,
+}));
+vi.mock("./Motion", () => ({ FADE_IN: undefined, FADE_OUT: undefined }));
+vi.mock("./PressScale", () => ({
+  PressScale: ({ children, onPress }: { children: React.ReactNode; onPress: () => void }) => (
+    <button onClick={onPress}>{children}</button>
+  ),
+}));
 vi.mock("./AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("./useAndroidControlSizing", () => ({
   useAndroidControlSizing: () => ({ scale: 1, mediumIconSize: 24 }),

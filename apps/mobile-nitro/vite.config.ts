@@ -16,6 +16,10 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    setupFiles: [
+      "../../packages/mobile-shared/src/testing/i18n.ts",
+      "../../packages/mobile-shared/src/testing/gitEnv.ts",
+    ],
     include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
   },
 });

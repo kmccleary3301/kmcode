@@ -7,23 +7,18 @@ import { T, useGT, useLocale, useMessages, plural, part } from "gt-react-native"
 import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
-import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import {
   modelFavoriteChanges,
   modelPreferencesMigrationPatch,
   resolveModelFavoriteSlug,
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
-import type {
-  EnvironmentId,
-  ModelSelection,
-  ProjectId,
-  ProviderOptionDescriptor,
-  ProviderOptionSelection,
-  RuntimeMode,
-  ServerSettings,
-  ThreadId,
-} from "@t3tools/contracts";
 import type { LegendListRenderItemProps } from "@legendapp/list/react-native";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
@@ -34,7 +29,7 @@ import {
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { type NativeStackNavigationProp } from "@react-navigation/native-stack";
 import * as Haptics from "expo-haptics";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   createContext,
   use,
@@ -44,15 +39,18 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { READABLE_WIDTH_STYLE, ROW_MIN_HEIGHT } from "../../components/ui/listMetrics";
 import { RefreshControl } from "../../components/ui/RefreshControl";
-import Animated, {
-  FadeIn,
-  FadeOut,
-  LinearTransition,
-  useReducedMotion,
-} from "react-native-reanimated";
+import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
+import {
+  MotionStage,
+  FADE_IN,
+  FADE_OUT,
+  fadeStyle,
+  DisclosureTurn,
+} from "../../components/ui/Motion";
+import { useDisclosureLayout, useListMotion } from "../../components/ui/ListMotion";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -60,10 +58,10 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { AppBar } from "../../components/ui/AppBar";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
-import { themeColorWithAlpha } from "../../lib/mobileTheme";
+import { EdgeFade } from "../../components/ui/EdgeFade";
 import { withUniwind } from "uniwind";
 import { cn } from "../../lib/cn";
-import { useReduceMotionEnabled } from "../../lib/appState";
+
 import {
   buildModelOptions,
   groupByProvider,
@@ -100,6 +98,7 @@ import { threadAllowsProviderSwitch } from "../../state/thread-provider-switchin
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { EffortDial, isEffortScale } from "./EffortDial";
 import { useNewTaskFlow } from "./new-task-flow-provider";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import {
@@ -134,10 +133,7 @@ const THREAD_SETTINGS_MAINTAIN_VISIBLE_CONTENT_POSITION = {
   data: false,
   size: true,
 } as const;
-const THREAD_SETTINGS_CATALOG_LAYOUT_TRANSITION = LinearTransition.duration(180);
-const THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION = LinearTransition.duration(180);
-const THREAD_SETTINGS_OPTION_ENTER_TRANSITION = FadeIn.duration(140);
-const THREAD_SETTINGS_OPTION_EXIT_TRANSITION = FadeOut.duration(100);
+
 const EMPTY_MODEL_FAVORITES: ReadonlyArray<{
   readonly provider: ProviderInstanceId;
   readonly model: string;
@@ -173,12 +169,14 @@ function ProviderHeader(props: {
               {props.modelCount}
             </Text>
           ) : null}
-          <SymbolView
-            name={props.collapsed ? "chevron.down" : "chevron.up"}
-            size={12}
-            tintColorClassName="accent-icon-subtle"
-            type="monochrome"
-          />
+          <DisclosureTurn key={props.label} expanded={!props.collapsed} to={180}>
+            <SymbolView
+              name="chevron.down"
+              size={12}
+              tintColorClassName="accent-icon-subtle"
+              type="monochrome"
+            />
+          </DisclosureTurn>
         </>
       ) : null}
     </>
@@ -251,14 +249,14 @@ function OptionMenu(props: {
       <View
         className={cn(
           "min-h-[48px] flex-row items-center gap-2 ml-[16px] pr-[14px] py-[10px]",
-          !props.isLast && "border-b border-border-subtle",
+          !props.isLast && "border-b-hairline border-border-subtle",
         )}
       >
         <Text className="shrink text-base text-foreground" numberOfLines={1}>
           {props.label}
         </Text>
         <View className="grow" />
-        <Text className="shrink text-[15px] text-foreground-muted" numberOfLines={1}>
+        <Text className="shrink text-sm text-foreground-muted" numberOfLines={1}>
           {props.value}
         </Text>
         <SymbolView
@@ -278,7 +276,7 @@ function SwitchRow(props: {
   readonly onValueChange: (value: boolean) => void;
 }) {
   return (
-    <View className="ml-4 min-h-[48px] flex-row items-center justify-between gap-2 border-b border-border-subtle pr-3.5 py-2">
+    <View className="ml-4 min-h-[48px] flex-row items-center justify-between gap-2 border-b-hairline border-border-subtle pr-3.5 py-2">
       <Text className="shrink text-base text-foreground" numberOfLines={1}>
         {props.label}
       </Text>
@@ -712,7 +710,8 @@ function ThreadSettingsSubProviderListHeader(props: {
   );
 }
 
-function modelItems(models: ReadonlyArray<ModelOption>, showProvider = false) {
+/** A list under one provider's heading leaves the provider off its rows. */
+function modelItems(models: ReadonlyArray<ModelOption>, showProvider: boolean) {
   return models.map((option) => ({
     kind: "model" as const,
     key: `model:${option.key}`,
@@ -740,7 +739,7 @@ function subProviderCatalogItems(
     (option) => option.subtitle,
   );
   return [
-    ...modelItems(ungrouped),
+    ...modelItems(ungrouped, false),
     ...groups.flatMap(({ subProvider, models: backendModels }) => {
       const expansionKey = `${group.providerKey}:sub-provider:${subProvider.name}`;
       const collapsed =
@@ -762,7 +761,10 @@ function subProviderCatalogItems(
         // The heading names the backend, so rows drop it.
         ...(collapsed
           ? []
-          : modelItems(backendModels.map((option) => ({ ...option, subtitle: "" })))),
+          : modelItems(
+              backendModels.map((option) => ({ ...option, subtitle: "" })),
+              false,
+            )),
       ];
     }),
   ];
@@ -797,7 +799,9 @@ function buildThreadSettingsCatalogItems(
         ...models.filter((model) => !isOlder(model)),
         ...older.filter((model) => expanded || session.isApplied(model)),
       ];
-      items.push(...(subProviderCatalogItems(session, group, visible) ?? modelItems(visible)));
+      items.push(
+        ...(subProviderCatalogItems(session, group, visible) ?? modelItems(visible, false)),
+      );
       if (older.some((model) => !session.isApplied(model))) {
         items.push({ kind: "legacy", key, expanded });
       }
@@ -824,6 +828,7 @@ function ThreadSettingsOptionsItem(props: {
   const gt = useGT();
   const m = useMessages();
   const session = useThreadSettingsSession();
+  const optionsLayout = useDisclosureLayout();
   const configs = useAtomValue(environmentServerConfigsAtom);
   const selectedProvider = session.environmentId
     ? (configs
@@ -832,110 +837,130 @@ function ThreadSettingsOptionsItem(props: {
     : null;
 
   return (
-    <View className="px-[10px] pt-[10px] pb-[12px]">
-      <ChatGptSharingStatus provider={selectedProvider} />
-      <View className="mb-1.5 flex-row items-center gap-1.5 pl-1.5">
-        <Text className="text-xs font-t3-semibold text-foreground-muted">
-          <T>Options</T>
-        </Text>
-        {props.showModel && session.currentModelLabel ? (
-          <Text className="shrink text-xs text-foreground-muted" numberOfLines={1}>
-            {`· ${session.currentModelLabel}`}
+    <LayoutAnimationConfig skipEntering>
+      <View className="px-[10px] pt-[10px] pb-[12px]">
+        <ChatGptSharingStatus provider={selectedProvider} />
+        <View className="mb-1.5 flex-row items-center gap-1.5 pl-1.5">
+          <Text className="text-xs font-t3-medium text-foreground-muted">
+            <T>Options</T>
           </Text>
-        ) : null}
-      </View>
-      <Animated.View
-        className="overflow-hidden rounded-2xl bg-grouped-card"
-        layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
-      >
-        {session.displayedDescriptors.map((descriptor) => {
-          if (descriptor.type === "select") {
-            const primary = descriptor.id === session.promptTraits.primarySelectDescriptor?.id;
-            const controlled = primary && session.promptTraits.ultrathinkPromptControlled;
-            const selected = controlled
-              ? "ultrathink"
-              : getProviderOptionCurrentValue(
-                  descriptor,
-                  session.displayedModelSelection,
-                  session.reportedModelSelection,
+          {props.showModel && session.currentModelLabel ? (
+            <Text className="shrink text-xs text-foreground-muted" numberOfLines={1}>
+              {`· ${session.currentModelLabel}`}
+            </Text>
+          ) : null}
+        </View>
+        <Animated.View
+          className="overflow-hidden rounded-2xl bg-grouped-card"
+          layout={optionsLayout}
+        >
+          {session.displayedDescriptors.map((descriptor) => {
+            if (descriptor.type === "select") {
+              const primary = descriptor.id === session.promptTraits.primarySelectDescriptor?.id;
+              const controlled = primary && session.promptTraits.ultrathinkPromptControlled;
+              const selected = controlled
+                ? "ultrathink"
+                : getProviderOptionCurrentValue(
+                    descriptor,
+                    session.displayedModelSelection,
+                    session.reportedModelSelection,
+                  );
+              const selectOption = (value: string) => {
+                if (primary && session.promptTraits.ultrathinkInBodyText) {
+                  Dialog.alert(
+                    gt`Reasoning controlled by prompt`,
+                    gt`Your prompt contains "ultrathink" in the text. Remove it to change this option.`,
+                  );
+                  return;
+                }
+                session.applyOptionChange(descriptor.id, value);
+              };
+              const choices = selectableChoices(descriptor);
+              if (!controlled && isEffortScale(descriptor.id, choices.length)) {
+                return (
+                  <Animated.View
+                    key={descriptor.id}
+                    entering={props.animationsReady ? FADE_IN : undefined}
+                    exiting={props.animationsReady ? FADE_OUT : undefined}
+                    layout={optionsLayout}
+                  >
+                    <EffortDial
+                      label={descriptor.label}
+                      choices={choices}
+                      selected={typeof selected === "string" ? selected : undefined}
+                      onSelect={selectOption}
+                    />
+                    <View className="ml-4 h-hairline bg-border-subtle" />
+                  </Animated.View>
                 );
+              }
+              return (
+                <Animated.View
+                  key={descriptor.id}
+                  entering={props.animationsReady ? FADE_IN : undefined}
+                  exiting={props.animationsReady ? FADE_OUT : undefined}
+                  layout={optionsLayout}
+                >
+                  <OptionMenu
+                    label={descriptor.label}
+                    value={
+                      controlled
+                        ? "Ultrathink"
+                        : getProviderOptionCurrentLabel(
+                            descriptor,
+                            session.displayedModelSelection,
+                            session.reportedModelSelection,
+                          )
+                    }
+                    choices={choices.map((choice) => ({
+                      id: choice.id,
+                      label: choice.label,
+                      description: choice.description,
+                      selected: choice.id === selected,
+                      onPress: () => selectOption(choice.id),
+                    }))}
+                  />
+                </Animated.View>
+              );
+            }
             return (
               <Animated.View
                 key={descriptor.id}
-                entering={
-                  props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined
-                }
-                exiting={props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined}
-                layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
+                entering={props.animationsReady ? FADE_IN : undefined}
+                exiting={props.animationsReady ? FADE_OUT : undefined}
+                layout={optionsLayout}
               >
-                <OptionMenu
+                <SwitchRow
                   label={descriptor.label}
-                  value={
-                    controlled
-                      ? "Ultrathink"
-                      : getProviderOptionCurrentLabel(
-                          descriptor,
-                          session.displayedModelSelection,
-                          session.reportedModelSelection,
-                        )
-                  }
-                  choices={selectableChoices(descriptor).map((choice) => ({
-                    id: choice.id,
-                    label: choice.label,
-                    description: choice.description,
-                    selected: choice.id === selected,
-                    onPress: () => {
-                      if (primary && session.promptTraits.ultrathinkInBodyText) {
-                        Dialog.alert(
-                          gt`Reasoning controlled by prompt`,
-                          gt`Your prompt contains "ultrathink" in the text. Remove it to change this option.`,
-                        );
-                        return;
-                      }
-                      session.applyOptionChange(descriptor.id, choice.id);
-                    },
-                  }))}
+                  value={descriptor.currentValue ?? false}
+                  onValueChange={(value) => session.applyOptionChange(descriptor.id, value)}
                 />
               </Animated.View>
             );
-          }
-          return (
-            <Animated.View
-              key={descriptor.id}
-              entering={props.animationsReady ? THREAD_SETTINGS_OPTION_ENTER_TRANSITION : undefined}
-              exiting={props.animationsReady ? THREAD_SETTINGS_OPTION_EXIT_TRANSITION : undefined}
-              layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}
-            >
-              <SwitchRow
-                label={descriptor.label}
-                value={descriptor.currentValue ?? false}
-                onValueChange={(value) => session.applyOptionChange(descriptor.id, value)}
-              />
-            </Animated.View>
-          );
-        })}
-        <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
-          <OptionMenu
-            isLast
-            label={gt({ context: "agent permission mode setting" })`Runtime`}
-            value={(() => {
-              const label = session.runtimeModeChoices.find(
-                (choice) => choice.mode === session.runtimeMode,
-              )?.label;
-              return label === undefined ? undefined : m(label);
-            })()}
-            choices={session.runtimeModeChoices.map((choice) => ({
-              id: choice.mode,
-              label: m(choice.label),
-              description: choice.disabledReason ?? m(choice.description),
-              disabled: choice.disabledReason !== undefined,
-              selected: choice.mode === session.runtimeMode,
-              onPress: () => session.onUpdateRuntimeMode(choice.mode),
-            }))}
-          />
+          })}
+          <Animated.View layout={optionsLayout}>
+            <OptionMenu
+              isLast
+              label={gt({ context: "agent permission mode setting" })`Runtime`}
+              value={(() => {
+                const label = session.runtimeModeChoices.find(
+                  (choice) => choice.mode === session.runtimeMode,
+                )?.label;
+                return label === undefined ? undefined : m(label);
+              })()}
+              choices={session.runtimeModeChoices.map((choice) => ({
+                id: choice.mode,
+                label: m(choice.label),
+                description: choice.disabledReason ?? m(choice.description),
+                disabled: choice.disabledReason !== undefined,
+                selected: choice.mode === session.runtimeMode,
+                onPress: () => session.onUpdateRuntimeMode(choice.mode),
+              }))}
+            />
+          </Animated.View>
         </Animated.View>
-      </Animated.View>
-    </View>
+      </View>
+    </LayoutAnimationConfig>
   );
 }
 
@@ -974,10 +999,14 @@ function ModelRail() {
               accessibilityState={{ selected }}
               className={cn(
                 "size-[46px] items-center justify-center rounded-xl active:opacity-60 android:size-[48px]",
-                selected && "bg-grouped-card",
               )}
               onPress={() => session.selectRail(key)}
             >
+              <Animated.View
+                pointerEvents="none"
+                className="absolute inset-0 rounded-xl bg-grouped-card"
+                style={fadeStyle(selected)}
+              />
               {model ? (
                 <View style={{ opacity: selected ? 1 : 0.72 }}>
                   {model.providerBadge?.showBadge ? (
@@ -986,6 +1015,7 @@ function ModelRail() {
                       iconUrl={model.providerIconUrl}
                       displayName={model.providerLabel}
                       accentColor={model.providerBadge?.accentColor}
+                      badgeText={model.providerBadge.initials}
                       showBadge
                       surfaceClassName={selected ? "border-grouped-card" : "border-screen"}
                       size={24}
@@ -1017,16 +1047,12 @@ function ModelRail() {
 const PickerFade = withUniwind(
   function PickerFadeView({ edge, color }: { edge: "top" | "bottom"; color?: string }) {
     if (!color) return null;
-    const clear = themeColorWithAlpha(color, 0);
     return (
-      <View
-        pointerEvents="none"
+      <EdgeFade
+        edge={edge}
+        color={color}
         className="absolute inset-x-0"
-        style={{
-          [edge]: 0,
-          height: edge === "top" ? 12 : 20,
-          experimental_backgroundImage: `linear-gradient(to ${edge}, ${clear}, ${color})`,
-        }}
+        style={{ [edge]: 0, height: edge === "top" ? 12 : 20 }}
       />
     );
   },
@@ -1078,18 +1104,18 @@ function ThreadSettingsMainContent(props: {
       })
       .then((result) => {
         setIsRefreshingProviders(false);
-        const error = providerCatalogRefreshError(result);
+        const error = providerCatalogRefreshError(result, m);
         if (error) Dialog.alert(gt`Could not refresh models`, error);
       });
   };
   const [listLoaded, setListLoaded] = useState(false);
-  // Android can drop the first frame of a reduced-motion fade, leaving rows invisible.
-  const reducedMotion = useReducedMotion();
-  const reduceMotionEnabled = useReduceMotionEnabled();
-  const animationsReady = listLoaded && !reducedMotion && !reduceMotionEnabled;
+  const animationsReady = listLoaded;
   const catalogItems = buildThreadSettingsCatalogItems(session, m, locale);
-  const [height, setHeight] = useState(0);
+  // Measuring moves the options from the list to the foot of the page, which showed as it slid in.
+  const window = useWindowDimensions();
+  const [height, setHeight] = useState(window.height - props.topInset - props.bottomInset);
   const searching = session.searchQuery.trim().length > 0;
+  const listMotion = useListMotion({ hasRows: listLoaded, searching });
   const pinsOptions =
     !searching && height >= Math.max(400, 200 + session.displayedDescriptors.length * 50);
   const showModel = !catalogItems.some(
@@ -1127,7 +1153,7 @@ function ThreadSettingsMainContent(props: {
               type="monochrome"
             />
           )}
-          <Text className="shrink text-xs font-t3-semibold text-foreground-muted" numberOfLines={1}>
+          <Text className="shrink text-xs font-t3-medium text-foreground-muted" numberOfLines={1}>
             {item.group?.providerLabel ??
               gt({ context: "section heading for favorite models" })`Favorites`}
           </Text>
@@ -1142,7 +1168,7 @@ function ThreadSettingsMainContent(props: {
           className="mx-[8px] mb-[2px] min-h-[46px] justify-center rounded-xl px-[12px] active:opacity-60 android:min-h-[48px]"
           onPress={() => session.toggleProvider(item.key)}
         >
-          <Text className="text-[15px] text-foreground-muted">
+          <Text className="text-sm text-foreground-muted">
             {item.expanded
               ? gt({ context: "collapses the list of older models" })`Show less`
               : gt({ context: "expands the list of older models" })`Show more`}
@@ -1161,11 +1187,11 @@ function ThreadSettingsMainContent(props: {
     }
     if (item.kind === "empty") {
       return (
-        <Text className="p-4 text-[15px] text-foreground-muted">
+        <Text className="p-4 text-sm text-foreground-muted">
           {searching
             ? gt`No matching models`
             : session.rail === FAVORITES_SECTION_KEY
-              ? gt`No favorite models`
+              ? gt`Tap the star beside a model to keep it here.`
               : gt`No available models`}
         </Text>
       );
@@ -1184,7 +1210,7 @@ function ThreadSettingsMainContent(props: {
       <ModelRail />
       <View className="my-2 w-px bg-foreground/[0.08]" />
       <View className="flex-1" onLayout={(event) => setHeight(event.nativeEvent.layout.height)}>
-        <View className="flex-1">
+        <MotionStage phase={searching ? "search" : session.rail} className="flex-1">
           {
             // oxlint-disable-next-line t3code/require-registered-list-scroll -- Sheet content; sheets sit outside workspace columns and keep their own header handling.
             <AnimatedLegendList
@@ -1200,7 +1226,7 @@ function ThreadSettingsMainContent(props: {
               getItemType={(item) =>
                 item.kind === "model" && item.showProvider ? "favoriteModel" : item.kind
               }
-              itemLayoutAnimation={THREAD_SETTINGS_CATALOG_LAYOUT_TRANSITION}
+              itemLayoutAnimation={listMotion}
               keyExtractor={(item) => item.key}
               keyboardDismissMode="on-drag"
               keyboardShouldPersistTaps="handled"
@@ -1219,7 +1245,7 @@ function ThreadSettingsMainContent(props: {
           }
           {props.topInset > 0 ? <PickerFade edge="top" colorClassName="accent-screen" /> : null}
           {pinsOptions ? <PickerFade edge="bottom" colorClassName="accent-screen" /> : null}
-        </View>
+        </MotionStage>
         {pinsOptions ? options : null}
       </View>
     </View>
@@ -1252,7 +1278,7 @@ function ThreadSettingsModelsScreen() {
         hideBarWithBottomSearch
         hideBottomBorder
       />
-      <ScreenContent surface="screen">
+      <ScreenContent surface="screen" avoidsKeyboard>
         <ThreadSettingsMainContent
           topInset={Math.max(searchToolbarInset ? 12 : 0, overlap)}
           bottomInset={insets.bottom}
@@ -1264,6 +1290,14 @@ function ThreadSettingsModelsScreen() {
 
 export function ThreadSettingsPickerScreen(props: ThreadSettingsSessionProps) {
   const screenOptions = useSheetStackOptions();
+  // The page has its own bar on Android. A stack in it empties before the page has slid away.
+  if (Platform.OS === "android") {
+    return (
+      <ThreadSettingsSessionProvider {...props}>
+        <ThreadSettingsModelsScreen />
+      </ThreadSettingsSessionProvider>
+    );
+  }
   return (
     <ThreadSettingsSessionProvider {...props}>
       <ThreadSettingsPickerStack.Navigator
@@ -1283,6 +1317,7 @@ export function ThreadSettingsPickerScreen(props: ThreadSettingsSessionProps) {
 export function ExistingThreadSettingsRouteScreen({
   route,
 }: StaticScreenProps<ExistingThreadSettingsRouteParams>) {
+  const m = useMessages();
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
   // Reads the same environmentId/threadId params as the Thread route beneath it.
   const { selectedThread, selectedThreadDetailRef, selectedEnvironmentRuntime } =
@@ -1321,7 +1356,7 @@ export function ExistingThreadSettingsRouteScreen({
     selectedThread.projectId,
   );
   const updateModelSelection = (selection: ModelSelection) =>
-    selectThreadModel(route.params, selection);
+    selectThreadModel(route.params, selection, m);
 
   return (
     <ThreadSettingsPickerScreen

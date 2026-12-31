@@ -1,10 +1,18 @@
+import * as Haptics from "expo-haptics";
 import type { ReactNode } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 
 import { cn } from "../../lib/cn";
+import { MOBILE_SHAPE } from "../../lib/designTokens";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
 import { AppText as Text } from "./AppText";
 import { NavigationRow } from "./NavigationRow";
+import { RowPressable } from "./RowPressable";
+
+// Rows measured to a fraction of a pixel leave a line of the page showing between them.
+const ANDROID_OVERLAP = { marginTop: -StyleSheet.hairlineWidth };
+const GROUP_RADIUS =
+  Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios;
 
 /** A picker row in a grouped list; the first and last rows round the group's corners. */
 export function SelectionRow(props: {
@@ -22,10 +30,12 @@ export function SelectionRow(props: {
   readonly title: string;
 }) {
   const role = props.role ?? "radio";
+  const overlap = Platform.OS === "android" && !props.isFirst ? ANDROID_OVERLAP : undefined;
   const row =
     Platform.OS === "android" ? (
       <NavigationRow
         className="bg-grouped-card"
+        {...(props.isLast ? {} : { style: overlap })}
         title={props.title}
         subtitle={props.subtitle}
         leading={
@@ -43,19 +53,25 @@ export function SelectionRow(props: {
         accessibilityRole={role}
         accessibilityState={{ checked: props.selected }}
         disabled={props.disabled}
-        onPress={props.onPress}
+        onPress={() => {
+          if (!props.disabled) void Haptics.selectionAsync().catch(() => undefined);
+          props.onPress();
+        }}
       />
     ) : (
-      <Pressable
+      <RowPressable
         accessibilityLabel={[props.title, props.subtitle].filter(Boolean).join(", ")}
         accessibilityRole={role}
         accessibilityState={{ checked: props.selected }}
         className={cn(
-          "min-h-14 flex-row items-center gap-3 bg-grouped-card px-4 py-3 active:bg-subtle",
-          !props.isLast && "border-b border-border-subtle",
+          "min-h-14 flex-row items-center gap-3 bg-grouped-card px-4 py-3",
+          !props.isLast && "border-b-hairline border-border-subtle",
         )}
         disabled={props.disabled}
-        onPress={props.onPress}
+        onPress={() => {
+          if (!props.disabled) void Haptics.selectionAsync().catch(() => undefined);
+          props.onPress();
+        }}
         style={{ opacity: props.disabled ? 0.45 : 1 }}
       >
         {props.icon ? (
@@ -87,16 +103,23 @@ export function SelectionRow(props: {
             weight="semibold"
           />
         ) : null}
-      </Pressable>
+      </RowPressable>
     );
   if (!props.isFirst && !props.isLast) return row;
   return (
     <View
-      className={cn(
-        "overflow-hidden",
-        props.isFirst && (Platform.OS === "android" ? "rounded-t-[28px]" : "rounded-t-2xl"),
-        props.isLast && (Platform.OS === "android" ? "rounded-b-[28px]" : "rounded-b-2xl"),
-      )}
+      className="overflow-hidden"
+      style={[
+        overlap,
+        props.isFirst && {
+          borderTopLeftRadius: GROUP_RADIUS,
+          borderTopRightRadius: GROUP_RADIUS,
+        },
+        props.isLast && {
+          borderBottomLeftRadius: GROUP_RADIUS,
+          borderBottomRightRadius: GROUP_RADIUS,
+        },
+      ]}
     >
       {row}
     </View>

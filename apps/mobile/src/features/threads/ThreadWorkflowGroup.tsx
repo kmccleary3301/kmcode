@@ -1,4 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isActiveSubagentStatus,
@@ -7,7 +8,8 @@ import {
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { ThreadSubagentOverviewRow } from "@t3tools/client-runtime/state/thread-subagents";
-import { ThreadId, type EnvironmentId, type OrchestrationV2Subagent } from "@t3tools/contracts";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { T, useGT, useMessages, select } from "gt-react-native";
@@ -18,13 +20,21 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { Chip } from "../../components/ui/Chip";
 import { ListSection } from "../../components/ui/ListSection";
+import { MotionSwap } from "../../components/ui/Motion";
 import { TREE_TEXT_INSET, TreeRow } from "../../components/ui/TreeRow";
 import type { TreeRowProps } from "../../components/ui/TreeRow.types";
 import { cn } from "../../lib/cn";
 import { useThreadShell } from "../../state/entities";
-import { SubagentProviderSegment, useSubagentProvider, type SubagentProvider } from "./SubagentRow";
-import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import {
+  useMinimalTranscript,
+  SubagentProviderSegment,
+  useSubagentProvider,
+  type SubagentProvider,
+} from "./SubagentRow";
+import { AgentGlyph, SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
+import {
+  minimalAgentState,
+  type SubagentRowTone,
   nextWorkflowSelection,
   resolveSubagentRowPresentation,
   workflowMemberDetail,
@@ -36,7 +46,7 @@ import { useVisibleElapsedClock } from "./use-visible-second-clock";
 import { useSubagentStop } from "./useSubagentStop";
 
 const RAIL_ICON = {
-  working: "circle.inset.filled",
+  working: "agent.working",
   completed: "checkmark.circle.fill",
   failed: "xmark.circle.fill",
   stopped: "circle",
@@ -47,6 +57,8 @@ export function ThreadWorkflowGroup(props: {
   readonly environmentId: EnvironmentId;
   readonly subagent: OrchestrationV2Subagent;
   readonly group: SubagentWorkflowGroup;
+  readonly selectedPhase?: string | null;
+  readonly onSelectPhase?: (phase: string | null) => void;
   readonly onOpen: (threadId: ThreadId) => void;
   readonly memberDescendants?: ReadonlyMap<ThreadId, ReadonlyArray<ThreadSubagentOverviewRow>>;
   /** Renders a member's descendants, flattened parent-first, under the member's row. */
@@ -57,7 +69,13 @@ export function ThreadWorkflowGroup(props: {
   const m = useMessages();
   // Members run on the workflow's provider instance.
   const provider = useSubagentProvider(props.environmentId, props.subagent);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [localSelected, setLocalSelected] = useState<string | null>(null);
+  const isControlled = props.selectedPhase !== undefined;
+  const selected = isControlled ? props.selectedPhase : localSelected;
+  const setSelected = (next: string | null) => {
+    props.onSelectPhase?.(next);
+    if (!isControlled) setLocalSelected(next);
+  };
   const rail = workflowRail(group, m);
   const open = rail.find((item) => item.key === selected);
   const label = group.workflow.workflowName ?? group.workflow.title;
@@ -79,12 +97,7 @@ export function ThreadWorkflowGroup(props: {
         title={label}
         meta={
           <>
-            <Text
-              textRole="label"
-              className={cn("shrink-0 font-t3-medium", SUBAGENT_TONE_TEXT_CLASS[tone])}
-            >
-              {statusLabel}
-            </Text>
+            <WorkflowStatus label={statusLabel} tone={tone} />
             <WorkflowElapsed timing={group.workflow} />
           </>
         }
@@ -195,6 +208,7 @@ function WorkflowMemberRow(props: {
   readonly onOpen: (threadId: ThreadId) => void;
 }) {
   const { member } = props;
+  const minimal = useMinimalTranscript();
   const gt = useGT();
   const m = useMessages();
   const threadId = member.childThreadId === null ? null : ThreadId.make(member.childThreadId);
@@ -223,16 +237,17 @@ function WorkflowMemberRow(props: {
     <TreeRow
       level={0}
       stem={props.stem}
-      leading={<SubagentStatusDot tone={presentation.tone} placement="sheet" halo />}
+      leading={
+        minimal ? (
+          <AgentGlyph state={minimalAgentState(member)} />
+        ) : (
+          <SubagentStatusDot tone={presentation.tone} />
+        )
+      }
       title={presentation.title}
       meta={
         <>
-          <Text
-            textRole="label"
-            className={cn("shrink-0 font-t3-medium", SUBAGENT_TONE_TEXT_CLASS[presentation.tone])}
-          >
-            {presentation.statusLabel}
-          </Text>
+          <WorkflowStatus label={presentation.statusLabel} tone={presentation.tone} />
           {cached === null ? (
             <WorkflowElapsed timing={member} />
           ) : (
@@ -243,7 +258,7 @@ function WorkflowMemberRow(props: {
               </Text>
             </>
           )}
-          {providerName !== null || labels.length > 0 ? (
+          {minimal ? null : providerName !== null || labels.length > 0 ? (
             <>
               <MetaSeparator />
               <SubagentProviderSegment provider={props.provider} labels={labels} />
@@ -255,9 +270,9 @@ function WorkflowMemberRow(props: {
               <SymbolView
                 name={{ ios: "bolt.fill", android: "bolt" }}
                 size={11}
-                tintColorClassName="accent-adaptive-amber-700-300"
+                tintColorClassName="accent-warning-foreground"
               />
-              <Text textRole="label" className="text-adaptive-amber-700-300">
+              <Text textRole="label" className="text-warning-foreground">
                 {metadata.speed}
               </Text>
             </View>
@@ -269,15 +284,22 @@ function WorkflowMemberRow(props: {
         </>
       }
       footer={
-        detail || error ? (
+        detail || error || (minimal && labels.length > 0) ? (
           <View className="gap-1">
+            {minimal && labels.length > 0 ? (
+              <Text className="text-xs text-foreground-muted">{labels.join(" · ")}</Text>
+            ) : null}
             {detail ? (
               <Text textRole="label" numberOfLines={1} className="text-foreground-muted">
                 {detail}
               </Text>
             ) : null}
             {error ? (
-              <Text textRole="label" numberOfLines={1} className={SUBAGENT_TONE_TEXT_CLASS.failed}>
+              <Text
+                textRole="label"
+                numberOfLines={minimal ? undefined : 1}
+                className={SUBAGENT_TONE_TEXT_CLASS.failed}
+              >
                 {error}
               </Text>
             ) : null}
@@ -334,7 +356,25 @@ function useElapsedLabel(timing: ElapsedTiming): string | null {
     running && timing.startedAt ? Date.parse(timing.startedAt) : null,
   );
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const elapsedMs = deriveSubagentElapsedMs(timing, nowMs);
   if (elapsedMs === null || (!running && elapsedMs === 0)) return null;
-  return running ? formatLiveDuration(elapsedMs, messages) : formatDuration(elapsedMs, messages);
+  return running
+    ? formatLiveDuration(elapsedMs, messages, locale)
+    : formatDuration(elapsedMs, messages);
+}
+
+function WorkflowStatus(props: { readonly label: string; readonly tone: SubagentRowTone }) {
+  return (
+    <MotionSwap value={props.label} className="shrink-0">
+      {(label) => (
+        <Text
+          textRole="label"
+          className={cn("font-t3-medium", SUBAGENT_TONE_TEXT_CLASS[props.tone])}
+        >
+          {label}
+        </Text>
+      )}
+    </MotionSwap>
+  );
 }

@@ -2,7 +2,8 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Linking, Platform, Pressable, useWindowDimensions, View } from "react-native";
-import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
+import { FADE_IN, FADE_OUT } from "../../components/ui/Motion";
+import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FullWindowOverlay } from "react-native-screens";
 
@@ -16,7 +17,6 @@ import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
 const PILL_HEIGHT = 36;
 const ERROR_MAX_WIDTH = 280;
 const IOS_BOTTOM_CHROME_CLEARANCE = 64;
-const ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
 
 export function GlobalVoiceInputControl(props: { readonly children: ReactNode }) {
   const voice = useGlobalVoiceInput();
@@ -28,7 +28,9 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
   return (
     <>
       <View className="flex-1">{props.children}</View>
-      {pill && Platform.OS === "ios" ? <FullWindowOverlay>{pill}</FullWindowOverlay> : pill}
+      <LayoutAnimationConfig skipEntering>
+        {pill && Platform.OS === "ios" ? <FullWindowOverlay>{pill}</FullWindowOverlay> : pill}
+      </LayoutAnimationConfig>
     </>
   );
 }
@@ -76,8 +78,9 @@ function EdgeDictationPill() {
   return (
     <View pointerEvents="box-none" className="absolute inset-0">
       <Animated.View
-        entering={ENTERING}
-        className="absolute flex-row items-center gap-1 overflow-hidden rounded-l-full border border-r-0 border-border bg-card pl-1 pr-1.5 shadow-md shadow-black/10"
+        entering={FADE_IN}
+        exiting={FADE_OUT}
+        className="absolute flex-row items-center gap-1 overflow-hidden rounded-l-full bg-raised pl-1 pr-1.5 shadow-md shadow-black/10"
         style={{
           bottom,
           right: insets.right,

@@ -1,3 +1,4 @@
+import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request-reviewers";
 import type {
   PullRequestActivity,
   PullRequestCheck,
@@ -5,27 +6,27 @@ import type {
   PullRequestDetail,
   PullRequestListEntry,
   PullRequestMergeability,
-} from "@t3tools/contracts";
-import { msg, plural, part, type Msg } from "gt-react-native";
+} from "@t3tools/contracts/pullRequest";
+import { mFallback, msg, plural, part, type Msg } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { PullRequestGlyph } from "./pullRequestGlyphs";
 
 const STATES = {
   open: {
     label: msg({ context: "pull request state" })`Open`,
     icon: PullRequestGlyph.pullRequest,
-    tint: "accent-adaptive-emerald-600-400",
-    text: "text-adaptive-emerald-600-400",
-    background: "bg-adaptive-emerald-500-a12-a16",
+    tint: "accent-success",
+    text: "text-success",
+    background: "bg-diff-added-surface",
   },
   merged: {
     label: msg({ context: "pull request state" })`Merged`,
     icon: PullRequestGlyph.merged,
-    tint: "accent-adaptive-violet-600-400",
-    text: "text-adaptive-violet-600-400",
-    background: "bg-adaptive-violet-500-a12-a16",
+    tint: "accent-foreground-muted",
+    text: "text-foreground-muted",
+    background: "bg-subtle",
   },
   closed: {
     label: msg({ context: "pull request state" })`Closed`,
@@ -48,7 +49,7 @@ const STATES = {
 
 export function pullRequestStatus(
   pr: Pick<PullRequestListEntry, "state" | "isDraft">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mFallback,
 ) {
   const status = STATES[pr.isDraft && pr.state === "open" ? "draft" : pr.state];
   return { ...status, label: resolve(status.label) };
@@ -61,7 +62,7 @@ export function pullRequestConflict(
     readonly mergeability?: PullRequestMergeability | undefined;
     readonly baseBranch?: string | undefined;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mFallback,
 ) {
   if (pr.state !== "open" || pr.isDraft || pr.mergeability !== "conflicting") return null;
   return {
@@ -71,13 +72,13 @@ export function pullRequestConflict(
   };
 }
 
-export function checkStatus(check: PullRequestCheck, resolve: MessageResolver = m) {
+export function checkStatus(check: PullRequestCheck, resolve: MessageResolver = mFallback) {
   switch (check.status) {
     case "success":
       return {
         label: resolve(msg({ context: "CI check status" })`Passed`),
         icon: "checkmark.circle",
-        tint: "accent-adaptive-emerald-600-400",
+        tint: "accent-success",
       } as const;
     case "failure":
       return {
@@ -95,7 +96,7 @@ export function checkStatus(check: PullRequestCheck, resolve: MessageResolver = 
       return {
         label: resolve(msg({ context: "CI check status" })`Pending`),
         icon: "clock",
-        tint: "accent-warning-foreground",
+        tint: "accent-icon-muted",
       } as const;
     case "cancelled":
       return {
@@ -124,7 +125,7 @@ export function isFailingCheck(check: PullRequestCheck) {
 
 export function pullRequestChecksSummary(
   pr: Pick<PullRequestDetail, "checks">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mFallback,
 ) {
   const failed = pr.checks.filter(isFailingCheck).length;
   const required = pr.checks.filter((check) => check.status === "action-required").length;
@@ -196,7 +197,7 @@ export function pullRequestChecksSummary(
         )}`,
       ),
       icon: "clock",
-      tint: "accent-warning-foreground",
+      tint: "accent-icon-muted",
     } as const;
   if (passed)
     return {
@@ -205,7 +206,7 @@ export function pullRequestChecksSummary(
         passed === total ? resolve(msg("All checks passed")) : resolve(msg("Checks completed")),
       count,
       icon: "checkmark.circle",
-      tint: "accent-adaptive-emerald-600-400",
+      tint: "accent-success",
     } as const;
   return {
     label: total
@@ -233,37 +234,10 @@ export function normalizedReviewState(reviewState: string | null) {
 
 export function pullRequestReviewSummary(
   pr: Pick<PullRequestDetail, "reviewers">,
-  activity: Pick<PullRequestActivity, "comments" | "commits"> | null,
-  resolve: MessageResolver = m,
+  activity: Pick<PullRequestActivity, "comments" | "commits" | "currentApprovers"> | null,
+  resolve: MessageResolver = mFallback,
 ) {
-  const latest = new Map<string, PullRequestActivity["comments"][number]>();
-  const comments = new Map<string, PullRequestActivity["comments"][number]>();
-  for (const review of activity?.comments ?? []) {
-    const state = normalizedReviewState(review.reviewState);
-    if (review.kind !== "review" || !state) continue;
-    const key = review.author?.login ?? review.id;
-    if (state === "COMMENTED") {
-      const previous = comments.get(key);
-      if (!previous || Date.parse(review.createdAt) >= Date.parse(previous.createdAt))
-        comments.set(key, { ...review, reviewState: state });
-      continue;
-    }
-    if (!["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(state)) continue;
-    const previous = latest.get(key);
-    if (!previous || Date.parse(review.createdAt) >= Date.parse(previous.createdAt))
-      latest.set(key, { ...review, reviewState: state });
-  }
-  const newestCommit = Math.max(
-    0,
-    ...(activity?.commits.map((commit) => Date.parse(commit.committedDate)) ?? []),
-  );
-  const reviews = [
-    ...[...latest.values()].filter((review) => review.reviewState !== "DISMISSED"),
-    ...[...comments.entries()].filter(([key]) => !latest.has(key)).map(([, review]) => review),
-  ].map((review) => ({
-    ...review,
-    outdated: review.reviewState === "APPROVED" && Date.parse(review.createdAt) < newestCommit,
-  }));
+  const reviews = pullRequestReviewerEntries(activity);
   const requested = reviews.filter((review) => review.reviewState === "CHANGES_REQUESTED");
   const approved = reviews.filter(
     (review) => review.reviewState === "APPROVED" && !review.outdated,
@@ -300,7 +274,7 @@ export function pullRequestReviewSummary(
         )}`,
       ),
       icon: "checkmark.circle",
-      tint: "accent-adaptive-emerald-600-400",
+      tint: "accent-success",
       reviews,
     } as const;
   const commented = reviews.filter((review) => review.reviewState === "COMMENTED");
@@ -341,7 +315,7 @@ export function pullRequestReviewSummary(
 
 export function pullRequestBranchSummary(
   pr: Pick<PullRequestDetail, "mergeability" | "baseComparison" | "behindBy" | "baseBranch">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mFallback,
 ) {
   if (pr.mergeability === "conflicting") return resolve(msg("Has conflicts"));
   if (pr.baseComparison === "behind")
@@ -363,9 +337,8 @@ export function pullRequestBranchSummary(
 }
 
 export function pullRequestChecksStatus(state: PullRequestChecksState) {
-  if (state === "passing")
-    return { icon: "checkmark.circle", tint: "accent-adaptive-emerald-600-400" } as const;
+  if (state === "passing") return { icon: "checkmark.circle", tint: "accent-success" } as const;
   if (state === "failing")
     return { icon: "xmark.circle.fill", tint: "accent-danger-foreground" } as const;
-  return { icon: "clock", tint: "accent-warning-foreground" } as const;
+  return { icon: "clock", tint: "accent-icon-muted" } as const;
 }

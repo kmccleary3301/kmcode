@@ -63,6 +63,10 @@ vi.mock("react-native", () => ({
     return null;
   },
 }));
+vi.mock("../../../components/ui/RowPressable", async () => {
+  const { Pressable } = await import("react-native");
+  return { RowPressable: Pressable };
+});
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ goBack: () => {} }) }));
 vi.mock("../../../components/ui/SheetHeader", () => ({
   SheetHeader: ({ subtitle }: { readonly subtitle?: string }) => {
@@ -84,6 +88,10 @@ vi.mock("../../../components/ui/FitSheet", () => ({
     </>
   ),
 }));
+vi.mock("../../../components/ui/RaisedSurface", () => ({
+  RaisedSurface: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
+vi.mock("../../../components/ui/ListRowLayout", () => ({ RowSeparator: () => null }));
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../../components/ui/AppText", () => ({
   AppText: (props: { readonly accessibilityRole?: string; readonly children?: ReactNode }) => {

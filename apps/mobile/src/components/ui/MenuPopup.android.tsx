@@ -10,7 +10,7 @@ import {
 import { defaultMinSize, padding, size, width } from "@expo/ui/jetpack-compose/modifiers";
 import type { MenuAction } from "@react-native-menu/menu";
 import { Pressable } from "react-native";
-import { resolveScaledTextRole } from "../../lib/appearancePreferences";
+import { useNativeTextStyle } from "../../features/settings/appearance/useScaledTextRole";
 
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
@@ -24,6 +24,8 @@ function MenuIcon(props: {
   readonly onPress: () => void;
   readonly destructive?: boolean;
   readonly disabled?: boolean;
+  /** A submenu arrow says less than the row's own icon; a tick says more. */
+  readonly role?: "submenu" | "selected";
 }) {
   const { iconSize } = useAndroidControlSizing();
   return (
@@ -47,7 +49,11 @@ function MenuIcon(props: {
                   ? "accent-icon-subtle"
                   : props.destructive
                     ? "accent-danger-foreground"
-                    : "accent-foreground",
+                    : props.role === "submenu"
+                      ? "accent-icon-subtle"
+                      : props.role === "selected"
+                        ? "accent-primary-text"
+                        : "accent-foreground-secondary",
               })}
         />
       </Pressable>
@@ -58,14 +64,21 @@ function MenuIcon(props: {
 export function MenuPopupItems(
   props: Pick<MenuPopupProps, "menuWidth" | "actions" | "title" | "parent" | "onPress" | "onBack">,
 ) {
-  const { appearance, themeVariables: colors } = useAppearancePreferences();
-  const { scale, menuItemHeight } = useAndroidControlSizing();
-  const body = resolveScaledTextRole("body", appearance.baseFontSize);
-  const caption = resolveScaledTextRole("caption", appearance.baseFontSize);
+  const { themeVariables: colors } = useAppearancePreferences();
+  const { scale, iconSize, menuItemHeight } = useAndroidControlSizing();
+  const body = useNativeTextStyle("body");
+  const caption = useNativeTextStyle("caption");
   const foreground = colors["--color-foreground"];
   const muted = colors["--color-foreground-muted"];
   // A fixed native item height clips wrapped labels; a minimum lets each row grow.
   const itemModifiers = [width(props.menuWidth), defaultMinSize({ minHeight: menuItemHeight })];
+  const actions = [...props.actions].sort(
+    (left, right) =>
+      Number(Boolean(left.attributes?.destructive)) -
+      Number(Boolean(right.attributes?.destructive)),
+  );
+  // One icon in a menu indents every row, so the labels keep a single left edge.
+  const indented = actions.some((action) => action.image && isAppSymbolName(action.image));
   return (
     <>
       {props.parent ? (
@@ -74,7 +87,7 @@ export function MenuPopupItems(
             <MenuIcon name="arrow.left" onPress={props.onBack} />
           </DropdownMenuItem.LeadingIcon>
           <DropdownMenuItem.Text>
-            <Text color={foreground} style={{ typography: "bodyLarge", ...body }}>
+            <Text color={foreground} style={body}>
               {props.parent.title}
             </Text>
           </DropdownMenuItem.Text>
@@ -82,13 +95,13 @@ export function MenuPopupItems(
       ) : props.title ? (
         <Text
           color={muted}
-          style={{ typography: "bodySmall", ...caption }}
+          style={caption}
           modifiers={[padding(16 * scale, 8 * scale, 16 * scale, 8 * scale)]}
         >
           {props.title}
         </Text>
       ) : null}
-      {props.actions.map((action, index) => (
+      {actions.map((action, index) => (
         <DropdownMenuItem
           key={action.id ?? `${index}-${action.title}`}
           enabled={!action.attributes?.disabled}
@@ -105,11 +118,19 @@ export function MenuPopupItems(
                 disabled={action.attributes?.disabled}
               />
             </DropdownMenuItem.LeadingIcon>
+          ) : indented ? (
+            <DropdownMenuItem.LeadingIcon>
+              <Box modifiers={[size(iconSize, iconSize)]} />
+            </DropdownMenuItem.LeadingIcon>
           ) : null}
           <DropdownMenuItem.Text>
-            <Column>
+            <Column
+              verticalArrangement={{ spacedBy: 2 * scale }}
+              // A one-line row is centered in its minimum height; two or three lines need their own.
+              modifiers={action.subtitle ? [padding(0, 10 * scale, 0, 10 * scale)] : []}
+            >
               <Text
-                style={{ typography: "bodyLarge", ...body }}
+                style={body}
                 maxLines={action.title.includes("…") ? 1 : undefined}
                 overflow={action.title.includes("…") ? "ellipsis" : undefined}
                 color={
@@ -123,7 +144,7 @@ export function MenuPopupItems(
                 {action.title}
               </Text>
               {action.subtitle ? (
-                <Text color={muted} style={{ typography: "bodySmall", ...caption }}>
+                <Text color={muted} style={caption}>
                   {action.subtitle}
                 </Text>
               ) : null}
@@ -133,6 +154,7 @@ export function MenuPopupItems(
             <DropdownMenuItem.TrailingIcon>
               <MenuIcon
                 name="chevron.right"
+                role="submenu"
                 onPress={() => props.onPress(action)}
                 disabled={action.attributes?.disabled}
               />
@@ -141,6 +163,7 @@ export function MenuPopupItems(
             <DropdownMenuItem.TrailingIcon>
               <MenuIcon
                 name="checkmark"
+                role="selected"
                 onPress={() => props.onPress(action)}
                 disabled={action.attributes?.disabled}
               />
@@ -154,6 +177,7 @@ export function MenuPopupItems(
 
 export function MenuPopup(props: MenuPopupProps) {
   const { themeVariables: colors } = useAppearancePreferences();
+  const { scale } = useAndroidControlSizing();
   const items = <MenuPopupItems {...props} />;
   if (props.inline) {
     return (
@@ -177,7 +201,13 @@ export function MenuPopup(props: MenuPopupProps) {
         height: props.anchor.height,
       }}
     >
-      <DropdownMenu expanded onDismissRequest={props.onClose} color={colors["--color-card-alt"]}>
+      <DropdownMenu
+        expanded={props.expanded ?? true}
+        onDismissRequest={props.onClose}
+        color={colors["--color-raised"]}
+        cornerRadius={20 * scale}
+        shadowElevation={8}
+      >
         <DropdownMenu.Trigger>
           <Box modifiers={[size(props.anchor.width, props.anchor.height)]} />
         </DropdownMenu.Trigger>

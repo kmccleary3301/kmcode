@@ -24,6 +24,22 @@ it.each(["prod"])("rejects APP_VARIANT=%j before selecting production IDs", asyn
     "APP_VARIANT must be development, preview, or production.",
   );
 });
+it.each([
+  ["development", "KM Code Dev"],
+  ["preview", "KM Code"],
+  ["production", "KM Code"],
+])("uses the KM Code mobile icon and label for APP_VARIANT=%j", async (variant, name) => {
+  const config = await loadConfig(variant);
+  expect(config.name).toBe(name);
+  expect(config.icon).toBe("./assets/kmcode-cloud-nightly.png");
+  expect(config.ios?.icon).toBe("./assets/kmcode-cloud-nightly.png");
+  expect(config.android?.icon).toBe("./assets/kmcode-cloud-nightly.png");
+  expect(config.android?.adaptiveIcon).toMatchObject({
+    foregroundImage: "./assets/android-icon-foreground.png",
+    backgroundImage: "./assets/android-icon-background-cloud-nightly.png",
+    monochromeImage: "./assets/android-icon-mark.png",
+  });
+});
 
 it.each([
   [undefined, "com.t3tools.t3code"],

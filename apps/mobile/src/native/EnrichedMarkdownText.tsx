@@ -1,15 +1,13 @@
+import { useMinimalThreadMarkdown, threadCodeMetrics } from "./CodeBlockFrame";
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
-import {
-  markdownForNativeRendering,
-  markdownWithFileEmbeds,
-  markdownForNativeParsing,
-  markdownWithInlineFileLinks,
-  markdownWithTableBreaks,
-  markdownWithTextDirection,
-} from "../lib/markdownDocument";
+import { useMarkdownReveal } from "./markdownReveal";
+import { writtenLinkUrls } from "../lib/markdownLinks";
+import { nativeMarkdown } from "../lib/nativeMarkdownStream";
 import { useGT } from "gt-react-native";
 import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
+import { useMobileMotion } from "../components/ui/Motion";
+import { MOBILE_MOTION } from "../lib/designTokens";
 import {
   EnrichedMarkdownText,
   type AccessibilityLabels,
@@ -42,19 +40,22 @@ import {
   enrichedModelReference,
   enrichedLinkVariantPattern,
 } from "../lib/enrichedLinkPresentation";
+import { codeLineHeight } from "../lib/typography";
 
 function enrichedStyle(
   style: SelectableMarkdownTextProps["textStyle"],
   dark: boolean,
   fontScale: number,
+  tableFonts: { regular: string; semibold: string } | null,
 ): MarkdownStyle {
   const monospace = style.monoFontFamily;
   // The system family bolds only by weight, and Android bolds fallback glyphs only at a bold weight (app.config.ts).
   const boldFontWeight = "bold";
+  const paragraphSpacing = style.paragraphSpacing ?? Math.round(style.lineHeight / 2);
   // Keep the radius modest: iOS clips square table-cell borders without stroking the corner arcs.
   const block = {
     marginTop: 4,
-    marginBottom: 12,
+    marginBottom: paragraphSpacing + 4,
     borderRadius: 8,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: style.dividerColor,
@@ -65,7 +66,7 @@ function enrichedStyle(
     fontSize: style.fontSize,
     lineHeight: style.lineHeight,
     marginTop: 0,
-    marginBottom: 8,
+    marginBottom: paragraphSpacing,
   };
   const heading = (level: number) => {
     const fontSize = style.headingFontSizes?.[level - 1] ?? style.fontSize * (1.6 - level * 0.1);
@@ -76,7 +77,9 @@ function enrichedStyle(
       fontWeight: boldFontWeight,
       fontSize,
       lineHeight: fontSize * 1.35,
-      marginTop: 8,
+      // A heading belongs to the text under it, so most of its space goes above.
+      marginTop: paragraphSpacing + (level < 3 ? 4 : 0),
+      marginBottom: Math.round(paragraphSpacing / 2),
     };
   };
   return {
@@ -87,7 +90,7 @@ function enrichedStyle(
       backgroundColor: "transparent",
       padding: 8,
       marginTop: 4,
-      marginBottom: 12,
+      marginBottom: paragraphSpacing + 4,
     },
     inlineMath: { color: style.color },
     h1: heading(1),
@@ -101,13 +104,13 @@ function enrichedStyle(
       fontFamily: style.boldFontFamily,
       fontWeight: boldFontWeight,
     },
-    link: { color: style.linkColor, underline: false },
+    link: { color: style.linkColor, underline: true },
     code: {
       fontFamily: monospace,
       color: style.inlineCodeColor,
       backgroundColor: "transparent",
       borderColor: "transparent",
-      fontSize: style.fontSize * 0.9,
+      fontSize: style.fontSize * (tableFonts ? 14 / 16 : 0.9),
     },
     codeBlock: {
       ...body,
@@ -116,6 +119,8 @@ function enrichedStyle(
       fontFamily: monospace,
       fontSize: style.fontSize * 0.9,
       ...block,
+      lineHeight: codeLineHeight(style.fontSize),
+      ...(tableFonts ? threadCodeMetrics(style.fontSize) : {}),
       padding: 12,
       syntaxColors: dark
         ? {
@@ -157,18 +162,31 @@ function enrichedStyle(
       markerColor: style.mutedColor,
       // The bullet is centred on the gap's edge and scales with the system text size; the gap must too.
       gapWidth: 12 * fontScale,
+      itemSpacing: Math.round(paragraphSpacing / 2),
     },
-    thematicBreak: { color: style.dividerColor, height: 1, marginTop: 8, marginBottom: 8 },
+    thematicBreak: {
+      color: style.dividerColor,
+      height: 1,
+      marginTop: Math.round(paragraphSpacing / 2),
+      marginBottom: Math.round(paragraphSpacing * 1.5),
+    },
     table: {
       ...body,
       ...block,
-      headerFontFamily: style.boldFontFamily,
+      ...(tableFonts
+        ? {
+            fontFamily: tableFonts.regular,
+            fontSize: (style.fontSize * 14) / 16,
+            lineHeight: Math.round((style.fontSize * 20) / 16),
+          }
+        : {}),
+      headerFontFamily: tableFonts?.semibold ?? style.boldFontFamily,
       headerTextColor: style.strongColor,
       headerBackgroundColor: style.codeBlockBackgroundColor,
       rowEvenBackgroundColor: "transparent",
       rowOddBackgroundColor: "transparent",
-      cellPaddingHorizontal: 10,
-      cellPaddingVertical: 7,
+      cellPaddingHorizontal: tableFonts ? 10 : 12,
+      cellPaddingVertical: tableFonts ? 8 : 9,
     },
     taskList: {
       checkedColor: style.linkColor,
@@ -235,7 +253,10 @@ function codeBlockElement(
 export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { renderImage, resolveImageSource, fileEmbedLabel } = props;
   const gt = useGT();
-  const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
+  const { themeAppearance, mathRenderingEnabled, fontFamilies } = useAppearancePreferences();
+  const tableFonts = useMinimalThreadMarkdown() ? fontFamilies : null;
+  const { reduced: reducedMotion } = useMobileMotion();
+  const onStreamingEnd = useMarkdownReveal(!!props.streaming);
   const mathEnabled = mathRenderingEnabled && !props.userMessage;
   // The library fills in {n}, {content} and {speech} itself when VoiceOver or TalkBack speaks.
   const accessibilityLabels = useMemo<AccessibilityLabels>(
@@ -270,26 +291,19 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     }),
     [gt],
   );
-  const { windowsDrivePaths } = props;
-  const { markdown, fileHrefs } = useMemo(() => {
-    const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
-    if (!fileEmbedLabel) {
-      return {
-        markdown: markdownWithTextDirection(
-          markdownForNativeRendering(props.markdown, fileLink),
-          mathEnabled,
-        ),
-        fileHrefs: new Set<string>(),
-      };
-    }
-    const content = markdownWithInlineFileLinks(markdownForNativeParsing(props.markdown), fileLink);
-    const files = markdownWithFileEmbeds(content, fileEmbedLabel);
-    return {
-      ...files,
-      markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown), mathEnabled),
-    };
-  }, [props.markdown, fileEmbedLabel, mathEnabled, windowsDrivePaths]);
-  const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
+  const { windowsDrivePaths, localFileLinks = true } = props;
+  const { markdown, fileHrefs } = useMemo(
+    () =>
+      nativeMarkdown(props.markdown, {
+        fileLink: localFileLinks ? inlineCodeFileLinkRegexFor(windowsDrivePaths) : undefined,
+        math: mathEnabled,
+        fileEmbedLabel,
+      }),
+    [props.markdown, fileEmbedLabel, mathEnabled, windowsDrivePaths, localFileLinks],
+  );
+  const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>(() =>
+    writtenLinkUrls(markdown),
+  );
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
     const urls = [...new Set(links.map((link) => link.url))];
     setParsedLinkUrls((previous) =>
@@ -387,14 +401,14 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   };
   const { fontScale } = useWindowDimensions();
   const baseMarkdownStyle = useMemo(() => {
-    const style = enrichedStyle(props.textStyle, themeAppearance === "dark", fontScale);
+    const style = enrichedStyle(props.textStyle, themeAppearance === "dark", fontScale, tableFonts);
     return {
       ...style,
       paragraph: props.textAlign
         ? { ...style.paragraph, textAlign: props.textAlign }
         : style.paragraph,
     };
-  }, [props.textStyle, props.textAlign, themeAppearance, fontScale]);
+  }, [props.textStyle, props.textAlign, themeAppearance, fontScale, tableFonts]);
   // Link variants change as a message streams. The code renderer reads only the base style, so
   // it stays the same function and the library keeps its rendered blocks.
   const markdownStyle = useMemo(
@@ -451,7 +465,16 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         }}
       >
         <EnrichedMarkdownText
+          nativeID={
+            Platform.OS === "android" && markdown.length > 0 ? "thread-markdown" : undefined
+          }
           markdown={markdown}
+          streaming={props.streaming ?? false}
+          onStreamingEnd={onStreamingEnd}
+          streamingConfig={{
+            smooth: !reducedMotion,
+            animation: reducedMotion ? "none" : { type: "fade", duration: MOBILE_MOTION.enter },
+          }}
           markdownStyle={markdownStyle}
           writingDirection={props.writingDirection}
           onLinksChange={onLinksChange}
@@ -463,6 +486,9 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
               : undefined
           }
           linkRecognition={linkRecognition}
+          // Android's default re-balances a whole paragraph on every new word, so lines the reader
+          // has already passed move while the reply streams.
+          textBreakStrategy="simple"
           containerStyle={{ flexShrink: 1, minWidth: 0 }}
           flavor="github"
           selectable

@@ -1,5 +1,5 @@
 import { Button } from "../../../components/ui/Button";
-import type { PullRequestReviewGuide } from "@t3tools/contracts";
+import type { PullRequestReviewGuide } from "@t3tools/contracts/pullRequestReviewGuide";
 import { stopFilePaths } from "@t3tools/client-runtime/review-guide-tour";
 import { useGT, plural, part } from "gt-react-native";
 import { Pressable, View } from "react-native";
@@ -26,7 +26,7 @@ export function GuideOutline({
     <View>
       <View className="mb-5 flex-row items-center justify-between">
         <View className="flex-row items-baseline gap-2">
-          <Text className="text-base font-t3-semibold">
+          <Text className="text-base font-t3-medium">
             {gt`${plural(
               { count: guide.stops.length },
               {
@@ -91,7 +91,7 @@ export function GuideOutline({
             className="flex-row gap-4 active:opacity-60"
           >
             <View className="w-8 items-center">
-              <View className="h-8 w-8 items-center justify-center rounded-full border border-border bg-grouped-card">
+              <View className="h-8 w-8 items-center justify-center rounded-full bg-subtle">
                 <Text className="text-sm font-t3-medium tabular-nums">{position + 1}</Text>
               </View>
               {position < guide.stops.length - 1 ? (
@@ -99,7 +99,7 @@ export function GuideOutline({
               ) : null}
             </View>
             <View className="min-w-0 flex-1 gap-2 pb-7 pt-0.5">
-              <Text className="text-base leading-6 font-t3-medium">{stop.title}</Text>
+              <Text className="text-base font-t3-medium">{stop.title}</Text>
               <View className="flex-row items-center gap-1.5">
                 {stop.attention ? (
                   <SymbolView name="eye" size={14} tintColorClassName="accent-warning-foreground" />

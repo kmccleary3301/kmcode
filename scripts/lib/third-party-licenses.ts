@@ -472,13 +472,16 @@ async function findPackageRoot(
 async function resolveDependencyPackage(
   dependencyName: string,
   fromPackageJsonPath: string,
+  specifier: string | undefined,
 ): Promise<{ readonly packageJson: PackageJson; readonly packageRoot: string } | null> {
+  // pnpm workspace aliases install under the import name, not the package's own name.
+  const packageName = specifier?.match(/^workspace:(@[^/]+\/[^@]+|[^@/]+)@/)?.[1] ?? dependencyName;
   const requireFromPackage = NodeModule.createRequire(fromPackageJsonPath);
   const candidates = [`${dependencyName}/package.json`, dependencyName];
   for (const candidate of candidates) {
     try {
       const resolved = requireFromPackage.resolve(candidate);
-      const found = await findPackageRoot(resolved, dependencyName);
+      const found = await findPackageRoot(resolved, packageName);
       if (found) return found;
     } catch (error) {
       const code = isRecord(error) && typeof error.code === "string" ? error.code : null;
@@ -492,7 +495,7 @@ async function resolveDependencyPackage(
     const packageRoot = NodePath.join(current, "node_modules", dependencyName);
     try {
       const packageJson = await readPackageJson(NodePath.join(packageRoot, "package.json"));
-      if (packageJson.name === dependencyName) {
+      if (packageJson.name === packageName) {
         return { packageJson, packageRoot: await NodeFSP.realpath(packageRoot) };
       }
     } catch (error) {
@@ -590,7 +593,12 @@ async function collectProductionDependencyPackages(
   const visitManifest = async (packageJsonPath: string, bundle: string): Promise<void> => {
     const packageJson = await readPackageJson(packageJsonPath);
     for (const dependencyName of dependencyNames(packageJson)) {
-      const resolved = await resolveDependencyPackage(dependencyName, packageJsonPath);
+      const resolved = await resolveDependencyPackage(
+        dependencyName,
+        packageJsonPath,
+        packageJson.optionalDependencies?.[dependencyName] ??
+          packageJson.dependencies?.[dependencyName],
+      );
       if (!resolved) continue;
       const visitKey = `${bundle}:${resolved.packageRoot}`;
       if (visited.has(visitKey)) continue;

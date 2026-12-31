@@ -1,15 +1,20 @@
+import { useMinimalTranscript } from "./SubagentRow";
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import { fadeStyle, MotionStage, useMobileMotion } from "../../components/ui/Motion";
 import { Button } from "../../components/ui/Button";
 import { QuestionAttachments } from "./QuestionAttachments";
-import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thread-requests";
 import {
+  markdownFieldsDirection,
   markdownProseDirection,
   textDirection,
   type TextDirection,
 } from "@t3tools/shared/textDirection";
 import { useNavigation } from "@react-navigation/native";
 import { T, useGT, plural, part } from "gt-react-native";
-import { useRef } from "react";
+import * as Haptics from "expo-haptics";
+import { useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, View, type LayoutChangeEvent } from "react-native";
 import Animated, {
   useAnimatedStyle,
@@ -21,9 +26,10 @@ import Animated, {
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Chip } from "../../components/ui/Chip";
-import { useControlTheme } from "../../components/ui/useControlTheme";
 import { ControlPill } from "../../components/ui/ControlPill";
-import { ListSection } from "../../components/ui/ListSection";
+import { PressScale } from "../../components/ui/PressScale";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
+import { useControlTheme } from "../../components/ui/useControlTheme";
 import { cn } from "../../lib/cn";
 import { resolveMarkdownLinkPresentation } from "../../lib/markdownLinks";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
@@ -34,11 +40,15 @@ import {
   resolveFileLinkPath,
   resolveWorkspaceRelativeFilePath,
 } from "../files/filePath";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useLiveThreadLinkLabels } from "../../state/entities";
+import { serverEnvironment } from "../../state/server";
 import {
   isPendingUserInputOptionSelected,
+  resolvePendingUserInputAnswer,
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
+import { pendingUserInputStep } from "./pendingUserInputLayout";
 import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
 
 export interface PendingUserInputCardProps {
@@ -48,6 +58,7 @@ export interface PendingUserInputCardProps {
   readonly canOperateThread: boolean;
   readonly pendingUserInput: PendingUserInput;
   readonly maxHeight: DerivedValue<number>;
+  readonly inFlow: boolean;
   readonly collapsed: boolean;
   readonly onToggleCollapsed: () => void;
   readonly onStopThread?: () => void;
@@ -98,13 +109,17 @@ function QuestionText(props: {
       void openPullRequest(href);
       return;
     }
-    const path = resolveFileLinkPath(props.workspaceRoot, link.path);
+    const path = resolveFileLinkPath(
+      props.workspaceRoot,
+      link.path,
+      appAtomRegistry.get(serverEnvironment.configValueAtom(props.environmentId))?.homeDirectory,
+    );
     if (path === null) return;
     navigation.navigate("ThreadFile", {
       environmentId: String(props.environmentId),
       threadId: String(props.threadId),
       path: fileRoutePathSegments(
-        resolveWorkspaceRelativeFilePath(props.workspaceRoot, path) ?? path,
+        projectPanelPath(resolveWorkspaceRelativeFilePath(props.workspaceRoot, path) ?? path),
       ),
       ...(link.line ? { line: String(link.line) } : {}),
     });
@@ -127,21 +142,36 @@ function QuestionText(props: {
 export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const gt = useGT();
   const { colorScheme } = useControlTheme();
+  const minimal = useMinimalTranscript();
   const count = props.pendingUserInput.questions.length;
   const canRespond = props.pendingUserInput.responseCapability !== "not_resumable";
   const isResponding = props.respondingUserInputId === props.pendingUserInput.requestId;
   const responseDisabled = !canRespond || isResponding;
-  const setDirection = markdownProseDirection(
-    props.pendingUserInput.questions
-      .flatMap((question) => [
-        question.header,
-        question.question,
-        ...question.options.flatMap((option) => [option.label, option.description ?? ""]),
-      ])
-      .join(" "),
+  const [activeStep, setActiveStep] = useState({
+    requestId: props.pendingUserInput.requestId,
+    index: 0,
+  });
+  const questionIndex =
+    activeStep.requestId === props.pendingUserInput.requestId
+      ? Math.min(activeStep.index, Math.max(0, count - 1))
+      : 0;
+  const question = props.pendingUserInput.questions[questionIndex];
+  const draft = question === undefined ? undefined : props.drafts[question.id];
+  const currentAnswer =
+    question === undefined ? null : resolvePendingUserInputAnswer(question, draft);
+  const step = pendingUserInputStep(questionIndex, count);
+  const isLastQuestion = questionIndex >= count - 1;
+  const canAdvance = isLastQuestion ? props.answers !== null : currentAnswer !== null;
+  const setDirection = markdownFieldsDirection(
+    props.pendingUserInput.questions.flatMap((question) => [
+      question.header,
+      question.question,
+      ...question.options.flatMap((option) => [option.label, option.description ?? ""]),
+    ]),
   );
 
-  const { cardCoverage, cardProgress, maxHeight } = props;
+  const { cardCoverage, cardProgress, maxHeight, inFlow } = props;
+  const { reduced } = useMobileMotion();
   const barHeightRef = useRef(0);
   const cardHeightRef = useRef(0);
   const cardHeight = useSharedValue(0);
@@ -165,10 +195,12 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
     return {
       maxHeight: maxHeight.value,
       opacity:
-        Platform.OS === "android"
-          ? Math.min(1, (progress * cardHeight.value) / Math.max(1, cardHeight.value - travel))
-          : 1,
-      transform: [{ translateY: (1 - progress) * travel }],
+        reduced || inFlow
+          ? progress
+          : Platform.OS === "android"
+            ? Math.min(1, (progress * cardHeight.value) / Math.max(1, cardHeight.value - travel))
+            : 1,
+      transform: reduced ? [] : [{ translateY: (1 - progress) * travel }],
     };
   });
   // Android hit-tests inside the parent; its height is also the space the card takes below the feed.
@@ -188,7 +220,8 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
           ) : undefined
         }
         variant="danger"
-        className={compact ? "bg-transparent" : undefined}
+        className={compact ? "size-8 android:size-8" : undefined}
+        hitSlop={compact ? 8 : undefined}
         disabled={!props.canOperateThread}
         onPress={props.onStopThread}
       />
@@ -196,6 +229,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const bar = (
     <View
       onLayout={handleBarLayout}
+      style={inFlow ? { position: "absolute", bottom: 0, width: "100%", opacity: 0 } : undefined}
       pointerEvents={props.collapsed ? "auto" : "none"}
       accessibilityElementsHidden={!props.collapsed}
       importantForAccessibility={props.collapsed ? "auto" : "no-hide-descendants"}
@@ -211,7 +245,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
           },
         )}`}
         onPress={props.onToggleCollapsed}
-        className="min-h-[44px] shrink justify-center active:opacity-70"
+        className="min-h-12 shrink justify-center active:opacity-70"
       >
         <Chip
           glass
@@ -229,189 +263,255 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       pointerEvents={props.collapsed ? "none" : "auto"}
       accessibilityElementsHidden={props.collapsed}
       importantForAccessibility={props.collapsed ? "no-hide-descendants" : "auto"}
-      className="overflow-hidden gap-2.5 rounded-[20px] border border-border bg-card-alt p-4"
+      className="gap-3"
       style={cardAnimatedStyle}
     >
-      <ScrollView
-        bounces={false}
-        className="min-h-0"
-        contentContainerClassName="gap-2.5 pb-1"
-        keyboardShouldPersistTaps="handled"
-        nestedScrollEnabled
-        showsVerticalScrollIndicator
-        style={{ flexShrink: 1 }}
+      <RaisedSurface
+        floating={!minimal}
+        className={minimal ? "min-h-0 shrink gap-2.5 rounded-2xl p-3.5" : "gap-3 p-5"}
+        style={minimal ? { boxShadow: "none", borderWidth: 1 } : undefined}
       >
-        {!canRespond ? (
-          <Text className="font-sans text-sm leading-5 text-foreground-muted">
-            <T>
-              The provider process for this request is no longer available. Interrupt or restart the
-              run to continue.
-            </T>
-          </Text>
-        ) : null}
-        {props.pendingUserInput.questions.map((question) => {
-          const draft = props.drafts[question.id];
-          return (
-            <View key={question.id} className="gap-2 pt-1">
-              <QuestionText
-                markdown={question.question}
-                environmentId={props.environmentId}
-                threadId={props.threadId}
-                workspaceRoot={props.workspaceRoot}
-                setDirection={setDirection}
-                preserveSoftBreaks
-              />
-              {question.header.trim() && question.header.trim() !== question.question.trim() ? (
-                <Text
-                  textRole="footnote"
-                  className="font-t3-medium text-foreground-secondary"
-                  style={proseDirectionStyle(question.header, setDirection)}
-                >
-                  {question.header}
+        <MotionStage phase={question?.id ?? ""} className="min-h-0 shrink">
+          <ScrollView
+            bounces={false}
+            className="min-h-0"
+            contentContainerClassName="gap-2.5 pb-1"
+            keyboardShouldPersistTaps="handled"
+            nestedScrollEnabled
+            showsVerticalScrollIndicator
+            style={{ flexShrink: 1 }}
+          >
+            {!canRespond ? (
+              <Text className="font-sans text-sm text-foreground-muted">
+                <T>
+                  The provider process for this request is no longer available. Interrupt or restart
+                  the run to continue.
+                </T>
+              </Text>
+            ) : null}
+            {step !== null ? (
+              <View className="min-h-11 flex-row items-center justify-between gap-3">
+                <Text className="font-sans text-xs text-foreground-muted tabular-nums">
+                  {gt`Question ${{ current: step.current }} of ${{ total: step.total }}`}
                 </Text>
-              ) : null}
-              {question.multiSelect ? (
-                <Text textRole="footnote" className="text-foreground-secondary">
-                  <T>Select all that apply</T>
-                </Text>
-              ) : null}
-              <ListSection>
-                {question.options.map((option, index) => {
-                  const optionValue = option.value ?? option.label.trim();
-                  const selected = isPendingUserInputOptionSelected(question, draft, optionValue);
-                  const description =
-                    option.description !== option.label ? option.description : undefined;
-                  return (
-                    <View
-                      key={optionValue}
-                      className={index > 0 ? "border-t border-border-subtle" : undefined}
-                    >
-                      <Pressable
+                {questionIndex > 0 ? (
+                  <Button
+                    label={gt`Previous`}
+                    tone="text"
+                    disabled={responseDisabled}
+                    onPress={() =>
+                      setActiveStep({
+                        requestId: props.pendingUserInput.requestId,
+                        index: questionIndex - 1,
+                      })
+                    }
+                  />
+                ) : null}
+              </View>
+            ) : null}
+            {question !== undefined ? (
+              <View key={question.id} className="gap-3">
+                {question.header.trim() && question.header.trim() !== question.question.trim() ? (
+                  <Text
+                    className="-mb-2 text-xs font-t3-medium text-foreground-muted"
+                    style={proseDirectionStyle(question.header, setDirection)}
+                  >
+                    {question.header}
+                  </Text>
+                ) : null}
+                <QuestionText
+                  markdown={question.question}
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                  workspaceRoot={props.workspaceRoot}
+                  setDirection={setDirection}
+                  preserveSoftBreaks
+                />
+                {question.multiSelect ? (
+                  <Text textRole="footnote" className="text-foreground-secondary">
+                    <T>Select all that apply</T>
+                  </Text>
+                ) : null}
+                <View className="gap-2">
+                  {question.options.map((option) => {
+                    const optionValue = option.value ?? option.label.trim();
+                    const selected = isPendingUserInputOptionSelected(question, draft, optionValue);
+                    const description =
+                      option.description !== option.label ? option.description : undefined;
+                    return (
+                      <PressScale
+                        key={optionValue}
                         accessibilityRole={question.multiSelect ? "checkbox" : "radio"}
                         accessibilityState={{ checked: selected, disabled: responseDisabled }}
                         disabled={responseDisabled}
-                        className={cn(
-                          "min-h-14 flex-row items-center gap-3 px-4 py-3 active:bg-subtle",
-                          responseDisabled && "opacity-45",
-                        )}
-                        onPress={() =>
+                        className={minimal ? "rounded-[10px]" : "rounded-[14px]"}
+                        contentClassName={minimal ? "rounded-[10px]" : "rounded-[14px]"}
+                        onPress={() => {
+                          void Haptics.selectionAsync();
                           props.onSelectOption(
                             props.pendingUserInput.requestId,
                             question,
                             optionValue,
-                          )
-                        }
+                          );
+                        }}
                       >
-                        <View className="min-w-0 flex-1 gap-0.5">
-                          <Text
-                            textRole="body"
-                            style={proseDirectionStyle(option.label, setDirection)}
-                          >
-                            {option.label}
-                          </Text>
-                          {description ? (
-                            <Text
-                              textRole="footnote"
-                              className="text-foreground-secondary"
-                              style={proseDirectionStyle(description, setDirection)}
-                            >
-                              {description}
-                            </Text>
-                          ) : null}
-                        </View>
                         <View
-                          accessibilityElementsHidden
-                          importantForAccessibility="no-hide-descendants"
-                          className="size-6 items-center justify-center"
+                          className={cn(
+                            minimal
+                              ? "min-h-12 flex-row items-center gap-2 rounded-[10px] px-3 py-2.5"
+                              : "min-h-14 flex-row items-center gap-3 rounded-[14px] px-4 py-3",
+                            "bg-subtle",
+                            responseDisabled && !(isResponding && selected) && "opacity-45",
+                          )}
                         >
-                          {selected ? (
+                          <Animated.View
+                            pointerEvents="none"
+                            className={
+                              minimal
+                                ? "absolute inset-0 rounded-[10px] border border-focus bg-primary/15"
+                                : "absolute inset-0 rounded-[14px] bg-primary/15"
+                            }
+                            style={fadeStyle(selected)}
+                          />
+                          <View className="min-w-0 flex-1 gap-0.5">
+                            <Text
+                              textRole="body"
+                              className={minimal ? "font-t3-medium text-sm" : undefined}
+                              style={proseDirectionStyle(option.label, setDirection)}
+                            >
+                              {option.label}
+                            </Text>
+                            {description ? (
+                              <Text
+                                textRole="footnote"
+                                className={
+                                  minimal
+                                    ? "text-xs text-foreground-secondary"
+                                    : "text-foreground-secondary"
+                                }
+                                style={proseDirectionStyle(description, setDirection)}
+                              >
+                                {description}
+                              </Text>
+                            ) : null}
+                          </View>
+                          <Animated.View
+                            pointerEvents="none"
+                            aria-hidden
+                            className="size-6 items-center justify-center rounded-full bg-primary/15"
+                            style={fadeStyle(selected)}
+                          >
                             <SymbolView
                               name="checkmark"
-                              size={18}
+                              size={16}
                               tintColorClassName="accent-primary-text"
                               type="monochrome"
                               weight="semibold"
                             />
-                          ) : null}
+                          </Animated.View>
                         </View>
-                      </Pressable>
-                      {option.preview ? (
-                        <View className="px-4 pb-3">
-                          <QuestionText
-                            markdown={option.preview}
-                            environmentId={props.environmentId}
-                            threadId={props.threadId}
-                            workspaceRoot={props.workspaceRoot}
-                            setDirection={setDirection}
-                            preserveSoftBreaks
-                          />
-                        </View>
-                      ) : null}
-                    </View>
-                  );
-                })}
-              </ListSection>
-              {question.allowCustomAnswer !== false ? (
-                <QuestionAttachments
-                  key={`${props.pendingUserInput.requestId}:${question.id}`}
-                  requestId={props.pendingUserInput.requestId}
-                  question={question}
-                  questions={props.pendingUserInput.questions}
-                  disabled={responseDisabled}
-                  value={draft?.customAnswer ?? ""}
-                  onChangeText={(value) =>
-                    props.onChangeCustomAnswer(props.pendingUserInput.requestId, question.id, value)
-                  }
-                  onInputFocusChange={props.onInputFocusChange}
-                />
-              ) : null}
-            </View>
-          );
-        })}
-      </ScrollView>
-      <View className="flex-row items-center gap-3">
-        <ControlPill
-          accessibilityLabel={gt`Collapse user input`}
-          icon="chevron.down"
-          onPress={props.onToggleCollapsed}
-        />
-        <View className="min-w-0 flex-1">
-          <Button
-            label={gt`Submit answers`}
-            fullWidth
-            tone={props.answers ? "primary" : "secondary"}
-            disabled={!props.canOperateThread || responseDisabled || props.answers === null}
-            onPress={() => void props.onSubmit()}
+                        {option.preview ? (
+                          <View className="px-4 pb-3">
+                            <QuestionText
+                              markdown={option.preview}
+                              environmentId={props.environmentId}
+                              threadId={props.threadId}
+                              workspaceRoot={props.workspaceRoot}
+                              setDirection={setDirection}
+                              preserveSoftBreaks
+                            />
+                          </View>
+                        ) : null}
+                      </PressScale>
+                    );
+                  })}
+                </View>
+                {question.allowCustomAnswer !== false ? (
+                  <View className="gap-1.5 pt-1">
+                    <Text className="font-t3-medium text-sm text-foreground-secondary">
+                      <T>Your answer</T>
+                    </Text>
+                    <QuestionAttachments
+                      key={`${props.pendingUserInput.requestId}:${question.id}`}
+                      requestId={props.pendingUserInput.requestId}
+                      question={question}
+                      questions={props.pendingUserInput.questions}
+                      disabled={responseDisabled}
+                      value={draft?.customAnswer ?? ""}
+                      onChangeText={(value) =>
+                        props.onChangeCustomAnswer(
+                          props.pendingUserInput.requestId,
+                          question.id,
+                          value,
+                        )
+                      }
+                      onInputFocusChange={props.onInputFocusChange}
+                    />
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
+          </ScrollView>
+        </MotionStage>
+        <View className="flex-row items-center gap-3">
+          <ControlPill
+            accessibilityLabel={gt`Collapse user input`}
+            icon="chevron.down"
+            onPress={props.onToggleCollapsed}
           />
+          <View className="min-w-0 flex-1">
+            <Button
+              label={isLastQuestion ? gt`Send answer` : gt`Next`}
+              fullWidth
+              tone={canAdvance ? "primary" : "secondary"}
+              loading={isLastQuestion && isResponding}
+              disabled={!props.canOperateThread || responseDisabled || !canAdvance}
+              onPress={() => {
+                if (isLastQuestion) void props.onSubmit();
+                else
+                  setActiveStep({
+                    requestId: props.pendingUserInput.requestId,
+                    index: questionIndex + 1,
+                  });
+              }}
+            />
+          </View>
+          {stopButton(false)}
         </View>
-        {stopButton(false)}
-      </View>
-      {props.pendingUserInput.dismissible ? (
-        <Button
-          label={gt`Dismiss without answering`}
-          tone="text"
-          disabled={isResponding}
-          onPress={() => void props.onDismiss()}
-        />
-      ) : null}
-      {!props.canOperateThread ? (
-        <Text className="font-sans text-xs text-foreground-tertiary">
-          <T>This connection cannot submit answers.</T>
-        </Text>
-      ) : null}
+        {props.pendingUserInput.dismissible ? (
+          <Button
+            label={gt`Dismiss without answering`}
+            tone="quiet"
+            fullWidth
+            loading={isResponding}
+            disabled={isResponding}
+            onPress={() => void props.onDismiss()}
+          />
+        ) : null}
+        {!props.canOperateThread ? (
+          <Text className="font-sans text-xs text-foreground-tertiary">
+            <T>This connection cannot submit answers.</T>
+          </Text>
+        ) : null}
+      </RaisedSurface>
     </Animated.View>
   );
+  // An existing question sizes the opening page in Yoga's first pass. Measure
+  // the collapsed bar alongside it so the first toggle can slide as usual.
   return (
     <Animated.View
       className="relative"
-      style={Platform.OS === "android" ? androidBoundsStyle : undefined}
+      style={Platform.OS === "android" && !inFlow ? androidBoundsStyle : undefined}
       onLayout={props.onLayout}
     >
       {bar}
       <Animated.View
         pointerEvents={props.collapsed ? "none" : "box-none"}
-        className="absolute inset-x-0 bottom-0 justify-end overflow-hidden"
-        style={overlayHeightStyle}
+        // Clips the card as it slides away, with room left for its shadow.
+        className={
+          inFlow ? undefined : "absolute -inset-x-4 -bottom-3 justify-end overflow-hidden px-4 pb-3"
+        }
+        style={inFlow ? undefined : overlayHeightStyle}
       >
         {card}
       </Animated.View>

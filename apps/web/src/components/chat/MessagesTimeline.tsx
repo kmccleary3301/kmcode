@@ -1404,6 +1404,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
   );
   const autoLoadThreadKeyRef = useRef(listIdentityKey);
+  const requestedEmptyPageRef = useRef(false);
   const autoLoadSettleFrameRef = useRef<number | null>(null);
   const headerSizeRef = useRef(0);
   const handleListMetricsChange = useStableCallback((metrics: { readonly headerSize: number }) => {
@@ -1520,13 +1521,29 @@ const ConversationTimeline = memo(function ConversationTimeline({
       readonly leadingItemId: string | null;
       readonly gapsSignature: string;
       readonly suppressed: boolean;
+      readonly syncing: boolean;
     }) => {
       if (autoLoadThreadKeyRef.current !== snapshot.threadKey) {
         autoLoadThreadKeyRef.current = snapshot.threadKey;
+        requestedEmptyPageRef.current = false;
         cancelAutoLoadSettleFrame();
         historyAutoLoadRef.current = transitionThreadHistoryAutoLoad(historyAutoLoadRef.current, {
           type: "reset",
         }).state;
+      }
+      // A rewind can hide the entire loaded window. Restore needs a row before it
+      // can finish, so it cannot wait for scroll prefetch. Try once even if the
+      // request leaves the window empty; the divider still allows a manual retry.
+      if (snapshot.leadingItemId !== null || !snapshot.hasMoreHistory) {
+        requestedEmptyPageRef.current = false;
+      } else if (
+        !requestedEmptyPageRef.current &&
+        !snapshot.syncing &&
+        !snapshot.loading &&
+        snapshot.error === null
+      ) {
+        requestedEmptyPageRef.current = true;
+        historyControls?.onLoadEarlier();
       }
       dispatchHistoryAutoLoad("sync");
       if (historyAutoLoadRef.current.phase !== "settling") {
@@ -1554,6 +1571,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         leadingItemId: historyLeadingItemId,
         gapsSignature: historyGapsSignature,
         suppressed: historyAutoLoadSuppressed,
+        syncing,
       }),
     [
       historyAutoLoadSuppressed,
@@ -1564,6 +1582,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       historyLoading,
       listIdentityKey,
       syncHistoryAutoLoadStable,
+      syncing,
     ],
   );
   const citationPositioningIdentityRef = useRef<string | null>(null);

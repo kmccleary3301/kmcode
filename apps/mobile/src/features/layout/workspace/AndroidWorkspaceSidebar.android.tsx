@@ -49,6 +49,7 @@ export function AndroidWorkspaceSidebar() {
     <AndroidHomeFabLayout sidebar disabled={coveredByPage} onStartNewTask={startNewTask}>
       <WorkspaceAppBarScope>
         <WorkspaceTabPanes
+          className="bg-header"
           tabs={NAVIGATION_TAB_ORDER}
           selected={selectedTab}
           renderTab={(tab) =>

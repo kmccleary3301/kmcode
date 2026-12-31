@@ -2894,6 +2894,51 @@ describe("MessagesTimeline thread find", () => {
     }
     expect(onLoadGap.mock.calls).toEqual([["hidden-row"], ["after-gap"]]);
   });
+  it("recovers a hidden latest page on switch without repeatedly requesting unchanged history", async () => {
+    setup();
+    const props = baseProps();
+    const onLoadEarlier = vi.fn();
+    const hidden = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [v2Item("checkpoint", {})],
+      optimisticMessages: [],
+    });
+    const timeline = (routeThreadKey: string, entries: Entry[], phase?: "syncing" | "paging") => (
+      <MessagesTimeline
+        {...props}
+        routeThreadKey={routeThreadKey}
+        timelineEntries={entries}
+        syncing={phase === "syncing"}
+        historyControls={{
+          hasMoreHistory: true,
+          loading: phase === "paging",
+          error: null,
+          onLoadEarlier,
+        }}
+      />
+    );
+    await using screen = await renderElement(
+      timeline(props.routeThreadKey, [message("Other chat")]),
+    );
+    await expect.element(screen.getByText("Other chat")).toBeVisible();
+    expect(onLoadEarlier).not.toHaveBeenCalled();
+
+    const thread = "environment-local:thread-rewound";
+    await screen.rerender(timeline(thread, hidden, "syncing"));
+    expect(onLoadEarlier).not.toHaveBeenCalled();
+    await screen.rerender(timeline(thread, hidden));
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+    await screen.rerender(timeline(thread, hidden, "paging"));
+    await screen.rerender(timeline(thread, [message("Last kept turn", {}, "kept")]));
+    await expect.element(screen.getByText("Last kept turn")).toBeVisible();
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+
+    await screen.rerender(timeline(thread, hidden));
+    await screen.rerender(timeline(thread, hidden, "paging"));
+    await screen.rerender(timeline(thread, hidden));
+    expect(onLoadEarlier).toHaveBeenCalledTimes(2);
+    await click(screen.button("Load earlier turns"));
+    expect(onLoadEarlier).toHaveBeenCalledTimes(3);
+  });
   it("prefetches earlier turns when scrolling up toward the top without clicking Load earlier turns", async () => {
     setup();
     const replies = Array.from({ length: 16 }, (_, index) =>

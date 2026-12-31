@@ -38,6 +38,28 @@ export function normalizeNativeMarkdownUrl(value: string): string {
   return value.startsWith("//") ? `https:${value}` : value;
 }
 
+const CODE = /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|(`+)[^`]+\2(?!`)/g;
+const WRITTEN_LINK =
+  /\]\(\s*(?:<([^>\n]+)>|((?:\\.|[^\s()\\]|\([^\s()]*\))+))|<(https?:\/\/[^>\s]+)>|(https?:\/\/[^\s<>()[\]|]+)/g;
+
+/**
+ * The link destinations in [markdown], in order, before the native parser has reported them. Only a
+ * first guess: a link drawn without its variant shows its raw path, then jumps to its short label.
+ */
+export function writtenLinkUrls(markdown: string): string[] {
+  const urls = new Set<string>();
+  for (const [, bracketed, plain, autolink, bare] of markdown
+    .replace(CODE, "")
+    .matchAll(WRITTEN_LINK)) {
+    const destination = bracketed ?? plain;
+    const url = destination
+      ? destination.replace(/\\([!-/:-@[-`{-~])/g, "$1")
+      : (autolink ?? bare!.replace(/[.,;:!?'"*_~]+$/, ""));
+    urls.add(url);
+  }
+  return [...urls];
+}
+
 export function resolveMarkdownLinkPresentation(href: string): MarkdownLinkPresentation {
   const normalized = normalizeMarkdownLinkDestination(href);
   try {

@@ -1,6 +1,24 @@
-import { createContext, startTransition, use, useMemo, type ReactNode } from "react";
+import {
+  PAGE_SPEED,
+  pageTransitionsEnabled,
+  readPageSpeed,
+  readPageTransitions,
+  type PageTransitions,
+} from "../../layout/workspace/page-transitions";
+import { setNativePageMotion } from "../../layout/workspace/page-input";
+import { useReduceMotionEnabled } from "../../../lib/appState";
+import {
+  createContext,
+  startTransition,
+  use,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  type ReactNode,
+} from "react";
 import { AppState, Appearance, Platform, useColorScheme } from "react-native";
 
+import Constants from "expo-constants";
 import { manufacturer } from "expo-device";
 import {
   resolveAndroidNavigationStyle,
@@ -8,7 +26,8 @@ import {
 } from "../../../lib/androidNavigationStyle";
 
 import { useAtomValue } from "@effect/atom-react";
-import { Atom, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { ScopedTheme, ScopedVariables, Uniwind } from "uniwind";
 
@@ -20,6 +39,7 @@ import {
 import {
   MOBILE_FONT_FAMILIES,
   MOBILE_MONO_FONT_FAMILIES,
+  messageFontFamilies,
   resolveMobileFontId,
   resolveMobileMonoFontId,
   type MobileFontFamilies,
@@ -30,6 +50,11 @@ import { appAtomRegistry } from "../../../state/atom-registry";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import type { Preferences } from "../../../persistence/mobile-preferences";
+import type { ThinkingIconStyle } from "../../../lib/thinkingIcon";
+import type { TranscriptStyle } from "../../../lib/transcriptStyle";
+import type { MessageFont, Density, InterfaceMotion } from "../../../lib/appearancePresets";
+import { mobileDesign } from "../../../lib/mobileDesign";
+import { changeLook, lookCommitted } from "../../../native/lookChange";
 import {
   isSystemColorsAvailable,
   readSystemColorPalettes,
@@ -80,6 +105,14 @@ interface AppearancePreferencesContextValue {
   readonly fontId: MobileFontId;
   readonly fontFamilies: MobileFontFamilies;
   readonly setFontId: (value: MobileFontId) => void;
+  readonly messageFontId: MessageFont;
+  readonly messageFontFamily: string;
+  readonly messageBoldFontFamily: string;
+  readonly setMessageFontId: (value: MessageFont) => void;
+  readonly density: Density;
+  readonly motion: InterfaceMotion;
+  readonly pageTransitions: PageTransitions;
+  readonly pageSpeed: number;
   readonly monoFontId: MobileMonoFontId;
   readonly monoFontFamily: string;
   readonly setMonoFontId: (value: MobileMonoFontId) => void;
@@ -88,9 +121,47 @@ interface AppearancePreferencesContextValue {
   readonly setCodeWordBreak: (value: boolean) => void;
   readonly mathRenderingEnabled: boolean;
   readonly setMathRenderingEnabled: (value: boolean) => void;
+  readonly transcriptStyle: TranscriptStyle;
+  readonly setTranscriptStyle: (value: TranscriptStyle) => void;
+  readonly thinkingIcon: ThinkingIconStyle;
+  readonly setThinkingIcon: (value: ThinkingIconStyle) => void;
 }
 
 const AppearancePreferencesContext = createContext<AppearancePreferencesContextValue | null>(null);
+
+const presentationSizes = {
+  compact: { radius: 10, rowPadding: mobileDesign.space.sm },
+  balanced: { radius: 14, rowPadding: mobileDesign.space.md },
+  generous: { radius: mobileDesign.radius.lg, rowPadding: 15 },
+};
+const durations = {
+  immediate: 0,
+  crisp: mobileDesign.motion.release,
+  gentle: mobileDesign.motion.disclose,
+};
+
+function presentation(
+  density: Density,
+  motion: InterfaceMotion,
+  animatePages = false,
+  pageSpeed: number = PAGE_SPEED.normal,
+) {
+  return {
+    density,
+    motion,
+    animatePages,
+    /** How long a page change takes against its times at normal speed. */
+    pageLength: PAGE_SPEED.normal / pageSpeed,
+    ...presentationSizes[density],
+    duration: durations[motion],
+  };
+}
+
+const PresentationContext = createContext(presentation("balanced", "crisp"));
+
+export function useMobilePresentation() {
+  return use(PresentationContext);
+}
 
 function storedPreferencesOf<E>(result: AsyncResult.AsyncResult<Preferences, E>) {
   return AsyncResult.isSuccess(result) ? result.value : null;
@@ -141,11 +212,13 @@ export function resolveThemeAppearance(stored: Preferences | null): MobileThemeA
   return Appearance.getColorScheme() === "dark" ? "dark" : "light";
 }
 
+export const hasAnthropicFonts = Constants.expoConfig?.extra?.anthropicFonts === true;
+
 function runtimeStateFor(stored: Preferences | null): MobileThemeRuntimeState {
   return {
     baseFontSize: resolveAppearancePreferences(stored).baseFontSize,
-    fontId: resolveMobileFontId(stored?.fontId),
-    monoFontId: resolveMobileMonoFontId(stored?.monoFontId),
+    fontId: resolveMobileFontId(stored?.fontId, hasAnthropicFonts),
+    monoFontId: resolveMobileMonoFontId(stored?.monoFontId, hasAnthropicFonts),
     themeMode: normalizeMobileThemeMode(stored?.themeMode),
     themeAppearance: resolveThemeAppearance(stored),
   };
@@ -243,6 +316,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     [baseFontSize, codeFontSize, codeWordBreak, terminalFontSize],
   );
   const isReady = AsyncResult.isSuccess(preferencesResult);
+  const motion = storedPreferences?.motion ?? "crisp";
   const updatePreferences = (patch: Partial<Preferences>) => {
     startTransition(() => {
       void savePreferences(patch);
@@ -256,19 +330,21 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   const setThemeIdForAppearance = (appearance: MobileThemeAppearance, value: MobileThemeId) => {
     // Read at call time: a second pick before the next render must build on
     // the first one's optimistic write.
-    const selected = resolveMobileThemeIds(
-      storedPreferencesOf(appAtomRegistry.get(mobilePreferencesAtom)) ?? {},
-    );
-    updateThemePreferences(
-      createMobileThemeSelectionPatch(selected, themeAppearance, appearance, value),
-    );
+    void changeLook(() => {
+      const selected = resolveMobileThemeIds(
+        storedPreferencesOf(appAtomRegistry.get(mobilePreferencesAtom)) ?? {},
+      );
+      updateThemePreferences(
+        createMobileThemeSelectionPatch(selected, themeAppearance, appearance, value),
+      );
+    }, motion);
   };
 
   const setThemeIdForBothAppearances = (value: MobileThemeId) => {
-    updateThemePreferences(createMobileThemePairPatch(value));
+    void changeLook(() => updateThemePreferences(createMobileThemePairPatch(value)), motion);
   };
 
-  const setThemeMode = (value: MobileThemeMode) => {
+  const applyThemeMode = (value: MobileThemeMode) => {
     const current = currentRuntimeState();
 
     // Clear forced appearance before publishing System so useColorScheme batches the system palette into the preference commit.
@@ -290,25 +366,33 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     }
     updateThemePreferences({ themeMode: value });
   };
+  const setThemeMode = (value: MobileThemeMode) =>
+    void changeLook(() => applyThemeMode(value), motion);
 
   const setAndroidNavigationStyle = (value: AndroidNavigationStyle) =>
     updatePreferences({ androidNavigationStyle: value });
 
   const setBaseFontSize = (value: number) => {
-    applyThemeRuntime({ ...currentRuntimeState(), baseFontSize: value });
-    updatePreferences({ baseFontSize: value });
+    void changeLook(() => {
+      applyThemeRuntime({ ...currentRuntimeState(), baseFontSize: value });
+      updatePreferences({ baseFontSize: value });
+    }, motion);
   };
 
-  const fontId = resolveMobileFontId(storedPreferences?.fontId);
+  const fontId = resolveMobileFontId(storedPreferences?.fontId, hasAnthropicFonts);
   const setFontId = (value: MobileFontId) => {
-    applyThemeRuntime({ ...currentRuntimeState(), fontId: value });
-    updatePreferences({ fontId: value });
+    void changeLook(() => {
+      applyThemeRuntime({ ...currentRuntimeState(), fontId: value });
+      updatePreferences({ fontId: value });
+    }, motion);
   };
 
-  const monoFontId = resolveMobileMonoFontId(storedPreferences?.monoFontId);
+  const monoFontId = resolveMobileMonoFontId(storedPreferences?.monoFontId, hasAnthropicFonts);
   const setMonoFontId = (value: MobileMonoFontId) => {
-    applyThemeRuntime({ ...currentRuntimeState(), monoFontId: value });
-    updatePreferences({ monoFontId: value });
+    void changeLook(() => {
+      applyThemeRuntime({ ...currentRuntimeState(), monoFontId: value });
+      updatePreferences({ monoFontId: value });
+    }, motion);
   };
 
   const setTerminalFontSize = (value: number | null) => {
@@ -323,9 +407,48 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     updatePreferences({ codeWordBreak: value });
   };
 
-  const mathRenderingEnabled = storedPreferences?.mathRenderingEnabled === true;
+  const density = storedPreferences?.density ?? "balanced";
+  const pageTransitions = readPageTransitions(storedPreferences?.pageTransitions);
+  const reduced = useReduceMotionEnabled();
+  const animatePages = pageTransitionsEnabled(isReady, reduced, motion, pageTransitions);
+  const pageSpeed = readPageSpeed(storedPreferences?.pageSpeed);
+  const layout = useMemo(
+    () => presentation(density, motion, animatePages, pageSpeed),
+    [density, motion, animatePages, pageSpeed],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- native sheets and pops consult the policy before the next screen mounts
+  useLayoutEffect(
+    () => setNativePageMotion(animatePages, layout.pageLength),
+    [animatePages, layout.pageLength],
+  );
+  const transcriptStyle = storedPreferences?.transcriptStyle ?? "minimal";
+  const preferredMessageFont =
+    storedPreferences?.messageFontId ??
+    (transcriptStyle === "terminal"
+      ? "code"
+      : storedPreferences?.serifMessages
+        ? "serif"
+        : "inherit");
+  const messageFontId =
+    !hasAnthropicFonts && preferredMessageFont.startsWith("anthropic-")
+      ? preferredMessageFont === "anthropic-mono"
+        ? "code"
+        : "inherit"
+      : preferredMessageFont;
+  const { regular: messageFontFamily, bold: messageBoldFontFamily } = messageFontFamilies(
+    messageFontId,
+    fontId,
+    monoFontId,
+  );
+  const setMessageFontId = (value: MessageFont) =>
+    void changeLook(() => updatePreferences({ messageFontId: value }), motion);
+  const mathRenderingEnabled = storedPreferences?.mathRenderingEnabled ?? true;
   const setMathRenderingEnabled = (value: boolean) =>
     updatePreferences({ mathRenderingEnabled: value });
+  const setTranscriptStyle = (value: TranscriptStyle) =>
+    updatePreferences({ transcriptStyle: value });
+  const thinkingIcon = storedPreferences?.thinkingIcon ?? "face";
+  const setThinkingIcon = (value: ThinkingIconStyle) => updatePreferences({ thinkingIcon: value });
 
   const value = useMemo(
     (): AppearancePreferencesContextValue => ({
@@ -349,6 +472,14 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       fontId,
       fontFamilies: MOBILE_FONT_FAMILIES[fontId],
       setFontId,
+      messageFontId,
+      messageFontFamily,
+      messageBoldFontFamily,
+      setMessageFontId,
+      density,
+      motion,
+      pageTransitions,
+      pageSpeed,
       monoFontId,
       monoFontFamily: MOBILE_MONO_FONT_FAMILIES[monoFontId],
       setMonoFontId,
@@ -357,6 +488,10 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setCodeWordBreak,
       mathRenderingEnabled,
       setMathRenderingEnabled,
+      transcriptStyle,
+      setTranscriptStyle,
+      thinkingIcon,
+      setThinkingIcon,
     }),
     [
       appearance,
@@ -377,6 +512,14 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setBaseFontSize,
       fontId,
       setFontId,
+      messageFontId,
+      messageFontFamily,
+      messageBoldFontFamily,
+      setMessageFontId,
+      density,
+      motion,
+      pageTransitions,
+      pageSpeed,
       monoFontId,
       setMonoFontId,
       setTerminalFontSize,
@@ -384,13 +527,22 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setCodeWordBreak,
       mathRenderingEnabled,
       setMathRenderingEnabled,
+      transcriptStyle,
+      setTranscriptStyle,
+      thinkingIcon,
+      setThinkingIcon,
     ],
   );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Releases the native screen cover after the new appearance commits.
+  useEffect(lookCommitted, [value]);
 
   return (
     <AppearancePreferencesContext.Provider value={value}>
       <ScopedTheme theme={activeThemeName}>
-        <ScopedVariables variables={themeVariables}>{props.children}</ScopedVariables>
+        <ScopedVariables variables={themeVariables}>
+          <PresentationContext value={layout}>{props.children}</PresentationContext>
+        </ScopedVariables>
       </ScopedTheme>
     </AppearancePreferencesContext.Provider>
   );

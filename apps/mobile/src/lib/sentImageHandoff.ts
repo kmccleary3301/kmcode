@@ -1,6 +1,7 @@
 export interface SentImageHandoff {
   readonly uri: string;
   readonly aspectRatio: number;
+  readonly size?: { width: number; height: number };
 }
 
 // A sent image's local pixels and shape, so the pending bubble and then the delivered copy open at
@@ -33,4 +34,19 @@ export function sentImageHandoff(
     images.get(`message:${messageId}:${index}`) ??
     (draftAttachmentId === undefined ? undefined : images.get(`draft:${draftAttachmentId}`))
   );
+}
+
+/** Freeze the selection order before a fast upload can replace all draft IDs. */
+export function rememberSubmissionImages(
+  messageId: string,
+  attachments: readonly { id: string; mimeType: string }[],
+) {
+  let index = 0;
+  for (const attachment of attachments) {
+    if (!attachment.mimeType.startsWith("image/") && !attachment.mimeType.startsWith("video/"))
+      continue;
+    const image = images.get("draft:" + attachment.id);
+    if (image) rememberSentImage(messageId, index, image);
+    index++;
+  }
 }

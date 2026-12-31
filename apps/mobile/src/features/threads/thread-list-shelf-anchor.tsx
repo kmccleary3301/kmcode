@@ -21,19 +21,15 @@ const SHELF_SPACER_ITEM: ThreadListShelfSpacerItem = {
   key: THREAD_LIST_SHELF_SPACER_KEY,
 };
 
-function isShelfHeaderItem(item: { readonly type: string }): boolean {
-  return (
-    item.type === "list-working-shelf" ||
-    item.type === "list-snoozed-shelf" ||
-    item.type === "list-settled-shelf"
-  );
+function isParkedShelfItem(item: { readonly type: string }): boolean {
+  return item.type === "list-snoozed-shelf" || item.type === "list-settled-shelf";
 }
 
-/** Places a single anchor spacer right before the first shelf header so shelves sit at the bottom when content is short. */
+/** Places a single anchor spacer before Snoozed and Settled, so they sit at the bottom when content is short. */
 export function insertThreadListShelfSpacer<T extends { readonly type: string }>(
   items: ReadonlyArray<T>,
 ): ReadonlyArray<T | ThreadListShelfSpacerItem> {
-  const firstShelfIndex = items.findIndex(isShelfHeaderItem);
+  const firstShelfIndex = items.findIndex(isParkedShelfItem);
   if (firstShelfIndex < 0) return items;
   return [...items.slice(0, firstShelfIndex), SHELF_SPACER_ITEM, ...items.slice(firstShelfIndex)];
 }

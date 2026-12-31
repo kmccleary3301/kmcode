@@ -2,11 +2,12 @@ import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
-import type { PullRequestAction, PullRequestDetail } from "@t3tools/contracts";
+import type { PullRequestAction, PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import Animated from "react-native-reanimated";
-import { PR_ROW_LAYOUT, PR_DISCLOSURE_ENTER, PR_ROW_EXIT } from "./pullRequestAnimations";
+import { useDisclosureLayout } from "../../components/ui/ListMotion";
+import { FADE_IN, FADE_OUT } from "../../components/ui/Motion";
 import { T, useGT, useMessages, select, plural, part } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -20,11 +21,8 @@ import { PullRequestAgentRow } from "./PullRequestAgentRow";
 import { PullRequestGlyph } from "./pullRequestGlyphs";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
-import {
-  allowedUpdateMethods,
-  PR_ACTION_ICONS,
-  pullRequestActionLabel,
-} from "./pullRequestActions";
+import { allowedPullRequestUpdateMethods } from "@t3tools/client-runtime/pull-request-actions";
+import { PR_ACTION_ICONS, pullRequestActionLabel } from "./pullRequestActions";
 import {
   checkStatus,
   isFailingCheck,
@@ -127,6 +125,7 @@ export function PullRequestStatusMenu(props: RowProps) {
 }
 
 export function PullRequestChecksRow(props: RowProps) {
+  const layout = useDisclosureLayout();
   const linked = parsePullRequestAnchor(props.params.navigationUrl)?.kind === "checks";
   const [expanded, setExpanded] = useState(linked);
   const [seenNavigation, setSeenNavigation] = useState(props.params.navigationId);
@@ -140,7 +139,7 @@ export function PullRequestChecksRow(props: RowProps) {
   const action = usePullRequestAction(props.params, props.pr);
   const definition = sourceControlClients.get(props.pr.provider);
   return (
-    <Animated.View layout={PR_ROW_LAYOUT}>
+    <Animated.View layout={layout}>
       <PullRequestCardRow
         title={checks.title}
         icon={checks.icon}
@@ -152,12 +151,7 @@ export function PullRequestChecksRow(props: RowProps) {
         onPress={() => setExpanded(!expanded)}
       />
       {expanded ? (
-        <Animated.View
-          layout={PR_ROW_LAYOUT}
-          entering={PR_DISCLOSURE_ENTER}
-          exiting={PR_ROW_EXIT}
-          className="pl-8"
-        >
+        <Animated.View layout={layout} entering={FADE_IN} exiting={FADE_OUT} className="pl-8">
           {props.pr.state === "open" && props.pr.checks.some(isFailingCheck) ? (
             <PullRequestAgentRow {...props} task="feedback" title={gt`Fix failing checks`} />
           ) : null}
@@ -231,7 +225,9 @@ export function PullRequestBranchRow(props: RowProps) {
   const agent = usePullRequestAgentActions(props.params, props.pr);
   const gt = useGT();
   const m = useMessages();
-  const methods = action.available("update-branch") ? allowedUpdateMethods(props.pr) : [];
+  const methods = action.available("update-branch")
+    ? allowedPullRequestUpdateMethods(props.pr)
+    : [];
   const canResolve =
     agent.canAsk && props.pr.state === "open" && props.pr.mergeability === "conflicting";
   const summary = action.busy ? gt`Updating…` : pullRequestBranchSummary(props.pr, m);
@@ -249,13 +245,7 @@ export function PullRequestBranchRow(props: RowProps) {
       icon={
         conflicting ? PullRequestGlyph.conflicting : clean ? "checkmark.circle" : "arrow.branch"
       }
-      tint={
-        conflicting
-          ? "accent-danger-foreground"
-          : clean
-            ? "accent-adaptive-emerald-600-400"
-            : undefined
-      }
+      tint={conflicting ? "accent-danger-foreground" : clean ? "accent-success" : undefined}
       value={
         conflicting || (clean && props.pr.baseComparison !== "behind" && !action.busy)
           ? undefined
@@ -297,6 +287,7 @@ export function PullRequestBranchRow(props: RowProps) {
 }
 
 export function PullRequestReviewersRow(props: RowProps) {
+  const layout = useDisclosureLayout();
   const [expanded, setExpanded] = useState(false);
   const navigation = useNavigation();
   const gt = useGT();
@@ -318,7 +309,7 @@ export function PullRequestReviewersRow(props: RowProps) {
     props.pr.capabilities.reviewers.request &&
     props.pr.viewerPermissions.requestReviewers;
   return (
-    <Animated.View layout={PR_ROW_LAYOUT}>
+    <Animated.View layout={layout}>
       <PullRequestCardRow
         title={summary.title}
         icon={summary.icon}
@@ -329,12 +320,7 @@ export function PullRequestReviewersRow(props: RowProps) {
         onPress={() => setExpanded(!expanded)}
       />
       {expanded ? (
-        <Animated.View
-          layout={PR_ROW_LAYOUT}
-          entering={PR_DISCLOSURE_ENTER}
-          exiting={PR_ROW_EXIT}
-          className="pl-8"
-        >
+        <Animated.View layout={layout} entering={FADE_IN} exiting={FADE_OUT} className="pl-8">
           {summary.reviews.map((review) => (
             <View
               key={review.id}
@@ -360,7 +346,7 @@ export function PullRequestReviewersRow(props: RowProps) {
                 size={18}
                 tintColorClassName={
                   review.reviewState === "APPROVED" && !review.outdated
-                    ? "accent-adaptive-emerald-600-400"
+                    ? "accent-success"
                     : review.reviewState === "CHANGES_REQUESTED"
                       ? "accent-danger-foreground"
                       : "accent-icon-muted"
@@ -370,7 +356,7 @@ export function PullRequestReviewersRow(props: RowProps) {
               <Text className="min-w-0 flex-1 text-sm font-t3-medium" numberOfLines={1}>
                 {review.author?.login ?? gt`Unknown reviewer`}
               </Text>
-              {review.outdated ? (
+              {review.reviewState === "APPROVED" && review.outdated ? (
                 <Text className="shrink-0 text-sm text-foreground-muted">{gt`Outdated`}</Text>
               ) : null}
             </View>
@@ -378,7 +364,9 @@ export function PullRequestReviewersRow(props: RowProps) {
           {props.pr.reviewers
             .filter(
               (reviewer) =>
-                !summary.reviews.some((review) => review.author?.login === reviewer.login),
+                !summary.reviews.some(
+                  (review) => review.author?.login.toLowerCase() === reviewer.login.toLowerCase(),
+                ),
             )
             .map((reviewer) => (
               <View

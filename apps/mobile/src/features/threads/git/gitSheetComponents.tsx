@@ -1,5 +1,6 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../../lib/changeRequestTerm";
+import { PullRequestGlyph } from "../../pull-requests/pullRequestGlyphs";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { msg, plural, part, select } from "gt-react-native";
 import type { ComponentProps } from "react";
@@ -8,7 +9,7 @@ import { Button } from "../../../components/ui/Button";
 import type { MessageResolver } from "../../../i18n/messages";
 
 export function SheetActionButton(props: {
-  readonly icon: ComponentProps<typeof SymbolView>["name"];
+  readonly icon?: ComponentProps<typeof SymbolView>["name"];
   readonly label: string;
   readonly disabled?: boolean;
   readonly tone?: "primary" | "secondary" | "danger";
@@ -24,9 +25,9 @@ export function SheetActionButton(props: {
 export function menuItemIconName(
   icon: "commit" | "push" | "pr",
 ): ComponentProps<typeof SymbolView>["name"] {
-  if (icon === "commit") return "checkmark.circle";
-  if (icon === "push") return "arrow.up.circle";
-  return "arrow.up.right.circle";
+  if (icon === "commit") return "git.commit";
+  if (icon === "push") return "arrow.up";
+  return PullRequestGlyph.pullRequest;
 }
 
 export function statusSummary(

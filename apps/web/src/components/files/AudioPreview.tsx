@@ -1,13 +1,12 @@
-import { LoaderCircleIcon, PauseIcon, PlayIcon, XIcon, TriangleAlertIcon } from "lucide-react";
+import { PauseIcon, PlayIcon, RotateCwIcon, Volume2Icon, VolumeXIcon, XIcon } from "lucide-react";
 import { useGT } from "gt-react";
 import { createContext, useContext, useRef, useState } from "react";
 import { audioMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
 import { middleTruncateAttachmentName } from "../composerInlineChip";
 import { cn } from "~/lib/utils";
-import { waveformBars } from "./voiceWaveform";
+import { mediaTime, useMediaPreview } from "../media/useMediaPreview";
 import { Spinner } from "../ui/spinner";
 
 export const AudioPreviewUnmountContext = createContext<((audio: HTMLAudioElement) => void) | null>(
@@ -30,7 +29,6 @@ type AudioPreviewProps = {
   readonly src: string;
   readonly name: string;
   readonly revision?: string | null;
-  readonly onError?: () => void;
   readonly compact?: boolean;
   readonly voice?:
     | { duration: number; peaks: number[] | undefined; remove: (() => void) | undefined }
@@ -38,59 +36,26 @@ type AudioPreviewProps = {
   readonly variant?: "chip" | "bubble";
   readonly failed?: boolean;
   readonly onOpen?: (() => void) | undefined;
-  readonly onRetry?: () => void;
+  readonly onRetry?: (() => Promise<string | null>) | undefined;
 };
 
 export function AudioPreview(props: AudioPreviewProps) {
-  return props.compact ? (
-    <AudioChip
-      key={`${props.src.startsWith("blob:") ? props.src : (props.revision ?? props.src)}:${!!props.failed}`}
-      {...props}
-    />
-  ) : (
-    <StandardAudioPreview {...props} />
+  const [playingSource, setPlayingSource] = useState<{ src: string; revision: string } | null>(
+    null,
   );
-}
-
-function StandardAudioPreview(props: AudioPreviewProps) {
-  const onUnmount = useContext(AudioPreviewUnmountContext);
-  const audioRef = useStableCallback((audio: HTMLAudioElement | null) => {
-    if (audio)
-      return () => {
-        onUnmount?.(audio);
-        cancelDetachedAudio(audio);
-      };
-  });
-  const [loadedSource, setLoadedSource] = useState<{ src: string; revision: string } | null>(null);
-  const [playing, setPlaying] = useState(false);
-  const revision = props.revision ?? null;
-  // Changed files load once playback pauses.
-  if (loadedSource !== null && loadedSource.revision !== revision && !playing) {
-    setLoadedSource(revision === null ? null : { src: props.src, revision });
-  }
-  const src = loadedSource?.src ?? props.src;
-  return (
-    <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-      <audio
-        ref={audioRef}
-        controls
-        preload="metadata"
-        src={src}
-        aria-label={props.name}
-        className="w-full max-w-xl"
-        onLoadedMetadata={() => {
-          if (revision !== null && loadedSource === null) setLoadedSource({ src, revision });
-        }}
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onEnded={() => setPlaying(false)}
-        onError={() => {
-          setPlaying(false);
-          setLoadedSource(null);
-          if (src === props.src) props.onError?.();
-        }}
-      />
-    </div>
+  const revision = props.src.startsWith("blob:") ? props.src : (props.revision ?? props.src);
+  const player = (
+    <AudioTransport
+      key={playingSource?.revision ?? revision}
+      {...props}
+      src={playingSource?.src ?? props.src}
+      onPlayingChange={(playing) => setPlayingSource(playing ? { src: props.src, revision } : null)}
+    />
+  );
+  return props.compact ? (
+    player
+  ) : (
+    <div className="flex min-h-0 flex-1 items-center justify-center p-4">{player}</div>
   );
 }
 
@@ -104,20 +69,113 @@ function cancelDetachedAudio(audio: HTMLAudioElement) {
   });
 }
 
-function audioTime(seconds: number) {
-  return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+// A fixed number of display columns keeps a dense preview legible in a small chip.
+function peakPath(peaks: readonly number[], columns: number) {
+  const count = Math.min(columns, peaks.length);
+  let path = "";
+  for (let index = 0; index < count; index++) {
+    const from = Math.floor((index * peaks.length) / count);
+    const to = Math.floor(((index + 1) * peaks.length) / count);
+    let peak = 0;
+    for (let i = from; i < to; i++) peak = Math.max(peak, peaks[i]!);
+    const height = 0.3 + peak * 11.7;
+    path += `M${index * 4 + 2} ${14 - height}V${14 + height}`;
+  }
+  return { path, width: count * 4 };
 }
 
-function AudioChip(props: AudioPreviewProps) {
+function AudioRail(props: {
+  readonly duration: number;
+  readonly position: number;
+  readonly peaks: readonly number[] | undefined;
+  readonly compact: boolean;
+  readonly onSeek: (seconds: number) => void;
+}) {
+  const gt = useGT();
+  const { duration, position, peaks } = props;
+  const progress = duration ? `${Math.min(100, (position / duration) * 100)}%` : "0%";
+  const waveform = peaks?.length ? peakPath(peaks, props.compact ? 44 : 88) : null;
+  return (
+    <span className="relative flex h-7 min-w-0 flex-1 items-center rounded-sm has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-current">
+      {waveform ? (
+        <svg
+          aria-hidden
+          className="h-full w-full overflow-visible"
+          viewBox={`0 0 ${waveform.width} 28`}
+          preserveAspectRatio="none"
+          stroke="currentColor"
+          strokeWidth="2.6"
+          strokeLinecap="round"
+        >
+          <path d={waveform.path} opacity="0.4" />
+          <path
+            d={waveform.path}
+            className="stroke-message-action"
+            style={{ clipPath: `inset(0 calc(100% - ${progress}) 0 0)` }}
+          />
+        </svg>
+      ) : (
+        <span aria-hidden className="h-1 w-full rounded-full bg-current/20">
+          <span
+            className="block h-full rounded-full bg-message-action"
+            style={{ width: progress }}
+          />
+        </span>
+      )}
+      {duration > 0 && (
+        <span
+          aria-hidden
+          className={cn(
+            "absolute -translate-x-1/2 rounded-full bg-message-action",
+            waveform ? "h-full w-0.5" : "size-2.5 shadow-sm",
+          )}
+          style={{ left: progress }}
+        />
+      )}
+      <input
+        type="range"
+        aria-label={gt`Audio playback position`}
+        aria-valuetext={`${mediaTime(position)} / ${mediaTime(duration)}`}
+        min={0}
+        max={duration}
+        step={0.01}
+        value={position}
+        disabled={!duration}
+        className="absolute inset-0 m-0 size-full cursor-pointer opacity-0 disabled:cursor-default"
+        onChange={(event) => props.onSeek(event.target.valueAsNumber)}
+        onKeyDown={(event) => {
+          const delta = event.key === "ArrowLeft" ? -5 : event.key === "ArrowRight" ? 5 : 0;
+          if (!delta) return;
+          event.preventDefault();
+          props.onSeek(Math.max(0, Math.min(duration, position + delta)));
+        }}
+      />
+    </span>
+  );
+}
+
+function AudioTransport(
+  props: AudioPreviewProps & { onPlayingChange: (playing: boolean) => void },
+) {
   const gt = useGT();
   const audio = useRef<HTMLAudioElement | null>(null);
   const onUnmount = useContext(AudioPreviewUnmountContext);
-  const [loadedSource, setLoadedSource] = useState<string | null>(null);
-  const src = loadedSource ?? props.src;
   const [playing, setPlaying] = useState(false);
-  const [ready, setReady] = useState(false);
+  const [waiting, setWaiting] = useState(false);
+  const [error, setError] = useState(false);
   const [duration, setDuration] = useState(0);
   const [elapsed, setElapsed] = useState(0);
+  const [rate, setRate] = useState(1);
+  const [volume, setVolume] = useState(1);
+  const [muted, setMuted] = useState(false);
+  const preview = useMediaPreview(props.voice?.peaks?.length ? null : props.src, "audio");
+  const total = duration || preview?.duration || props.voice?.duration || 0;
+  const position = total ? Math.min(total, elapsed) : elapsed;
+  const failed = error || (props.failed && !playing && !waiting);
+  const loading = !failed && ((!props.src && !playing) || waiting);
+  const remove = props.voice?.remove;
+  const bubble = props.variant === "bubble";
+
   const audioRef = useStableCallback((element: HTMLAudioElement | null) => {
     audio.current = element;
     if (element)
@@ -128,223 +186,249 @@ function AudioChip(props: AudioPreviewProps) {
         audio.current = null;
       };
   });
-  const loading = !props.failed && !ready;
-  const open = props.onOpen ?? (props.failed ? props.onRetry : undefined);
-  const toggle = () => {
-    if (props.failed) {
-      open?.();
-      return;
-    }
+  const stop = () => {
+    setPlaying(false);
+    setWaiting(false);
+    props.onPlayingChange(false);
+  };
+  const fail = () => {
+    audio.current?.pause();
+    stop();
+    setError(true);
+  };
+  const toggle = async () => {
     const element = audio.current;
     if (!element) return;
-    if (!element.paused) element.pause();
-    else
-      void element.play().catch((error: unknown) => {
-        if (!(error instanceof DOMException && error.name === "AbortError")) props.onError?.();
-      });
+    if (!element.paused && !failed) {
+      element.pause();
+      return;
+    }
+    setWaiting(true);
+    setError(false);
+    let src = props.src;
+    if (failed && props.onRetry) {
+      const refreshed = await props.onRetry().catch(() => null);
+      if (element !== audio.current) return;
+      if (!refreshed) return fail();
+      src = refreshed;
+    }
+    if (!src) return fail();
+    // Assigning a URL even with preload="none" can start a request in some browsers.
+    if (!element.hasAttribute("src") || failed) {
+      element.src = src;
+      element.defaultPlaybackRate = rate;
+      element.playbackRate = rate;
+      if (position > 0) element.currentTime = position;
+    }
+    void element.play().catch((cause: unknown) => {
+      if (
+        element === audio.current &&
+        !(cause instanceof DOMException && cause.name === "AbortError")
+      ) {
+        fail();
+      }
+    });
   };
-  const player =
-    props.src && !props.failed ? (
+
+  const actionLabel = failed
+    ? gt`Audio unavailable. Retry ${{ name: props.name }}`
+    : playing
+      ? props.voice
+        ? gt`Pause recording`
+        : gt`Pause ${{ name: props.name }}`
+      : loading
+        ? gt`Loading ${{ name: props.name }}`
+        : props.voice
+          ? gt`Play recording`
+          : gt`Play ${{ name: props.name }}`;
+  const title = props.voice ? gt`Voice` : middleTruncateAttachmentName(props.name);
+  const Icon = failed ? RotateCwIcon : playing ? PauseIcon : PlayIcon;
+  return (
+    <span
+      dir="ltr"
+      onMouseDown={remove ? (event) => event.stopPropagation() : undefined}
+      className={cn(
+        "inline-flex max-w-full min-w-0 items-center gap-2.5 rounded-2xl px-3 py-2 align-middle text-xs leading-none font-medium tabular-nums select-none",
+        props.compact ? "w-72" : "w-full max-w-lg gap-4 rounded-3xl p-5",
+        bubble
+          ? "bg-message text-message-foreground"
+          : "bg-muted/60 text-foreground ring-1 ring-border/50 ring-inset",
+        remove && "mx-1 w-64 gap-2 rounded-xl py-1 pr-1 pl-1.5",
+      )}
+    >
       <audio
         ref={audioRef}
         hidden
-        preload="metadata"
-        src={src}
+        preload="none"
         aria-label={props.name}
-        onLoadedMetadata={(event) => {
-          setLoadedSource(src);
-          setReady(true);
-          const value = event.currentTarget.duration;
-          setDuration(Number.isFinite(value) ? value : 0);
+        onVolumeChange={({ currentTarget }) => {
+          setVolume(currentTarget.volume);
+          setMuted(currentTarget.muted);
         }}
-        onLoadedData={() => setReady(true)}
-        onCanPlay={() => setReady(true)}
         onDurationChange={(event) => {
           const value = event.currentTarget.duration;
-          setDuration(Number.isFinite(value) ? value : 0);
+          setDuration(Number.isFinite(value) && value > 0 ? value : 0);
         }}
-        onTimeUpdate={(event) => setElapsed(event.currentTarget.currentTime)}
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onEnded={() => setPlaying(false)}
-        onError={() => {
-          if (src === props.src) props.onError?.();
-          else {
-            setPlaying(false);
-            setReady(false);
-            setLoadedSource(null);
-          }
+        onTimeUpdate={(event) =>
+          setElapsed(event.currentTarget.ended ? 0 : event.currentTarget.currentTime)
+        }
+        onPlay={() => {
+          setPlaying(true);
+          props.onPlayingChange(true);
         }}
+        onWaiting={() => setWaiting(true)}
+        onPlaying={() => setWaiting(false)}
+        onPause={stop}
+        onEnded={() => {
+          stop();
+          setElapsed(0);
+        }}
+        onError={fail}
       />
-    ) : null;
-  if (props.voice) {
-    const total = duration || props.voice.duration;
-    const position = elapsed >= total && !playing ? 0 : elapsed;
-    const bubble = props.variant === "bubble";
-    const remove = props.voice.remove;
-    const bars = props.voice.peaks;
-    const Control = props.failed ? TriangleAlertIcon : playing ? PauseIcon : PlayIcon;
-    return (
-      <span
-        dir="ltr"
-        onMouseDown={remove ? (event) => event.stopPropagation() : undefined}
+      <button
+        type="button"
+        aria-label={actionLabel}
+        aria-busy={loading}
+        disabled={!playing && loading}
+        onClick={() => void toggle()}
         className={cn(
-          "inline-flex max-w-full items-center gap-2.5 rounded-full align-middle font-medium select-none",
-          bubble
-            ? "w-60 bg-message-action py-2 pr-4 pl-2 text-message-action-foreground"
-            : remove
-              ? "mx-1 w-60 bg-info/10 py-1 pr-1.5 pl-1 text-info-foreground"
-              : "w-full min-w-48 max-w-72 text-info-foreground",
+          "flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-sm motion-press hover:bg-message-action-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-message-action-foreground disabled:cursor-default",
+          props.compact ? "size-9" : "size-11",
+          remove && "size-8",
         )}
       >
-        {player}
-        <button
-          type="button"
-          disabled={loading}
-          onClick={toggle}
-          className={cn(
-            "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full motion-press disabled:cursor-default",
-            bubble
-              ? "bg-message-action-foreground text-message-action"
-              : "bg-message-action text-message-action-foreground",
-          )}
-          aria-label={
-            props.failed
-              ? gt`Audio unavailable. Open the file or retry playback.`
-              : playing
-                ? gt`Pause recording`
-                : gt`Play recording`
-          }
-        >
-          <Control
-            className={cn(
-              "size-4",
-              !props.failed && "fill-current",
-              !playing && !props.failed && "ml-0.5",
-            )}
+        {loading ? (
+          <Spinner size="md" aria-hidden />
+        ) : (
+          <Icon
             aria-hidden
+            className={cn("size-4", !failed && "fill-current", !playing && !failed && "ml-0.5")}
           />
-        </button>
-        <span className="relative flex h-8 min-w-0 flex-1 items-center justify-between rounded-sm has-focus-visible:outline-2">
-          {waveformBars.map((id, i) => (
+        )}
+      </button>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        {!props.voice &&
+          (props.onOpen ? (
+            <button
+              type="button"
+              aria-label={gt`Preview ${{ name: props.name }}`}
+              onClick={() => {
+                audio.current?.pause();
+                props.onOpen?.();
+              }}
+              className="max-w-full cursor-pointer self-start truncate rounded-sm text-left leading-4 hover:underline focus-visible:outline-2 focus-visible:outline-current"
+            >
+              {title}
+            </button>
+          ) : (
+            <span className="truncate leading-4">{title}</span>
+          ))}
+        <span className="flex items-center gap-2">
+          {failed ? (
             <span
-              key={id}
-              aria-hidden
-              className="w-[2%] max-w-[3px] rounded-full bg-current"
-              style={{
-                height: 3 + (bars?.[i] ?? 0) * 23,
-                opacity: position === 0 || i / waveformBars.length < position / total ? 1 : 0.36,
+              role="alert"
+              className="min-w-0 flex-1 truncate text-xs"
+            >{gt`Audio unavailable`}</span>
+          ) : (
+            <AudioRail
+              compact={!!props.compact}
+              position={position}
+              duration={total}
+              peaks={props.voice?.peaks ?? preview?.peaks}
+              onSeek={(seconds) => {
+                const element = audio.current;
+                if (element?.hasAttribute("src")) element.currentTime = seconds;
+                setElapsed(seconds);
               }}
             />
-          ))}
-          <input
-            type="range"
-            aria-label={gt`Recording playback position`}
-            max={total}
-            step={0.01}
-            value={position}
-            disabled={!ready}
-            className="absolute inset-0 m-0 w-full cursor-pointer opacity-0"
-            onChange={(event) => {
-              if (!audio.current) return;
-              audio.current.currentTime = event.target.valueAsNumber;
-              setElapsed(audio.current.currentTime);
-            }}
-          />
+          )}
+          <span
+            data-thread-find-ignore
+            className="relative flex h-6 w-10 shrink-0 items-center justify-center rounded-full bg-current/8 px-1 text-2xs font-semibold hover:bg-current/15 has-focus-visible:outline-2 has-focus-visible:outline-current"
+          >
+            {rate}×
+            <select
+              aria-label={gt`Playback speed`}
+              value={rate}
+              onChange={(event) => {
+                const value = Number(event.target.value);
+                setRate(value);
+                if (audio.current) audio.current.playbackRate = value;
+              }}
+              className="absolute inset-0 size-full cursor-pointer opacity-0"
+            >
+              {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((value) => (
+                <option key={value} value={value}>
+                  {value}×
+                </option>
+              ))}
+            </select>
+          </span>
         </span>
+        <span className="flex items-center justify-between gap-1 text-2xs leading-3.5 text-current/75">
+          <span>{mediaTime(position)}</span>
+          {!props.compact && (
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <button
+                type="button"
+                className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full hover:bg-current/10"
+                aria-label={muted || volume === 0 ? gt`Unmute` : gt`Mute`}
+                onClick={() => {
+                  const element = audio.current;
+                  if (!element) return;
+                  element.muted = !(muted || volume === 0);
+                  if (volume === 0) element.volume = 1;
+                }}
+              >
+                {muted || volume === 0 ? (
+                  <VolumeXIcon className="size-4" />
+                ) : (
+                  <Volume2Icon className="size-4" />
+                )}
+              </button>
+              <input
+                type="range"
+                aria-label={gt`Volume`}
+                className="h-6 w-20 min-w-0 cursor-pointer accent-message-action"
+                min="0"
+                max="1"
+                step="0.01"
+                value={muted ? 0 : volume}
+                onChange={(event) => {
+                  const element = audio.current;
+                  if (!element) return;
+                  element.volume = event.currentTarget.valueAsNumber;
+                  element.muted = false;
+                }}
+              />
+            </span>
+          )}
+          {props.voice && props.onOpen && (
+            <button
+              type="button"
+              aria-label={gt`Audio preview`}
+              onClick={() => {
+                audio.current?.pause();
+                props.onOpen?.();
+              }}
+              className="min-w-0 cursor-pointer truncate rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-current"
+            >
+              {title}
+            </button>
+          )}
+          <span>{total ? `−${mediaTime(Math.ceil(total - position))}` : "–:––"}</span>
+        </span>
+      </span>
+      {remove && (
         <button
           type="button"
-          onClick={() => {
-            audio.current?.pause();
-            open?.();
-          }}
-          disabled={!open}
-          aria-label={gt`Audio preview`}
-          className="shrink-0 cursor-pointer rounded-sm text-xs tabular-nums"
+          aria-label={gt`Discard recording`}
+          className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-current/10 focus-visible:outline-2 focus-visible:outline-current"
+          onClick={remove}
         >
-          {props.failed ? gt`Unavailable` : audioTime(Math.max(1, Math.round(total - position)))}
+          <XIcon aria-hidden className="size-4" />
         </button>
-        {remove && (
-          <button
-            type="button"
-            aria-label={gt`Discard recording`}
-            className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-info/15"
-            onClick={remove}
-          >
-            <XIcon className="size-4" />
-          </button>
-        )}
-      </span>
-    );
-  }
-  const actionLabel = props.failed
-    ? props.onOpen
-      ? gt`Audio unavailable. Open ${{ name: props.name }}`
-      : gt`Audio unavailable. Retry ${{ name: props.name }}`
-    : loading
-      ? gt`Loading ${{ name: props.name }}`
-      : playing
-        ? gt`Pause ${{ name: props.name }}`
-        : gt`Play ${{ name: props.name }}`;
-  const Icon = props.failed
-    ? TriangleAlertIcon
-    : loading
-      ? LoaderCircleIcon
-      : playing
-        ? PauseIcon
-        : PlayIcon;
-
-  return (
-    <ContextChip
-      kind="file"
-      {...(props.failed ? { state: "invalid" as const } : {})}
-      {...(props.variant === "bubble" ? { shape: "bubble" as const } : {})}
-      className="relative isolate overflow-hidden"
-      title={props.failed ? gt`Audio unavailable. Open the file or retry playback.` : props.name}
-    >
-      <span
-        aria-hidden
-        className="pointer-events-none absolute inset-y-0 left-0 -z-10 bg-(--context-chip-accent)/17"
-        style={{ width: `${duration > 0 ? Math.min(100, (elapsed / duration) * 100) : 0}%` }}
-      />
-      <ContextChipAction
-        className="ml-0 [&_svg]:size-[1em]"
-        aria-label={actionLabel}
-        disabled={loading}
-        onClick={toggle}
-      >
-        {loading && props.src ? <Spinner aria-hidden /> : <Icon aria-hidden />}
-      </ContextChipAction>
-      <ContextChipLabel className={props.variant === "bubble" ? "flex-1" : "max-w-72"}>
-        {open ? (
-          <button
-            type="button"
-            className="block max-w-full cursor-pointer truncate rounded-sm text-left focus-visible:outline-2 focus-visible:outline-foreground"
-            onClick={open}
-            aria-label={
-              props.failed && !props.onOpen
-                ? gt`Retry ${{ name: props.name }}`
-                : gt`Preview ${{ name: props.name }}`
-            }
-          >
-            {middleTruncateAttachmentName(props.name)}
-          </button>
-        ) : (
-          middleTruncateAttachmentName(props.name)
-        )}
-      </ContextChipLabel>
-      <span dir="ltr" className="shrink-0 self-baseline text-3xs text-current">
-        {props.failed
-          ? gt`Unavailable`
-          : loading
-            ? "..."
-            : duration > 0
-              ? elapsed > 0 || playing
-                ? `${audioTime(elapsed)} / ${audioTime(duration)}`
-                : audioTime(duration)
-              : audioTime(elapsed)}
-      </span>
-      {player}
-    </ContextChip>
+      )}
+    </span>
   );
 }

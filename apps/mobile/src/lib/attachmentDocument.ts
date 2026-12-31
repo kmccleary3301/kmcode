@@ -271,6 +271,7 @@ export function useAttachmentDocument(input: {
     uri,
     /** Native viewers resolve their own fresh URL from this instead of reusing `uri`. */
     resource,
+    resolvePlaybackUri: attachment ? undefined : refresh,
     content,
     table,
     error: error ?? contentError ?? loadError,

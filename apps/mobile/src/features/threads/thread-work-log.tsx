@@ -12,6 +12,8 @@ import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
+import { CopyTextButton } from "./CopyTextButton";
+import { FoldedMessageCard } from "./FoldedMessageCard";
 import { TodoDetails } from "./ThreadTodoPanel";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import {
@@ -93,6 +95,8 @@ import {
   withVisibleControlCharacters,
 } from "@t3tools/client-runtime/work-log/command-label";
 
+import { ThreadWebSearchDetail } from "./ThreadWebSearchDetail";
+import { webSearchDetail } from "./webSearchDetail";
 import { EdgeFadeScroll } from "../../components/ui/EdgeFadeScroll";
 import { AppText as Text, type AppTextProps } from "../../components/ui/AppText";
 import { T3Wordmark } from "../../components/T3Wordmark";
@@ -103,6 +107,7 @@ import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { THREAD_WORK_ROW_MIN_HEIGHT, type deriveThreadWorkLogSizing } from "../../lib/layout";
 import {
+  foldedMessageSummary,
   formatItemFullDetail,
   formatLiveThoughtPreview,
   type ThreadFeedActivity,
@@ -114,6 +119,7 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   isJsonToolText,
+  readIrcNotice,
   stepThreadTarget,
   toolArgumentLanguage,
   toolCallLines,
@@ -1039,6 +1045,43 @@ function thoughtFitsRow(text: string, windowWidth: number, fontSize: number) {
 const LABEL_FILLS = { flex: 1, minWidth: 0 } as const;
 const LABEL_HUGS = { flexShrink: 1, minWidth: 0 } as const;
 
+function IrcMessage(props: {
+  readonly message: NonNullable<ReturnType<typeof readIrcNotice>>;
+  readonly at: DateTime.Utc;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+  readonly renderReasoning: RenderReasoning;
+}) {
+  const gt = useGT();
+  const formatTime = useMessageTimeFormatter();
+  const { from, body } = props.message;
+  return (
+    <View className="items-end">
+      <FoldedMessageCard
+        label={from}
+        summary={foldedMessageSummary(body)}
+        expanded={props.expanded}
+        onToggle={props.onToggle}
+        footer={
+          <View className="flex-row items-center justify-end gap-1">
+            <Text className="text-xs tabular-nums text-foreground-muted">
+              {formatTime(DateTime.formatIso(props.at))}
+            </Text>
+            <CopyTextButton
+              accessibilityLabel={gt`Copy message`}
+              text={body}
+              buttonSize={44}
+              iconSize={16}
+            />
+          </View>
+        }
+      >
+        {props.renderReasoning(body, { streaming: false })}
+      </FoldedMessageCard>
+    </View>
+  );
+}
+
 const ThreadWorkLogRow = function ThreadWorkLogRow(
   props: Omit<
     ThreadWorkLogProps,
@@ -1307,6 +1350,18 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     );
   }
   const notice = row.projectedItem.item;
+  const irc = notice.type === "system_notice" ? readIrcNotice(notice) : null;
+  if (irc) {
+    return (
+      <IrcMessage
+        message={irc}
+        at={notice.updatedAt}
+        expanded={expanded}
+        onToggle={() => props.onToggleRow(row.id, props.anchorKey, row.groupStandIn?.groupId)}
+        renderReasoning={props.renderReasoning}
+      />
+    );
+  }
   const mcpSignInTarget: McpSignInTarget | null =
     canSignInToMcp &&
     notice.type === "system_notice" &&
@@ -1406,6 +1461,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                     ? gt`Output is no longer available.`
                     : gt`Loading output…`
                   : null;
+  const search = expanded ? webSearchDetail(shownItem, fetchedOutput) : null;
   const exitLine =
     failedExitCode === null ? null : (
       <Text className="mt-1.5 font-mono text-2xs leading-normal text-danger-foreground">
@@ -1963,7 +2019,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                       : undefined
                   }
                 >
-                  {fileChange || todo ? null : (
+                  {fileChange || todo ? null : search ? (
+                    <ThreadWebSearchDetail search={search} />
+                  ) : (
                     <EdgeFadeScroll
                       directionalLockEnabled
                       showsVerticalScrollIndicator

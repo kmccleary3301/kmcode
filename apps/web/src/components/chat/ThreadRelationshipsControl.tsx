@@ -552,6 +552,7 @@ export function ThreadRelationshipsPanel(props: {
   const projection = useQuietThreadProjection(ref)?.projection ?? null;
   const providersByEnvironment = useEnvironmentProviders();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
+  const shellCount = useQuietThreadShell(ref)?.runningSubagentCount;
   const relationshipShells = useThreadRelationshipShells(ref);
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
@@ -783,26 +784,29 @@ export function ThreadRelationshipsPanel(props: {
       expanded: previousExpanded,
     },
   ];
+  // The sidebar gets the count from the shell. Detail can arrive on either side of
+  // that update, and is the fallback only for threads missing from the shell.
   const runningCount =
-    (projection?.subagents.filter(
-      (agent) => agent.childThreadId === null && agent.status === "running",
-    ).length ?? 0) +
-    active.filter(({ edge }) => edge.status === "running").length +
+    (shellCount ??
+      (projection?.subagents.filter(
+        (agent) => agent.childThreadId === null && agent.status === "running",
+      ).length ?? 0) + active.filter(({ edge }) => edge.status === "running").length) +
     reopened.size;
 
   // A linked environment's agent may have delegated this thread from there.
   const delegatedFrom = currentThread?.delegatedFrom;
-  const hasProjectionSubagents = partitionProjectionSubagents(projection).eligible.length > 0;
+  const hasSubagents =
+    runningCount > 0 ||
+    active.length > 0 ||
+    previous.length > 0 ||
+    remoteActive.length > 0 ||
+    remotePrevious.length > 0 ||
+    partitionProjectionSubagents(projection).eligible.length > 0;
 
   const lineageVisible =
     props.showLineage &&
     (related.length > 0 ||
-      active.length > 0 ||
-      previous.length > 0 ||
-      runningCount > 0 ||
-      remoteActive.length > 0 ||
-      remotePrevious.length > 0 ||
-      hasProjectionSubagents ||
+      hasSubagents ||
       delegatedFrom !== undefined ||
       // Disconnect lives in this heading, so a thread with only side chats still shows it.
       (canDetach && sideChats.length > 0));
@@ -1194,12 +1198,6 @@ export function ThreadRelationshipsPanel(props: {
     );
   };
 
-  const hasSubagents =
-    active.length > 0 ||
-    previous.length > 0 ||
-    remoteActive.length > 0 ||
-    remotePrevious.length > 0 ||
-    hasProjectionSubagents;
   const panelLabel = subagentsOpen ? gt`Close right panel` : gt`Open subagents in panel`;
 
   return (
@@ -1211,16 +1209,6 @@ export function ThreadRelationshipsPanel(props: {
             runningCount > 0
               ? gt`Lineage · ${{ runningCount }} running`
               : gt({ context: "thread details section: parent and child agents" })`Lineage`
-          }
-          // A lone "Previous agents" row names itself; the heading returns for status or actions.
-          showHeading={
-            hasSubagents ||
-            runningCount > 0 ||
-            canDetach ||
-            related.length > 0 ||
-            active.length > 0 ||
-            remoteActive.length > 0 ||
-            delegatedFrom !== undefined
           }
           data-thread-relationships-panel
           actions={

@@ -1,7 +1,8 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
-import { T, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";
 
+import { observeScrollFade } from "~/lib/scrollFade";
 import ChatMarkdown from "../ChatMarkdown";
 import { formatSubagentLiveText } from "./subagentHookFormat";
 import { StepChevron } from "./StepChevron";
@@ -19,6 +20,43 @@ type SubagentTranscriptProps = {
     | undefined;
 };
 
+export function SubagentTask({ text }: { readonly text: string }) {
+  const gt = useGT();
+  return (
+    <section
+      ref={observeScrollFade}
+      data-subagent-task
+      aria-label={gt`Task`}
+      className="subagent-details-task min-w-0 wrap-anywhere focus-visible:rounded-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+    >
+      <ChatMarkdown text={text} cwd={undefined} parseRawHtml={false} />
+    </section>
+  );
+}
+
+export function SubagentResult(props: {
+  readonly text: string;
+  readonly failed: boolean;
+  readonly hasTask: boolean;
+}) {
+  return (
+    <section
+      data-subagent-result
+      className={props.hasTask ? "mt-0.5 min-w-0 border-t border-border/60 pt-2" : "min-w-0"}
+    >
+      <p className="sr-only">
+        <T>Result</T>
+      </p>
+      <ChatMarkdown
+        text={props.text}
+        cwd={undefined}
+        parseRawHtml={false}
+        className={props.failed ? "text-destructive" : "text-muted-foreground"}
+      />
+    </section>
+  );
+}
+
 export function SubagentTranscript(
   props: SubagentTranscriptProps & { readonly terminal?: boolean },
 ) {
@@ -30,14 +68,7 @@ export function SubagentTranscript(
   const result = !props.active ? props.result?.trim() : null;
   return (
     <>
-      {prompt ? (
-        <section className="subagent-details-task">
-          <p className="sr-only">
-            <T>Task</T>
-          </p>
-          <ChatMarkdown text={prompt} cwd={undefined} parseRawHtml={false} />
-        </section>
-      ) : null}
+      {prompt ? <SubagentTask text={prompt} /> : null}
       {progress && progress !== live?.text ? (
         <div
           className="subagent-details-step"
@@ -81,19 +112,7 @@ export function SubagentTranscript(
           )}
         </section>
       ) : null}
-      {result ? (
-        <section data-subagent-result>
-          <p className="sr-only">
-            <T>Result</T>
-          </p>
-          <ChatMarkdown
-            text={result}
-            cwd={undefined}
-            parseRawHtml={false}
-            className={props.failed ? "text-destructive" : "text-muted-foreground"}
-          />
-        </section>
-      ) : null}
+      {result ? <SubagentResult text={result} failed={props.failed} hasTask={!!prompt} /> : null}
     </>
   );
 }

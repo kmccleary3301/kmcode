@@ -225,8 +225,14 @@ export function holdPromptRows(
         sum + (moves[0]?.playState === "running" ? by * unfinished(moves[0]) : 0),
       0,
     );
-  const moveLate = (by: number) => {
+  const moveLate = (by: number, flight: readonly HTMLElement[], absorbed: number) => {
     const parts = new Set(cells().flatMap(({ cell }) => cell?.parentElement ?? []));
+    // The fixed copies sit outside the scroller. Give them the same layout shift and
+    // compositor animation as the list, even when the page misses the last frame.
+    for (const part of flight) {
+      part.style.top = `${-absorbed - by}px`;
+      parts.add(part);
+    }
     late.push({
       by,
       moves: Array.from(parts, (part) =>
@@ -239,14 +245,14 @@ export function holdPromptRows(
       ),
     });
   };
-  const track = (clock?: Animation) => {
-    if (!owns()) return;
+  const track = (clock?: Animation, flight: readonly HTMLElement[] = []) => {
+    const absorbed = late.reduce((sum, { by }) => sum + by, 0);
+    const lateBy = lateLeft() - absorbed;
+    if (!owns()) return lateBy;
     const left = Math.max(0.01, unfinished(clock));
     const nextEnd = scrollEnd(viewport);
     if (follow && Math.abs(viewport.scrollTop - nextEnd) > 0.5) viewport.scrollTop = nextEnd;
     holdLeaving(viewport);
-    const absorbed = late.reduce((sum, { by }) => sum + by, 0);
-    const lateBy = lateLeft() - absorbed;
     history?.go(nextEnd - end - absorbed, clock);
     const placed = cells();
     const measured = placed.flatMap(({ cell, key }) => {
@@ -276,7 +282,7 @@ export function holdPromptRows(
       Math.abs(by) >= 1 &&
       changes.every((change) => Math.abs(change - by) < 1)
     ) {
-      moveLate(by);
+      moveLate(by, flight, absorbed);
       for (const row of measured) {
         if (row.change === undefined && row.whole === 0) continue;
         row.whole -= by;
@@ -321,6 +327,7 @@ export function holdPromptRows(
       else shareClock(animation, clock);
       effects.set(cell, { animation, distance, whole });
     }
+    return lateBy;
   };
   return {
     track,

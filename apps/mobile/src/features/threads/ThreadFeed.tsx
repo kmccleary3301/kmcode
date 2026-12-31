@@ -428,6 +428,7 @@ import {
   joinProviderStart,
   waitingRows,
   isReply,
+  isBriefReply,
   type GroupedThreadFeedRow,
   type ThreadFeedRow,
 } from "./pending-thread-feed";
@@ -2572,19 +2573,25 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   }, [firstPacket]);
   // Table rows and code lines can replace the entire page in one packet.
   // Render those segments together, without the Markdown pacer's second fade.
-  const block = EASES_ROWS && hasWideMarkdownBlock(renderedText, { includeOrderedLists: false });
-  const streaming =
-    !block &&
-    (firstPacket ||
-      (message.streaming && initialText !== renderedText && (bornLive || liveText !== null)));
+  const pace =
+    firstPacket ||
+    (message.streaming && initialText !== renderedText && (bornLive || liveText !== null));
   // Only an agent's reply holds a Codex question block; plans and reasoning stay as written.
   const shownMarkdown = useMemo(() => blankCodexQuestionFences(renderedText), [renderedText]);
-  if (renderedText.trim().length === 0 && attachments.length === 0) {
+  const hasText = renderedText.trim().length > 0;
+  if (!hasText && attachments.length === 0) {
     return null;
   }
 
   // Android does not reposition children after maxWidth clamps bubbles; definite width prevents wide-block overlap.
   const hasWideBlock = hasWideMarkdownBlock(renderedText, WIDE_MARKDOWN_BLOCK_OPTIONS);
+  const streaming =
+    pace &&
+    !(
+      EASES_ROWS &&
+      hasWideBlock &&
+      hasWideMarkdownBlock(renderedText, { includeOrderedLists: false })
+    );
   const readAloudId = `${props.environmentId}:${props.threadId}:${message.id}`;
   const content = (
     <Animated.View
@@ -2603,7 +2610,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         hasWideBlock && "w-full",
       )}
     >
-      {renderedText.trim().length > 0 ? (
+      {hasText ? (
         <MarkdownReveal value={reveals ? begin : undefined}>
           <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
             <AssistantMarkdownContent
@@ -3160,7 +3167,7 @@ function renderFeedEntry(
       : presentation.text;
     const hasReviewCommentContext = presentation.text.includes("<review_comment");
     // Android does not reposition children after maxWidth clamps bubbles; definite width prevents wide-block overlap.
-    const hasWideBlock = hasWideMarkdownBlock(renderedText, WIDE_MARKDOWN_BLOCK_OPTIONS);
+    const hasWideBlock = isUser && hasWideMarkdownBlock(renderedText, WIDE_MARKDOWN_BLOCK_OPTIONS);
     const showAssistantMeta =
       entry.terminalAssistant &&
       !feedReplyIsInProgress(message, {
@@ -3324,13 +3331,17 @@ function renderFeedEntry(
       const visibleAttachments = attachments.filter(
         (attachment) =>
           !(standaloneMedia && isMediaAttachment(attachment)) &&
-          (isImageAttachment(attachment) || !inlineAttachmentIds.has(attachment.id)),
+          (isImageAttachment(attachment) ||
+            !inlineAttachmentIds.has(attachment.id) ||
+            inlineFilePreviewKind(attachment) === "audio"),
       );
       const pendingMedia = standaloneMedia ? pendingAttachments.filter(isMediaAttachment) : [];
       const pendingBubbleAttachments = standaloneMedia
         ? pendingAttachments.filter(
             (attachment) =>
-              !isMediaAttachment(attachment) && !inlineAttachmentIds.has(attachment.id),
+              !isMediaAttachment(attachment) &&
+              (!inlineAttachmentIds.has(attachment.id) ||
+                inlineFilePreviewKind(attachment) === "audio"),
           )
         : pendingAttachments;
       const fileCards = standaloneMedia
@@ -3393,11 +3404,15 @@ function renderFeedEntry(
                   style={{ width: 180, height: 140, borderRadius: 14 }}
                 />
               </Pressable>
-            ) : voiceMessageDuration(attachment) !== null ? (
+            ) : inlineFilePreviewKind(attachment) === "audio" ? (
               <ThreadInlineFilePreview
                 key={attachment.id}
-                source={{ kind: "document", attachment }}
+                source={{ kind: "document", attachment, name: attachment.name }}
+                sizeBytes={attachment.sizeBytes}
                 voiceDuration={voiceMessageDuration(attachment)}
+                onOpen={() =>
+                  props.onPressPreview({ kind: "document", attachment, name: attachment.name })
+                }
                 onPlaybackStart={props.onPlaybackStart}
               />
             ) : (
@@ -4250,7 +4265,7 @@ function DisclosureRow(props: {
   const itemKey = row.id;
   const [burst] = useState(() => props.sends.entrance(props.rows, props.index));
   const [insertion] = useState(() =>
-    burst !== null || props.kind === "other" || props.kind === "thinking"
+    burst !== null || props.kind === "other" || props.kind === "thinking" || isBriefReply(row)
       ? null
       : arrivals.index(props.rows, props.index),
   );
@@ -4315,6 +4330,7 @@ function DisclosureRow(props: {
     (row.type === "html-render" ||
       (row.type === "message" &&
         props.kind === "reply" &&
+        (wait || (burst !== null && burst >= 0)) &&
         hasWideMarkdownBlock(row.message.text, { includeOrderedLists: false })));
   const body =
     props.kind === "reply" && !props.reduced && (insertion !== null || wait) ? (
@@ -4482,6 +4498,7 @@ function useStatusHandoff(rows: readonly ThreadFeedRow[], enabled: boolean, redu
   const leaving =
     previous &&
     at >= 0 &&
+    !isBriefReply(direct ? last : next) &&
     ((direct && at === index - 2) || !next || isReply(next) || next.type === "thinking")
       ? previous
       : null;
@@ -7016,7 +7033,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           {renderFeedEntry(info, {
             sends: props.sends,
             waitingRunId: props.awaitingAnswer ? latestId : null,
-            afterLanding: props.sends.entrance(info.data, info.index) !== null,
+            afterLanding:
+              info.item.type === "thinking" && props.sends.entrance(info.data, info.index) !== null,
             afterReply: isReply(info.data[info.index - 1]),
             plans,
             arrivals,
@@ -7247,9 +7265,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               }}
               getFixedItemSize={getFixedItemSize}
               decelerationRate="normal"
-              // A cold process has no rendered Markdown yet. Prioritise the
-              // first window over parsing another screen of offscreen history.
-              drawDistance={startedEmpty && settling ? 144 : 500}
+              // Android already mounts the tail during placement. Leave offscreen
+              // Markdown until the first window is ready, even on a cached open.
+              drawDistance={
+                settling && (startedEmpty || (EASES_ROWS && !jumpToMessageId)) ? 144 : 500
+              }
               {...(pinTail || openingIndex !== null || retainedMediaRowId || presentSends.flying
                 ? {
                     alwaysRender: {

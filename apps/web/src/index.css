@@ -661,6 +661,17 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* Forced-colors mode suppresses box shadows, including inset focus rings. */
+@utility field-focus {
+  @media (forced-colors: active) {
+    &:has(:is(input, textarea):focus-visible),
+    & [data-slot="button"]:focus-visible {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+  }
+}
+
 @utility dropdown-glass {
   --dropdown-glass-surface: var(--popover);
   @supports (color: oklch(from white l c h / 1)) {

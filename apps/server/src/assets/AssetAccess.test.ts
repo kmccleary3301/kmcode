@@ -35,7 +35,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import { assetFileResponse, layerAssetRoute } from "../http.ts";
+import { assetFileResponse, layerAssetRoute, layerMediaPreviewRoute } from "../http.ts";
 import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
 import * as ApertureRuntime from "../aperture/ApertureRuntime.ts";
 import * as ApertureWidgetStore from "../aperture/ApertureWidgetStore.ts";
@@ -48,6 +48,7 @@ import * as GitHubDriver from "@t3tools/source-control-github/server/driver";
 import * as TanStackSourceDriver from "@t3tools/source-control-tanstack-source/server/driver";
 import { fakeSourceControlDriverInstance } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HttpClient from "effect/http/HttpClient";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
@@ -62,6 +63,9 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 const decodeCreateUrlInput = Schema.decodeEffect(AssetCreateUrlInput);
 const decodeCreateUrlResult = Schema.decodeEffect(AssetCreateUrlResult);
+const decodeAudioPreview = Schema.decodeUnknownEffect(
+  Schema.Struct({ peaks: Schema.Array(Schema.Number) }),
+);
 
 const layerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-asset-access-test-",
@@ -810,6 +814,156 @@ describe("AssetAccess", () => {
           yield* fs.remove(filePath);
           yield* fs.rename(savedPath, filePath);
         }
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "limits media previews to unexpired, signed, single-file grants with the issued name",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const attachmentId = "thread-1-00000000-0000-4000-8000-000000000091-mp4";
+        yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
+        yield* fs.writeFileString(path.join(config.attachmentsDir, attachmentId + ".mp4"), "clip");
+        const issued = yield* issueAssetUrl({
+          resource: { _tag: "attachment", attachmentId, fileName: "my clip.mp4" },
+        });
+        const [, token, name] = issued.relativeUrl.slice(ASSET_ROUTE_PREFIX.length).split("/");
+        const resolve = (credential: string, file: string) =>
+          resolveAsset(credential, file, "media-preview");
+        expect(yield* resolve(token!, name!)).toMatchObject({ kind: "file" });
+        expect(yield* resolve(token!, "another.mp4")).toBeNull();
+        expect(yield* resolve(token! + "a", name!)).toBeNull();
+
+        const root = yield* fs.makeTempDirectoryScoped();
+        yield* fs.writeFileString(path.join(root, "index.html"), "<video src='clip.mp4'>");
+        yield* fs.writeFileString(path.join(root, "clip.mp4"), "video");
+        const page = yield* issueAssetUrl({
+          workspaceRoot: root,
+          resource: {
+            _tag: "workspace-file",
+            threadId: ThreadId.make("thread-1"),
+            path: "index.html",
+          },
+        });
+        const pageToken = page.relativeUrl.slice(ASSET_ROUTE_PREFIX.length + 1).split("/")[0]!;
+        expect(yield* resolve(pageToken, "clip.mp4")).toBeNull();
+        yield* TestClock.setTime(issued.expiresAt);
+        expect(yield* resolve(token!, name!)).toBeNull();
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live(
+    "previews real audio and video over HTTP and rechecks signed names, identity and revisions",
+    (ctx) =>
+      Effect.gen(function* () {
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const bin = (yield* HostProcess.Platform) === "darwin" ? "/opt/homebrew/bin/" : "";
+        for (const tool of ["ffmpeg", "ffprobe"]) {
+          const protocols = yield* spawner
+            .string(ChildProcess.make(bin + tool, ["-hide_banner", "-protocols"]))
+            .pipe(Effect.orElseSucceed(() => ""));
+          if (!protocols.split(/\s+/).includes("fd"))
+            return ctx.skip("Requires FFmpeg and FFprobe with fd input.");
+        }
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-preview-" });
+        const wav = path.join(root, "my sound.wav");
+        const mp4 = path.join(root, "video.mp4");
+        const create = (source: string, target: string, codec: string) =>
+          spawner.exitCode(
+            ChildProcess.make(bin + "ffmpeg", [
+              "-nostdin",
+              "-y",
+              "-v",
+              "error",
+              "-f",
+              "lavfi",
+              "-i",
+              source,
+              "-c",
+              codec,
+              target,
+            ]),
+          );
+        expect(
+          yield* create("sine=frequency=900:duration=1,apad=pad_dur=1", wav, "pcm_s16le"),
+        ).toBe(0);
+        expect(yield* create("color=c=blue:size=640x360:d=1", mp4, "mpeg4")).toBe(0);
+        const shared = yield* Effect.context<Layer.Success<typeof layerTest>>();
+        const { handler, dispose } = HttpRouter.toWebHandler(
+          layerMediaPreviewRoute.pipe(Layer.provideMerge(Layer.succeedContext(shared))),
+          { disableLogger: true },
+        );
+        yield* Effect.addFinalizer(() => Effect.promise(dispose));
+        const urlFor = (file: string) =>
+          issueAssetUrl({
+            resource: { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: file },
+          }).pipe(
+            Effect.map(({ relativeUrl }) =>
+              relativeUrl.replace(ASSET_ROUTE_PREFIX, "/api/media-preview"),
+            ),
+          );
+        const request = (url: string, kind: string) =>
+          Effect.promise(() => handler(new Request("http://localhost" + url + "?kind=" + kind)));
+        const audioUrl = yield* urlFor(wav);
+        const response = yield* request(audioUrl, "audio");
+        expect(response.status).toBe(200);
+        expect(response.headers.get("content-type")).toMatch(/^application\/json/);
+        const audio = yield* Effect.promise(() => response.json());
+        expect(audio).toEqual({ duration: 2, peaks: expect.any(Array) });
+        const { peaks } = yield* decodeAudioPreview(audio);
+        expect(peaks).toHaveLength(128);
+        expect(peaks.every((value) => value >= 0 && value <= 1)).toBe(true);
+        expect(peaks[0]).toBe(1);
+        expect(peaks.at(-1)).toBe(0);
+        const config = yield* ServerConfig.ServerConfig;
+        const attachmentId = "thread-1-00000000-0000-4000-8000-000000000091-mp4";
+        yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
+        yield* fs.copyFile(mp4, path.join(config.attachmentsDir, attachmentId + ".mp4"));
+        const attachment = yield* issueAssetUrl({
+          resource: {
+            _tag: "attachment",
+            attachmentId,
+            fileName: "my clip.mp4",
+            disposition: "inline",
+          },
+        });
+        const video = yield* request(
+          attachment.relativeUrl.replace(ASSET_ROUTE_PREFIX, "/api/media-preview"),
+          "video",
+        );
+        expect(yield* Effect.promise(() => video.json())).toEqual({
+          duration: 1,
+          poster: expect.stringMatching(/^data:image\/jpeg;base64,\/9j\//),
+        });
+
+        for (const [url, kind] of [
+          [audioUrl.replace("my%20sound", "other"), "audio"],
+          [audioUrl.replace("/api/media-preview/", "/api/media-preview/invalid"), "audio"],
+          ["/api/media-preview/unsigned/my%20sound.wav", "audio"],
+          [audioUrl, "video"],
+          [audioUrl, "unknown"],
+        ] as const) {
+          const denied = yield* request(url, kind);
+          expect(denied.status).toBe(404);
+          expect(yield* Effect.promise(() => denied.text())).toBe("");
+        }
+        expect(yield* create("anullsrc=d=1", wav, "pcm_s16le")).toBe(0);
+        const edited = yield* request(audioUrl, "audio");
+        expect(yield* Effect.promise(() => edited.json())).toEqual({
+          duration: 1,
+          peaks: Array(128).fill(0),
+        });
+        const original = path.join(root, "original.wav");
+        yield* fs.rename(wav, original);
+        yield* fs.copyFile(original, wav);
+        expect((yield* request(audioUrl, "audio")).status).toBe(404);
+        yield* fs.writeFileString(wav, "ffconcat version 1.0\nfile original.wav\nduration 1\n");
+        expect((yield* request(yield* urlFor(wav), "audio")).status).toBe(404);
       }).pipe(Effect.provide(layerTest)),
   );
 

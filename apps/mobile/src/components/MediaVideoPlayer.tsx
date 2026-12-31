@@ -1,6 +1,6 @@
 import { useIsFocused } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
-import { useId, useLayoutEffect, useState } from "react";
+import { useId, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
@@ -11,7 +11,8 @@ import { StartedVideo, STARTS_IN_PLACE } from "./StartedVideo";
 import { VideoThumbnailImage } from "./VideoThumbnailImage";
 import { useMediaActions } from "../state/mediaActions";
 import { fitVideoFrame } from "../lib/videoFrameFit";
-import { loadVideoThumbnail } from "../lib/videoThumbnails";
+import { mediaTime, useMediaPreview } from "../lib/useMediaPreview";
+import { useShownValue } from "../lib/useShownValue";
 import { type MediaActionsSource } from "../lib/mediaActionsSource";
 import { MediaActionsMenu } from "./MediaActionsMenu";
 
@@ -192,24 +193,17 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
     : gt`Video unavailable`;
   const [videoSize, setVideoSize] = useState<{ width: number; height: number } | null>(null);
   const [bounds, setBounds] = useState<{ width: number; height: number } | null>(null);
-  const sizeSource = props.fitToVideo && isFocused && videoSize === null ? props.uri : null;
-  // Queue before the poster so early Play cannot cancel the extraction that supplies frame dimensions.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads native thumbnail dimensions independently of the poster's lifetime
-  useLayoutEffect(() => {
-    if (sizeSource === null) return;
-    // Thumbnails are oriented like the displayed frame, unlike VideoTrack.size.
-    const controller = new AbortController();
-    void loadVideoThumbnail(
-      props.thumbnailKey,
-      async () => ({ uri: sizeSource, dispose: () => undefined }),
-      controller.signal,
-    ).then((thumbnail) => {
-      if (thumbnail && !controller.signal.aborted) {
-        setVideoSize({ width: thumbnail.width, height: thumbnail.height });
-      }
-    });
-    return () => controller.abort();
-  }, [props.thumbnailKey, sizeSource]);
+  const thumbnailSource =
+    isFocused &&
+    props.thumbnailVisible !== false &&
+    !props.unavailable &&
+    !(started && STARTS_IN_PLACE)
+      ? props.uri
+      : null;
+  const preview = useShownValue(
+    props.thumbnailKey,
+    useMediaPreview(props.resolvePlaybackUri ? thumbnailSource : null, "video"),
+  );
   const fittedFrame =
     props.fitToVideo && videoSize && bounds ? fitVideoFrame(videoSize, bounds, 480) : null;
 
@@ -219,6 +213,9 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
         accessibilityRole="button"
         accessibilityLabel={
           props.unavailable ? `${props.name}. ${unavailableText}` : gt`Play ${{ name: props.name }}`
+        }
+        accessibilityValue={
+          preview && preview.duration > 0 ? { text: mediaTime(preview.duration) } : undefined
         }
         accessibilityHint={
           mediaActions.actions.length > 0 ? gt`Touch and hold for media actions` : undefined
@@ -232,12 +229,14 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
             if (!STARTS_IN_PLACE) props.onOpenChange?.(true);
           }
         }}
-        className="flex-1 items-center justify-center px-4"
+        className="flex-1 items-center justify-center px-4 active:opacity-80"
       >
         {!props.unavailable ? (
           <VideoThumbnailImage
             cacheKey={props.thumbnailKey}
-            source={props.thumbnailVisible === false ? null : props.uri}
+            source={thumbnailSource}
+            poster={preview?.poster}
+            onSize={props.fitToVideo ? setVideoSize : undefined}
             contentFit="contain"
           />
         ) : null}
@@ -246,17 +245,24 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
         ) : props.uri === null ? (
           <AppActivityIndicator color="#ffffff" accessibilityLabel={gt`Loading video`} />
         ) : (
-          <View className="size-12 items-center justify-center rounded-full bg-black/60">
-            <SymbolView name="play" size={28} tintColor="#ffffff" type="monochrome" />
+          <View className="size-12 items-center justify-center rounded-full border border-white/30 bg-black/60 pl-0.5">
+            <SymbolView name="play.fill" size={22} tintColor="#ffffff" type="monochrome" />
           </View>
         )}
         {props.uri !== null && !props.unavailable ? (
-          <AppText
-            className="absolute right-2 bottom-2 max-w-[75%] rounded bg-black/60 px-2 py-1 text-right text-xs text-white"
-            numberOfLines={1}
-          >
-            {props.name}
-          </AppText>
+          <View className="absolute inset-x-2 bottom-2 flex-row items-center justify-between gap-2">
+            <AppText
+              className="min-w-0 shrink overflow-hidden rounded-md bg-black/60 px-2 py-1 text-xs text-white"
+              numberOfLines={1}
+            >
+              {props.name}
+            </AppText>
+            {preview && preview.duration > 0 ? (
+              <AppText className="shrink-0 overflow-hidden rounded-md bg-black/70 px-2 py-1 font-t3-medium text-xs tabular-nums text-white">
+                {mediaTime(preview.duration)}
+              </AppText>
+            ) : null}
+          </View>
         ) : null}
       </Pressable>
     </MediaActionsMenu>

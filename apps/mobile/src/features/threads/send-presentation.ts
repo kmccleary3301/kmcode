@@ -1,6 +1,8 @@
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   adjacentAssistantReply,
+  isBriefReply,
+  waitingRows,
   type AgentWait,
   type PendingFoldFeedEntry,
   type PendingThreadFeedEntry,
@@ -298,6 +300,7 @@ export class SendPresentation {
         packet?.message.role === "assistant" &&
         packet.message.runId === runningId &&
         !packet.message.streaming &&
+        !isBriefReply(packet) &&
         suffix.some((row) => row.type === "run-fold" && row.workingSince) &&
         suffix.every(
           (row) => row === packet || row.type === "run-fold" || row.type === "thinking",
@@ -340,6 +343,16 @@ export class SendPresentation {
         )
       )
         return result;
+      // The run can finish one update before its answer. Replacing the mounted
+      // clock with a fresh, initially hidden wait would leave its space blank.
+      const priorWait = settled ? waitingRows(this.prior) : null;
+      if (
+        priorWait?.[0]?.type === "run-fold" &&
+        priorWait[0].runId === settledId &&
+        !priorWait[0].agents &&
+        this.prior.at(-priorWait.length - 1)?.id === prompt.id
+      )
+        return [...result.slice(0, index + 1), ...priorWait];
       return [
         ...result.slice(0, index + 1),
         {
@@ -378,7 +391,7 @@ export class SendPresentation {
       if (previous.type !== "message" || previous.message.role !== "user") continue;
       const attempt = this.get(previous.id);
       if (!attempt || attempt.phase !== "open") return null;
-      if (adjacentAssistantReply(rows, index)) return -1;
+      if (isBriefReply(row) || adjacentAssistantReply(rows, index)) return -1;
       if (attempt.instant && Date.now() - attempt.started < 300) return -1;
       return attempt.opened !== undefined && performance.now() - attempt.opened < 240
         ? Math.min(2, index - i - 1)

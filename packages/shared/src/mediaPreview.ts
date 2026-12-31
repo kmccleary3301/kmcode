@@ -1,4 +1,66 @@
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import * as Schema from "effect/Schema";
+import { parseUrl } from "./url.ts";
 import { videoMimeType } from "./video.ts";
+
+const MediaPreview = Schema.Struct({
+  duration: Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
+  peaks: Schema.optionalKey(
+    Schema.Array(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }))).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(512),
+    ),
+  ),
+  poster: Schema.optionalKey(
+    Schema.String.check(
+      Schema.isMaxLength(512 * 1024),
+      Schema.isPattern(/^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/u),
+    ),
+  ),
+});
+const decodePreview = Schema.decodeUnknownOption(MediaPreview);
+
+/** Never probe the media itself, including on hosts that predate preview support. */
+export async function loadMediaPreview(
+  src: string,
+  kind: "audio" | "video",
+  signal?: AbortSignal,
+): Promise<typeof MediaPreview.Type | null> {
+  const relative = src.startsWith("/api/assets/");
+  const url = parseUrl(src, relative ? "https://relative.invalid" : undefined);
+  if (
+    !url ||
+    (url.protocol !== "https:" && url.protocol !== "http:") ||
+    url.username ||
+    url.password ||
+    !/^\/api\/assets\/[^/]+\/[^/]+$/u.test(url.pathname)
+  ) {
+    return null;
+  }
+  url.pathname = url.pathname.replace("/api/assets/", "/api/media-preview/");
+  url.searchParams.set("kind", kind);
+  const target = (relative ? "" : url.origin) + url.pathname + url.search;
+  const result = await Effect.runPromiseExit(
+    HttpClient.get(target).pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap((response) =>
+        response.headers["content-type"]?.startsWith("application/json")
+          ? response.json
+          : Effect.succeed(null),
+      ),
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      Effect.provide(FetchHttpClient.layer),
+      Effect.timeout("20 seconds"),
+    ),
+    signal ? { signal } : undefined,
+  );
+  if (Exit.isFailure(result)) return null;
+  const preview = Option.getOrNull(decodePreview(result.value));
+  return preview && (kind === "audio" ? preview.peaks : preview.poster) ? preview : null;
+}
 
 const ICON_EXTENSION_BY_MIME_TYPE: Readonly<Record<string, string>> = {
   "image/png": "png",

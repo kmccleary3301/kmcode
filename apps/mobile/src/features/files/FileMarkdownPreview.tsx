@@ -24,6 +24,7 @@ import {
   ThreadMarkdownImageView,
   ThreadMarkdownImageUnavailable,
 } from "../threads/ThreadMarkdownImage";
+import { ThreadInlineFilePreview } from "../threads/ThreadInlineFilePreview";
 import { ThreadMarkdownVideo } from "../threads/ThreadMarkdownVideo";
 import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "../../lib/markdownMedia";
 import {
@@ -130,6 +131,15 @@ export function FileMarkdownPreview(props: {
       captured: props.captured,
       imageEmbed: true,
     });
+    if (preview?.kind === "audio") {
+      return (
+        <ThreadInlineFilePreview
+          source={preview.source}
+          onOpen={() => openMedia(image.href, true)}
+          visible
+        />
+      );
+    }
     const fileLink = resolveMarkdownLinkPresentation(image.href);
     if (
       (preview && preview.kind !== "image" && preview.kind !== "video") ||
@@ -250,7 +260,7 @@ export function FileMarkdownPreview(props: {
   const renderMarkdown = (markdown: string) => (
     <SelectableMarkdownText
       markdown={markdown}
-      fileEmbedLabel={(href) =>
+      fileEmbedLabel={(href, standalone) =>
         markdownFileEmbedLabel(
           href,
           {
@@ -259,7 +269,7 @@ export function FileMarkdownPreview(props: {
             workspaceRoot: markdownDirectory,
             captured: props.captured,
           },
-          false,
+          standalone,
         )
       }
       onLinkPress={onLinkPress}

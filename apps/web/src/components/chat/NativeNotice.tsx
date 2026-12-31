@@ -1,5 +1,6 @@
 import { msg, part as gtPart, plural, T, useGT, useMessages } from "gt-react";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { readIrcNotice } from "@t3tools/shared/toolActivity";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 import { useId, type ReactNode } from "react";
@@ -8,6 +9,7 @@ import {
   ChevronDownIcon,
   CircleAlertIcon,
   CopyIcon,
+  MessagesSquareIcon,
   TriangleAlertIcon,
 } from "lucide-react";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
@@ -15,6 +17,8 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useCopyToClipboard, type ClipboardTarget } from "~/hooks/useCopyToClipboard";
 import { formatShortTimestamp } from "../../timestampFormat";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import ChatMarkdown from "../ChatMarkdown";
+import { FoldedMessageCard, foldedMessageSummary } from "./FoldedMessageCard";
 import { ActivityDisclosurePanel } from "./ActivityDisclosure";
 
 type NativeNoticeItem = Extract<
@@ -23,9 +27,6 @@ type NativeNoticeItem = Extract<
 >;
 
 // Older native notices carry structured metadata which is absent on v2 notifications.
-const hasIrc = Schema.is(
-  Schema.Struct({ irc: Schema.Struct({ from: Schema.String, to: Schema.String }) }),
-);
 const hasJob = Schema.is(
   Schema.Struct({
     jobCompletion: Schema.Struct({
@@ -75,7 +76,7 @@ export function NativeNotice({
   const bodyId = `native-notice-${useId()}`;
   const gt = useGT();
   const m = useMessages();
-  const irc = item.type === "system_notice" && hasIrc(item) ? item.irc : undefined;
+  const irc = item.type === "system_notice" ? readIrcNotice(item) : null;
   const job =
     !irc && item.type === "system_notice" && hasJob(item) ? item.jobCompletion : undefined;
   const command = item.type === "notification" && item.source.kind === "command";
@@ -93,12 +94,9 @@ export function NativeNotice({
   const successful = job?.status?.toLowerCase() === "completed";
   const expandable = job
     ? Boolean(job.agentId || job.label || successful)
-    : irc
-      ? message.length > 600
-      : Boolean(details || fullDetail);
-  const accessibilityLabel = irc
-    ? gt`IRC message from ${{ from: irc.from }} to ${{ to: irc.to }}`
-    : job || command
+    : Boolean(details || fullDetail);
+  const accessibilityLabel =
+    job || command
       ? gt`Background job completed`
       : item.type === "notification"
         ? item.summary
@@ -106,8 +104,6 @@ export function NativeNotice({
           ? gt`${{ level: levelLabel }} native diagnostic from ${{ title }}`
           : gt`${{ level: levelLabel }} native diagnostic`;
   const copyText = () => {
-    if (irc)
-      return [gt`From: ${{ from: irc.from }}`, gt`To: ${{ to: irc.to }}`, "", message].join("\n");
     if (job)
       return [
         gt`Background job completed`,
@@ -143,11 +139,67 @@ export function NativeNotice({
     timeout: 1500,
   });
 
+  if (irc) {
+    const label = irc.to
+      ? gt`IRC message from ${{ from: irc.from }} to ${{ to: irc.to }}`
+      : gt`Message from ${{ from: irc.from }}`;
+    const copy = irc.to
+      ? [gt`From: ${{ from: irc.from }}`, gt`To: ${{ to: irc.to }}`, "", irc.body].join("\n")
+      : irc.body;
+    return (
+      <article
+        role="group"
+        aria-label={label}
+        data-native-notice="irc"
+        data-v2-item-type={item.type}
+        className="flex min-w-0 justify-end"
+      >
+        <FoldedMessageCard
+          icon={MessagesSquareIcon}
+          label={irc.from}
+          summary={foldedMessageSummary(irc.body)}
+          time={
+            <>
+              {repeat ? <span className="me-1">×{repeat.count}</span> : null}
+              <time dateTime={timestamp} aria-label={repeatTimestampTitle}>
+                {repeatTimestampRange ?? visibleTimestamp}
+              </time>
+            </>
+          }
+          disclosureKey={`irc:${item.id}`}
+          expanded={expanded}
+          onToggle={() => onExpandedChange(!expanded)}
+          footer={
+            <>
+              {irc.to ? (
+                <span className="me-auto truncate">{gt`To: ${{ to: irc.to }}`}</span>
+              ) : null}
+              <button
+                type="button"
+                className={NOTICE_CONTROL_CLASS_NAME}
+                aria-label={gt`Copy IRC message`}
+                onClick={() => copyToClipboard(copy, undefined)}
+              >
+                {isCopied ? (
+                  <CheckIcon aria-hidden className="size-3" />
+                ) : (
+                  <CopyIcon aria-hidden className="size-3" />
+                )}
+              </button>
+            </>
+          }
+        >
+          <ChatMarkdown text={irc.body} cwd={undefined} parseRawHtml={false} />
+        </FoldedMessageCard>
+      </article>
+    );
+  }
+
   return (
     <article
       role="group"
       aria-label={accessibilityLabel}
-      data-native-notice={irc ? "irc" : job || command ? "job" : item.type}
+      data-native-notice={job || command ? "job" : item.type}
       data-v2-item-type={item.type}
       className="group/notice min-w-0 max-w-full"
     >
@@ -178,15 +230,6 @@ export function NativeNotice({
               {job.durationMs !== undefined && job.durationMs >= 1000 ? (
                 <span>({formatDuration(job.durationMs, m)})</span>
               ) : null}
-            </>
-          ) : irc ? (
-            <>
-              <span>
-                <T>IRC</T>
-              </span>
-              <span className="truncate">
-                {irc.from} → {irc.to}
-              </span>
             </>
           ) : (
             <>
@@ -261,11 +304,7 @@ export function NativeNotice({
             type="button"
             className={`${NOTICE_CONTROL_CLASS_NAME} pointer-fine:opacity-0 group-hover/notice:opacity-100 focus-visible:opacity-100`}
             aria-label={
-              irc
-                ? gt`Copy IRC message`
-                : job || command
-                  ? gt`Copy background job details`
-                  : gt`Copy full native diagnostic`
+              job || command ? gt`Copy background job details` : gt`Copy full native diagnostic`
             }
             onClick={() => copyToClipboard(copyText(), undefined)}
           >
@@ -277,11 +316,6 @@ export function NativeNotice({
           </button>
         </div>
       </header>
-      {irc && !expanded ? (
-        <p className={`ms-6 whitespace-pre-wrap wrap-anywhere ${expandable ? "line-clamp-4" : ""}`}>
-          {message}
-        </p>
-      ) : null}
       {expandable ? (
         <ActivityDisclosurePanel open={expanded} id={bodyId}>
           <div className="ms-6 whitespace-pre-wrap wrap-anywhere select-text">

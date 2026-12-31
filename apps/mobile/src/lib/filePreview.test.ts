@@ -19,6 +19,7 @@ import type { MarkdownImageRenderer } from "../native/SelectableMarkdownText";
 import type { FilePreviewItem, FilePreviewSource } from "../components/ui/FilePreviewModal.types";
 
 const audio = vi.hoisted(() => ({
+  createPlayer: vi.fn(),
   status: {
     playing: false,
     isLoaded: false,
@@ -76,7 +77,7 @@ vi.mock("../features/read-aloud/playback", () => ({
 vi.mock("expo-audio", () => ({
   AudioModule: { setAudioSessionOwner: audio.setSessionOwner },
   useAudioPlayer: () => audio.player,
-  createAudioPlayer: () => audio.player,
+  createAudioPlayer: audio.createPlayer,
   useAudioPlayerStatus: () => audio.status,
   setAudioModeAsync: audio.setAudioMode,
   setIsAudioActiveAsync: audio.setActive,
@@ -129,9 +130,10 @@ vi.mock("../components/ui/AppText", () => ({
 vi.mock("../components/ui/RaisedSurface", () => ({
   RaisedSurface: ({ children }: { children?: ReactNode }) => children,
 }));
-vi.mock("../components/ui/PressScale", () => ({
-  PressScale: ({ children }: { children?: ReactNode }) => children,
-}));
+vi.mock("../components/ui/PressScale", async () => {
+  const { Pressable } = await import("react-native");
+  return { PressScale: Pressable };
+});
 vi.mock("../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../components/ui/Button", () => ({
   Button: (props: { label: string; onPress(): void; disabled?: boolean }) =>
@@ -176,7 +178,10 @@ vi.mock("../state/assets", () => ({
     return url === null ? null : { url };
   },
   useAssetUrlState: () => ({ _tag: "Success", url: "https://example.com/clip.mp4" }),
-  useImageAssetUrlState: () => ({ _tag: "Success", url: "https://example.com/clip.mp4" }),
+  useImageAssetUrlState: () => ({
+    _tag: "Success",
+    url: "https://example.com/api/assets/signed/voice.wav",
+  }),
   assetEnvironment: {},
 }));
 vi.mock("../features/threads/ThreadMarkdownVideo", async (importOriginal) => {
@@ -281,6 +286,7 @@ vi.mock("react-native-reanimated", () => {
   };
   return {
     ReduceMotion: { System: "system" },
+    useSharedValue: () => ({ set() {} }),
     default: { View: ({ children }: { children?: ReactNode }) => children },
     LayoutAnimationConfig: ({ children }: { children?: ReactNode }) => children,
     FadeIn: transition,
@@ -421,6 +427,7 @@ vi.mock("@react-navigation/elements", async () => {
 describe("ThreadInlineFilePreview playback", () => {
   let root: ReturnType<typeof createRoot> | undefined;
   beforeEach(() => {
+    audio.createPlayer.mockReturnValue(audio.player);
     audio.sessionOwned = false;
     audio.setSessionOwner.mockImplementation((owned) => {
       audio.sessionOwned = owned;
@@ -496,6 +503,76 @@ describe("ThreadInlineFilePreview playback", () => {
     };
   });
 
+  it("previews signed voice and workspace audio without opening the native source before Play", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const environmentId = EnvironmentId.make("environment-1");
+    const container = document.createElement("div");
+    root = createRoot(container);
+    audio.status.duration = 0;
+    using fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => Response.json({ duration: 83, peaks: [0, 0.6, 0.3, 1] }));
+    const fresh = "https://example.com/api/assets/refreshed/voice.wav";
+    audio.refresh.mockResolvedValue(fresh);
+    await act(async () =>
+      root!.render(
+        createElement(ThreadInlineFilePreview, {
+          source: {
+            kind: "document",
+            environmentId,
+            resource: {
+              _tag: "attachment",
+              attachmentId: "voice",
+              fileName: "voice.wav",
+              mimeType: "audio/wav",
+            },
+          },
+          voiceDuration: 82,
+        }),
+      ),
+    );
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+      "https://example.com/api/media-preview/signed/voice.wav?kind=audio",
+    ]);
+    expect(container.textContent).toContain("−1:23");
+    expect(audio.refresh).not.toHaveBeenCalled();
+    expect(audio.createPlayer).toHaveBeenCalledWith(null, expect.anything());
+    expect(audio.player.replace).not.toHaveBeenCalled();
+    const play = () =>
+      container.querySelector<HTMLButtonElement>('button[aria-label="Play audio"]')!.click();
+    const pending = Promise.withResolvers<string | null>();
+    audio.refresh.mockReturnValueOnce(pending.promise);
+    await act(async () => play());
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[aria-label="Pause audio"]')!.click(),
+    );
+    await act(async () => pending.resolve(fresh));
+    expect(audio.player.replace).not.toHaveBeenCalled();
+    expect(audio.player.play).not.toHaveBeenCalled();
+    await act(async () => play());
+    expect(audio.player.replace).toHaveBeenCalledWith({ uri: fresh });
+    audio.player.replace.mockClear();
+    const uri = "https://example.com/api/assets/signed/workspace.mp3";
+    await act(async () =>
+      root!.render(createElement(AudioFilePreview, { uri, environmentId, onRetry() {} })),
+    );
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+      "https://example.com/api/media-preview/signed/voice.wav?kind=audio",
+      "https://example.com/api/media-preview/signed/workspace.mp3?kind=audio",
+    ]);
+    await act(async () =>
+      [...container.querySelectorAll("button")]
+        .find((button) => button.textContent === "+15s")!
+        .click(),
+    );
+    expect(audio.player.seekTo).not.toHaveBeenCalled();
+    expect(audio.createPlayer).toHaveBeenLastCalledWith(null, expect.anything());
+    expect(audio.player.replace).not.toHaveBeenCalled();
+    await act(async () => play());
+    expect(audio.player.replace).toHaveBeenCalledWith({ uri });
+    expect(audio.player.seekTo).toHaveBeenCalledWith(15);
+  });
+
   it("plays inline, opens the file viewer, and yields viewer playback to recording", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     audio.status = { ...audio.status, isLoaded: true };
@@ -525,9 +602,7 @@ describe("ThreadInlineFilePreview playback", () => {
       container.querySelector<HTMLButtonElement>('button[aria-label="Open sound.mp3"]')!.click(),
     );
     expect(audio.enabled).toBe(true);
-    const play = [...container.querySelectorAll("button")].find(
-      (button) => button.textContent === "Play",
-    )!;
+    const play = container.querySelector<HTMLButtonElement>('button[aria-label="Play audio"]')!;
     await act(async () => play.click());
     expect(audio.played).toHaveBeenCalledTimes(2);
     audio.player.pause.mockClear();

@@ -241,7 +241,8 @@ function FileContent(props: {
   readonly onRetryPreview: () => void;
   readonly videoSource: MediaVideoPreviewSource | null;
   readonly mediaSource?: MediaActionsSource;
-  readonly resolveVideoUri: () => Promise<string | null>;
+  readonly workspaceResource: AssetResource | null;
+  readonly resolvePlaybackUri: () => Promise<string | null>;
   readonly fileContents: string | null;
   readonly fileError: string | null;
   readonly relativePath: string;
@@ -298,7 +299,7 @@ function FileContent(props: {
         thumbnailKey={`workspace-video:${thumbnailInstanceId}`}
         uri={props.previewUri}
         source={props.videoSource}
-        resolvePlaybackUri={props.resolveVideoUri}
+        resolvePlaybackUri={props.resolvePlaybackUri}
       />
     );
   }
@@ -311,6 +312,7 @@ function FileContent(props: {
         uri={file.url}
         environmentId={props.environmentId}
         onRetry={props.onRetryPreview}
+        workspaceResource={props.workspaceResource}
         onLoaded={file.setLoaded}
       />
     );
@@ -1241,7 +1243,8 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           onRetryPreview={handleRetryPreview}
           videoSource={videoSource}
           mediaSource={mediaSource}
-          resolveVideoUri={assetPreview.refresh}
+          workspaceResource={assetPreview.resource}
+          resolvePlaybackUri={assetPreview.refresh}
           fileContents={fileContents}
           fileError={decodedTextPending ? null : fileQuery.error}
           initialLine={targetLine}

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { loadMediaPreview } from "./mediaPreview.ts";
 
 import {
   filePreviewKind,
@@ -14,6 +15,31 @@ import {
 } from "./filePreview.ts";
 
 describe("workspace file previews", () => {
+  it("requests only derived media, even when an old host returns its HTML shell", async () => {
+    const requests: string[] = [];
+    const source = "https://code.example/api/assets/signed/one%20two.mp4?revision=2#t=4";
+    const poster = "data:image/jpeg;base64,/9j/2Q==";
+    vi.stubGlobal("location", new URL("https://code.example/"));
+    vi.stubGlobal("fetch", async (url: string | URL) => {
+      requests.push(String(url));
+      return requests.length === 1
+        ? Response.json({ duration: 12, poster })
+        : new Response("<html></html>", { headers: { "content-type": "text/html" } });
+    });
+    try {
+      expect(await loadMediaPreview("https://cdn.example/file.mp4", "video")).toBeNull();
+      expect(await loadMediaPreview("file:///a.mp4", "video")).toBeNull();
+      expect(await loadMediaPreview(source, "video")).toEqual({ duration: 12, poster });
+      expect(await loadMediaPreview("/api/assets/token/voice.wav", "audio")).toBeNull();
+      expect(requests).toEqual([
+        "https://code.example/api/media-preview/signed/one%20two.mp4?revision=2&kind=video",
+        "https://code.example/api/media-preview/token/voice.wav?kind=audio",
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("passes only a same-origin signed file to the EPUB reader", () => {
     const source = "https://code.example/api/assets/signed/Example.epub?version=1";
     const viewer = new URL(epubPreviewUrl(source, "Example #1.epub")!);

@@ -41,6 +41,8 @@ export function FoldedMessageCard(props: {
   readonly disclosureCache?: Set<string> | undefined;
   /** Find reads the DOM, so what is folded stays mounted but hidden while find is open. */
   readonly findActive?: boolean;
+  /** Work rows keep the open state with their scroll anchor. */
+  readonly expanded?: boolean;
   readonly onToggle?: () => void;
   /** Not sent yet: dashed and unfilled, like the user's own queued messages. */
   readonly queued?: boolean;
@@ -56,8 +58,12 @@ export function FoldedMessageCard(props: {
     disclosureKey: props.disclosureKey,
     defaultOpen: false,
   });
-  const revealRef = findRevealRef(() => disclosure.onOpenChange(true));
-  const { line: travelLine, body: travelBody } = useLineTravel(disclosure.open);
+  const open = props.expanded ?? disclosure.open;
+  const revealRef = findRevealRef(() => {
+    if (props.expanded === undefined) disclosure.onOpenChange(true);
+    else if (!open) props.onToggle?.();
+  });
+  const { line: travelLine, body: travelBody } = useLineTravel(open);
   const body = (
     <div ref={travelBody} className="folded-message-body">
       <div className="folded-message-text" data-thread-find-text="true">
@@ -81,12 +87,12 @@ export function FoldedMessageCard(props: {
         data-user-message-folded-header="true"
         data-terminal-user-folded-header={terminal || undefined}
         className="folded-message-header"
-        aria-expanded={disclosure.open}
+        aria-expanded={open}
         aria-controls={bodyId}
         data-instant={disclosure.instant || undefined}
         onClick={() => {
           props.onToggle?.();
-          disclosure.toggle();
+          if (props.expanded === undefined) disclosure.toggle();
         }}
       >
         <span className="user-message-folded-icon" aria-hidden="true">
@@ -104,20 +110,17 @@ export function FoldedMessageCard(props: {
         </span>
         {props.time ? <span className="user-message-folded-time">{props.time}</span> : null}
         <ChevronDownIcon
-          className={cn(
-            "motion-chevron user-message-folded-chevron",
-            disclosure.open && "rotate-180",
-          )}
+          className={cn("motion-chevron user-message-folded-chevron", open && "rotate-180")}
           aria-hidden
         />
       </button>
-      {props.findActive && !disclosure.open ? (
+      {props.findActive && !open ? (
         // `beforematch` does not bubble, so the reveal listener sits on the hidden fold itself.
         <div ref={revealRef} hidden id={bodyId}>
           {body}
         </div>
       ) : (
-        <ActivityDisclosurePanel open={disclosure.open} instant={disclosure.instant} id={bodyId}>
+        <ActivityDisclosurePanel open={open} instant={disclosure.instant} id={bodyId}>
           {body}
         </ActivityDisclosurePanel>
       )}

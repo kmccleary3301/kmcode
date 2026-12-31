@@ -616,6 +616,11 @@ it("cancels a sent video's pending download when its preview closes", async () =
         asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "clip" }}
       />,
     );
+    const play = screen.getByRole("button", { name: "Play clip.mp4" });
+    await expect.element(play).toBeEnabled();
+    expect(screen.container.querySelector("video[src]")).toBeNull();
+    expect(paused).not.toHaveBeenCalled();
+    await play.click();
     await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1));
     const requestId = paused.mock.calls[0]![0].networkId;
     expect(requestId).toBeDefined();

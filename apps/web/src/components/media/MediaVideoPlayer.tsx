@@ -6,7 +6,8 @@ import { useState, type CSSProperties } from "react";
 
 import { observeIntersection } from "../../lib/observeIntersection";
 import { cn } from "../../lib/utils";
-import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
+import { mediaTime, useMediaPreview } from "./useMediaPreview";
+import { Spinner } from "../ui/spinner";
 import { Button } from "../ui/button";
 import { OpenMediaLink } from "./OpenMediaLink";
 import { MediaActions, type MediaActionSource } from "./MediaActions";
@@ -18,7 +19,6 @@ interface MediaVideoPlayerProps {
   readonly unavailableDetail?: string | undefined;
   readonly originalUrl?: string | undefined;
   readonly revision?: string | null | undefined;
-  readonly preload?: "visible" | "metadata" | undefined;
   readonly autoPlay?: boolean | undefined;
   readonly onOpen?: (() => void) | undefined;
   readonly className?: string | undefined;
@@ -37,7 +37,6 @@ export function MediaVideoPlayer({
   unavailableDetail,
   originalUrl,
   revision = null,
-  preload = "visible",
   autoPlay = false,
   onOpen,
   className,
@@ -56,27 +55,27 @@ export function MediaVideoPlayer({
   const [playing, setPlaying] = useState(false);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
-  const [loadAttempt, setLoadAttempt] = useState(0);
-  const [preloadedSrc, setPreloadedSrc] = useState<string | null>(null);
+  const [visible, setVisible] = useState(typeof IntersectionObserver === "undefined");
+  const [waiting, setWaiting] = useState(false);
   const src = playbackSource?.src ?? latestSrc;
-  const sourceRevision = playbackSource === null ? revision : playbackSource.revision;
   const failed = src !== null ? failedSrc === src : sourceFailed;
-  const preloaded = preloadedSrc === src || typeof IntersectionObserver === "undefined";
+  const started = !onOpen && (playbackSource !== null || autoPlay);
+  const preview = useMediaPreview(visible && !failed && !autoPlay ? src : null, "video");
 
-  // Re-signing must not reload a loaded source. Changed files load once playback pauses.
+  // Re-signing must not reload a loaded source. A changed file returns to its cover once paused.
   if (
     playbackSource !== null &&
     playbackSource.revision !== revision &&
     (latestSrc !== null || sourceFailed) &&
     !playing
   ) {
-    setPlaybackSource(
-      revision !== null && latestSrc !== null ? { src: latestSrc, revision } : null,
-    );
+    setPlaybackSource(null);
   }
 
   // Retry and failure remount the element, so its listeners live and die with it.
   const attachVideo = (video: HTMLVideoElement) => {
+    const document = video.ownerDocument;
+    if (!autoPlay) video.focus({ preventScroll: true });
     const pauseWhenHidden = () => {
       // Native fullscreen can hide the inline page while this video is still visible.
       const fullscreen =
@@ -103,37 +102,39 @@ export function MediaVideoPlayer({
     };
   };
 
-  // On the wrapper, not the video: re-running the video's ref callback would pause playback.
-  const observePreload = (player: HTMLSpanElement) => {
-    if (src === null || failed || preload === "metadata" || preloaded) return;
+  const observeCover = (player: HTMLSpanElement) => {
+    if (visible || started || !src) return;
     return observeIntersection(
       player,
       (entry) => {
-        if (entry.isIntersecting) setPreloadedSrc(src);
+        if (entry.isIntersecting) setVisible(true);
       },
       { rootMargin: "200px" },
     );
   };
 
+  const start = (url: string) => {
+    setPlaybackSource({ src: url, revision });
+    setWaiting(true);
+    setFailedSrc(null);
+  };
+
   const retry = async () => {
     if (retrying) return;
     setRetrying(true);
-    const result = await settlePromise(async () => {
-      await onRetry?.();
-    });
+    const result = await settlePromise(async () => onRetry?.());
     if (AsyncResult.isSuccess(result)) {
-      setPlaybackSource(null);
-      setFailedSrc(null);
-      setLoadAttempt((current) => current + 1);
-    } else {
-      setFailedSrc(src);
+      const fresh = result.value;
+      const fragment = latestSrc?.match(/#.*$/)?.[0] ?? "";
+      if (typeof fresh === "string") start(fresh + fragment);
+      else if (latestSrc) start(latestSrc);
     }
     setRetrying(false);
   };
 
   const player = (
     <span
-      ref={observePreload}
+      ref={observeCover}
       className={cn("relative inline-block align-middle", className)}
       style={style}
       data-markdown-copy={copyMarkdown}
@@ -165,60 +166,105 @@ export function MediaVideoPlayer({
             <OpenMediaLink originalUrl={originalUrl} src={latestSrc ?? src} fileName={label} />
           </span>
         </span>
-      ) : src !== null && !failed ? (
+      ) : started && src ? (
         <video
-          key={loadAttempt}
           ref={attachVideo}
           src={src}
+          poster={preview?.poster}
           aria-label={label || gt`Video preview`}
-          aria-hidden={onOpen ? true : undefined}
-          autoPlay={onOpen ? false : autoPlay}
-          controls={!onOpen}
-          muted={onOpen ? true : undefined}
+          autoPlay
+          controls
           playsInline
-          preload={preload === "metadata" || preloaded ? "metadata" : "none"}
           className={cn(
-            "aspect-video max-h-full w-full bg-black object-contain",
-            onOpen && "pointer-events-none",
+            "block aspect-video max-h-full w-full bg-black object-contain",
             videoClassName,
           )}
           style={style}
-          onLoadedMetadata={(event) => {
-            prepareVideoFirstFrame(event.currentTarget);
-            if (sourceRevision !== null) setPlaybackSource({ src, revision: sourceRevision });
-          }}
           onPlay={() => {
             setPlaying(true);
-            setPlaybackSource({ src, revision: sourceRevision });
+            if (!playbackSource) setPlaybackSource({ src, revision });
           }}
-          onPause={() => setPlaying(false)}
+          onWaiting={() => setWaiting(true)}
+          onCanPlay={() => setWaiting(false)}
+          onPlaying={() => setWaiting(false)}
+          onPause={() => {
+            setPlaying(false);
+            setWaiting(false);
+          }}
           onEnded={() => setPlaying(false)}
           onError={() => {
             setPlaying(false);
-            setPlaybackSource(null);
-            if (latestSrc === null || src === latestSrc) setFailedSrc(src);
+            setWaiting(false);
+            if (playbackSource && playbackSource.revision !== revision) {
+              setPlaybackSource(null);
+            } else if (latestSrc && src !== latestSrc) start(latestSrc);
+            else {
+              setPlaybackSource(null);
+              setFailedSrc(src);
+            }
           }}
         />
       ) : (
-        <span
-          role="status"
-          aria-label={failed ? gt`Video preview unavailable` : gt`Loading video`}
-          className={cn("block aspect-video w-full rounded-lg bg-muted/60", stateClassName)}
-          style={style}
-        />
-      )}
-      {onOpen ? (
         <button
           type="button"
-          aria-label={label ? gt`Play ${{ name: label }}` : gt`Play video`}
-          onClick={onOpen}
-          className="absolute inset-0 flex cursor-pointer items-center justify-center rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          aria-label={
+            !src && !onOpen
+              ? gt`Loading video`
+              : label
+                ? gt`Play ${{ name: label }}`
+                : gt`Play video`
+          }
+          disabled={!src && !onOpen}
+          onClick={() => {
+            if (onOpen) onOpen();
+            else if (src) start(src);
+          }}
+          className={cn(
+            "group/video relative grid aspect-video max-h-full w-full cursor-pointer place-items-center overflow-hidden rounded-lg bg-muted text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-default",
+            videoClassName,
+            onOpen ? "size-full" : "aspect-video w-full",
+            stateClassName,
+            preview?.poster && "bg-black",
+          )}
+          style={style}
         >
-          <span className="flex size-8 items-center justify-center rounded-full bg-black/50 text-white">
-            <PlayIcon aria-hidden className="size-4 fill-current" />
+          <video
+            aria-label={label || gt`Video preview`}
+            aria-hidden
+            poster={preview?.poster}
+            playsInline
+            preload="none"
+            className="pointer-events-none absolute inset-0 size-full object-contain"
+          />
+          <span
+            className={cn(
+              "relative flex size-11 items-center justify-center rounded-full shadow-md ring-1 transition-transform ease-disclosure motion-safe:group-hover/video:scale-105 motion-safe:group-active/video:scale-95 motion-reduce:transition-none",
+              preview?.poster
+                ? "bg-black/55 text-white ring-white/35"
+                : "bg-message-action text-message-action-foreground ring-border/40",
+            )}
+          >
+            {!src && !onOpen ? (
+              <Spinner size="md" aria-hidden />
+            ) : (
+              <PlayIcon aria-hidden className="ml-0.5 size-5 fill-current" />
+            )}
           </span>
+          {preview && preview.duration > 0 && (
+            <span
+              dir="ltr"
+              className="absolute right-2 bottom-2 rounded-md bg-black/70 px-1.5 py-0.5 text-2xs leading-4 font-semibold text-white tabular-nums"
+            >
+              {mediaTime(preview.duration)}
+            </span>
+          )}
         </button>
-      ) : null}
+      )}
+      {started && waiting && !failed && (
+        <span className="pointer-events-none absolute top-1/2 left-1/2 flex size-10 -translate-1/2 items-center justify-center rounded-full bg-black/60 text-white">
+          <Spinner size="lg" />
+        </span>
+      )}
     </span>
   );
   return actionsSource ? <MediaActions source={actionsSource}>{player}</MediaActions> : player;

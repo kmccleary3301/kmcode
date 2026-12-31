@@ -39,7 +39,10 @@ export const PullRequestMarkdownContext = createContext<{
 export const PullRequestMarkdownPanelContext =
   createContext<ScopedThreadRef>(PULL_REQUESTS_PANEL_REF);
 
-const pullRequestMediaKind = makePullRequestMediaKindAtom((url, options) => fetch(url, options));
+// Extensionless host attachments need a content type, without downloading a video to identify it.
+const pullRequestMediaKind = makePullRequestMediaKindAtom((url, options) =>
+  fetch(url, { ...options, method: "HEAD" }),
+);
 
 function PullRequestHostMedia({
   environmentId,

@@ -40,13 +40,17 @@ const noVideoThumbnail = Atom.make(AsyncResult.initial<VideoThumbnail | null>())
 export function VideoThumbnailImage(props: {
   readonly cacheKey: string;
   readonly source: string | DraftComposerFileAttachment | null;
+  readonly poster?: string;
+  readonly onSize?: (size: { width: number; height: number }) => void;
   readonly contentFit?: "cover" | "contain";
 }) {
   const { cacheKey, source } = props;
   // Extraction starts only while the screen is focused; leaving it skips queued loads.
   const isFocused = useIsFocused();
+  // Only the local draft may open a native player to extract artwork before Play.
+  const local = typeof source !== "string" || /^(file|content):/i.test(source);
   const loaded = useAtomValue(
-    source && isFocused ? videoThumbnailAtom({ cacheKey, source }) : noVideoThumbnail,
+    source && local && isFocused ? videoThumbnailAtom({ cacheKey, source }) : noVideoThumbnail,
   );
   const thumbnail =
     (loaded._tag === "Success" ? loaded.value : null) ?? cachedVideoThumbnail(cacheKey);
@@ -57,7 +61,8 @@ export function VideoThumbnailImage(props: {
   return (
     <Image
       onLayout={() => setLaidOut(true)}
-      source={laidOut ? thumbnail : null}
+      source={laidOut ? (props.poster ?? thumbnail) : null}
+      onLoad={({ source: { width, height } }) => props.onSize?.({ width, height })}
       style={StyleSheet.absoluteFill}
       contentFit={props.contentFit ?? "cover"}
       recyclingKey={cacheKey}

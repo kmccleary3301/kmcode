@@ -521,7 +521,6 @@ function WorkspaceVideoPreview(props: {
         sourceFailed={assetUrl._tag === "Failure"}
         label={props.name}
         revision={revision}
-        preload="metadata"
         className="flex h-full min-h-0 w-full max-w-5xl items-center justify-center"
         videoClassName="aspect-auto max-h-full w-auto max-w-full"
         onRetry={refreshAssetUrl}
@@ -560,7 +559,6 @@ function WorkspaceAudioPreview(props: {
     props.workspaceMutationId ?? undefined,
   );
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
   const revision = fileRevision ?? props.workspaceMutationId;
   const revisionSuffix =
@@ -568,26 +566,18 @@ function WorkspaceAudioPreview(props: {
       ? ""
       : `${assetUrl._tag === "Success" && assetUrl.url.includes("?") ? "&" : "?"}${fileRevision !== undefined ? "file" : "workspace"}-revision=${encodeURIComponent(revision)}`;
   const url = assetUrl._tag === "Success" ? `${assetUrl.url}${revisionSuffix}` : null;
-  if (assetUrl._tag === "Failure" || (url !== null && failedUrl === url)) {
+  if (assetUrl._tag === "Failure") {
     return (
       <FileSurfaceFailure
         message={gt`Unable to load audio.`}
         onRetry={() => {
-          setFailedUrl(null);
           void refreshAssetUrl().catch(() => undefined);
         }}
       />
     );
   }
   if (url === null) return <FileSurfaceLoading />;
-  return (
-    <AudioPreview
-      src={url}
-      name={props.name}
-      revision={revision}
-      onError={() => setFailedUrl(url)}
-    />
-  );
+  return <AudioPreview src={url} name={props.name} revision={revision} onRetry={refreshAssetUrl} />;
 }
 
 function WorkspaceDocumentPreview(props: {

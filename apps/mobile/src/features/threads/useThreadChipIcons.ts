@@ -104,7 +104,11 @@ const EMPTY_THREAD_CHIP_ICONS_ATOM = Atom.make(EMPTY_THREAD_CHIP_ICONS).pipe(
 );
 
 const threadChipIconAtom = Atom.family(
-  (chip: { readonly scheme: FaviconColorScheme; readonly target: ThreadChipTarget }) =>
+  (chip: {
+    readonly scheme: FaviconColorScheme;
+    readonly fontFamily: string;
+    readonly target: ThreadChipTarget;
+  }) =>
     Atom.make((get) => {
       const { target } = chip;
       const link = target.link ? parseThreadLinkHref(target.href) : null;
@@ -112,21 +116,23 @@ const threadChipIconAtom = Atom.family(
         (link ? resolveThreadLink(get, link, target.environmentId) : null) ??
         scopeThreadRef(target.environmentId, target.threadId);
       const icon = get(threadProjectChipIconAtom(ref));
-      return icon && readProjectChipImage(get, icon, chip.scheme);
+      return icon && readProjectChipImage(get, icon, chip.scheme, chip.fontFamily);
     }).pipe(Atom.withLabel("mobile-thread-chip-icon")),
 );
 
 const threadChipIconsAtom = Atom.family(
   ({
     scheme,
+    fontFamily,
     targets,
   }: {
     readonly scheme: FaviconColorScheme;
+    readonly fontFamily: string;
     readonly targets: ReadonlyArray<ThreadChipTarget>;
   }) => {
     // Every link's answer reruns the read below, so it only collects what each link resolved.
     const chips = targets.map(
-      (target) => [target.href, threadChipIconAtom({ scheme, target })] as const,
+      (target) => [target.href, threadChipIconAtom({ scheme, fontFamily, target })] as const,
     );
     return Atom.make((get) => {
       const icons = new Map<string, string>();
@@ -144,11 +150,11 @@ export function useThreadChipIcons(
   markdown: string,
   records?: ReadonlyArray<ComposerContextRecord>,
 ): ReadonlyMap<string, string> {
-  const { themeAppearance } = useAppearancePreferences();
+  const { themeAppearance, fontFamilies } = useAppearancePreferences();
   const targets = threadChipTargets(environmentId, markdown, records);
   return useAtomValue(
     targets.length === 0
       ? EMPTY_THREAD_CHIP_ICONS_ATOM
-      : threadChipIconsAtom({ scheme: themeAppearance, targets }),
+      : threadChipIconsAtom({ scheme: themeAppearance, fontFamily: fontFamilies.bold, targets }),
   );
 }

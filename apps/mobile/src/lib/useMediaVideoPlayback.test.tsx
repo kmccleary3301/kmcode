@@ -99,7 +99,10 @@ vi.mock("../state/mediaActions", () => ({
   useMediaActions: () => ({ actions: [], sharing: false }),
 }));
 vi.mock("../state/assets", () => ({
-  useAssetUrlState: () => ({ _tag: "Success", url: "https://media.example/clip.mp4" }),
+  useAssetUrlState: () => ({
+    _tag: "Success",
+    url: "https://media.example/api/assets/signed/clip.mp4",
+  }),
   useRefreshAssetUrl: () => mocks.refresh,
 }));
 vi.mock("./localAttachmentPreview", () => ({ loadLocalAttachmentPreview: vi.fn() }));
@@ -160,8 +163,11 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
   mocks.appState = "active";
   mocks.players = [];
   mocks.appStateListeners.clear();
-  mocks.refresh.mockReset().mockResolvedValue("https://media.example/clip.mp4");
+  mocks.refresh.mockReset().mockResolvedValue("https://media.example/api/assets/signed/clip.mp4");
   mocks.replace.mockReset().mockResolvedValue();
+  const fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () => new Response(null, { status: 404 }));
   mocks.thumbnail.mockReset().mockResolvedValue(null);
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -170,6 +176,7 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
   const registry = AtomRegistry.make();
   const environmentId = EnvironmentId.make("test");
   return {
+    fetch,
     render(visible = true) {
       if (kind === "files") mocks.focused = visible;
       act(() =>
@@ -179,7 +186,7 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
               <MediaVideoPlayer
                 name="clip.mp4"
                 thumbnailKey="workspace-video:test"
-                uri="https://media.example/clip.mp4"
+                uri="https://media.example/api/assets/signed/clip.mp4"
                 fitToVideo
                 visible={visible}
                 resolvePlaybackUri={mocks.refresh}
@@ -238,9 +245,29 @@ function setup(kind: "thread" | "PR" | "files", compact = false) {
     [Symbol.dispose]() {
       act(() => root.unmount());
       registry.dispose();
+      fetch.mockRestore();
     },
   };
 }
+
+it.each(["thread", "files", "PR"] as const)(
+  "uses only signed preview metadata for %s video until Play, even without a poster",
+  async (kind) => {
+    using screen = setup(kind);
+    screen.render(false);
+    expect(screen.fetch).not.toHaveBeenCalled();
+    await act(async () => screen.render());
+    expect(screen.fetch.mock.calls.map(([url]) => String(url))).toEqual([
+      "https://media.example/api/media-preview/signed/clip.mp4?kind=video",
+    ]);
+    expect(mocks.thumbnail).not.toHaveBeenCalled();
+    expect(mocks.players).toHaveLength(0);
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    const player = await screen.open();
+    expect(player.replaceAsync).toHaveBeenCalledOnce();
+    expect(player.playing).toBe(true);
+  },
+);
 
 it.each(["thread"] as const)(
   "retains the %s player and position while hidden and requires deliberate resume",

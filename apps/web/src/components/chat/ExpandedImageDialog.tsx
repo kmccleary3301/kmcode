@@ -119,7 +119,6 @@ function ExpandedVideo({ item }: { readonly item: ExpandedImageItem }) {
       label={item.name}
       sourceFailed={assetUrl._tag === "Failure"}
       originalUrl={item.originalUrl}
-      preload="metadata"
       autoPlay={item.autoPlay ?? true}
       className="block max-h-[var(--media-height)] max-w-[var(--media-width)] text-center"
       videoClassName="aspect-auto max-h-[var(--media-height)] w-auto max-w-[var(--media-width)] rounded-lg border border-border/70 shadow-2xl"

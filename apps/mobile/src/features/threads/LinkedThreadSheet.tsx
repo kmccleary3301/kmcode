@@ -48,6 +48,8 @@ import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import type { LinkedThreadRouteParams } from "./linkedThreadRoute";
 import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
+import { ThreadWebSearchDetail } from "./ThreadWebSearchDetail";
+import { webSearchDetail } from "./webSearchDetail";
 import { CommandOutputNotice } from "./thread-command-output";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
@@ -114,6 +116,7 @@ function ActivityRow(props: {
           : fetched.data
             ? gt`Output is no longer available.`
             : gt`Loading output…`;
+  const search = open ? webSearchDetail(shownItem, output) : null;
   return (
     <View>
       <Pressable
@@ -130,14 +133,18 @@ function ActivityRow(props: {
           {activity.toolLike ? workEntryRowLabel(activity.workEntry, open, m) : activity.summary}
         </Text>
       </Pressable>
-      {body ? (
+      {search ? (
+        <View className="mt-1 rounded-lg bg-subtle p-2">
+          <ThreadWebSearchDetail search={search} />
+        </View>
+      ) : body ? (
         <View className="mt-1 rounded-lg bg-subtle p-2">
           <Text selectable className="font-mono text-xs text-foreground-muted">
             {body}
           </Text>
         </View>
       ) : null}
-      {output ? (
+      {!search && output ? (
         <View className="mt-1 rounded-lg bg-subtle p-2">
           <Text selectable className="font-mono text-xs text-foreground-muted">
             {output}

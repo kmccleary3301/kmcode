@@ -546,7 +546,7 @@ describe("local send handoff", () => {
     sends.leave();
   });
 
-  it("holds a whole first packet only for its other half, without holding a stream", async () => {
+  it("holds a long first packet for its other half but shows brief replies and streams immediately", async () => {
     vi.useFakeTimers();
     const sends = new SendPresentation();
     const first = answer("first");
@@ -556,6 +556,8 @@ describe("local send handoff", () => {
     const stream = { ...packet, message: { ...packet.message, streaming: true } };
     const pair = [...opening, packet, { ...packet, id: "second" }];
     sends.begin("send", undefined);
+    const brief = [...opening, { ...packet, message: { ...packet.message, text: "Done." } }, wait];
+    expect(sends.present(brief, "a", "b", "c", work.runId)).toBe(brief);
     expect(sends.present(single, "a", "b", "c", work.runId)).toEqual([...opening, wait]);
     expect(sends.present(pair, "a", "b", "c", work.runId)).toBe(pair);
     await vi.advanceTimersByTimeAsync(120);
@@ -629,10 +631,14 @@ describe("local send handoff", () => {
     const visible = (rows: Parameters<SendPresentation["present"]>[0]) =>
       sends.present(rows, "working", "sending", "uncertain", null, work.runId);
     expect(visible([sent]).at(-1)).toMatchObject({ type: "thinking", label: "working" });
+    const heading = { ...work, workingSince: "2026-12-25T01:00:00Z" };
+    const working = [sent, heading, wait];
+    sends.committed(working);
+    expect(visible([sent])).toEqual(working);
     const answered = [sent, answer("reply")];
     expect(visible(answered)).toBe(answered);
     await vi.advanceTimersByTimeAsync(2999);
-    expect(visible([sent])).toHaveLength(2);
+    expect(visible([sent])).toEqual(working);
     await vi.advanceTimersByTimeAsync(1);
     expect(visible([sent])).toEqual([sent]);
     sends.leave();

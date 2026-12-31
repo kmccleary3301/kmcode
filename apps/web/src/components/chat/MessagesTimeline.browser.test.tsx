@@ -696,6 +696,11 @@ it("shows native IRC attribution, background job details and a quiet warning", a
   await using screen = await renderTimeline(
     [
       notice("irc", "Ready to review", { irc: { from: "Reviewer", to: "Author" } }),
+      notice(
+        "incoming",
+        "<irc>\nIncoming IRC message from agent `PhoneParity`:\n\nChecked the layout.\n\nThe `input` is aligned.\n</irc>",
+        { level: "warning" },
+      ),
       notice("job", "Finished", {
         jobCompletion: {
           jobId: "task-17",
@@ -713,6 +718,16 @@ it("shows native IRC attribution, background job details and a quiet warning", a
     .element(screen.getByRole("group", { name: "IRC message from Reviewer to Author" }))
     .toBeVisible();
   expect(screen.text()).toContain("Ready to review");
+  const incoming = screen.getByRole("button", { name: /PhoneParity.*Checked the layout/ });
+  await expect.element(incoming).toHaveAttribute("aria-expanded", "false");
+  incoming.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(incoming).toHaveAttribute("aria-expanded", "true");
+  await expect.element(screen.getByText("input", { exact: true })).toBeVisible();
+  expect(screen.text()).not.toContain("<irc>");
+  expect(screen.text()).not.toContain("Incoming IRC");
+  await userEvent.keyboard(" ");
+  await expect.element(incoming).toHaveAttribute("aria-expanded", "false");
   expect(screen.text()).toContain("task-17");
   expect(screen.text()).not.toContain("Build package");
   await click(screen.button("Show background job details"));
@@ -2544,62 +2559,47 @@ describe("MessagesTimeline attachments", () => {
     }
   });
 
-  it.each(["loadedmetadata"])(
-    "plays audio with unknown duration after %s and updates the total later",
-    async (readyEvent) => {
-      const onOpen = vi.fn();
-      const preview = (failed = false) => (
-        <AudioPreview
-          compact
-          src="data:audio/webm;base64,"
-          name="recording.webm"
-          failed={failed}
-          onOpen={onOpen}
-        />
-      );
-      await using screen = await renderElement(<div dir="rtl">{preview()}</div>);
-      const audio = screen.container.querySelector("audio")!;
-      const duration = vi.spyOn(audio, "duration", "get").mockReturnValue(Infinity);
-      const play = vi.spyOn(audio, "play").mockResolvedValue();
-      expect(screen.button("Loading recording.webm")).toHaveProperty("disabled", true);
-      await act(() => audio.dispatchEvent(new Event(readyEvent)));
-      expect(screen.button("Play recording.webm")).toHaveProperty("disabled", false);
-      expect(screen.text()).toContain("0:00");
-      expect(screen.text()).not.toContain("/");
-      await click(screen.button("Play recording.webm"));
-      expect(play).toHaveBeenCalledOnce();
-      await act(() => {
-        vi.spyOn(audio, "currentTime", "get").mockReturnValue(3);
-        audio.dispatchEvent(new Event("play"));
-        audio.dispatchEvent(new Event("timeupdate"));
-      });
-      expect(screen.button("Pause recording.webm")).toHaveProperty("disabled", false);
-      expect(screen.text()).toContain("0:03");
-      const progress = screen.container.querySelector<HTMLElement>("span[aria-hidden]")!;
-      expect(progress.style.width).toBe("0%");
-      await act(() => {
-        duration.mockReturnValue(10);
-        audio.dispatchEvent(new Event("durationchange"));
-      });
-      expect(screen.text()).toContain("0:03 / 0:10");
-      expect(
-        getComputedStyle(screen.container.querySelector("audio")!.previousElementSibling!)
-          .direction,
-      ).toBe("ltr");
-      expect(progress.style.width).toBe("30%");
-      await act(() => {
-        duration.mockReturnValue(NaN);
-        audio.dispatchEvent(new Event("durationchange"));
-      });
-      expect(screen.text()).not.toContain("/");
-      expect(progress.style.width).toBe("0%");
-      expect(screen.button("Pause recording.webm")).toHaveProperty("disabled", false);
-      await screen.rerender(preview(true));
-      expect(screen.text()).toContain("Unavailable");
-      await click(screen.button("Audio unavailable. Open recording.webm"));
-      expect(onOpen).toHaveBeenCalledOnce();
-    },
-  );
+  it("plays audio with unknown duration and enables seeking once the total is known", async () => {
+    const onOpen = vi.fn();
+    await using screen = await renderElement(
+      <div dir="rtl">
+        <AudioPreview compact src="/recording.webm" name="recording.webm" onOpen={onOpen} />
+      </div>,
+    );
+    const audio = screen.container.querySelector("audio")!;
+    const rail = screen.container.querySelector('input[type="range"]')!;
+    using duration = vi.spyOn(audio, "duration", "get").mockReturnValue(Infinity);
+    using play = vi.spyOn(audio, "play").mockResolvedValue();
+    expect(audio.hasAttribute("src")).toBe(false);
+    expect(rail).toHaveProperty("disabled", true);
+    await click(screen.button("Play recording.webm"));
+    expect(play).toHaveBeenCalledOnce();
+    await act(() => {
+      vi.spyOn(audio, "currentTime", "get").mockReturnValue(3);
+      audio.dispatchEvent(new Event("play"));
+      audio.dispatchEvent(new Event("timeupdate"));
+    });
+    expect(screen.button("Pause recording.webm")).toHaveProperty("disabled", false);
+    expect(screen.text()).toContain("0:03");
+    await act(() => {
+      duration.mockReturnValue(10);
+      audio.dispatchEvent(new Event("durationchange"));
+    });
+    expect(screen.text()).toContain("−0:07");
+    expect(getComputedStyle(rail).direction).toBe("ltr");
+    expect(rail).toHaveProperty("disabled", false);
+    expect(rail).toHaveProperty("value", "3");
+    await act(() => {
+      duration.mockReturnValue(NaN);
+      audio.dispatchEvent(new Event("durationchange"));
+    });
+    expect(rail).toHaveProperty("disabled", true);
+    expect(screen.button("Pause recording.webm")).toHaveProperty("disabled", false);
+    await act(() => audio.dispatchEvent(new Event("error")));
+    expect(screen.text()).toContain("Audio unavailable");
+    await click(screen.button("Preview recording.webm"));
+    expect(onOpen).toHaveBeenCalledOnce();
+  });
 
   it.each(["pause"])("unpins audio after %s", async (event) => {
     const NativeObserver = IntersectionObserver;

@@ -42,6 +42,7 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { useFileContextMenu } from "~/fileContextMenu";
 import { cn } from "~/lib/utils";
 
+import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { localFileUrl } from "./archiveImageUrl";
 import { BinaryFilePreview } from "./BinaryFilePreview";
@@ -105,17 +106,6 @@ function renderedToggleLabel(
     return rendered ? resolve(msg("Show markdown source")) : resolve(msg("Show rendered markdown"));
   if (mode === "table") return rendered ? resolve(msg("Show source")) : resolve(msg("Show table"));
   return rendered ? resolve(msg("Show HTML source")) : resolve(msg("Show rendered page"));
-}
-
-// Removing a video leaves its download open. React can reattach the ref in the same commit.
-function cancelDetachedVideo(video: HTMLVideoElement | null) {
-  if (!video) return;
-  return () =>
-    queueMicrotask(() => {
-      if (video.isConnected) return;
-      video.removeAttribute("src");
-      video.load();
-    });
 }
 
 export function AttachmentFilePreview(props: {
@@ -465,17 +455,15 @@ export function AttachmentFilePreview(props: {
       }
     />
   ) : kind === "audio" && browserCanPlayAudio(props) ? (
-    <AudioPreview src={url} name={props.name} onError={() => setError(gt`Unable to load audio.`)} />
+    <AudioPreview src={url} name={props.name} onRetry={props.file ? undefined : refresh} />
   ) : kind === "video" ? (
-    <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
-      <video
-        ref={cancelDetachedVideo}
-        controls
-        playsInline
+    <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
+      <MediaVideoPlayer
         src={url}
-        aria-label={props.name}
-        className="max-h-full max-w-full"
-        onError={() => setError(gt`Unable to load video.`)}
+        label={props.name}
+        className="flex h-full min-h-0 w-full max-w-5xl items-center justify-center"
+        videoClassName="aspect-auto max-h-full w-auto max-w-full"
+        onRetry={props.file ? undefined : refresh}
       />
     </div>
   ) : kind === "image" ? (

@@ -21,6 +21,8 @@ import {
   type MediaReference,
 } from "./mediaReference.ts";
 
+export { loadMediaPreview } from "@t3tools/shared/mediaPreview";
+
 export type MediaSourceResource = Extract<AssetResource, { readonly _tag: "media-file" }>;
 
 export type ResolvedMediaSource = {

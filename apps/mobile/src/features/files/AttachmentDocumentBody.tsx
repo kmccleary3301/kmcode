@@ -59,7 +59,7 @@ export function AttachmentDocumentBody(props: {
     | "retry"
     | "revision"
   > &
-    Partial<Pick<ReturnType<typeof useAttachmentDocument>, "loadEvents">>;
+    Partial<Pick<ReturnType<typeof useAttachmentDocument>, "loadEvents" | "resolvePlaybackUri">>;
   readonly name: string;
   readonly environmentId: EnvironmentId | null;
   readonly onCite?: ((text: string) => boolean) | undefined;
@@ -135,6 +135,7 @@ export function AttachmentDocumentBody(props: {
         uri={document.uri}
         environmentId={props.environmentId}
         onRetry={document.retry}
+        resolvePlaybackUri={document.resolvePlaybackUri}
       />
     );
   }

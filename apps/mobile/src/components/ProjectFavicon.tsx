@@ -171,9 +171,9 @@ export function ProjectIconGlyphView(props: {
       <AppText
         allowFontScaling={false}
         numberOfLines={1}
-        className={`font-mono ${colors.text}`}
+        adjustsFontSizeToFit
+        className={`font-t3-bold ${colors.text}`}
         style={{
-          fontWeight: "700",
           fontSize: size * (countGlyphs(glyph.text) === 1 ? 0.6 : 0.515625),
           lineHeight: size,
           textAlign: "center",

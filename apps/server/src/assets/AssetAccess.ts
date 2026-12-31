@@ -1033,9 +1033,11 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
 export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   token: string,
   relativePath: string,
+  purpose: "asset" | "media-preview" = "asset",
 ) {
-  const [encodedPayload, signature] = token.split(".");
-  if (!encodedPayload || !signature) return null;
+  const [encodedPayload, signature, extra] = token.split(".");
+  if (!encodedPayload || !signature || (purpose === "media-preview" && extra !== undefined))
+    return null;
 
   const signer = yield* AssetSigner.AssetSigner;
   const verified = yield* signer.verify(encodedPayload, signature).pipe(
@@ -1047,6 +1049,15 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   const claims = decodeClaims(encodedPayload);
   if (!claims || claims.expiresAt <= (yield* Clock.currentTimeMillis)) return null;
 
+  // Other grants can resolve a subtree or load an external resource.
+  if (
+    purpose === "media-preview" &&
+    claims.kind !== "media-file-exact" &&
+    claims.kind !== "attachment"
+  ) {
+    return null;
+  }
+
   if (claims.kind === "attachment") {
     const config = yield* ServerConfig.ServerConfig;
     const attachmentPath = resolveAttachmentPathById({
@@ -1054,6 +1065,11 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       attachmentId: claims.attachmentId,
     });
     if (!attachmentPath) return null;
+    if (purpose === "media-preview") {
+      const path = yield* Path.Path;
+      if (decodeRelativePath(relativePath) !== (claims.fileName ?? path.basename(attachmentPath)))
+        return null;
+    }
     const fileSystem = yield* FileSystem.FileSystem;
     const info = yield* ProjectFaviconResolver.optionOnNotFound(
       fileSystem.stat(attachmentPath),

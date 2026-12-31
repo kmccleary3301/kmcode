@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 // Keep just the peaks through the draft → pending → uploaded handoff, never the audio.
 const peaks = new Map<string, number[]>();
-export const waveformBars = Array.from({ length: 36 }, (_, i) => String(i));
+const waveformBars = Array.from({ length: 36 }, (_, i) => String(i));
 
 export function recordingFile(wav: Uint8Array<ArrayBuffer>) {
   const name = `recording-${Date.now()}.wav`;
@@ -36,41 +36,32 @@ export function useVoiceSource(
 ) {
   const cached = peaks.get(name);
   const [preview, setPreview] = useState<{
-    source: File | string;
+    file: File;
     url: string;
-    peaks: number[];
+    peaks: number[] | undefined;
   } | null>(null);
-  const source = file ?? src;
-  const stream = typeof source === "string" && (cached !== undefined || (duration ?? 0) > 60);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the local playback URL and aborts history reads on unmount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The draft owns a local playback URL until upload or removal.
   useEffect(() => {
-    if (duration == null || !source || stream) return;
-    const controller = new AbortController();
-    let url: string | undefined;
-    async function load(input: File | string) {
-      const blob =
-        typeof input === "string"
-          ? await fetch(input, { signal: controller.signal }).then((response) => {
-              if (!response.ok) throw new Error("Audio unavailable");
-              return response.blob();
-            })
-          : input;
-      const values = cached ?? recordingPeaks(await blob.arrayBuffer());
-      if (controller.signal.aborted) return;
-      url = URL.createObjectURL(blob);
-      setPreview({ source: input, url, peaks: values });
+    if (duration == null || !file) return;
+    const url = URL.createObjectURL(file);
+    // oxlint-disable-next-line react/set-state-in-effect -- Publish the URL only after the file is mounted.
+    setPreview({ file, url, peaks: cached });
+    let disposed = false;
+    if (!cached) {
+      void file.arrayBuffer().then(
+        (buffer) => {
+          if (!disposed) setPreview({ file, url, peaks: recordingPeaks(buffer) });
+        },
+        () => undefined,
+      );
     }
-    void load(source).catch(() => {
-      if (!controller.signal.aborted && typeof source === "string")
-        setPreview({ source, url: source, peaks: [] });
-    });
     return () => {
-      controller.abort();
-      if (url) URL.revokeObjectURL(url);
+      disposed = true;
+      URL.revokeObjectURL(url);
     };
-  }, [cached, duration, source, stream]);
+  }, [cached, duration, file]);
 
-  if (preview && preview.source === source) return preview;
-  return { url: duration == null || stream ? src : undefined, peaks: cached };
+  if (file && preview?.file === file) return preview;
+  return { url: src, peaks: cached };
 }

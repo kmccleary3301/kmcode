@@ -27,8 +27,9 @@ import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { useState, type ComponentProps, type ReactNode } from "react";
-import { I18nManager, Platform, useWindowDimensions, View } from "react-native";
+import { I18nManager, Platform, StyleSheet, useWindowDimensions, View } from "react-native";
 
+import { EdgeFadeScroll } from "../../components/ui/EdgeFadeScroll";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
@@ -570,9 +571,11 @@ function AgentDetail({
     modelSelection: agent.modelSelection,
     provider,
   });
+  const { fontScale } = useWindowDimensions();
   const lines = agentDetailLines(agent).filter(
     (line) => line.trim() !== shown || line.length > SHOWN_WHOLE,
   );
+  const split = lines.length > 1 && lines[0] === agent.prompt && lines.at(-1) === agent.result;
   return (
     <>
       {load && !full ? (
@@ -582,20 +585,43 @@ function AgentDetail({
             : gt`Loading output…`}
         </Text>
       ) : null}
-      {lines.map((line) => (
-        <Text
-          key={line === agent.prompt ? "prompt" : line === agent.progress ? "progress" : "result"}
-          selectable
-          className={cn(
-            "text-xs text-foreground-secondary",
-            state === "failed" &&
-              line === (agent.result || agent.progress) &&
-              "text-danger-foreground",
-          )}
-        >
-          {line}
-        </Text>
-      ))}
+      {lines.map((line) => {
+        const task = line === agent.prompt;
+        const key = task ? "prompt" : line === agent.progress ? "progress" : "result";
+        const text = (
+          <Text
+            key={key}
+            selectable
+            className={cn(
+              "text-xs text-foreground-secondary",
+              state === "failed" &&
+                line === (agent.result || agent.progress) &&
+                "text-danger-foreground",
+            )}
+          >
+            {line}
+          </Text>
+        );
+        if (split && task) {
+          return (
+            <EdgeFadeScroll key={key} directionalLockEnabled style={{ maxHeight: 112 * fontScale }}>
+              {text}
+            </EdgeFadeScroll>
+          );
+        }
+        if (split && line === agent.result) {
+          return (
+            <View
+              key={key}
+              className="mt-0.5 border-border-subtle pt-2"
+              style={{ borderTopWidth: StyleSheet.hairlineWidth }}
+            >
+              {text}
+            </View>
+          );
+        }
+        return text;
+      })}
       <Text selectable className="text-2xs text-foreground-muted tabular-nums">
         {[
           agentStateLabel(state, messages),

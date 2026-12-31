@@ -16,7 +16,7 @@ export function FoldedMessageCard(props: {
   summary: string;
   automation?: boolean;
   titled?: boolean;
-  width: number;
+  width?: number;
   expanded: boolean;
   onToggle: () => void;
   children: ReactNode;
@@ -28,7 +28,7 @@ export function FoldedMessageCard(props: {
   return (
     <View
       className="overflow-hidden rounded-[14px] border border-border bg-card/70"
-      style={{ width: Math.min(props.width, 560) }}
+      style={{ width: props.width ?? "100%", maxWidth: 560 }}
     >
       <RowPressable
         accessibilityRole="button"
@@ -74,7 +74,11 @@ export function FoldedMessageCard(props: {
       </RowPressable>
       <TranscriptBody open={props.expanded}>
         <View
-          style={{ paddingStart: props.width < 480 ? 12 : 44, paddingEnd: 12, paddingBottom: 6 }}
+          style={{
+            paddingStart: (props.width ?? 0) < 480 ? 12 : 44,
+            paddingEnd: 12,
+            paddingBottom: 6,
+          }}
         >
           {props.children}
           {props.footer}

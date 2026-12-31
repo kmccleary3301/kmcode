@@ -1,6 +1,8 @@
 import { useGT } from "gt-react-native";
 import { Platform, Pressable, View, type StyleProp, type ViewStyle } from "react-native";
 
+import { useIsFocused } from "@react-navigation/native";
+import { mediaTime, useMediaPreview } from "../lib/useMediaPreview";
 import { cn } from "../lib/cn";
 import type { DraftComposerFileAttachment } from "../lib/composerImages";
 import { useMediaActions } from "../state/mediaActions";
@@ -24,6 +26,16 @@ export function VideoAttachmentTile(props: {
 }) {
   const gt = useGT();
   const mediaActions = useMediaActions(props.disabled ? undefined : props.actionsSource);
+  const focused = useIsFocused();
+  const preview = useMediaPreview(
+    focused &&
+      props.actionsSource &&
+      "resource" in props.actionsSource &&
+      typeof props.thumbnailSource === "string"
+      ? props.thumbnailSource
+      : null,
+    "video",
+  );
   const hasActions = mediaActions.actions.length > 0;
   return (
     <PresentationSource
@@ -55,7 +67,11 @@ export function VideoAttachmentTile(props: {
           className={cn("items-center justify-center overflow-hidden bg-black/80", props.className)}
           style={props.style}
         >
-          <VideoThumbnailImage cacheKey={props.sourceIdentifier} source={props.thumbnailSource} />
+          <VideoThumbnailImage
+            cacheKey={props.sourceIdentifier}
+            source={props.thumbnailSource}
+            poster={preview?.poster}
+          />
           <View
             className={cn(
               "items-center justify-center rounded-full bg-black/45",
@@ -63,17 +79,22 @@ export function VideoAttachmentTile(props: {
             )}
           >
             <SymbolView
-              name="play"
+              name="play.fill"
               size={props.compact ? 15 : 24}
               tintColor="#ffffff"
               type="monochrome"
             />
           </View>
           {!props.compact ? (
-            <View className="absolute inset-x-0 bottom-0 bg-black/55 px-2 py-1.5">
-              <AppText className="text-center text-xs text-white" numberOfLines={1}>
+            <View className="absolute inset-x-0 bottom-0 flex-row items-center gap-2 bg-black/55 px-2 py-1.5">
+              <AppText className="min-w-0 flex-1 text-center text-xs text-white" numberOfLines={1}>
                 {props.name}
               </AppText>
+              {preview && preview.duration > 0 ? (
+                <AppText className="text-xs tabular-nums text-white">
+                  {mediaTime(preview.duration)}
+                </AppText>
+              ) : null}
             </View>
           ) : null}
         </Pressable>

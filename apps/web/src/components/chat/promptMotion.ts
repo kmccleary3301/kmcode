@@ -1,5 +1,13 @@
 import { useLayoutEffect, type RefObject } from "react";
-import { ADJUST_MS, DISCLOSURE_EASING, FEEDBACK_MS, motionPreference } from "~/lib/motion";
+import {
+  ADJUST_MS,
+  DISCLOSURE_EASING,
+  FEEDBACK_MS,
+  MOVE_EASING,
+  MOVE_MS,
+  carryFrom,
+  motionPreference,
+} from "~/lib/motion";
 import {
   carryTranscript,
   FOLLOW_PROMPT,
@@ -26,6 +34,7 @@ import { FOLDED_HEIGHT_REM } from "./useTallEnoughToFold";
 import { matchWords, offsetBox, placeWords, type Box, type PlacedWord } from "./promptWords";
 
 const editorSelector = ".composer-tiptap.ProseMirror";
+const BUBBLE = "[data-user-message-bubble], [data-queued-message-bubble]";
 const TEXT = ".user-message-markdown, [data-queued-message-text]";
 const FURNITURE =
   'pre, hr, blockquote, table, input, img, video, audio, button, [data-user-message-fade="true"]';
@@ -38,6 +47,8 @@ const WAIT_MS = 600;
 const PROMOTE_WAIT_MS = 15_000;
 const COMPILE_MS = 120;
 const ONE_LINE_PX = 32;
+/** Leave the last tenth of the eased path for landing instead of accelerating a late correction. */
+const LANDING_FRACTION = 0.1;
 
 /** A copy that shows the same thing but is nothing to the app: no focus, tests, or lookups by ID. */
 function bareCopy(source: HTMLElement) {
@@ -274,6 +285,7 @@ function fly(
   // The way out keeps its shape and goes where the edge of the glass goes. What it holds stays.
   let panes: HTMLElement[] = [];
   // What the layer and the well hold travels in these, so one correction moves all of it.
+  let drift: HTMLElement[] = [];
   let carriers: HTMLElement[] = [];
   let bend = { from: { x: 0, y: 0 }, to: { x: 0, y: 0 } };
   let travel: Animation | undefined;
@@ -331,7 +343,8 @@ function fly(
     };
     panes = [layer, well].map(hold);
     const held = panes.map(hold);
-    carriers = held.map(hold);
+    drift = held.map(hold);
+    carriers = drift.map(hold);
     if (draft) {
       Object.assign(draft.node.style, { left: `${source.left}px`, top: `${source.top}px` });
       carriers[1]!.append(draft.node);
@@ -454,9 +467,7 @@ function fly(
       return;
     }
     if (!layer || !well) return;
-    const bubble = destination.querySelector<HTMLElement>(
-      "[data-user-message-bubble], [data-queued-message-bubble]",
-    );
+    const bubble = destination.querySelector<HTMLElement>(BUBBLE);
     const text = bubble?.querySelector<HTMLElement>(TEXT);
     if (!bubble || bubble.closest('[data-transcript-style="terminal"]')) return finish();
     const pending = bubble.querySelector<HTMLElement>("[data-markdown-pending]");
@@ -503,7 +514,26 @@ function fly(
     // Several lines cross the whole field on their way out.
     if (!draft || draft.text.bottom - draft.text.top <= ONE_LINE_PX)
       view.setTimeout(clearHint, HINT_MS);
-    travel.finished.then(cancel, cancel);
+    travel.finished.then(() => {
+      if (abort.signal.aborted) return;
+      // A last measurement can arrive too late to bend the flight. Let the real row
+      // carry the remaining distance from the exact point the copy reached.
+      const target = destination?.querySelector(BUBBLE);
+      if (target?.isConnected && destination?.matches(selector)) {
+        const next = target.getBoundingClientRect();
+        const offset = cut.getBoundingClientRect();
+        const x = box.left + offset.left - next.left;
+        const y = box.top + offset.top - next.top;
+        if (Math.abs(x) + Math.abs(y) >= 0.5 && motionPreference(destination) === "full")
+          carryFrom(
+            destination,
+            { translate: `${x}px ${y}px` },
+            { translate: "0px 0px" },
+            { duration: MOVE_MS, easing: MOVE_EASING },
+          );
+      }
+      finish();
+    }, cancel);
   };
   // Without a flight the list still goes to a sent card only once the server took it.
   const land = () => {
@@ -520,6 +550,12 @@ function fly(
       if (destination) delete destination.dataset.promptLanding;
       const row = canvas.querySelector<HTMLElement>(selector);
       if (!row) {
+        // The virtual list can recycle the landing cell between two commits. Once
+        // airborne, the copy has its own end time and can wait for a replacement.
+        if (travel) {
+          destination = null;
+          return;
+        }
         if (destination) return finish();
         if (item && !moving && !item.isConnected) return land();
         if (moving && (item ? !item.isConnected : editor?.textContent !== typed)) lift();
@@ -532,17 +568,16 @@ function fly(
       row.dataset.promptLanding = "";
       lift();
     }
-    rows?.track(travel);
+    const driftY = rows?.track(travel, drift) ?? 0;
     if (!travel || !place || !layer || !well) return;
-    const next = destination
-      .querySelector("[data-user-message-bubble], [data-queued-message-bubble]")
-      ?.getBoundingClientRect();
-    if (!next) return finish();
-    const to = { x: next.left - place.left, y: next.top - place.top };
+    const next = destination.querySelector(BUBBLE)?.getBoundingClientRect();
+    if (!next) return;
+    const to = { x: next.left - place.left, y: next.top - place.top - driftY };
     if (Math.abs(to.x - bend.to.x) + Math.abs(to.y - bend.to.y) < 0.5) return;
     // The list can refine its estimate after the flight began. What is left of the way bends to
     // the new place on the same clock, from where everything is now.
-    const left = Math.max(0.01, unfinished(travel));
+    const left = unfinished(travel);
+    if (left < LANDING_FRACTION) return;
     const start = (axis: "x" | "y") =>
       to[axis] + ((bend.from[axis] - bend.to[axis]) * left + bend.to[axis] - to[axis]) / left;
     bend = { from: { x: start("x"), y: start("y") }, to };

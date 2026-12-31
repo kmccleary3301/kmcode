@@ -24,6 +24,8 @@ import { resolveT3McpToolId } from "@t3tools/mobile-shared/t3McpToolPresentation
 import { replaceThreadLinks, threadLinkCandidates } from "@t3tools/mobile-shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 
+export { readIrcNotice } from "@t3tools/shared/toolActivity";
+
 const MAX_TEXT_BLOCK_DEPTH = 4;
 
 /** Thread-targeted steps can share the read row's title and navigation. */

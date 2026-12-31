@@ -308,7 +308,6 @@ function UserVideoAttachment({
         file.previewUrl === undefined && resource !== null && assetUrl._tag === "Failure"
       }
       label={file.name}
-      preload="visible"
       onOpen={() => {
         const preview = buildAttachmentVideoPreview(ctx.activeThreadEnvironmentId, file);
         if (preview) ctx.onImageExpand(preview);
@@ -1069,6 +1068,7 @@ function UserTimelineRow({
               key={file.id}
               name={file.name}
               voiceDuration={voiceMessageDuration(file)}
+              src={file.previewUrl}
               variant={audioOnly ? "bubble" : "chip"}
               environmentId={ctx.activeThreadEnvironmentId}
               resource={

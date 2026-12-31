@@ -121,6 +121,14 @@ export const isReply = (
 ): row is Extract<ThreadFeedRow, { type: "message" }> =>
   row?.type === "message" && row.message.role === "assistant";
 
+// A brief answer can fit entirely inside the wait-to-reply transition.
+export function isBriefReply(row: ThreadFeedRow | undefined) {
+  if (!isReply(row) || row.message.attachments.length > 0) return false;
+  if (row.message.text.length > 80) return false;
+  const text = row.message.text.trim();
+  return text.length > 0 && !text.includes("\n");
+}
+
 export function adjacentAssistantReply(rows: readonly ThreadFeedRow[], index: number) {
   const row = rows[index];
   if (!isReply(row)) return false;

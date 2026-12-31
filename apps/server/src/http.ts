@@ -57,6 +57,7 @@ import { OtlpTracer, OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "./config.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
+import * as MediaPreview from "./assets/MediaPreview.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
 import {
@@ -835,6 +836,36 @@ export const layerAssetRoute = HttpRouter.add(
   }),
   SIGNED_URL_ROUTE_OPTIONS,
 );
+
+const MEDIA_PREVIEW_PREFIX = "/api/media-preview/";
+
+export const layerMediaPreviewRoute = Layer.unwrap(
+  Effect.gen(function* () {
+    const previews = yield* MediaPreview.MediaPreview;
+    return HttpRouter.add(
+      "GET",
+      `${MEDIA_PREVIEW_PREFIX}*`,
+      Effect.gen(function* () {
+        const url = Option.getOrUndefined(requestUrl(yield* HttpServerRequest.HttpServerRequest));
+        const kind = url?.searchParams.get("kind");
+        const [token, name, extra] =
+          url?.pathname.slice(MEDIA_PREVIEW_PREFIX.length).split("/") ?? [];
+        const preview =
+          token && name && extra === undefined && (kind === "audio" || kind === "video")
+            ? yield* previews.read(token, name, kind)
+            : null;
+        const headers = {
+          "cache-control": "private, no-store",
+          "x-content-type-options": "nosniff",
+        };
+        return preview
+          ? HttpServerResponse.jsonUnsafe(preview, { headers })
+          : HttpServerResponse.empty({ status: 404, headers });
+      }),
+      SIGNED_URL_ROUTE_OPTIONS,
+    );
+  }),
+).pipe(Layer.provide(MediaPreview.layer));
 
 export const layerAttachmentUploadRoute = HttpRouter.add(
   "POST",

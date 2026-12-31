@@ -48,7 +48,8 @@
   button {
     color: inherit;
   }
-  :focus-visible {
+  /* Framed fields draw focus around the whole control and give their buttons a separate ring. */
+  :focus-visible:not(:where(.field-focus :is(input, textarea, [data-slot="button"]))) {
     outline: 2px solid var(--kmt-foreground);
     outline-offset: 2px;
   }

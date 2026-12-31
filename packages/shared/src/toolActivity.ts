@@ -24,6 +24,53 @@ function asTrimmedString(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+// OMP delivers the rendered irc:incoming prompt as a system notice.
+// Only unwrap a whole envelope so diagnostics can still quote messages.
+export function readIrcNotice(notice: {
+  readonly message: string;
+  readonly level?: string | undefined;
+  readonly irc?: unknown;
+  readonly mcpSignIn?: unknown;
+  readonly nativeTerminalFallback?: unknown;
+  readonly jobCompletion?: unknown;
+}) {
+  if (
+    notice.mcpSignIn ||
+    notice.nativeTerminalFallback ||
+    notice.jobCompletion ||
+    notice.level === "error"
+  ) {
+    return null;
+  }
+  const metadata = asRecord(notice.irc);
+  const to = asTrimmedString(metadata?.to);
+  const text = notice.message.trim();
+  const header =
+    /^<irc>\s*Incoming IRC message from agent `([^`\r\n]+)`(?: \(replying to [^\r\n]+\))?:/u.exec(
+      text,
+    );
+  if (!header || !text.endsWith("</irc>")) {
+    const from = asTrimmedString(metadata?.from);
+    return from && to ? { from, to, body: notice.message } : null;
+  }
+
+  const from = header[1]!.trim();
+  let body = text.slice(header[0].length, -"</irc>".length).trim();
+  if (!from || body.includes("</irc>")) return null;
+  const send = '`hub` tool (`op: "send"`, `to: "' + from + '"`)';
+  // oxlint-disable-next-line t3code/no-em-dash-copy -- Matches the literal footer in OMP's irc-incoming prompt.
+  const reply = `If a response is expected, reply with the ${send} — you may finish your current step first. Nobody replies on your behalf.`;
+  const automatic = `You are mid-task, so a side-channel auto-reply was generated from your context and delivered to \`${from}\` on your behalf (recorded after this message). Follow up with the ${send} only if that auto-reply needs correcting.`;
+  const footer = body.endsWith(reply) ? reply : body.endsWith(automatic) ? automatic : null;
+  if (footer) {
+    body = body.slice(0, -footer.length).trimEnd();
+    const interrupt =
+      "An agent sent this while you were waiting or working. Any active interruptible wait was stopped early so you can read it now.";
+    if (body.endsWith(interrupt)) body = body.slice(0, -interrupt.length).trimEnd();
+  }
+  return body ? { from, to, body } : null;
+}
+
 export function claudeSkillInvocation(
   toolName: string | null | undefined,
   input: unknown,

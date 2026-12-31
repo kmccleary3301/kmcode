@@ -31,12 +31,14 @@ import {
 } from "@t3tools/client-runtime/user-message";
 import {
   isJsonToolText,
+  readIrcNotice,
   stepThreadTarget,
   toolCallLines,
   turnItemDetailRevision,
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import {
+  foldedMessageSummary,
   formatItemFullDetail,
   formatLiveThoughtPreview,
   isContextCompactionActivityGroup,
@@ -1741,6 +1743,59 @@ const WorkRow = memo(function WorkRow(props: {
   const mcpSignIn = useMcpSignIn(threadRef.environmentId, item);
   const openAgentThread = useOpenAgentThread();
   if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
+  const irc = item.type === "system_notice" ? readIrcNotice(item) : null;
+  if (irc) {
+    const summary = foldedMessageSummary(irc.body);
+    return (
+      <View style={getTimelineThemeStyles(theme).userBubble}>
+        <Pressable
+          layout={AUTOMATION_HEADER_LAYOUT}
+          accessibilityTitle={
+            expanded
+              ? m(msg`Hide details for ${{ title: irc.from }}`)
+              : m(msg`Show details for ${{ title: irc.from }}`)
+          }
+          onPress={() => toggleRow(row.id, row.groupStandIn?.groupId)}
+        >
+          <Icon name="bubble.left" size={14} color={theme.userBubbleForegroundMuted} />
+          <Text
+            fontSize={14}
+            fontWeight="medium"
+            color={theme.userBubbleForeground}
+            numberOfLines={1}
+            layout={{ maxWidth: "45%" }}
+          >
+            {irc.from}
+          </Text>
+          <Text
+            fontSize={14}
+            color={theme.userBubbleForegroundMuted}
+            numberOfLines={1}
+            layout={FLEX_ONE_MIN_ZERO}
+          >
+            {expanded ? "" : summary}
+          </Text>
+          <Chevron expanded={expanded} collapsed="down" size={11} />
+        </Pressable>
+        {expanded ? (
+          <View layout={AUTOMATION_BODY_LAYOUT}>
+            <MessageMarkdown
+              threadRef={threadRef}
+              workspaceRoot={workspaceRoot}
+              text={irc.body}
+              variant="userBubble"
+            />
+            <View layout={AUTOMATION_META_LAYOUT}>
+              <Text fontSize={12} color={theme.userBubbleForegroundMuted} layout={FLEX_ONE}>
+                {formatMessageTime(row.createdAt)}
+              </Text>
+              <CopyButton text={irc.body} size={44} />
+            </View>
+          </View>
+        ) : null}
+      </View>
+    );
+  }
   const workEntry =
     liveReasoningText !== null && liveReasoningText !== row.workEntry.detail
       ? { ...row.workEntry, detail: liveReasoningText }

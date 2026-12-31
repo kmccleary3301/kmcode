@@ -1,4 +1,3 @@
-import type { ProjectIconColor } from "@t3tools/contracts/project";
 import {
   resolveSvgColorScheme,
   type FaviconColorScheme,
@@ -25,10 +24,12 @@ import {
 
 const TILE_SIZE = 48;
 
+type Monogram = Extract<ProjectIconGlyph, { kind: "monogram" }> & { readonly fontFamily: string };
+type TileGlyph = Extract<ProjectIconGlyph, { kind: "emoji" }> | Monogram;
 type TileSource =
-  | ProjectIconGlyph
+  | TileGlyph
   | { readonly kind: "svg"; readonly uri: string; readonly scheme: FaviconColorScheme };
-type TileContent = ProjectIconGlyph | { readonly kind: "svg"; readonly ast: JsxAST };
+type TileContent = TileGlyph | { readonly kind: "svg"; readonly ast: JsxAST };
 
 interface PendingTile {
   readonly key: number;
@@ -109,10 +110,15 @@ export function readProjectChipImage(
   read: <A>(atom: Atom.Atom<A>) => A,
   icon: ProjectChipIcon,
   scheme: FaviconColorScheme,
+  fontFamily: string,
 ): string | null {
   if (icon.kind === "favicon" && !icon.uri.startsWith(SVG_DATA_URL_PREFIX)) return icon.uri;
   const image = tileImageAtom(
-    icon.kind === "favicon" ? { kind: "svg", uri: icon.uri, scheme } : icon,
+    icon.kind === "favicon"
+      ? { kind: "svg", uri: icon.uri, scheme }
+      : icon.kind === "monogram"
+        ? { ...icon, fontFamily }
+        : icon,
   );
   return AsyncResult.getOrElse(read(image), () => null);
 }
@@ -184,20 +190,20 @@ function GlyphCapture(props: { readonly tile: PendingTile }) {
   );
 }
 
-function GlyphTile(props: { readonly glyph: ProjectIconGlyph }) {
+function GlyphTile(props: { readonly glyph: TileGlyph }) {
   return props.glyph.kind === "emoji" ? (
     <Text x={TILE_SIZE / 2} y={TILE_SIZE * 0.8} textAnchor="middle" fontSize={TILE_SIZE * 0.8}>
       {props.glyph.emoji}
     </Text>
   ) : (
-    <MonogramTile text={props.glyph.text} color={props.glyph.color} />
+    <MonogramTile {...props.glyph} />
   );
 }
 
-function MonogramTile(props: { readonly text: string; readonly color: ProjectIconColor }) {
+function MonogramTile(props: Monogram) {
   const classNames = projectIconColorClassNames(props.color);
   const background = useResolveClassNames(classNames.background);
-  const foreground = useResolveClassNames(`font-mono ${classNames.text}`);
+  const foreground = useResolveClassNames(classNames.text);
   const fontSize = TILE_SIZE * (countGlyphs(props.text) === 1 ? 0.6 : 0.515625);
   return (
     <>
@@ -212,7 +218,7 @@ function MonogramTile(props: { readonly text: string; readonly color: ProjectIco
         y={TILE_SIZE / 2 + fontSize * 0.36}
         textAnchor="middle"
         fill={String(foreground.color)}
-        fontFamily={typeof foreground.fontFamily === "string" ? foreground.fontFamily : undefined}
+        fontFamily={props.fontFamily}
         fontWeight="700"
         fontSize={fontSize}
       >

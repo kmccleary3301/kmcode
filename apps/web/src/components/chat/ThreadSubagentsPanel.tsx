@@ -114,6 +114,7 @@ import {
   formatNativeDuration,
   formatSubagentLiveText,
 } from "./subagentHookFormat";
+import { SubagentResult, SubagentTask } from "./SubagentActivityDetails";
 import {
   mergeSubagentTranscriptPage,
   selectSubagentTranscriptDisplay,
@@ -498,11 +499,7 @@ function PanelSubagentDetails(props: {
       <div className="minimal-agent-details">
         <ActivityDisclosurePanel open instant>
           <div className="minimal-agent-details-content">
-            {task ? (
-              <div ref={observeScrollFade} data-subagent-task className="subagent-details-task">
-                <ChatMarkdown text={task} cwd={undefined} parseRawHtml={false} />
-              </div>
-            ) : null}
+            {task ? <SubagentTask text={task} /> : null}
             {liveText ? (
               <div
                 data-subagent-live-content={props.liveContent?.kind}
@@ -528,14 +525,7 @@ function PanelSubagentDetails(props: {
               </p>
             ) : null}
             {result ? (
-              <div data-subagent-result="">
-                <ChatMarkdown
-                  text={result}
-                  cwd={undefined}
-                  parseRawHtml={false}
-                  className={props.failed ? "text-destructive" : "text-muted-foreground"}
-                />
-              </div>
+              <SubagentResult text={result} failed={props.failed} hasTask={!!task} />
             ) : null}
             {metadata || threadId ? (
               <div className="minimal-agent-details-footer">

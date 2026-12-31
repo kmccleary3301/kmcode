@@ -1,7 +1,8 @@
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
-import { use, useEffect, useRef, useState } from "react";
+import { use, useState } from "react";
 
-import { useAssetUrlState } from "~/assets/assetUrls";
+import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
+import { observeIntersection } from "~/lib/observeIntersection";
 
 import { WorkspaceMutationIdContext } from "../chat/ChatMarkdownMedia";
 
@@ -15,18 +16,17 @@ export function InlineAudioPreview(props: {
   readonly voiceDuration?: number | null;
   readonly file?: File | null;
   readonly onRemove?: (() => void) | undefined;
-  readonly src?: string;
+  readonly src?: string | undefined;
   readonly copyMarkdown?: string;
   readonly onOpen?: (() => void) | undefined;
   readonly variant?: "chip" | "bubble";
   readonly workspaceMutationId?: string | null | undefined;
 }) {
-  const container = useRef<HTMLSpanElement>(null);
-  const [visible, setVisible] = useState(false);
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const [visible, setVisible] = useState(typeof IntersectionObserver === "undefined");
   const threadWorkspaceMutationId = use(WorkspaceMutationIdContext);
   const workspaceMutationId = props.workspaceMutationId ?? threadWorkspaceMutationId;
   const resource = props.resource;
+  const refresh = useAssetUrlRefresh(props.environmentId ?? null, resource ?? null);
   const asset = useAssetUrlState(
     visible ? (props.environmentId ?? null) : null,
     visible ? (resource ?? null) : null,
@@ -50,27 +50,20 @@ export function InlineAudioPreview(props: {
         ? asset.url
         : `${asset.url}${asset.url.includes("?") ? "&" : "?"}file-revision=${encodeURIComponent(fileRevision)}`;
   const source = useVoiceSource(props.name, props.voiceDuration, props.file, src);
-  const failed = asset._tag === "Failure" || (source.url !== undefined && failedSrc === source.url);
+  const failed = asset._tag === "Failure" && !source.url;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- IntersectionObserver defers loading the audio until the element scrolls into view
-  useEffect(() => {
-    const element = container.current;
-    if (!element) return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        setVisible(true);
-        observer.disconnect();
-      }
+  const observe = (element: HTMLSpanElement) => {
+    if (visible) return;
+    return observeIntersection(element, (entry) => {
+      if (entry.isIntersecting) setVisible(true);
     });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
+  };
 
   return (
     <span
-      ref={container}
+      ref={observe}
       data-markdown-copy={props.copyMarkdown}
-      className={props.voiceDuration ? "inline-flex max-w-full" : undefined}
+      className="inline-flex max-w-full align-middle"
     >
       <AudioPreview
         compact
@@ -89,8 +82,7 @@ export function InlineAudioPreview(props: {
         }
         failed={failed}
         onOpen={props.onOpen}
-        onRetry={() => setFailedSrc(null)}
-        onError={() => setFailedSrc(source.url ?? null)}
+        onRetry={resource ? refresh : undefined}
       />
     </span>
   );

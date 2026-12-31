@@ -134,7 +134,8 @@ import {
   ThreadSearchPullRequestNumber,
 } from "../ThreadStatusIndicators";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
-import { useThreadShell } from "../../state/entities";
+import { useReopenedRemoteTasks, useThreadShell } from "../../state/entities";
+import { useThreadPopout } from "../../threadPopoutStore";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
@@ -1754,7 +1755,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     />
   );
   const activityTime = <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />;
-  const runningSubagents = thread.runningSubagentCount ?? 0;
+  // Reopened tasks on linked machines are known only to an open chat. Share its
+  // detail subscription without starting one for each row in the sidebar.
+  const popout = useThreadPopout(threadRef);
+  const reopened = useReopenedRemoteTasks(
+    !props.preview && (props.isRouteThread || popout) ? threadRef : null,
+  );
+  const runningSubagents = (thread.runningSubagentCount ?? 0) + reopened.size;
   const subagentsLabel = gt`${plural(
     { count: runningSubagents },
     {

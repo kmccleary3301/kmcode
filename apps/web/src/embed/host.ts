@@ -28,8 +28,8 @@ export interface EmbedHost extends EmbedElements {
   readonly rootOf: (doc: Document) => HTMLElement;
   /** Gives the app's window listeners a key before the page's own. */
   readonly handleKey: (event: Event) => void;
-  /** Gives the app its places. Until then the page shows transcripts alone. */
-  readonly settle: (places: EmbedPlaces) => void;
+  /** Gives the app its places, and returns what takes them back. Without them the page shows transcripts alone. */
+  readonly settle: (places: EmbedPlaces) => () => void;
   readonly hasApp: () => boolean;
   /** Lets go of the page's window, for a start that failed. */
   readonly dispose: () => void;
@@ -79,7 +79,8 @@ const isCapture = (options?: boolean | AddEventListenerOptions) =>
 
 export function createEmbedHost(root: HTMLElement, popups: HTMLElement): EmbedHost {
   const nowhere = document.createElement("div");
-  const elements = { root, popups, sidebar: nowhere, main: nowhere, settings: nowhere };
+  const unplaced: EmbedPlaces = { sidebar: nowhere, main: nowhere, settings: nowhere };
+  const elements = { root, popups, ...unplaced };
   const heard = new WeakMap<EventTarget, KeyListener[]>();
   const life = new AbortController();
   const { signal } = life;
@@ -129,7 +130,9 @@ export function createEmbedHost(root: HTMLElement, popups: HTMLElement): EmbedHo
     };
     heard.set(target, [...(heard.get(target) ?? []), { type, listener, capture, gate }]);
     until?.addEventListener("abort", stop, { once: true });
-    if (!waitsForPage(target, capture)) return target.addEventListener(type, gate, capture);
+    if (!waitsForPage(target, capture)) {
+      return target.addEventListener(type, gate, { capture, signal });
+    }
     if (pageTypes.has(type)) return;
     pageTypes.add(type);
     window.addEventListener(type, handleKey, { signal });
@@ -146,7 +149,10 @@ export function createEmbedHost(root: HTMLElement, popups: HTMLElement): EmbedHo
     unlisten,
     handleKey,
     rootOf: (doc: Document) => (doc === document ? root : doc.documentElement),
-    settle: (places: EmbedPlaces) => void Object.assign(elements, places),
+    settle: (places: EmbedPlaces) => {
+      Object.assign(elements, places);
+      return () => void Object.assign(elements, unplaced);
+    },
     hasApp: () => elements.main !== nowhere,
     dispose: () => life.abort(),
   });

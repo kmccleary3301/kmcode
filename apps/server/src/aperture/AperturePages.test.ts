@@ -67,6 +67,20 @@ describe("AperturePages", () => {
       }).pipe(Effect.provide(AperturePages.layer)),
   );
 
+  it.effect("ends an ask the page heard before it reconnected", () =>
+    Effect.gen(function* () {
+      const pages = yield* AperturePages.AperturePages;
+      const scope = yield* Effect.scope;
+      yield* openPage("laptop-page", scope, false);
+      yield* pages.wrote(THREAD, "laptop-page");
+      const waiting = yield* refused(pages).pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* openPage("laptop-page", scope);
+      expect(yield* Fiber.join(waiting)).toContain("did not answer");
+      expect(yield* pages.ask(THREAD, READ)).toBe("laptop-page");
+    }).pipe(Effect.provide(AperturePages.layer)),
+  );
+
   it.effect("says so when a page never answers", () =>
     Effect.gen(function* () {
       const pages = yield* AperturePages.AperturePages;

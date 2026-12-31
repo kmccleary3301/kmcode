@@ -132,9 +132,14 @@ let mounted: Promise<EmbeddedApp> | undefined;
 export function mount(options: EmbedOptions): Promise<EmbeddedApp> {
   const { sidebar, main, settings } = options;
   mounted ??= withPage({ sidebar, main, settings }, async ({ host, styled }) => {
-    host.settle({ sidebar, main, settings });
     const [app] = await Promise.all([import("./start"), styled]);
-    return app.startEmbeddedApp(host, options);
+    const leave = host.settle({ sidebar, main, settings });
+    try {
+      return await app.startEmbeddedApp(host, options);
+    } catch (error) {
+      leave();
+      throw error;
+    }
   }).catch((error: unknown) => {
     mounted = undefined;
     throw error;

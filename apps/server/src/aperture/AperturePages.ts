@@ -22,9 +22,9 @@ interface OpenPage {
   readonly waiting: Map<string, Deferred.Deferred<string, AperturePageUnavailable>>;
 }
 
-const NO_PAGE = new AperturePageUnavailable({
+export const NO_PAGE = new AperturePageUnavailable({
   message:
-    "No Aperture page is open for this thread. Only the page the user's last message was sent from can be seen or changed, and it is closed, or they wrote from somewhere else.",
+    "No Aperture page is open for this thread. Only the page the user's last message was sent from can be seen or changed. It is closed, they wrote from somewhere else, or something other than the user has written to this thread since.",
 });
 
 const NO_ANSWER = new AperturePageUnavailable({
@@ -76,6 +76,12 @@ export const layer = Layer.sync(AperturePages, () => {
             asks: yield* Queue.unbounded<AperturePageAsk>(),
             waiting: new Map(),
           };
+          // Asks the page heard before it reconnected can no longer be answered.
+          yield* Effect.forEach(
+            pages.get(pageId)?.waiting.values() ?? [],
+            (answer) => Deferred.fail(answer, NO_ANSWER),
+            { discard: true },
+          );
           yield* Effect.acquireRelease(
             Effect.sync(() => pages.set(pageId, page)),
             () => close(pageId, page),

@@ -3,6 +3,7 @@ import {
   OrchestratorMcpFailure,
   type AperturePageCall,
   type ApertureProjectRef,
+  type OrchestrationV2ThreadShell,
   type ThreadId,
 } from "@t3tools/contracts";
 import { parseApertureProjectRef } from "@t3tools/shared/agentTools";
@@ -148,12 +149,29 @@ const PageChangeAnswer = Schema.Union([
 /** A page's state is small. Anything larger is not one, and would fill the agent's context. */
 const PAGE_ANSWER_MAX_CHARS = 100_000;
 
+/** A schedule, a wake or another agent may write to a thread too. None of them moves the user's page. */
+const userWroteLast = (
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    "latestUserMessageAt" | "latestUserAuthoredMessageAt"
+  > | null,
+) => {
+  const authored = thread?.latestUserAuthoredMessageAt;
+  const latest = thread?.latestUserMessageAt;
+  return !!authored && !!latest && DateTime.isGreaterThanOrEqualTo(authored, latest);
+};
+
 const askPage = Effect.fn("ApertureHandlers.askPage")(
   <A, I>(toolName: string, call: AperturePageCall, schema: Schema.Codec<A, I>) =>
     Effect.gen(function* () {
       yield* readEnabledApertureSettings;
       const threadId = yield* callerThreadId(toolName);
       const pages = yield* AperturePages.AperturePages;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const thread = yield* threads
+        .getThreadShell(threadId)
+        .pipe(Effect.mapError(() => failure("The calling thread could not be read.")));
+      if (!userWroteLast(thread)) return yield* failure(AperturePages.NO_PAGE.message);
       const result = yield* pages
         .ask(threadId, call)
         .pipe(Effect.mapError((error) => failure(error.message)));

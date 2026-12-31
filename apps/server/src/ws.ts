@@ -2880,7 +2880,11 @@ export const layerWsRpc = (
             // Before the run starts, which may ask for the page at once.
             Effect.andThen(
               command.type === "message.dispatch"
-                ? aperturePages.wrote(command.threadId, aperturePageId)
+                ? aperturePages.wrote(
+                    command.threadId,
+                    // Sent on by the reader, but a guest's words.
+                    command.guestMessageId === undefined ? aperturePageId : undefined,
+                  )
                 : Effect.void,
             ),
             Effect.andThen(
@@ -4980,8 +4984,9 @@ export const layerWsRpc = (
             ),
           ),
         [WS_METHODS.aperturePageServe]: ({ pageId }) => {
-          aperturePageId = pageId;
-          return aperturePages.serve(pageId);
+          // A page is its own session's, so no other client can answer for it.
+          aperturePageId = `${currentSession.sessionId}:${pageId}`;
+          return aperturePages.serve(aperturePageId);
         },
         [WS_METHODS.aperturePageAnswer]: (answer) =>
           aperturePageId === undefined ? Effect.void : aperturePages.answer(aperturePageId, answer),

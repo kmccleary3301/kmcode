@@ -25,15 +25,17 @@ export function offerPage(offered: EmbedPage | undefined): void {
 
 const pageId = randomUUID();
 
-/** Null when the page failed at it. */
-async function answer(call: AperturePageCall): Promise<unknown> {
-  if (page === undefined) return null;
+/** The page's answer as JSON. Null when it failed at it. */
+async function answer(call: AperturePageCall): Promise<string> {
   try {
-    if (call.type === "read") return { page: page.read(), commands: page.commands() };
-    return await page.run(call.command, call.input);
+    const result =
+      call.type === "read"
+        ? page && { page: page.read(), commands: page.commands() }
+        : await page?.run(call.command, call.input);
+    return JSON.stringify(result ?? null);
   } catch (error) {
     console.error("The page could not do what an agent asked.", error);
-    return null;
+    return "null";
   }
 }
 
@@ -45,9 +47,7 @@ const answering = Atom.family((environmentId: EnvironmentId) =>
       subscribe(WS_METHODS.aperturePageServe, { pageId }).pipe(
         Stream.mapEffect(({ id, call }) =>
           Effect.promise(() => answer(call)).pipe(
-            Effect.flatMap((result) =>
-              request(WS_METHODS.aperturePageAnswer, { id, result: JSON.stringify(result) }),
-            ),
+            Effect.flatMap((result) => request(WS_METHODS.aperturePageAnswer, { id, result })),
             Effect.ignore,
           ),
         ),

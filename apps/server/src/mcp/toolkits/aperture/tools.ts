@@ -253,7 +253,7 @@ export const ApertureAttachTool = Tool.make("aperture_attach", {
   .annotate(Tool.OpenWorld, false);
 
 const PAGE_RULE =
-  "It works on the page the user's last message was sent from, and on no other. If they wrote from somewhere else or closed it, the tool says so: go on without it.";
+  "It works on the page the user's last message was sent from, and on no other. If they closed it, wrote from somewhere else, or were not the last to write to this thread, the tool says so: go on without it.";
 
 export const AperturePageReadTool = Tool.make("aperture_page_read", {
   description: `See what the user has open in Aperture: the page (project, run, sweep, comparison or fleet), how its runs are filtered, sorted and charted, the open tabs and the comparison set. Use it when they say "this run", "these", "here" or "what I'm looking at". Also lists the commands aperture_page_change takes. ${PAGE_RULE}`,

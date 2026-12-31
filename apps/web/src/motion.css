@@ -1,24 +1,5 @@
-/* Transcript motion shared by status-bearing components. One length
- * (--motion-duration, mirrored by MOTION_MS in lib/motion.ts) and one curve
- * (--ease-disclosure) for opening, closing, glides, swaps and rolls, at most
- * 4px of travel. Closing always animates as fully as opening: a close that
- * snaps makes everything below it jump.
- * Components opt in only for changes they saw happen (useChangedSinceMount,
- * live-mount flags), so history and virtualized remounts render still.
- * Reduced motion keeps the fades and drops travel; the blanket rule in
- * index.css zeroes everything else. */
-
+/* Mounts are still. Live changes opt in at the owning surface. */
 @property --glide-fade {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-@property --stick-fade-top {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-@property --stick-fade-bottom {
   syntax: "<length>";
   inherits: false;
   initial-value: 0px;
@@ -29,13 +10,25 @@
 }
 
 /* A status glyph that just changed re-enters in place; keyed per status. */
-.motion-swap {
-  animation: motion-swap-in var(--motion-duration) var(--ease-disclosure);
+.motion-swap,
+.motion-swap-text {
+  animation: motion-swap-in var(--motion-swap-in) var(--ease-appear);
 }
 @keyframes motion-swap-in {
   from {
     opacity: 0;
-    transform: scale(0.9);
+  }
+}
+@keyframes motion-swap-out {
+  to {
+    opacity: 0;
+  }
+}
+/* Gone halfway, and still there for what comes up in its place. */
+@keyframes motion-wait-out {
+  50%,
+  to {
+    opacity: 0;
   }
 }
 
@@ -51,35 +44,22 @@
   justify-content: center;
 }
 .glyph-swap-in {
-  animation: glyph-swap-in var(--motion-duration) var(--ease-disclosure);
+  animation: glyph-swap-in var(--motion-adjust) var(--ease-appear);
 }
 .glyph-swap-out {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  animation: glyph-swap-out 160ms var(--ease-disclosure) forwards;
+  animation: glyph-swap-out var(--motion-adjust) var(--ease-arrive) forwards;
 }
 @keyframes glyph-swap-in {
-  0%,
-  20% {
+  from {
     opacity: 0;
-    transform: scale(0.8);
+    filter: blur(2px);
   }
 }
 @keyframes glyph-swap-out {
   to {
-    opacity: 0;
-    transform: scale(0.8);
-  }
-}
-
-/* Changed text (a header's verb, a count) resolves out of a slight blur
- * rather than zooming: words scaling reads as a pop. */
-.motion-swap-text {
-  animation: motion-swap-text-in var(--motion-duration) var(--ease-disclosure);
-}
-@keyframes motion-swap-text-in {
-  from {
     opacity: 0;
     filter: blur(2px);
   }
@@ -88,42 +68,84 @@
 /* Rows that mount while live rise into place instead of appearing. */
 .motion-enter,
 [data-motion-enter] {
-  animation: motion-enter var(--motion-duration) var(--ease-disclosure);
+  animation: motion-enter var(--motion-arrive) var(--ease-appear);
 }
 @keyframes motion-enter {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(5px);
   }
 }
 
-/* A list row that leaves collapses its own height while it fades, so the rows
- * below close up smoothly instead of jumping when it unmounts. The row's one
- * child clips; spacing between rows belongs inside that child. */
-.motion-row {
-  display: grid;
-  grid-template-rows: 1fr;
-  transition:
-    grid-template-rows var(--motion-duration) var(--ease-disclosure),
-    opacity var(--motion-duration) ease-out;
+/* What stands in for something on its way ("Thinking" after a step, "Loading output…") waits a
+ * moment itself, so steps that run back to back and output that is already here never flash it. */
+[data-waits] {
+  animation: motion-enter var(--motion-arrive) var(--ease-appear) 240ms backwards;
 }
-.motion-row > * {
-  min-height: 0;
-  overflow: hidden;
+/* A model takes longer than a query to answer. */
+[data-timeline-row-kind="thinking"][data-waits] {
+  animation-delay: 400ms;
 }
-.motion-row[data-exiting] {
-  grid-template-rows: 0fr;
-  opacity: 0;
+
+/* A row the transcript took out fades where it was (createRowGlide). Its own arrival
+ * animations would play again when it is put back for that. */
+[data-leaving] :not(.stream-word) {
+  animation: none !important;
+}
+
+[data-leaving] .stream-word {
+  animation-play-state: paused !important;
 }
 
 /* Status-driven text color settles instead of flipping. */
 .motion-tint {
-  transition: color var(--motion-duration) ease;
+  transition: color var(--motion-duration) var(--ease-disclosure);
 }
 
 /* Disclosure chevrons turn on the same curve and length as the panel they open. */
 .motion-chevron {
-  transition: transform var(--motion-duration) var(--ease-disclosure);
+  transition-property: transform, rotate, scale;
+  transition-duration: var(--motion-open);
+  transition-timing-function: var(--ease-disclosure);
+}
+[aria-expanded="false"] .motion-chevron {
+  transition-duration: var(--motion-close);
+}
+[data-instant] > .motion-chevron {
+  transition: none;
+}
+
+/* Comes up from the composer it sits on, and goes back down. Task tabs standing on the bare
+   input lift it clear of their row; on a banner the row already counts toward its place. */
+[data-chat-canvas]:has([data-composer-status-bump-visible="true"]):not(
+    :has([data-composer-banner-surface="attached"])
+  ) {
+  --scroll-pill-lift: -1.625rem;
+}
+.chat-scroll-to-bottom {
+  transform-origin: bottom;
+  translate: 0 var(--scroll-pill-lift, 0px);
+  transition:
+    opacity var(--motion-duration) var(--ease-disclosure),
+    translate var(--motion-duration) var(--ease-disclosure),
+    scale var(--motion-duration) var(--ease-disclosure);
+  &[data-shown="false"] {
+    opacity: 0;
+    translate: 0 calc(8px + var(--scroll-pill-lift, 0px));
+    scale: 0.96;
+    transition-duration: var(--motion-exit);
+  }
+  @starting-style {
+    opacity: 0;
+    translate: 0 calc(8px + var(--scroll-pill-lift, 0px));
+    scale: 0.96;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-scroll-to-bottom {
+    translate: 0 var(--scroll-pill-lift, 0px) !important;
+    scale: none !important;
+  }
 }
 
 /* A finished item is struck through by a line drawn left to right. Initial
@@ -141,7 +163,7 @@
   box-decoration-break: clone;
   transition:
     background-size var(--motion-duration) var(--ease-disclosure),
-    color var(--motion-duration) ease;
+    color var(--motion-duration) var(--ease-disclosure);
 }
 .motion-strike[data-struck] {
   background-size: 100% 1px;
@@ -263,21 +285,21 @@
   }
 }
 
-/* A box gliding taller (useSmoothHeight, an opening disclosure) fades its
- * bottom edge, so new lines come up through the fade; once it lands the fade
- * eases out and the last line settles to full contrast. Animations, not
- * transitions: these boxes already transition their own geometry. */
-[data-glide="grow"],
-[data-glide="settle"] {
+/* A box gliding taller (useSmoothHeight) fades its bottom edge, so new lines come up through the
+ * fade; once it lands the fade eases out and the last line settles to full contrast. Animations,
+ * not transitions: these boxes already transition their own geometry. A disclosure fades all it
+ * holds instead. */
+[data-glide="grow"]:not(.activity-disclosure-panel),
+[data-glide="settle"]:not(.activity-disclosure-panel) {
   -webkit-mask-image: linear-gradient(to bottom, black calc(100% - var(--glide-fade)), transparent);
   mask-image: linear-gradient(to bottom, black calc(100% - var(--glide-fade)), transparent);
 }
 [data-glide="grow"] {
   --glide-fade: var(--motion-fade-size);
-  animation: glide-fade-in var(--motion-duration) ease-out;
+  animation: glide-fade-in var(--motion-duration) var(--ease-disclosure);
 }
 [data-glide="settle"] {
-  animation: glide-fade-out var(--motion-duration) ease-out;
+  animation: glide-fade-out var(--motion-duration) var(--ease-disclosure);
 }
 @keyframes glide-fade-in {
   from {
@@ -290,10 +312,11 @@
   }
 }
 
-/* Live scrollers (useBottomStick): an edge fades while content lies beyond it
- * or the follow roll is still moving. Declared after the glide fade so a
- * scroller's own edges win while it also glides. */
-[data-stick-fade] {
+/* A nested viewport's scroll edges take precedence over its temporary height glide. */
+[data-stick-fade]:not(:focus-visible) {
+  --stick-fade-top: 0px;
+  --stick-fade-bottom: 0px;
+  scroll-padding-block: 1.5rem;
   -webkit-mask-image: linear-gradient(
     to bottom,
     transparent,
@@ -308,36 +331,10 @@
     black calc(100% - var(--stick-fade-bottom)),
     transparent
   );
-  transition:
-    --stick-fade-top var(--motion-duration) ease-out,
-    --stick-fade-bottom var(--motion-duration) ease-out;
-}
-[data-stick-fade~="top"] {
-  --stick-fade-top: var(--motion-fade-size);
-}
-[data-stick-fade~="bottom"] {
-  --stick-fade-bottom: var(--motion-fade-size);
 }
 /* A box mid-glide shows its in-flight content, not a scrollbar flash. */
 [data-bottom-stick-viewport][data-glide="grow"] {
   scrollbar-width: none;
-}
-
-/* Timeline slots (MessagesTimeline's TimelineRowFrame). A live arrival mounts
- * collapsed until its glide takes over; a slot mid-glide or leaving clips to
- * its moving edge; a leaving slot fades as it collapses. */
-.messages-timeline-row-frame[data-arriving] {
-  height: 0;
-}
-.messages-timeline-row-frame[data-arriving],
-.messages-timeline-row-frame[data-glide],
-.messages-timeline-row-frame[data-exiting] {
-  overflow: clip;
-}
-.messages-timeline-row-frame[data-exiting] {
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--motion-duration) var(--ease-disclosure);
 }
 
 .bottom-stick-jump {
@@ -353,24 +350,19 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  [data-waits],
   .motion-swap,
-  .motion-swap-text {
-    animation: none !important;
-  }
+  .motion-swap-text,
   .motion-enter,
-  [data-motion-enter] {
-    animation: none !important;
-  }
+  [data-motion-enter],
   .glyph-swap-in {
-    animation: none !important;
+    animation: motion-fade var(--motion-exit) var(--ease-disclosure) !important;
   }
   .glyph-swap-out {
-    display: none;
+    animation: glyph-fade-out var(--motion-exit) var(--ease-disclosure) forwards !important;
   }
-  .motion-row {
-    transition: none !important;
-  }
-  .messages-timeline-row-frame[data-exiting] {
+  .motion-chevron,
+  .motion-strike {
     transition: none !important;
   }
   .motion-tint {
@@ -388,5 +380,425 @@
 @keyframes glyph-fade-out {
   to {
     opacity: 0;
+  }
+}
+
+/* Base UI owns presence, origin, focus restoration and the instant path between triggers. */
+:is(
+  [data-slot="menu-popup"],
+  [data-slot="select-popup"],
+  [data-slot="combobox-popup"],
+  [data-slot="autocomplete-popup"],
+  [data-slot="popover-popup"],
+  [data-slot="preview-card-popup"],
+  [data-slot="tooltip-popup"],
+  [data-slot="toast-popup"]
+):not([data-instant]) {
+  transition:
+    opacity var(--motion-adjust) var(--ease-disclosure),
+    scale var(--motion-adjust) var(--ease-disclosure);
+
+  &:is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
+    scale: 0.98;
+  }
+  &[data-ending-style] {
+    transition-duration: var(--motion-exit);
+  }
+}
+
+/* Opened by a key many times a day, so it is there at once and only its edge settles. */
+[data-slot="command-dialog-popup"] {
+  transition-duration: 200ms;
+  &[data-starting-style] {
+    scale: 0.97;
+  }
+  &[data-ending-style] {
+    scale: 0.98;
+    transition-duration: 120ms;
+  }
+}
+[data-slot="command-dialog-backdrop"][data-ending-style] {
+  transition-duration: 120ms;
+}
+
+[data-slot="collapsible-panel"]:not([data-instant]) {
+  transition-timing-function: var(--ease-disclosure);
+  &[data-ending-style] {
+    transition-duration: var(--motion-adjust);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(
+    [data-slot$="-popup"],
+    [data-slot="dialog-backdrop"],
+    [data-slot="sheet-backdrop"],
+    [data-t3-part="toast"]
+  ):not([data-instant], [data-slot="command-dialog-popup"]) {
+    transition: opacity var(--motion-exit) var(--ease-disclosure) !important;
+    scale: none !important;
+  }
+  [data-t3-part="toast"],
+  [data-slot="sheet-popup"] {
+    translate: none !important;
+  }
+}
+
+[data-slot="composer-host"]::after,
+[data-slot="composer-host"]::before,
+[data-slot="composer-shell"]::before {
+  transform-origin: bottom;
+}
+
+/* Take at most 14px out of the two-line minimum, inside the 16px scroll dead band.
+   Preserve the normal line height, caret inset, wrapping and scrollable draft. */
+[data-scroll-collapsed] [data-testid="composer-editor"] {
+  min-height: max(1lh + --spacing(2), round(up, 2lh + --spacing(2) - 14px, 1px));
+}
+
+/* Only while the card resizes, divide its glass at a straight stretch of the side.
+   The upper part slides behind that cut. Both pairs of corners keep their radius. */
+[data-composer-edge] {
+  display: none;
+}
+[data-slot="composer-shell"]:has([data-composer-resizing])::before,
+[data-slot="composer-host"]:has([data-composer-resizing])::before,
+[data-slot="composer-host"]:has([data-composer-resizing])::after {
+  visibility: hidden;
+}
+[data-chat-composer-main-surface][data-composer-resizing] {
+  background: transparent;
+  backdrop-filter: none;
+}
+[data-composer-resizing] > [data-composer-edge] {
+  pointer-events: none;
+  display: block;
+  position: absolute;
+  inset: 0 0 2rem;
+  overflow: clip;
+  z-index: -1;
+}
+[data-composer-resizing] > [data-composer-edge] > div,
+[data-chat-composer-main-surface][data-composer-resizing]::after {
+  content: "";
+  display: block;
+  position: absolute;
+  inset: auto 0 0;
+  height: 2rem;
+  z-index: -1;
+  border: 1px solid var(--chat-composer-contrast-outline);
+  border-top: 0;
+  border-radius: 0 0 var(--radius-2xl) var(--radius-2xl);
+  background: color-mix(
+    in oklab,
+    var(--chat-composer-glass-surface) var(--glass-opacity),
+    transparent
+  );
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+}
+[data-composer-resizing] > [data-composer-edge] > div {
+  inset: 0;
+  height: auto;
+  border-top: 1px solid var(--chat-composer-contrast-outline);
+  border-bottom: 0;
+  border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
+}
+
+/* The first paint and restored drafts have no starting style. A snapshot has its own source. */
+[data-composer-ready]
+  :is([data-slot="context-chip"], [data-t3-surface="attachments"] > :not([data-snapshot-tile])) {
+  transition:
+    opacity var(--motion-adjust) var(--ease-disclosure),
+    scale var(--motion-adjust) var(--ease-disclosure);
+  @starting-style {
+    opacity: 0;
+    @media (prefers-reduced-motion: no-preference) {
+      scale: 0.95;
+    }
+  }
+}
+/* Send and Stop are one button to the eye: the fill goes from one to the other under the glyph. */
+[data-t3-part="stop-button"][data-from] {
+  animation: fill-from-send var(--motion-swap-in) var(--ease-appear);
+}
+[data-t3-part="send-button"][data-from="stop"] {
+  animation: fill-from-stop var(--motion-swap-in) var(--ease-appear);
+}
+@keyframes fill-from-send {
+  from {
+    background-color: color-mix(in srgb, var(--foreground) 12%, transparent);
+  }
+}
+@keyframes fill-from-stop {
+  from {
+    background-color: var(--destructive);
+  }
+}
+[data-prompt-landing] {
+  opacity: 0 !important;
+  transition: none !important;
+}
+
+/* A press on Send now is answered at once: the controls clear away, and the card is all that is
+ * left to go. They come back when the server takes its time, to say so, or when it refuses. */
+[data-queue-actions] {
+  transition: opacity var(--motion-duration) var(--ease-disclosure) 100ms;
+}
+[data-sending] [data-queue-actions] {
+  opacity: 0;
+  transition-duration: var(--motion-exit);
+  transition-delay: 0ms;
+  :disabled {
+    opacity: 1;
+  }
+}
+[data-sending="slow"] [data-queue-actions] {
+  opacity: 1;
+  > :not(:has([data-send-now])) {
+    visibility: hidden;
+  }
+}
+
+/* What stands around a bubble comes up once the bubble is in its place. */
+[data-user-message-intent] {
+  transition: opacity var(--motion-duration) var(--ease-disclosure);
+}
+[data-prompt-landing] :is([data-user-message-intent], [data-queue-actions]) {
+  opacity: 0;
+  transition: none;
+}
+
+/* A message that takes over the to-dos has room for them from the start. Once the bubble is in its
+ * place they unfold below it, from the one line the list above has just folded to. */
+[data-turn-todos]:not([data-terminal-todos]) {
+  clip-path: inset(0 round 14px);
+  transition:
+    clip-path var(--motion-duration) var(--ease-move),
+    opacity var(--motion-exit) var(--ease-disclosure);
+}
+[data-prompt-landing] [data-turn-todos]:not([data-terminal-todos]) {
+  clip-path: inset(0 0 max(0px, 100% - 2.25rem) round 14px);
+  opacity: 0;
+  transition: none;
+}
+[data-turn-todos][data-entering]:not([data-terminal-todos]) {
+  animation: motion-fade var(--motion-arrive) var(--ease-appear);
+}
+/* Each task shows once the edge is past it, so the edge never cuts through its words. */
+[data-turn-todos]:not([data-terminal-todos]) .cursor-todo-rows > li {
+  transition: opacity 120ms var(--ease-arrive) 190ms;
+  &:nth-child(1) {
+    transition-delay: 70ms;
+  }
+  &:nth-child(2) {
+    transition-delay: 100ms;
+  }
+  &:nth-child(3) {
+    transition-delay: 130ms;
+  }
+  &:nth-child(4) {
+    transition-delay: 160ms;
+  }
+}
+[data-prompt-landing] [data-turn-todos]:not([data-terminal-todos]) .cursor-todo-rows > li {
+  opacity: 0;
+  transition: none;
+}
+
+/* A steer is usually read within a moment. Only a longer wait is worth words. */
+.steer-state {
+  display: grid;
+  justify-items: end;
+  /* One label is gone before the other shows: they start with the same word. */
+  > span {
+    grid-area: 1 / 1;
+    transition: opacity 180ms var(--ease-arrive) 80ms;
+  }
+  > :last-child {
+    opacity: 0;
+    transition-duration: 120ms;
+    transition-delay: 0ms;
+  }
+}
+[data-unread] > .steer-state {
+  > :first-child {
+    opacity: 0;
+    transition-duration: 120ms;
+    transition-delay: 700ms;
+    @starting-style {
+      opacity: 1;
+    }
+  }
+  > :last-child {
+    opacity: 1;
+    transition-duration: 180ms;
+    transition-delay: 780ms;
+    @starting-style {
+      opacity: 0;
+    }
+  }
+}
+
+/* The hint waits for the words to be clear of the field. */
+[data-composer-ready] [data-t3-part="prompt-editor"] .text-placeholder {
+  transition: opacity 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+[data-prompt-lift] [data-t3-part="prompt-editor"] .text-placeholder {
+  opacity: 0;
+  transition: none;
+}
+[data-prompt-lift] .composer-tiptap:has(> p:only-child > br:only-child) {
+  caret-color: transparent;
+}
+
+/* A sent message on its way (promptMotion.ts): the bubble's own box, with copies of the draft
+ * and of the bubble inside it, each clipped to the words that move together. */
+.prompt-flight,
+.prompt-flight-well {
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 20;
+  pointer-events: none;
+  user-select: none;
+}
+.prompt-flight-box {
+  position: absolute;
+  inset: 0;
+}
+.prompt-flight-shell,
+.prompt-flight-ink {
+  position: absolute;
+  inset: 0 auto auto 0;
+  box-sizing: border-box;
+}
+.prompt-flight-piece {
+  position: absolute;
+  inset: 0 auto auto 0;
+  overflow: clip;
+}
+.prompt-flight-bubble {
+  position: absolute !important;
+  max-width: none !important;
+  border-color: transparent !important;
+  background: none !important;
+  animation: none !important;
+  transition: none !important;
+}
+.prompt-flight-text {
+  position: relative;
+  pointer-events: none;
+}
+
+.delivery-line {
+  font-size: 0.8125rem;
+}
+
+@keyframes response-enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .km-transcript .response-enter {
+    animation: response-enter var(--motion-arrive) var(--ease-appear) backwards;
+  }
+}
+
+/* A thread on its way through the list, over the ones it passes. */
+[data-sidebar-carried] {
+  position: relative;
+  z-index: 1;
+  background: var(--sidebar);
+}
+
+.prompt-flight-ink :is([data-prompt-image], img, [data-sent-smoke]) {
+  visibility: hidden;
+}
+
+/* A sent message has no color until its agent has it: grey words on grey that drifts like smoke.
+ * The words get their color back first. The smoke goes on drifting while it thins out. */
+[data-sent] {
+  --ease-clear: cubic-bezier(0.3, 0.5, 0.3, 1);
+  /* Two octaves of seamless noise, drawn ahead: a filter would hold the first frames back. */
+  --smoke: url("./assets/sent-smoke.webp");
+}
+[data-sent] :is([data-sent-ink], [data-sent-media] > *, [data-prompt-image] > *) {
+  transition:
+    opacity 420ms var(--ease-clear),
+    filter 420ms var(--ease-clear);
+}
+[data-sent="waiting"] {
+  & [data-sent-ink] {
+    opacity: 0.55;
+    filter: grayscale(1);
+  }
+  & [data-sent-media] > :not([data-prompt-image]),
+  & [data-prompt-image] > :not([data-sent-smoke]) {
+    filter: grayscale(1) brightness(0.72);
+  }
+}
+[data-user-message-bubble]:has(> [data-sent-smoke]) {
+  isolation: isolate;
+}
+[data-sent-smoke] {
+  --low: color-mix(in srgb, var(--message-surface) 60%, var(--background));
+  --high: color-mix(in srgb, var(--message-surface), var(--foreground) 7%);
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: clip;
+  border-radius: inherit;
+  background: var(--message-surface);
+  filter: grayscale(1);
+  pointer-events: none;
+  transition: opacity 1000ms cubic-bezier(0.5, 1, 0.89, 1);
+  &::before,
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0 -360px 0 0;
+    background: var(--high);
+    mask: var(--smoke) 0 0 / 360px 360px;
+    animation: sent-smoke 11s linear 4;
+  }
+  &::before {
+    inset: 0 0 0 -520px;
+    background: var(--low);
+    mask-size: 520px 520px;
+    animation: sent-smoke-back 17s linear 3;
+  }
+}
+[data-prompt-image] > [data-sent-smoke] {
+  --low: rgb(0 0 0 / 0.42);
+  --high: rgb(255 255 255 / 0.16);
+  z-index: 1;
+  background: none;
+  filter: none;
+}
+[data-sent="clear"] [data-sent-smoke] {
+  opacity: 0;
+}
+/* The picture that travels is grey when it lands. The smoke comes over it there. */
+[data-prompt-landing] [data-prompt-image] > [data-sent-smoke] {
+  opacity: 0;
+}
+@keyframes sent-smoke {
+  to {
+    transform: translateX(-360px);
+  }
+}
+@keyframes sent-smoke-back {
+  to {
+    transform: translateX(520px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-sent-smoke]::before,
+  [data-sent-smoke]::after {
+    animation: none;
   }
 }

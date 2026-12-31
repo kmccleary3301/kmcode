@@ -54,6 +54,7 @@ import {
   SIDEBAR_SORTABLE_DRAG_DISABLED,
   SIDEBAR_SORTABLE_DRAG_ENABLED,
   TopStatusIcon,
+  isThreadMonitoring,
   resolveThreadStatusPresentation,
 } from "./SidebarThreadRow";
 import { Button } from "../ui/button";
@@ -101,8 +102,13 @@ function resolveHeadingStatus(
   members: readonly Thread[],
   localLastVisitedAtById: Readonly<Record<string, string>>,
 ) {
-  let best: { status: ThreadListStatus; unread: boolean; goal: boolean; rank: number } | null =
-    null;
+  let best: {
+    status: ThreadListStatus;
+    unread: boolean;
+    goal: boolean;
+    monitoring: boolean;
+    rank: number;
+  } | null = null;
   for (const thread of members) {
     const lastVisitedAt = resolveThreadLastVisitedAt(
       thread.lastVisitedAt,
@@ -114,7 +120,13 @@ function resolveHeadingStatus(
     const rank =
       status === "ready" ? (unread ? UNREAD_DONE_RANK : undefined) : HEADING_STATUS_RANK[status];
     if (rank !== undefined && (best === null || rank < best.rank)) {
-      best = { status, unread, goal: thread.goal?.status === "active", rank };
+      best = {
+        status,
+        unread,
+        goal: thread.goal?.status === "active",
+        monitoring: isThreadMonitoring(thread, status),
+        rank,
+      };
     }
   }
   return best;
@@ -393,16 +405,17 @@ export function SidebarThreadGroup(props: {
           )}
         >
           {status ? (
-            <>
-              <TopStatusIcon
-                icon={status.icon}
-                className={cn(
-                  "size-3",
-                  status.icon === "waiting" ? "text-info-foreground" : status.className,
-                )}
-              />
+            <span
+              className={cn(
+                "inline-flex",
+                status.icon === "waiting" || status.icon === "monitoring"
+                  ? "text-info-foreground"
+                  : status.className,
+              )}
+            >
+              <TopStatusIcon icon={status.icon} className="size-3" />
               <span className="sr-only">{status.label}</span>
-            </>
+            </span>
           ) : (
             <>
               {members.length}

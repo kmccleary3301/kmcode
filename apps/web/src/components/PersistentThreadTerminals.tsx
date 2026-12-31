@@ -207,17 +207,26 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   }
 
   return (
-    <Suspense fallback={null}>
+    <div
+      className={cn("relative shrink-0", !active && "hidden", !visible && "h-0")}
+      inert={!visible}
+    >
       <div
-        className={cn(
-          "grid shrink-0 overflow-clip",
-          active ? (visible ? "grid-rows-[1fr]" : "grid-rows-[0fr]") : "hidden",
-          active &&
-            "[[data-panel-animations=true]_&]:transition-[grid-template-rows] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
-          active && visible && "[[data-panel-animations=true]_&]:starting:grid-rows-[0fr]!",
-        )}
+        data-panel-slide="bottom"
+        data-panel-open={visible ? "" : undefined}
+        className={cn("min-h-0", !visible && "absolute inset-x-0 bottom-0 translate-y-full")}
       >
-        <div className="min-h-0 overflow-clip">
+        {/* The drawer opens on the press. What it holds may take a moment longer. */}
+        <Suspense
+          fallback={
+            <div
+              className="max-h-[75dvh] border-t border-border/80 bg-background"
+              style={{ height: terminalUiState.terminalHeight }}
+            >
+              <div className="h-7 border-b border-border/70 bg-muted/20" />
+            </div>
+          }
+        >
           <ThreadTerminalDrawer
             threadRef={threadRef}
             threadId={threadId}
@@ -249,9 +258,9 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
             terminalLabelsById={terminalLabelsById}
             terminalLaunchLocationsById={terminalLaunchLocationsById}
           />
-        </div>
+        </Suspense>
       </div>
-    </Suspense>
+    </div>
   );
 });
 

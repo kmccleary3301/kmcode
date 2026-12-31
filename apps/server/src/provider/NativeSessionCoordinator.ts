@@ -395,7 +395,7 @@ const make = Effect.gen(function* () {
                 ? {
                     ...common,
                     status:
-                      result === undefined
+                      result === undefined || result.interrupted
                         ? "interrupted"
                         : result.isError
                           ? "failed"

@@ -275,6 +275,7 @@ import {
   useCommandPaletteThreadItems,
 } from "./CommandPaletteThreadItems";
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
+import { embedHost } from "../embed/host";
 import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
 import {
   PORT_FORWARD_GROUP_PREFIX,
@@ -1638,7 +1639,7 @@ function OpenCommandPaletteDialog(props: {
       value: "action:triage",
       searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
       title: gt`Triage an issue`,
-      description: gt`An agent investigates a T3 Code problem and helps file an issue`,
+      description: gt`An agent investigates a KM Code problem and helps file an issue`,
       icon: <BugIcon className={ITEM_ICON_CLASS} />,
       run: () => startTriage(triageEnvironmentId),
     });
@@ -1983,10 +1984,10 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  actionItems.push(changeThemeItem);
-  actionItems.push(changeAppearanceItem);
-
-  actionItems.push(themeEditorItem);
+  // A page around the app has the themes.
+  if (embedHost() === undefined) {
+    actionItems.push(changeThemeItem, changeAppearanceItem, themeEditorItem);
+  }
 
   if (boringSidebarEnabled !== null) {
     actionItems.push({
@@ -2065,7 +2066,7 @@ function OpenCommandPaletteDialog(props: {
       "openclaw",
       "hermes",
     ],
-    title: gt`Use T3 Code in another app (MCP)`,
+    title: gt`Use KM Code in another app (MCP)`,
     icon: <PlugIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       openUseInAnotherApp(

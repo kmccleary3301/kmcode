@@ -1,8 +1,10 @@
+import { installPageTransitions, setPageSpeed } from "~/lib/pageTransitions";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
 import {
   useEffect,
+  useLayoutEffect,
   useState,
   useSyncExternalStore,
   type CSSProperties,
@@ -35,6 +37,7 @@ import { cn, isMacPlatform } from "../lib/utils";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import {
   useClientSettings,
+  useClientSettingsHydrated,
   useEnvironmentIdentificationMode,
   useLegacySidebarEnabled,
 } from "../hooks/useSettings";
@@ -44,7 +47,10 @@ import {
   usePanelNavigationSuppression,
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
+import { embedHost } from "../embed/host";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
+import { PageMotion } from "./PageMotion";
+import { PaneGlide } from "./PaneGlide";
 import { RecentThreadSwitcher } from "./recentThreads/RecentThreadSwitcher";
 import ThreadSidebar from "./Sidebar";
 import { LegacySidebar } from "./LegacySidebar";
@@ -160,18 +166,22 @@ function readRoutePanelsOpen(router: AnyRouter) {
   };
 }
 
+/** The window's history, or the app's own where the window belongs to a page around it. */
+const historyOf = (router: AnyRouter) =>
+  embedHost() === undefined ? window.history : router.history;
+
 function registerNavigationHistoryCommands(router: AnyRouter): () => void {
   return registerCommands(
     {
       "navigation.back": (event) => {
         event.preventDefault();
         event.stopPropagation();
-        window.history.back();
+        historyOf(router).back();
       },
       "navigation.forward": (event) => {
         event.preventDefault();
         event.stopPropagation();
-        window.history.forward();
+        historyOf(router).forward();
       },
     },
     {
@@ -225,7 +235,7 @@ function registerPullRequestsEscapeCommand(router: AnyRouter): () => void {
         const activeElement = document.activeElement;
         if (activeElement instanceof HTMLElement) activeElement.blur();
         if (router.state.location.state.__TSR_index !== 0) {
-          window.history.back();
+          historyOf(router).back();
           return;
         }
         void router.navigate({ to: "/" });
@@ -246,7 +256,7 @@ function registerSettingsAndUsageEscapeCommand(router: AnyRouter): () => void {
         const activeElement = document.activeElement;
         if (activeElement instanceof HTMLElement) activeElement.blur();
         if (router.state.location.state.__TSR_index !== 0) {
-          window.history.back();
+          historyOf(router).back();
           return;
         }
         void router.navigate({ to: "/" });
@@ -327,7 +337,7 @@ function registerThreadUndoCommands(
 }
 
 /** Keyboard and menu commands that live as long as the app shell. */
-function registerAppShellCommands(router: AnyRouter, shellElement: Element): () => void {
+export function registerAppShellCommands(router: AnyRouter, shellElement: Element): () => void {
   // The provider mirrors the visibility it renders onto its wrapper, so the
   // committed state is readable when a key arrives.
   const readSidebarVisible = () =>
@@ -453,6 +463,11 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   );
 }
 
+function SidebarPaneGlide() {
+  const { open } = useSidebar();
+  return <PaneGlide layout={String(open)} />;
+}
+
 export function AppSidebarLayout({
   children,
   showSidebar = true,
@@ -470,9 +485,30 @@ export function AppSidebarLayout({
     usePanelAnimationSettings();
   // The rendered route, not the location: a navigation moves the location one commit before
   // its route renders, and suppressing from there rendered the outgoing thread once more.
-  const renderedPathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "" });
+  const rendered = useMatches({
+    structuralSharing: true,
+    select: (matches) => {
+      const match = matches.at(-1);
+      const project =
+        match?.pathname === "/settings/projects" && "project" in match.search
+          ? match.search.project
+          : undefined;
+      return { pathname: match?.pathname ?? "", project };
+    },
+  });
+  const router = useRouter();
+  const hydrated = useClientSettingsHydrated();
+  const transitions = useClientSettings((settings) => settings.pageTransitions);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Bind pointer activation to the router's actual destination.
+  useLayoutEffect(
+    () => installPageTransitions(document, router, hydrated && transitions === "smooth"),
+    [hydrated, transitions, router],
+  );
+  const pageSpeed = useClientSettings((settings) => settings.pageSpeed);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The fades and the stylesheet read it from the root.
+  useLayoutEffect(() => setPageSpeed(document, pageSpeed), [pageSpeed]);
   const panelAnimationsSuppressed = usePanelNavigationSuppression(
-    renderedPathname,
+    rendered.pathname,
     panelAnimationsActive,
   );
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
@@ -550,6 +586,8 @@ export function AppSidebarLayout({
           </>
         ) : null}
         {children}
+        <SidebarPaneGlide />
+        <PageMotion page={rendered} entry={() => router.state.location.state.__TSR_key} />
         <BackgroundThreadAnnouncer />
         <RecentThreadSwitcher />
         <SidebarControl showSidebar={showSidebar} />

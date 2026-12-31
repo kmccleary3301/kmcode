@@ -1,7 +1,11 @@
 import {
   Children,
+  createContext,
   isValidElement,
   memo,
+  use,
+  useEffectEvent,
+  useLayoutEffect,
   type ReactNode,
   type MouseEvent as ReactMouseEvent,
 } from "react";
@@ -12,6 +16,7 @@ import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { createMarkdownRenderer } from "./chat/markdownRenderer";
+import { MarkdownInlineCode } from "./markdown/MarkdownCode";
 import { MarkdownAnchor, nodeToPlainText } from "./markdown/MarkdownLinks";
 import { MarkdownImage } from "./markdown/MarkdownMedia";
 import { cn } from "../lib/utils";
@@ -26,7 +31,18 @@ import { MarkdownHost } from "./markdown/MarkdownHost";
 import { wordsHast } from "../markdown/wordsHast";
 import type { MarkdownExtensions, WordsHastOptions } from "../markdown/wordsHast";
 
+const CodeBlockContext = createContext(false);
+
 const documentComponents: Partial<Components> = {
+  // A path looks the same here as in the renderer that takes over from this one.
+  code: function DocumentInlineCode({ node: _node, children, ...props }) {
+    const text = nodeToPlainText(children);
+    return use(CodeBlockContext) ? (
+      <code {...props}>{children}</code>
+    ) : (
+      <MarkdownInlineCode text={text}>{children}</MarkdownInlineCode>
+    );
+  },
   a: function DocumentLink({ node, children, ...props }) {
     const state = useChatMarkdownRendererState();
     if (
@@ -64,7 +80,7 @@ const documentComponents: Partial<Components> = {
       : undefined;
     return (
       <pre {...props} data-language={typeof language === "string" ? language.slice(9) : undefined}>
-        {children}
+        <CodeBlockContext value>{children}</CodeBlockContext>
       </pre>
     );
   },
@@ -94,7 +110,11 @@ function MarkdownDocument({
     ? document.props.children
     : document;
   return (
-    <div data-markdown-document="">
+    <div
+      className="markdown-renderer markdown-v2-output"
+      data-markdown-document=""
+      style={{ contain: "content" }}
+    >
       {Children.map(blocks, (block) =>
         isValidElement(block) ? (
           <RenderErrorBoundary resetKeys={[block]} fallback={<PlainBlock>{block}</PlainBlock>}>
@@ -159,6 +179,7 @@ function ChatMarkdown({
   streamWordFade = false,
   inline = false,
   extensions,
+  onDrawn,
   ...props
 }: ChatMarkdownProps) {
   const {
@@ -171,6 +192,7 @@ function ChatMarkdown({
   } = useChatMarkdownState({ text, extensions, ...props });
   const skillNames = componentState.skills.map((skill) => skill.name);
   const renderedText = previewMarkdownSource(text, lineBreaks, extensions);
+  const allowHtml = parseRawHtml && !extensions?.inert && extensions?.preview === undefined;
   const document = (
     <MarkdownDocument
       text={text}
@@ -194,6 +216,14 @@ function ChatMarkdown({
     text.includes("](t3-context:") &&
     collectComposerContextReferences(text).length > 0;
 
+  const { isStreaming } = componentState;
+  const drawsWhole = hasFootnotes || hasContextChips;
+  const reportDrawn = useEffectEvent(() => onDrawn?.());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reports the commit that drew the finished text.
+  useLayoutEffect(() => {
+    if (drawsWhole && !isStreaming) reportDrawn();
+  }, [drawsWhole, isStreaming]);
+
   return (
     <div
       ref={markdownRef}
@@ -203,22 +233,23 @@ function ChatMarkdown({
       )}
       data-t3-part="markdown"
       data-markdown-inline={inline ? "" : undefined}
-      data-streaming={componentState.isStreaming ? "" : undefined}
+      data-streaming={isStreaming ? "" : undefined}
+      data-revealing={streamWordFade && isStreaming ? "" : undefined}
       onCopy={handleCopy}
       onClick={selectMarkdownLineOnTripleClick}
     >
       <ChatMarkdownRendererContext value={componentState}>
-        {hasFootnotes || hasContextChips ? (
+        {drawsWhole ? (
           document
         ) : (
           <MarkdownHost
             fallback={document}
             text={renderedText}
-            isStreaming={componentState.isStreaming}
+            isStreaming={isStreaming}
+            onDrawn={reportDrawn}
             lineBreaks={lineBreaks}
-            parseRawHtml={
-              extensions?.inert === true || extensions?.preview !== undefined ? false : parseRawHtml
-            }
+            parseRawHtml={allowHtml}
+            widgets={allowHtml && !inline && !extensions?.userMessage}
             streamWordFade={streamWordFade}
             pullRequestRepositoryUrl={props.pullRequestRepositoryUrl ?? null}
             skillNames={skillNames}

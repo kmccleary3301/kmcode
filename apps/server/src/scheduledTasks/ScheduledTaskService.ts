@@ -58,6 +58,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
+import * as HostReadiness from "../background/HostReadiness.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import {
@@ -546,6 +547,7 @@ export const layer = Layer.effect(
     const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
     const secretRequests = yield* SecretRequests.SecretRequests;
     const scheduler = yield* Scheduler.Scheduler;
+    const hostReadiness = yield* HostReadiness.HostReadiness;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
@@ -1775,6 +1777,8 @@ export const layer = Layer.effect(
           }
           return;
         }
+        // The tasks stay due, so the next tick checks again.
+        if (!(yield* hostReadiness.isReady)) return;
         const tasks = yield* listDueTasks(now).pipe(
           Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
         );

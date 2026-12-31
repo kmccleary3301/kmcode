@@ -21,7 +21,7 @@ describe("connectionAtomRuntime", () => {
     await vi.waitFor(() => {
       const result = registry.get(connectionAtomRuntime);
       expect(AsyncResult.isFailure(result) && String(Cause.squash(result.cause))).toContain(
-        "The guest page has no environment connection.",
+        "This page has no environment connection.",
       );
     });
     expect(socket).not.toHaveBeenCalled();

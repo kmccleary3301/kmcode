@@ -18,6 +18,7 @@ import {
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2RuntimeRequest,
   type ProviderApprovalDecision,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderSetupError,
@@ -54,6 +55,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
+import { IMAGE_DIMENSIONS_HEADER_BYTES } from "@t3tools/shared/imageDimensions";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
@@ -2644,8 +2646,60 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           .find((r) => r.method === "thread/start")?.params as {
           readonly config?: Record<string, unknown>;
         };
-        assert.equal(compactingStart.config?.["features.async_compaction"], true);
+        assert.deepEqual(compactingStart.config?.["features.async_compaction"], {
+          enabled: true,
+          model_async_compact_threshold_percent: 85,
+        });
         assert.equal(compactingStart.config?.["suppress_unstable_features_warning"], true);
+
+        // Codex before 0.163.0 fails to load a thread whose feature is a table.
+        const older = yield* openCodexHarness({
+          scenario: "codex-bg-compaction-flag-older",
+          backgroundCompaction: Effect.succeed(true),
+          client: { userAgent: "T3 Code/0.163.0-alpha.1" },
+        });
+        const olderStart = older.controller.requests().find((r) => r.method === "thread/start")
+          ?.params as {
+          readonly config?: Record<string, unknown>;
+        };
+        assert.equal(olderStart.config?.["features.async_compaction"], true);
+
+        // A user's own compact limit can sit below 85%, where Codex would never start in the background.
+        const limited = yield* openCodexHarness({
+          scenario: "codex-bg-compaction-flag-limited",
+          backgroundCompaction: Effect.succeed(true),
+          client: {
+            onRequest: (method, _params, _controller, defaultHandle) =>
+              method === "config/read"
+                ? Effect.succeed({
+                    config: { model_auto_compact_token_limit: 200_000 },
+                    origins: {},
+                  })
+                : defaultHandle(),
+          },
+        });
+        const limitedStart = limited.controller.requests().find((r) => r.method === "thread/start")
+          ?.params as {
+          readonly config?: Record<string, unknown>;
+        };
+        assert.equal(limitedStart.config?.["features.async_compaction"], true);
+
+        // A failed config read cannot rule that limit out.
+        const unread = yield* openCodexHarness({
+          scenario: "codex-bg-compaction-flag-unread",
+          backgroundCompaction: Effect.succeed(true),
+          client: {
+            onRequest: (method, _params, _controller, defaultHandle) =>
+              method === "config/read"
+                ? Effect.fail(codexRpcError(method, -32001, "Server overloaded"))
+                : defaultHandle(),
+          },
+        });
+        const unreadStart = unread.controller.requests().find((r) => r.method === "thread/start")
+          ?.params as {
+          readonly config?: Record<string, unknown>;
+        };
+        assert.equal(unreadStart.config?.["features.async_compaction"], true);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -3552,6 +3606,13 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
           client: {
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
+                yield* controller.emitItem({
+                  phase: "started",
+                  threadId,
+                  turnId,
+                  atMs: 1_782_622_440_123,
+                  item: { type: "reasoning", id: "thought", summary: [], content: [] },
+                });
                 yield* controller.emitNotification("item/reasoning/summaryTextDelta", {
                   threadId,
                   turnId,
@@ -3651,6 +3712,14 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         assert.isTrue(
           [...latest.values()].every((item) => item.status === terminalStatus && !item.streaming),
         );
+        for (const item of latest.values()) {
+          if (item.nativeItemRef?.nativeId === "thought") {
+            assert.equal(
+              item.startedAt && DateTime.toEpochMillis(item.startedAt),
+              1_782_622_440_123,
+            );
+          }
+        }
         assert.isEmpty(assistantMessages(harness));
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
@@ -3900,6 +3969,110 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         "interrupted",
         "interrupted",
       ]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps the image seen at item start across deletion and replacement", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const shot = path.join(cwd, "shot.png");
+      const first = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      );
+      const replacement = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
+      const larger = Buffer.alloc(IMAGE_DIMENSIONS_HEADER_BYTES + 1);
+      first.copy(larger);
+      yield* fs.writeFile(shot, larger);
+      const { harness, thread, serverConfig } = yield* openCodexHarness({
+        scenario: "codex-viewed-images",
+        runtimePolicy: { cwd },
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const view = (id: string, phase: "started" | "completed", source = shot) =>
+                controller.emitItem({
+                  phase,
+                  threadId,
+                  turnId,
+                  item: { type: "imageView", id, path: source },
+                });
+              yield* view("deleted", "started");
+              yield* fs.remove(shot).pipe(Effect.orDie);
+              yield* view("deleted", "completed");
+              yield* fs.writeFile(shot, first).pipe(Effect.orDie);
+              yield* view("repeat", "completed");
+              yield* view("overwritten", "started");
+              yield* fs.writeFile(shot, replacement).pipe(Effect.orDie);
+              yield* view("overwritten", "completed");
+              yield* view("completion-only", "completed", "shot.png");
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* thread.turn("View the screenshots.");
+      const views = harness.turnItems().filter((item) => item.type === "dynamic_tool");
+      assert.deepEqual(
+        views.map((item) => item.viewedImagePath),
+        [shot, shot, shot, "shot.png"],
+      );
+      const ids = views.map((item) => item.viewedImageAttachmentId);
+      assert.equal(ids[1], ids[2]);
+      assert.notEqual(ids[2], ids[3]);
+      const { attachmentsDir } = serverConfig;
+      assert.lengthOf(yield* fs.readDirectory(attachmentsDir), 3);
+      for (const [index, expected] of [larger, first, first, replacement].entries()) {
+        const attachmentId = ids[index];
+        assert.isDefined(attachmentId);
+        const file = resolveAttachmentPathById({ attachmentsDir, attachmentId });
+        assert.isNotNull(file);
+        assert.deepEqual(Buffer.from(yield* fs.readFile(file)), expected);
+      }
+      assert.notInclude(encodeUnknownJson(harness.events()), first.toString("base64"));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps the old view path for missing, oversized, private and non-image files", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const large = path.join(cwd, "large.jpg");
+      const text = path.join(cwd, "text.jpg");
+      const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+      yield* fs.writeFile(large, bytes);
+      yield* fs.truncate(large, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1);
+      yield* fs.writeFileString(text, "not an image");
+      const privateLink = path.join(cwd, "private.jpg");
+      const paths = [path.join(cwd, "missing.jpg"), large, text, privateLink];
+      const { harness, thread, serverConfig } = yield* openCodexHarness({
+        scenario: "codex-viewed-images-fallback",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              for (const [index, source] of paths.entries()) {
+                const item = { type: "imageView", id: String(index), path: source };
+                yield* controller.emitItem({ phase: "started", threadId, turnId, item });
+                yield* controller.emitItem({ phase: "completed", threadId, turnId, item });
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* fs.makeDirectory(serverConfig.secretsDir, { recursive: true });
+      const secret = path.join(serverConfig.secretsDir, "private.jpg");
+      yield* fs.writeFile(secret, bytes);
+      yield* fs.symlink(secret, privateLink);
+      yield* thread.turn("View the screenshots.");
+      const views = harness.turnItems().filter((item) => item.type === "dynamic_tool");
+      assert.deepEqual(
+        views.map((item) => item.viewedImagePath),
+        paths,
+      );
+      assert.isTrue(views.every((item) => item.viewedImageAttachmentId === undefined));
+      assert.isEmpty(yield* fs.readDirectory(serverConfig.attachmentsDir));
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

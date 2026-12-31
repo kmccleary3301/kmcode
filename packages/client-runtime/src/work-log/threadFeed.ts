@@ -7,6 +7,7 @@ import {
   type TurnFoldReplyEntry,
 } from "../turnFoldReplies.ts";
 import {
+  turnItemsInDisplayOrder,
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
 } from "../state/turnItemPresentation.ts";
@@ -23,6 +24,7 @@ import {
   turnItemHasDetail,
   turnItemNeedsDetailFetch,
 } from "./itemDetail.ts";
+import { approvalRow } from "./approvalView.ts";
 import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
 import {
   commandlessCommandLabel,
@@ -697,6 +699,8 @@ function itemSummary(
       : undefined) ?? item.title?.trim();
   if (item.type === "subagent")
     return formatSubagentDisplayTitle(title || resolve(msg("Subagent")));
+  const request = item.type === "approval_request" ? approvalRow(item, resolve) : null;
+  if (request) return request.label;
   if (title) return toolPresentation?.displayName ?? capitalizePhrase(title);
   switch (item.type) {
     case "reasoning":
@@ -791,7 +795,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M): string | null {
     case "web_search":
       return item.patterns?.join(", ") ?? null;
     case "approval_request":
-      return item.prompt ?? null;
+      return (approvalRow(item, resolve) ?? { detail: item.prompt }).detail ?? null;
     case "user_input_request":
       return item.questions.map((question) => question.question).join(" · ") || null;
     case "checkpoint": {
@@ -908,7 +912,7 @@ function toWorkLogEntry(
     case "approval_request":
       return {
         ...common,
-        ...(item.prompt ? { detail: item.prompt } : {}),
+        ...(detail ? { detail } : {}),
         requestKind: item.requestKind,
         toolData: item,
       };
@@ -2129,7 +2133,7 @@ function zenAnswerMessageIds(
 function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): string | null {
   for (let index = feed.length - 1; index >= 0; index -= 1) {
     const entry = feed[index]!;
-    if (startsResponse(entry)) return null;
+    if (isUserMessageEntry(entry) || startsResponse(entry)) return null;
     const texts =
       entry.type === "message"
         ? entry.message.role === "assistant"
@@ -3198,7 +3202,7 @@ function firstChangedIndex<T>(previous: ReadonlyArray<T>, next: ReadonlyArray<T>
 }
 
 export function buildThreadFeed(
-  visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   options?: {
     readonly anchoredMessages?: ReadonlyArray<LocalThreadMessage>;
     readonly attempts?: ReadonlyArray<OrchestrationV2RunAttempt>;
@@ -3209,6 +3213,7 @@ export function buildThreadFeed(
     readonly locale?: string;
   },
 ): ReadonlyArray<ThreadFeedEntry> {
+  const visibleTurnItems = turnItemsInDisplayOrder(rows);
   const anchoredMessages = options?.anchoredMessages ?? [];
   const resolve = options?.resolve ?? mFallback;
   const locale = options?.locale;

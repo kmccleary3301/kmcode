@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
+import * as FileSystem from "effect/FileSystem";
 
 import type { ChatAttachment } from "@t3tools/contracts";
 import {
@@ -109,15 +109,48 @@ export function createDeterministicAttachmentId(
   return `${threadSegment}-${uuid}`;
 }
 
+function attachmentContentHash(bytes: Uint8Array) {
+  return NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+}
+
 /** Retries keep ids; changed bytes must get new ids because clients cache images by id. */
 export function chatAttachmentStableKey(
   messageId: string,
   index: number,
   bytes: Uint8Array,
 ): string {
-  const digest = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
-  return `${messageId}:${index}:${digest}`;
+  return `${messageId}:${index}:${attachmentContentHash(bytes)}`;
 }
+
+export const storeViewedImage = Effect.fn("AttachmentStore.storeViewedImage")(
+  function* (input: {
+    readonly threadId: string;
+    readonly attachmentsDir: string;
+    readonly bytes: Uint8Array;
+    readonly mimeType: string;
+  }) {
+    const id = createDeterministicAttachmentId(
+      input.threadId,
+      `viewed-image:${attachmentContentHash(input.bytes)}`,
+    );
+    if (id === null) return;
+    const filePath = resolveAttachmentRelativePath({
+      attachmentsDir: input.attachmentsDir,
+      relativePath: id + inferImageExtension(input),
+    });
+    if (!filePath) return;
+    const fs = yield* FileSystem.FileSystem;
+    if (yield* fs.exists(filePath)) return id;
+    yield* fs.makeDirectory(input.attachmentsDir, { recursive: true });
+    const partPath = `${filePath}.${NodeCrypto.randomUUID()}.part`;
+    yield* fs.writeFile(partPath, input.bytes, { flag: "wx" }).pipe(
+      Effect.andThen(fs.rename(partPath, filePath)),
+      Effect.onError(() => fs.remove(partPath, { force: true }).pipe(Effect.ignore)),
+    );
+    return id;
+  },
+  Effect.orElseSucceed(() => undefined),
+);
 
 export function parseThreadSegmentFromAttachmentId(attachmentId: string): string | null {
   const normalizedId = normalizeAttachmentRelativePath(attachmentId);
@@ -134,7 +167,11 @@ export function parseThreadSegmentFromAttachmentId(attachmentId: string): string
 /** Only this thread's ids qualify, preserving source pages when deleting a fork. */
 export function threadHtmlRenderAttachmentIds(
   threadId: string,
-  items: Iterable<{ readonly toolName: string | null | undefined; readonly output?: unknown }>,
+  items: Iterable<{
+    readonly toolName: string | null | undefined;
+    readonly output?: unknown;
+    readonly viewedImageAttachmentId?: unknown;
+  }>,
 ) {
   const segment = toSafeThreadAttachmentSegment(threadId);
   if (segment === null) return [];
@@ -142,7 +179,8 @@ export function threadHtmlRenderAttachmentIds(
     const attachmentId =
       htmlRenderFromToolItem(item)?.attachmentId ??
       mcpAppFromToolItem(item)?.attachmentId ??
-      previewRecordingIdFromToolItem(item);
+      previewRecordingIdFromToolItem(item) ??
+      (typeof item.viewedImageAttachmentId === "string" ? item.viewedImageAttachmentId : undefined);
     return attachmentId !== undefined &&
       parseThreadSegmentFromAttachmentId(attachmentId) === segment
       ? [attachmentId]

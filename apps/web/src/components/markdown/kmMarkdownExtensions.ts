@@ -14,7 +14,7 @@ import type { DocumentPlugin } from "@stream-mdx/plugins";
 import type { StreamingFeatureFlags } from "@stream-mdx/react";
 import { InlineContext } from "@lezer/markdown";
 
-export const KM_MARKDOWN_EXTENSION_ID = "km-markdown-stream-mdx-1.2-v6";
+export const KM_MARKDOWN_EXTENSION_ID = "km-markdown-stream-mdx-1.2-v7";
 
 type KmMarkdownInitOptions = {
   readonly docPlugins: StreamingFeatureFlags;
@@ -22,8 +22,9 @@ type KmMarkdownInitOptions = {
 };
 
 const kmMarkdownLookaheadBudgets: NonNullable<StreamingFeatureFlags["lookaheadBudgets"]> = {
-  maxScanChars: 512,
-  maxNewlines: 2,
+  // Keep previewing new spans well into long, multiline thinking blocks.
+  maxScanChars: 8192,
+  maxNewlines: 32,
   maxSyntheticOps: 6,
   maxNestingDepth: 8,
   maxValidationFailures: 1,
@@ -52,6 +53,7 @@ export function createKmMarkdownInitOptions(
       footnotes: true,
       callouts: "github-alerts",
       softBreaks,
+      formatAnticipation: { inline: true, mathInline: true, mathBlock: true },
       codeHighlighting: "incremental",
       listIndentation: true,
       ...kmMarkdownDocumentPluginOptions,

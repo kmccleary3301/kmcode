@@ -31,10 +31,10 @@
   "ece7c59acc26a52f": "Deltas werden aufgelöst",
   "72ff7998c0bc5796": "Dateien werden ausgecheckt",
   "f999afca00c8768e": "Stockt",
-  "1c0b60942485e277": [["organization"], " verwaltet die Updates von T3 Code."],
-  "3790963245580be2": [
+  "b696940817e6e36a": [["organization"], " verwaltet die Updates von KM Code."],
+  "67e385b99770d725": [
     ["organization"],
-    " verwaltet die Updates von T3 Code. Nur stabile Versionen können installiert werden."
+    " verwaltet die Updates von KM Code. Nur stabile Versionen können installiert werden."
   ],
   "78f24f0bffc911e5": [["organization"], " beschränkt Threads auf „Beaufsichtigt“."],
   "3d01047596ba4f86": [
@@ -69,12 +69,12 @@
     ["organization"],
     " erlaubt keine Worktree-Layout-Befehle von Projekten."
   ],
-  "b13dfb8a465528df": [
+  "163f1a55aba3311b": [
     "Kontext vorbereiten, während der Agent mit ",
     ["providers"],
     " arbeitet. Für ",
     ["openCode"],
-    " werden Änderungen beim nächsten Start des Servers durch T3 Code wirksam. In Codex-Tests sanken Pausen von 7–8 Sekunden auf etwa 20 ms. Codex benötigt Remote-Kompaktierung v2 und übernimmt Änderungen im nächsten Zug."
+    " werden Änderungen beim nächsten Start des Servers durch KM Code wirksam. In Codex-Tests sanken Pausen von 7–8 Sekunden auf etwa 20 ms. Codex benötigt Remote-Kompaktierung v2 und übernimmt Änderungen im nächsten Zug."
   ],
   "5d32a2f2dc3fa825": "Standard verwenden",
   "9166fb07e13f1ba7": "Wenn du zurückkommst",
@@ -83,7 +83,7 @@
   "173fdc5b4643db9d": "Auf diesem Rechner nicht installiert.",
   "844111bf06abda7b": "Benötigt Zugriff auf den Schlüsselbund, um die Cookies zu lesen.",
   "5200d1e06ba2b6af": "Kein Verschlüsselungsschlüssel in deinem Schlüsselbund. Melde dich einmal in diesem Browser an und versuche es dann erneut.",
-  "5ca851d41763ed6e": "Gib T3 Code in Systemeinstellungen → Datenschutz & Sicherheit den Festplattenvollzugriff und versuche es dann erneut.",
+  "6241438af200c597": "Gib KM Code in Systemeinstellungen → Datenschutz & Sicherheit den Festplattenvollzugriff und versuche es dann erneut.",
   "0014fd338f658c7e": "Beende zuerst den Browser, damit seine Cookie-Datenbank gelesen werden kann.",
   "a9c9b92f663fa340": "Der Import aus diesem Browser ist auf dieser Plattform nicht möglich.",
   "d8429a8868b599d8": "Auf den System-Schlüsselbund konnte nicht zugegriffen werden. Stelle sicher, dass der Schlüsselbund deines Desktops läuft und entsperrt ist, und versuche es dann erneut.",
@@ -237,11 +237,11 @@
   "883d489d2c10e9c0": ["Für ", ["machine"], " angenommen"],
   "9438f05ee269d191": "Abgelehnt",
   "d507ee6caf81d7fd": "Geschlossen",
-  "127f416f5b8ac336": "macOS kann lokale Agenten und ihre Tools zum Speicherverbrauch von T3 Code zählen.",
-  "0720c6a62e83b5b4": [
+  "25de32e5351e9817": "macOS kann lokale Agenten und ihre Tools zum Speicherverbrauch von KM Code zählen.",
+  "26848f6d0cf5db59": [
     "Lokale Agenten und ihre Tools nutzen etwa ",
     ["usage"],
-    ". macOS kann diesen Speicher zu T3 Code zählen."
+    ". macOS kann diesen Speicher zu KM Code zählen."
   ],
   "cd1f04ec5213bc69": ["hat dies als ", ["reason"], " geschlossen"],
   "37e7b53aa3d58048": "hat dies geschlossen",
@@ -299,8 +299,8 @@
   "36f90da0385c22bf": ["Verbindung zu ", ["target"], " wird hergestellt…"],
   "a225a064cdcfc41a": [["target"], " hat dieses Gerät noch nicht genehmigt."],
   "9a0dec0467a9d35e": ["Verbindung zu ", ["target"], " konnte nicht hergestellt werden."],
-  "308d0f4d21435be5": [["target"], " ist in T3 Code nicht online."],
-  "8b02d3cdb4d6ac64": "Starte T3 Code dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen.",
+  "696fec053f03da5e": [["target"], " ist in KM Code nicht online."],
+  "80b17f1f51ef4450": "Starte KM Code dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen.",
   "3286abe604774ebb": "Wartet auf eine Antwort im ursprünglichen Thread",
   "c2214771bde36125": "Rechner verknüpft",
   "2cf067643b7be5e5": [["target"], " verknüpft"],
@@ -2206,6 +2206,26 @@
       }
     ]
   ],
+  "46b147179b4527d9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Searched tools ", ["count"], " time"],
+        "other": ["Searched tools ", ["count"], " times"]
+      }
+    ]
+  ],
+  "296240180258980e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to search tools ", ["count"], " time"],
+        "other": ["Tried to search tools ", ["count"], " times"]
+      }
+    ]
+  ],
   "555b6cd70adc9a09": [
     [
       "count",
@@ -2948,22 +2968,22 @@
     ["host"],
     " zu verbinden."
   ],
-  "c74f5d4944999841": [
-    "Dieser Client benötigt einen neueren Server. Aktualisiere T3 Code auf ",
+  "1011c6ed17bb67d1": [
+    "Dieser Client benötigt einen neueren Server. Aktualisiere KM Code auf ",
     ["host"],
     ", um dich zu verbinden."
   ],
   "061db4286660c980": "Dieses Gerät ist offline",
   "7ada273df5553bca": "Dieses Gerät lädt noch seine T3-Connect-Anmeldung",
   "bc1e9f13486ec3a5": [["host"], " wartet darauf, dass jemand dieses Gerät genehmigt"],
-  "48914c27b7c236c1": [["host"], " verwendet eine ältere T3-Code-Version"],
+  "e160cd52dd836410": [["host"], " verwendet eine ältere KM-Code-Version"],
   "1264a8595d7f54c0": "Die Uhr dieses Geräts geht falsch",
   "4b3c32488aeb6888": ["Die Sitzung dieses Geräts auf ", ["host"], " ist abgelaufen"],
   "4f999b756625e3c9": ["Der Zugriff dieses Geräts auf ", ["host"], " wurde widerrufen"],
-  "2c0262f6931c8c4d": ["T3 Code auf ", ["host"], " hat die Anmeldung dieses Geräts nicht erhalten"],
+  "8c96a76a0d4dc5a1": ["KM Code auf ", ["host"], " hat die Anmeldung dieses Geräts nicht erhalten"],
   "96b19540d3b0d48b": "T3 Connect hat den Anmeldenachweis dieses Geräts abgelehnt",
-  "133b5b6c6db541b9": [
-    "T3 Code auf ",
+  "81212587b25a7790": [
+    "KM Code auf ",
     ["host"],
     " hat den Anmeldenachweis dieses Geräts abgelehnt"
   ],
@@ -2972,12 +2992,12 @@
   "9cb566bb725d2984": ["Der Tunnel von ", ["host"], " wird noch eingerichtet"],
   "57dea97fc7fb406f": ["T3 Connect ist für ", ["host"], " nicht aktiviert"],
   "ec84381209552a7a": ["Der Tunnel von ", ["host"], " ist offline"],
-  "ff7dd3aab2eb7853": [
-    "Der Tunnel funktioniert, aber T3 Code auf ",
+  "d53f4a603c3c1973": [
+    "Der Tunnel funktioniert, aber KM Code auf ",
     ["host"],
     " hat nicht geantwortet"
   ],
-  "d5e292bd317ce0f5": ["T3 Code auf ", ["host"], " hat eine unerwartete Antwort gesendet"],
+  "f59aad691c9ab8e0": ["KM Code auf ", ["host"], " hat eine unerwartete Antwort gesendet"],
   "1eaee247ae41504e": ["Die Tunneladresse von ", ["host"], " konnte nicht aufgelöst werden"],
   "e10f24b8aaffb6cc": ["Sichere Verbindung zum Tunnel von ", ["host"], " fehlgeschlagen"],
   "89afd6fd3f7e1da0": ["Der Tunnel von ", ["host"], " hat die Verbindung abgelehnt"],
@@ -2988,16 +3008,16 @@
   "8f820ec6dbabefd2": ["Dieses Gerät kann den Tunnel von ", ["host"], " nicht erreichen"],
   "5ec39810fe974f5c": ["T3 Connect konnte den Tunnel von ", ["host"], " nicht erreichen"],
   "99764ff16fb386f2": ["Dieses Gerät hat keine Berechtigung für den Zugriff auf ", ["host"]],
-  "51ae508ed80acee6": ["T3 Code auf ", ["host"], " hat dieses Gerät nicht akzeptiert"],
-  "0bdc021cb93821d7": ["T3 Code auf ", ["host"], " hat nicht geantwortet"],
+  "1704a4e6758d517b": ["KM Code auf ", ["host"], " hat dieses Gerät nicht akzeptiert"],
+  "b3a78d75e5c4e1e9": ["KM Code auf ", ["host"], " hat nicht geantwortet"],
   "bb54c41bcdcd711b": [
     "Prüfe auf ",
     ["host"],
     " Einstellungen > Freigabe & Zugriff oder führe `t3 connect status` aus."
   ],
-  "b3fb340aca1c3cf1": "Verbinde dieses Gerät mit dem Internet. T3 Code verbindet sich von selbst neu.",
-  "6c121f1343c70355": "Warte einen Moment. T3 Code versucht es von selbst erneut.",
-  "50aa3d832d08ed63": "Wenn es weiter wartet, lade T3 Code auf diesem Gerät neu oder starte es neu.",
+  "f99872d2084d91ee": "Verbinde dieses Gerät mit dem Internet. KM Code verbindet sich von selbst neu.",
+  "3e7dabf67a5af23b": "Warte einen Moment. KM Code versucht es von selbst erneut.",
+  "1de5e7ebf8950ef3": "Wenn es weiter wartet, lade KM Code auf diesem Gerät neu oder starte es neu.",
   "d8acbd125d2486c5": [
     "Öffne auf einem Gerät, das bereits mit ",
     ["host"],
@@ -3017,7 +3037,7 @@
     ["host"],
     " aus."
   ],
-  "2cdb53a074eaf3e2": ["Aktualisiere T3 Code auf ", ["host"], "."],
+  "8ec5b1a06eccd501": ["Aktualisiere KM Code auf ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Aktiviere automatisches Datum und Uhrzeit auf diesem Gerät und auf ",
     ["host"],
@@ -3068,18 +3088,18 @@
     ["host"],
     " Einstellungen > Freigabe & Zugriff und aktiviere T3 Connect."
   ],
-  "5aa542d96a0586e4": "Warte eine Minute. T3 Code versucht es von selbst erneut.",
-  "da20a85d67fc4a71": "Warte ein paar Minuten. T3 Code versucht es von selbst erneut.",
+  "386216b925309d48": "Warte eine Minute. KM Code versucht es von selbst erneut.",
+  "4a99fbdf9128ec88": "Warte ein paar Minuten. KM Code versucht es von selbst erneut.",
   "e3f82d69d5f4af68": "Wenn es weiter fehlschlägt, kopiere die Diagnosedaten und melde den Fehler.",
-  "22c061bbf746d551": ["Stelle sicher, dass ", ["host"], " wach ist und T3 Code darauf läuft."],
+  "30f3854094686c18": ["Stelle sicher, dass ", ["host"], " wach ist und KM Code darauf läuft."],
   "39eb7a38b5f05efa": [
     "Ein VPN oder Tailscale-Exit-Node auf ",
     ["host"],
     " kann den Tunnel blockieren (Port 7844). Deaktiviere ihn oder lass den Tunnel zu."
   ],
-  "3819e28f9f4791d8": ["Öffne T3 Code auf ", ["host"], " oder starte es neu."],
+  "3892c0633fbb6483": ["Öffne KM Code auf ", ["host"], " oder starte es neu."],
   "9bf7e48e6694d2cf": ["Stelle sicher, dass ", ["host"], " wach und online ist."],
-  "66be29976146fa46": "Starte T3 Code auf diesem Gerät neu.",
+  "1ce72c0bc368f9d6": "Starte KM Code auf diesem Gerät neu.",
   "a06bdd94d9a766d7": [
     "Wenn es weiter fehlschlägt, entferne ",
     ["host"],
@@ -3102,8 +3122,8 @@
     ["host"],
     ", der die benötigten Berechtigungen enthält."
   ],
-  "a424fe10a4cfed9d": [
-    "T3 Code auf ",
+  "b17ffe070e50214d": [
+    "KM Code auf ",
     ["host"],
     " hat die Anmeldung dieses Geräts nicht akzeptiert. Versuche es erneut oder melde dich bei T3 Connect ab und wieder an."
   ],
@@ -3114,11 +3134,11 @@
     ["host"],
     "."
   ],
-  "af6e26f55b8534f4": ["Stelle sicher, dass T3 Code auf ", ["host"], " läuft."],
+  "b3e103916d68d9ca": ["Stelle sicher, dass KM Code auf ", ["host"], " läuft."],
   "908211dc25baaa25": "Versuche es erneut. Wenn es weiter fehlschlägt, kopiere die Diagnosedaten.",
   "d794ec1b0592d85a": "Dieses Gerät",
   "febd60fc49e52e52": ["Tunnel von ", ["host"]],
-  "77cf0dd437e97fc8": ["T3 Code auf ", ["host"]],
+  "3d9c9e80e7eff9a3": ["KM Code auf ", ["host"]],
   "19525502f7f9d83d": "Ursache",
   "142615b813f083e3": "HTTP-Status",
   "5097e97ca9105f0b": "Versuche",
@@ -3132,8 +3152,8 @@
   "1a0b465bc6ae14a6": [["host"], " hat auf keiner gespeicherten Route geantwortet."],
   "f5ab5f07f6647836": ["Verbindungsprofil ", ["connectionId"], " ist nicht verfügbar."],
   "1b71a62f4551088c": ["Zugangsdaten der Verbindung ", ["connectionId"], " sind nicht verfügbar."],
-  "14c3786a3f156c23": [
-    "Unter dieser Adresse läuft jetzt eine andere T3 Code-Installation (",
+  "c250880be1c0fd36": [
+    "Unter dieser Adresse läuft jetzt eine andere KM Code-Installation (",
     ["actual"],
     ", nicht ",
     ["expected"],
@@ -3163,7 +3183,7 @@
     ],
     ")."
   ],
-  "c8b5aa11f271a13f": ["T3 Code auf ", ["host"], " war zu beschäftigt, um zu antworten."],
+  "808989bc0f442117": ["KM Code auf ", ["host"], " war zu beschäftigt, um zu antworten."],
   "8abbb805af80b2a5": "Die Kopplungsdaten sind ungültig.",
   "f0d1a3ad1f6a872f": [
     "Diese Adresse führt zu ",
@@ -3173,7 +3193,7 @@
   "a00650204a67f954": "Nur eine Adresse, die T3 Connect gefunden hat, kann direkt gekoppelt werden.",
   "3706b4712aa54731": "Verbinde dich mit dieser Umgebung, bevor du direkt koppelst.",
   "4d46008614db6682": "Verbinde dich über T3 Connect mit dieser Umgebung, bevor du direkt koppelst.",
-  "19ec7f443ee94399": "Aktualisiere T3 Code in dieser Umgebung, um direkt zu koppeln.",
+  "ef5afbe5f0463bd9": "Aktualisiere KM Code in dieser Umgebung, um direkt zu koppeln.",
   "2f27f3ecb9bf8c15": ["Die Umgebung konnte keinen Kopplungscode ausstellen: ", ["cause"]],
   "fdf05ae83a79abfe": "Diese Umgebung ist nicht mehr gespeichert.",
   "515cd49a93147b17": "Dieses Gerät konnte die Kopplungsanfrage nicht signieren.",
@@ -3181,14 +3201,14 @@
   "9e0bfb0117e752dd": "Die URL der Umgebung ist ungültig.",
   "78b74c9039fcde9a": "Nur gespeicherte Bearer-Umgebungen können bearbeitet werden.",
   "3aebd53b885b54da": "Die gespeicherten Bearer-Zugangsdaten sind nicht verfügbar.",
-  "b621c5f18bf15dbe": [
-    "Aktualisiere T3 Code auf ",
+  "882a9c473c43eb6d": [
+    "Aktualisiere KM Code auf ",
     ["host"],
     " manuell; es kann sich nicht selbst aktualisieren."
   ],
-  "eb5348123c451d7e": [
+  "9da2a815e49bf182": [
     ["host"],
-    " ist nicht mit einer kompatiblen T3-Code-Version zurückgekommen."
+    " ist nicht mit einer kompatiblen KM-Code-Version zurückgekommen."
   ],
   "967e098b5f1cd486": "Verfügbar",
   "7ca97056e5a14fad": "Offline",
@@ -3355,7 +3375,7 @@
   "95690dfe04bff138": ["Im Relay ist ein interner Fehler aufgetreten (", ["reason"], ")."],
   "451052f59781a678": "Zeitüberschreitung des Relays vor Abschluss der Anfrage (HTTP 504). Versuche es in ein paar Minuten erneut. Wenn es weiter fehlschlägt, kopiere beim Melden die Trace-ID.",
   "cd1b7f7fe4209f60": ["Das Relay hat unerwartet HTTP ", ["status"], " zurückgegeben."],
-  "9aaa21da01497d8d": "Eine Weile offline, daher wurde der T3-Connect-Tunnel entfernt. Starte T3 Code auf diesem Computer und aktualisiere es auf die neueste Version, um die Verbindung wiederherzustellen.",
+  "7b7130bf215ea9c9": "Eine Weile offline, daher wurde der T3-Connect-Tunnel entfernt. Starte KM Code auf diesem Computer und aktualisiere es auf die neueste Version, um die Verbindung wiederherzustellen.",
   "2047a3b7ca77f365": "Der DPoP-Nachweisschlüssel des Relays konnte nicht geladen werden.",
   "9516251633488486": "Zeitüberschreitung beim Austausch des DPoP-Zugriffstokens des Relays.",
   "1860144bdea16f13": "Zeitüberschreitung beim Auflisten der Relay-Umgebungen.",
@@ -3504,7 +3524,7 @@
   "805d4132c9755233": "Die Versionen wurden nicht geprüft. Verbinde den Host neu und prüfe die Versionen.",
   "ee8f10f9673d9aa2": "Update ausstehend. Die erforderlichen Tools werden bei der nächsten Verwendung automatisch installiert. Der Host braucht Netzwerkzugriff; eine ältere Installation wird nicht als Ersatz verwendet.",
   "97ecf466ac79272d": "Erforderliche Tools werden bei Bedarf automatisch installiert. Das Prüfen der Versionen installiert oder startet nichts.",
-  "6f99299bcc321604": "Der T3-Server dieser Umgebung wählt die Versionen der Geräte-Tools für sich und seine SSH-Hosts selbst. Aktualisiere diesen Server, um neuere Tool-Versionen zu erhalten; ein Update nur deines Browsers oder der mobilen App aktualisiert keinen Remote-Server.",
+  "03d44c0658969503": "Der KM-Code-Server dieser Umgebung wählt die Versionen der Geräte-Tools für sich und seine SSH-Hosts selbst. Aktualisiere diesen Server, um neuere Tool-Versionen zu erhalten; ein Update nur deines Browsers oder der mobilen App aktualisiert keinen Remote-Server.",
   "eb6ece736b73c30b": "Kein DPoP-Signierer verfügbar, um die Anfrage an die Umgebung zu autorisieren.",
   "1cc3606699b32265": "Der Autorisierungsnachweis für die Anfrage an die Umgebung konnte nicht erstellt werden.",
   "80f2e896f90df81a": "Die Umgebung ist nicht verbunden.",
@@ -3760,14 +3780,14 @@
   "94e485621988ab44": ["Pfad: ", ["path"]],
   "ff56417bdb195448": ["Umgebung: ", ["environment"]],
   "d4c2ae84e841347e": ["Dadurch werden ", ["count"], " gruppierte Projekteinträge entfernt."],
-  "883dcb0264d65bf1": "Diese Threads und alle archivierten Threads werden aus T3 Code gelöscht. Anbietersitzungen bleiben erhalten.",
-  "f8991a490732b907": "Alle archivierten Threads werden aus T3 Code gelöscht. Anbietersitzungen bleiben erhalten.",
+  "65d53e140939360c": "Diese Threads und alle archivierten Threads werden aus KM Code gelöscht. Anbietersitzungen bleiben erhalten.",
+  "c91c6bd7393166b6": "Alle archivierten Threads werden aus KM Code gelöscht. Anbietersitzungen bleiben erhalten.",
   "bebcd316dae945d9": "Dadurch werden nur die Projekteinträge entfernt, nicht die Dateien auf der Festplatte.",
   "35dbd4fa0d95b57e": "Andere Einträge in diesem gruppierten Projekt sind nicht betroffen.",
   "0e54bead1984a4c7": "Diese Aktion kann nicht rückgängig gemacht werden.",
   "dfed99393c514126": "Diese Umgebungssitzung ist abgelaufen. Lade die Seite neu oder kopple dieses Gerät erneut.",
   "e86e515f1ecc08b7": "Diese Umgebungssitzung wurde widerrufen. Kopple dieses Gerät erneut, um den Zugriff wiederherzustellen.",
-  "fc2ffe5f298d89fa": "Diese Umgebungssitzung ist nicht mehr gültig (invalid_credential). Lade die Seite neu oder beende T3 Code und öffne es erneut.",
+  "3b5271ce6d12d583": "Diese Umgebungssitzung ist nicht mehr gültig (invalid_credential). Lade die Seite neu oder beende KM Code und öffne es erneut.",
   "f35ed412353e4761": "Die Umgebung hat nicht auf die PR-Anfrage geantwortet.",
   "fbd8f6c6e68baa18": "Die Umgebung wurde entfernt.",
   "d08ccb18ce9f350f": "Die HTTP-Verbindung der Umgebung ist nicht bereit.",
@@ -4023,7 +4043,7 @@
   "86fd5e56fce46f08": "Konfigurierter Hook",
   "983f531acc51c3c2": "Warum werde ich das gefragt?",
   "2f74dfe54d8347e3": "Vollzugriff überspringt Genehmigungen, aber eine Nachfrageregel in den Einstellungen des Agenten trifft auf diese Aktion zu, daher fragt er trotzdem. Entferne diese Regel oder schränke sie ein, um diese Nachfragen zu beenden.",
-  "ec72bcb7a2beb08b": "Vollzugriff überspringt Genehmigungen, aber der Agent hält trotzdem für einige eigene Sicherheitsprüfungen an, die keine Einstellung überspringen kann, etwa beim Löschen eines Pfads, den er nicht prüfen kann. T3 Code kann diese nicht abschalten. Prüfe also die Anfrage und genehmige sie, wenn sie deinen Erwartungen entspricht.",
+  "63c29bc80186f0e7": "Vollzugriff überspringt Genehmigungen, aber der Agent hält trotzdem für einige eigene Sicherheitsprüfungen an, die keine Einstellung überspringen kann, etwa beim Löschen eines Pfads, den er nicht prüfen kann. KM Code kann diese nicht abschalten. Prüfe also die Anfrage und genehmige sie, wenn sie deinen Erwartungen entspricht.",
   "1c7d050a23500052": [
     [
       "count",
@@ -4261,6 +4281,15 @@
   "08a665e9d68c0120": "Verbindung zur Live-Transkription fehlgeschlagen.",
   "e5dd1bc7e06d05c5": "Mikrofonaudio konnte nicht gesendet werden.",
   "2aa7bc5b038bc9b2": "Die Live-Transkription konnte nicht abgeschlossen werden.",
+  "441f63444a413e43": "Befehl ausführen",
+  "d366a58177edda24": "Datei ändern",
+  "9c4d031715e45d4d": "Datei lesen",
+  "4946f0b5b099a18b": "Einer App eine Berechtigung geben",
+  "bc19acf16bc1916c": "Zugriffsanfrage einer App",
+  "06499c0973b6f2e6": [["language"], " ausführen"],
+  "ea3b59cb49d5d053": "Datei schreiben",
+  "ac241207e63320f4": "Datei bearbeiten",
+  "a37aa784e179f6e6": [["tool"], " verwenden"],
   "35bce3e0c031e2f9": "Komprimieren des Kontexts fehlgeschlagen",
   "e6f8df86f9a695b1": "Komprimieren des Kontexts gestoppt",
   "9993eae2878cea04": "Kontext wird komprimiert",
@@ -4276,14 +4305,12 @@
   "0745ea74f03145e2": "Searched",
   "ea574da92ebcba02": "Searching the web for",
   "6d07faf247417c31": "Searched the web for",
-  "f5e042679c75b2ef": "Finding",
-  "21cedf89de93448e": "Found",
+  "861ac98be08b1de8": "Looking for",
+  "d5718a1b93c6b0d9": "Looked for",
   "f88b7cfde6563aae": "Listing",
   "af8bb0ed271cc3bf": "Listed",
   "8e87a705b94895b2": "Läuft",
   "655a9b2155c83a1f": "Ran",
-  "701ef5afd818caf7": "Evaluating",
-  "4b2dd6c4829667e5": "Evaluated",
   "c4aa9146e51406fa": "Updating plan",
   "ef98ad961fd57035": "Updated plan",
   "f1634da646f6c2b0": "Waiting for",
@@ -4294,6 +4321,17 @@
   "283cc977193dc945": "Browsed",
   "4125a3ad55d1b013": "Fetching",
   "541664c4b6951120": "Fetched",
+  "d2f1f49377d898f6": "Viewing",
+  "fa327bfae95210d9": "Viewed",
+  "93222917228e794b": "Planning",
+  "a9aa3cec035efa0b": "Planned",
+  "70911945d26264a6": "Adding to plan",
+  "96dde0cad1a154eb": "Added to plan",
+  "d9e1765307098ba6": "Started",
+  "66fb853d9a4889c7": "Checking off",
+  "b798de4fa5ec1143": "Checked off",
+  "e682c151a657654e": "Dropping",
+  "15a77cf7f2e0dd2b": "Dropped",
   "41dd939fd452631b": ["Running ", ["name"]],
   "e34f1e2c16b5711c": ["Ran ", ["name"]],
   "8e1289daf71cb3a1": [
@@ -4332,8 +4370,11 @@
   "8f402ebc41a46bea": "files",
   "dbdb82c640c38d87": "code",
   "3be74a43370d5b9b": "plan",
+  "2e48e2d0c1a93b42": "the work",
   "0715044669d02061": "background jobs",
   "27e5b4084d300af6": "task",
+  "19aa95dd336926e0": "Delegating to",
+  "a3d7707e0d4faf5b": "Delegated to",
   "6e4eada167f0d943": "the web",
   "5adf4a9b90f2f182": [["duration"], " gearbeitet"],
   "29b81a372276b911": "Gearbeitet",
@@ -4393,23 +4434,23 @@
       }
     ]
   ],
-  "77c48c3c35e9fdd6": [
+  "5301c5ee83e21b8f": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], "-mal im Web gesucht"],
+        "one": "Im Web gesucht",
         "other": [["count"], "-mal im Web gesucht"]
       }
     ]
   ],
   "87c10abe82b4aaef": "Dateien durchsucht",
-  "7701f3e9568afec7": [
+  "fdd5e278bb421e80": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], "-mal im Code gesucht"],
+        "one": "Im Code gesucht",
         "other": [["count"], "-mal im Code gesucht"]
       }
     ]
@@ -4436,6 +4477,7 @@
   ],
   "55be5bf2ac6ed38e": [["first"], " und ", ["second"]],
   "b3b574a4fc90cc14": [["items"], " und ", ["last"]],
+  "aef6f4c9d1f9ac52": ["Nach ", ["pattern"], " gesucht"],
   "645318050ff9cf71": "Gedanke",
   "fa44b4c161a9e427": ["Gedanke (×", ["count"], ")"],
   "db156f54150910d9": [
@@ -4917,87 +4959,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "d887ddb62862767b": [
     [
       "status",
       "select",
       {
-        "completed": "T3-Threads erstellt",
-        "declined": "Erstellen von T3-Threads abgelehnt",
-        "failed": "T3-Threads konnten nicht erstellt werden",
-        "inProgress": "T3-Threads werden erstellt",
-        "other": "T3-Threads werden erstellt",
-        "stopped": "Erstellen von T3-Threads abgebrochen"
+        "completed": "Threads erstellt",
+        "declined": "Erstellen von Threads abgelehnt",
+        "failed": "Threads konnten nicht erstellt werden",
+        "inProgress": "Threads werden erstellt",
+        "other": "Threads werden erstellt",
+        "stopped": "Erstellen von Threads abgebrochen"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "5f13da8eda542ea7": [
     [
       "status",
       "select",
       {
-        "completed": "T3-Thread gestartet",
-        "declined": "Starten eines T3-Threads abgelehnt",
-        "failed": "T3-Thread konnte nicht gestartet werden",
-        "inProgress": "T3-Thread wird gestartet",
-        "other": "T3-Thread wird gestartet",
-        "stopped": "Starten eines T3-Threads abgebrochen"
+        "completed": "Thread gestartet",
+        "declined": "Starten eines Threads abgelehnt",
+        "failed": "Thread konnte nicht gestartet werden",
+        "inProgress": "Thread wird gestartet",
+        "other": "Thread wird gestartet",
+        "stopped": "Starten eines Threads abgebrochen"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "9f9fa34752e49eff": [
     [
       "status",
       "select",
       {
-        "completed": "T3-Threads aufgelistet",
-        "declined": "Auflisten von T3-Threads abgelehnt",
-        "failed": "T3-Threads konnten nicht aufgelistet werden",
-        "inProgress": "T3-Threads werden aufgelistet",
-        "other": "T3-Threads werden aufgelistet",
-        "stopped": "Auflisten von T3-Threads abgebrochen"
+        "completed": "Threads aufgelistet",
+        "declined": "Auflisten von Threads abgelehnt",
+        "failed": "Threads konnten nicht aufgelistet werden",
+        "inProgress": "Threads werden aufgelistet",
+        "other": "Threads werden aufgelistet",
+        "stopped": "Auflisten von Threads abgebrochen"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "fec60f2fc696f742": [
     [
       "status",
       "select",
       {
-        "completed": "T3-Thread gelesen",
-        "declined": "Lesen eines T3-Threads abgelehnt",
-        "failed": "T3-Thread konnte nicht gelesen werden",
-        "inProgress": "T3-Thread wird gelesen",
-        "other": "T3-Thread wird gelesen",
-        "stopped": "Lesen eines T3-Threads abgebrochen"
+        "completed": "Thread gelesen",
+        "declined": "Lesen eines Threads abgelehnt",
+        "failed": "Thread konnte nicht gelesen werden",
+        "inProgress": "Thread wird gelesen",
+        "other": "Thread wird gelesen",
+        "stopped": "Lesen eines Threads abgebrochen"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "87d8ec21ec5fccac": [
     [
       "status",
       "select",
       {
-        "completed": "An einen T3-Thread gesendet",
-        "declined": "Senden an einen T3-Thread abgelehnt",
-        "failed": "Senden an einen T3-Thread fehlgeschlagen",
-        "inProgress": "Wird an einen T3-Thread gesendet",
-        "other": "Wird an einen T3-Thread gesendet",
-        "stopped": "Senden an einen T3-Thread abgebrochen"
+        "completed": "An einen Thread gesendet",
+        "declined": "Senden an einen Thread abgelehnt",
+        "failed": "Senden an einen Thread fehlgeschlagen",
+        "inProgress": "Wird an einen Thread gesendet",
+        "other": "Wird an einen Thread gesendet",
+        "stopped": "Senden an einen Thread abgebrochen"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "9b6391627c3c0751": [
     [
       "status",
       "select",
       {
-        "completed": "Auf einen T3-Thread gewartet",
-        "declined": "Warten auf einen T3-Thread abgelehnt",
-        "failed": "Warten auf einen T3-Thread fehlgeschlagen",
-        "inProgress": "Wartet auf einen T3-Thread",
-        "other": "Wartet auf einen T3-Thread",
-        "stopped": "Warten auf einen T3-Thread abgebrochen"
+        "completed": "Auf einen Thread gewartet",
+        "declined": "Warten auf einen Thread abgelehnt",
+        "failed": "Warten auf einen Thread fehlgeschlagen",
+        "inProgress": "Wartet auf einen Thread",
+        "other": "Wartet auf einen Thread",
+        "stopped": "Warten auf einen Thread abgebrochen"
       }
     ]
   ],
@@ -5029,17 +5071,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "d08b92814779d800": [
     [
       "status",
       "select",
       {
-        "completed": "Unterbrechung eines T3-Threads angefordert",
-        "declined": "Unterbrechen eines T3-Threads abgelehnt",
-        "failed": "T3-Thread konnte nicht unterbrochen werden",
-        "inProgress": "T3-Thread wird unterbrochen",
-        "other": "T3-Thread wird unterbrochen",
-        "stopped": "Unterbrechen eines T3-Threads abgebrochen"
+        "completed": "Unterbrechung eines Threads angefordert",
+        "declined": "Unterbrechen eines Threads abgelehnt",
+        "failed": "Thread konnte nicht unterbrochen werden",
+        "inProgress": "Thread wird unterbrochen",
+        "other": "Thread wird unterbrochen",
+        "stopped": "Unterbrechen eines Threads abgebrochen"
       }
     ]
   ],
@@ -5687,17 +5729,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "af08267c163559f1": [
     [
       "status",
       "select",
       {
-        "completed": "Metadaten des T3-Threads aktualisiert",
-        "declined": "Aktualisieren der Metadaten des T3-Threads abgelehnt",
-        "failed": "Metadaten des T3-Threads konnten nicht aktualisiert werden",
-        "inProgress": "Metadaten des T3-Threads werden aktualisiert",
-        "other": "Metadaten des T3-Threads werden aktualisiert",
-        "stopped": "Aktualisieren der Metadaten des T3-Threads abgebrochen"
+        "completed": "Metadaten des Threads aktualisiert",
+        "declined": "Aktualisieren der Metadaten des Threads abgelehnt",
+        "failed": "Metadaten des Threads konnten nicht aktualisiert werden",
+        "inProgress": "Metadaten des Threads werden aktualisiert",
+        "other": "Metadaten des Threads werden aktualisiert",
+        "stopped": "Aktualisieren der Metadaten des Threads abgebrochen"
       }
     ]
   ],
@@ -6065,6 +6107,20 @@
       }
     ]
   ],
+  "bfe3f4b8cbc8e4ef": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Searched tools",
+        "declined": "Declined to search tools",
+        "failed": "Failed to search tools",
+        "inProgress": "Searching tools",
+        "other": "Searching tools",
+        "stopped": "Stopped searching tools"
+      }
+    ]
+  ],
   "946012c2d263ccd3": "Denkt nach",
   "e9425ec49c42b470": "Gedanke",
   "547f96861c267f10": "Datei gelesen",
@@ -6190,15 +6246,15 @@
   "b6696b946a92478c": [["name"], " (Setup, beim Erledigen)"],
   "28876a1af0f91aaf": [["name"], " (Setup)"],
   "88cabe9d3d76aa3c": [["name"], " (beim Erledigen)"],
-  "1d532ae8b2574e59": [
+  "dd9cf673af74fbda": [
     "Dieser Prompt ist länger als ",
     ["maxLength"],
-    " Zeichen, daher hat T3 Code ihn nicht geöffnet."
+    " Zeichen, daher hat KM Code ihn nicht geöffnet."
   ],
-  "6c259b0d84925fb1": "Dieser Prompt enthielt nur unsichtbare Zeichen und ist daher möglicherweise schädlich. T3 Code hat ihn nicht geöffnet.",
-  "5ce2e1997e265e92": "Dieser Link verweist auf einen Pull Request, den T3 Code nicht lesen kann.",
+  "9ddb013594c52085": "Dieser Prompt enthielt nur unsichtbare Zeichen und ist daher möglicherweise schädlich. KM Code hat ihn nicht geöffnet.",
+  "10085cd32cabe834": "Dieser Link verweist auf einen Pull Request, den KM Code nicht lesen kann.",
   "7e2a2a42f64ae9aa": "Dieser Link enthält keinen Prompt.",
-  "a1c2c8fb58478ef7": "Dieser Link verweist auf ein Repository, das T3 Code nicht lesen kann.",
+  "a0c05671208e093d": "Dieser Link verweist auf ein Repository, das KM Code nicht lesen kann.",
   "f6dd82054d2c8b75": [
     "Wenn du stoppst, sendet ",
     ["environment"],
@@ -6247,15 +6303,15 @@
   "40c8e225eed10ca7": "Geplante Aufgabe aktualisieren",
   "0e50139ae52e8574": "Geplante Aufgabe löschen",
   "426e688beafeafb5": "Nach einem Geheimnis fragen",
-  "65c6ae1b8c479bd9": "T3-Threads erstellen",
-  "0bf893cf81f4d690": "T3-Thread starten",
-  "991645bf3b64de7e": "T3-Threads auflisten",
-  "fd3ad10da61be23e": "T3-Thread lesen",
-  "a4ec28193a956093": "An einen T3-Thread senden",
-  "aff5dac41c1f2c66": "Auf einen T3-Thread warten",
+  "23335ef221ff6421": "Threads erstellen",
+  "263ab8779a823d5a": "Thread starten",
+  "c86921c6af96297a": "Threads auflisten",
+  "847dd314b32bb1d8": "Thread lesen",
+  "5593e14419312e8a": "An einen Thread senden",
+  "d8d7655113d294a6": "Auf einen Thread warten",
   "6c0f36e93d8e8707": "Workflow stoppen",
   "ad9eee7524568002": "Hintergrund-Wartevorgänge aktualisieren",
-  "19b48fcc52328f1a": "T3-Thread unterbrechen",
+  "df75fea5b068f22c": "Thread unterbrechen",
   "c2df5bdda884d8bc": "Thread an einen Git-Worktree übergeben",
   "d27ed5407327d529": "Worktree-Status des Threads abrufen",
   "fc504215ae399b8d": "Status des Vorschaubrowsers abrufen",
@@ -6302,7 +6358,7 @@
   "b8f026420851a65e": "Thread-Inhalte durchsuchen",
   "5f92fd5ae0997594": "Thread-Übertragungen lesen",
   "51dba0dc3fafe4af": "Thread organisieren",
-  "aabc7679b1936396": "Metadaten des T3-Threads aktualisieren",
+  "9a10773794884add": "Metadaten des Threads aktualisieren",
   "bfe15d7f26aa7012": "Branches des Arbeitsbereichs auflisten",
   "509b376752a0aaac": "Vorschau-Tabs auflisten",
   "289a225a6b746ff3": "Vorschau-Tab schließen",
@@ -6336,6 +6392,7 @@
   "fc6e6959207d8cf5": "Preview an Aperture widget",
   "158e9ca9b8a7944c": "Render an Aperture widget",
   "badd5d18a9ce67c5": "Nachricht senden",
+  "bfaef42cc1be5510": "Search tools",
   "0a88f7770070aeed": ["Terminal ", ["number"]],
   "c6fd2848c9e031cd": ["Lizenzeintrag ", ["number"], " ist kein Objekt."],
   "2b05c9878fcc5d2a": ["Lizenzeintrag ", ["number"], " hat eine ungültige Struktur."],
@@ -6354,6 +6411,14 @@
   "fa3ff3772d3cb1ba": "Thread auf einem anderen Rechner",
   "2a69e5a7c987613a": "Computersteuerung",
   "cade4b3919fbf44c": "JavaScript ausführen",
+  "cdc8bd72e48f5923": "Stopped a background task",
+  "02084efa2f5da93c": "Checked a background task",
+  "24a1daf806dac54a": "Listed background tasks",
+  "5b5781c8cf9700e5": "Managed a background task",
+  "2fb37866788d6834": "Set a timer",
+  "e376d2a24eadb348": ["Set a timer for ", ["minutes"], " min"],
+  "caacd4c40af8bf38": "Updated to-dos",
+  "1dbeaaf112606a13": "Asked a question",
   "406c5498b85143cb": ["Skill: ", ["name"]],
   "0a8819ea096ec814": [["query"], " in ", ["target"], " gesucht"],
   "e7b09b2e4c6c3bf5": ["Dateien ", ["glob"], " in ", ["target"], " gesucht"],
@@ -7148,7 +7213,7 @@
   "7ad1ff3a368cfe88": "Neuer Thread in...",
   "571ffaa4bc0b1432": "Neuer Thread ohne Projekt",
   "9a9813c9ac981d18": "Ein Issue einordnen",
-  "e11e974339bb75ad": "Ein Agent untersucht ein Problem mit T3 Code und hilft beim Erstellen eines Issues",
+  "e72c3eebfe6e270b": "Ein Agent untersucht ein Problem mit KM Code und hilft beim Erstellen eines Issues",
   "cfbdf75fdb0c8102": "Eigenes Frontend",
   "3fe91fa543770231": "Konfigurieren…",
   "a348c948219c6dbf": "Mitgeliefertes Frontend wiederherstellen",
@@ -7171,7 +7236,7 @@
   "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
   "62b66356b58cb841": "Pull Requests öffnen",
   "6e63446be265174c": "Issues öffnen",
-  "c239ef746faef305": "T3 Code in einer anderen App verwenden (MCP)",
+  "6eabb1f94dfc1b4d": "KM Code in einer anderen App verwenden (MCP)",
   "c4a57796810f295b": "Workflows öffnen",
   "cb786d50180baabf": "Nutzung öffnen",
   "43bf8f748f083289": "Nächsten Arbeitsbereich fokussieren",
@@ -7486,7 +7551,7 @@
   "2c7dd1701c1e4878": "Der Anbieter hat Dateiinhalt ohne Diff aufgezeichnet.",
   "7af7238975f15a8f": "Code wird geladen...",
   "0b9f7b7a24d4faf3": ["Rechner, ", ["label"]],
-  "6d1ddb14a32cd331": "T3-Code-Umgebung",
+  "a1520b3774c08b14": "KM-Code-Umgebung",
   "6f06b922ea9c03e7": "Rechner nicht in dieser App",
   "ad68fc61081a248e": "Cloud-VM",
   "4d1054ac404cc03d": "Linux/WSL",
@@ -7819,9 +7884,9 @@
   "809d74fd98dd8b0f": "Feature-Branch auschecken & fortfahren",
   "cfb1a85746fe42a4": "Stern wird vergeben…",
   "567b7f461cf778d0": "Danke für den Stern!",
-  "db949852ac5b4c41": "Das hilft T3 Code wirklich beim Wachsen.",
+  "f52b0facaeb68f05": "Das hilft KM Code wirklich beim Wachsen.",
   "3c5be802ccc64b05": "GitHub öffnen",
-  "dd3a8796f47ecdb8": "Gefällt dir T3 Code?",
+  "bbdc03768ba8c54d": "Gefällt dir KM Code?",
   "99020a2649fd8ba8": "Gib uns einen Stern auf GitHub und lass es uns wissen!",
   "0bd1b8f50cb4b363": "Stern auf GitHub",
   "a9c009ddc444e832": "Verwerfen",
@@ -7829,7 +7894,7 @@
   "ae659281075cedc6": "Kein Computer verbunden",
   "3ad17519c118edf8": "Schalte ihn wieder ein oder verbinde einen anderen Computer.",
   "1fa714c0c7855545": "Deine Agenten laufen auf deinem Computer.",
-  "5ba39b13f1bfe4f5": "Deine Agenten laufen auf deinem Computer. Starte dort zuerst T3 Code.",
+  "9613fc746f2d1f91": "Deine Agenten laufen auf deinem Computer. Starte dort zuerst KM Code.",
   "0e2f68b7c6915c72": "Umgebungen öffnen",
   "6b4bbecf3df324fa": "Anmeldung wiederholen",
   "83be7aade7ff6360": "Angemeldet",
@@ -8764,6 +8829,7 @@
   "d1f5354a78226035": "Dieser Thread ist in einem eigenen Fenster",
   "8f854df0cff4fba4": "Hierher zurückholen",
   "42b160509203f90d": "Fenster anzeigen",
+  "165b1e80e7911320": "Opening…",
   "f3de0e2fedbaace6": "Dieser Thread konnte nicht geladen werden",
   "70bdebaa3d291d3b": "Thread nicht verfügbar",
   "a351ebbdcf1a3f7a": "Dieser Thread liegt in einer Umgebung, mit der diese App nicht verbunden ist.",
@@ -9462,13 +9528,13 @@
     ["label"],
     ", einen anderen Rechner. Füge ihn stattdessen als eigene Umgebung hinzu."
   ],
-  "5931f5f876e1383d": [
+  "5da757d5735eeb4d": [
     ["label"],
-    " verwendet T3 Code ",
+    " verwendet KM Code ",
     ["serverVersion"],
     ", dieser Desktop aber ",
     ["appVersion"],
-    ", und der Server konnte die Kopplung nicht annehmen. Starte den T3-Server auf ",
+    ", und der Server konnte die Kopplung nicht annehmen. Starte den KM-Code-Server auf ",
     ["label"],
     " neu, damit er ",
     ["appVersion"],
@@ -9528,6 +9594,7 @@
   "95f022c48452dc26": "Unbekannter IndexedDB-Fehler beim Entfernen",
   "209af684ae725118": "Unbekannter IndexedDB-Cursorfehler",
   "3d972ff4e82a7a4a": "Der sichere Desktop-Speicher ist in diesem Systemkontext nicht verfügbar.",
+  "80afd51ecfdcce2f": ["Never ran ", ["tool"]],
   "fc37d0dc21caa8aa": [
     [
       "count",
@@ -9674,7 +9741,7 @@
     ["error"],
     " Es erscheint in der Seitenleiste, sobald dieser Client aufgeholt hat."
   ],
-  "d2c9a067a5175e4c": "T3 Code konnte das Projekt nicht hinzufügen.",
+  "ed0da519f5be9431": "KM Code konnte das Projekt nicht hinzufügen.",
   "fb68ae7ea4686b5e": "Verbinde die ausgewählte Umgebung und versuche es erneut.",
   "12c17fc60b42a941": ["Verbinde ", ["environment"], " und versuche es erneut."],
   "03a98c96b3759e56": [["title"], " in der aktuellen Umgebung"],
@@ -9713,7 +9780,7 @@
     ["command"],
     " in einem Terminal auf diesem Rechner aus."
   ],
-  "540d71acaee1e158": "T3 Code konnte keinen neuen Thread öffnen.",
+  "5d726bccf7b08383": "KM Code konnte keinen neuen Thread öffnen.",
   "6e01e12de3f3f856": "Dieser Rechner kann keine Threads ohne Projekt starten.",
   "2154e532c4f5d9e7": "Einordnung wird gestartet…",
   "e596ad8f305bdce1": "Live view paused (too much data)",
@@ -10026,8 +10093,11 @@
     },
     " neu, um die Einstellungen zu ändern."
   ],
+  "54f59582f641cbaf": "Issues",
+  "3e68dc9ebf575f54": "Pull Requests",
+  "2d6107cb78382d08": "Workflows",
   "886648d451e3a22e": "Vorschau nur auf dem Desktop",
-  "5941315e5a7107f4": "Öffne T3 Code in der Desktop-App, um die App-Vorschau zu nutzen.",
+  "d13e69f7490fa083": "Öffne KM Code in der Desktop-App, um die App-Vorschau zu nutzen.",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -10202,8 +10272,8 @@
   ],
   "c54cc9c75db9dc58": "Genehmige nur eine Anmeldung, die du gerade selbst gestartet hast.",
   "e9f4b93c4ec30453": "Anmeldecode",
-  "33194f3e1b80f838": [
-    "Hol dir einen über „T3 Code in einer anderen App verwenden (MCP)“, Einstellungen → Freigabe & Zugriff oder",
+  "48b49a142b475be6": [
+    "Hol dir einen über „KM Code in einer anderen App verwenden (MCP)“, Einstellungen → Freigabe & Zugriff oder",
     " ",
     {
       "t": "code",
@@ -10297,6 +10367,40 @@
   "da538f16f19de0d3": "Wird geladen…",
   "b42abef133daf48c": "Das Aperture-Projekt konnte nicht geändert werden",
   "0fce5650b0ec1fad": "Aperture",
+  "c9abb1f1d73b02f5": "Befehlsgenehmigung",
+  "7b3d8a0f4282aa0f": "Befehl",
+  "477d148a74f0ac47": "Genehmigung der Dateiänderung",
+  "869abeccaab20e89": "Genehmigung zum Lesen der Datei",
+  "4c02201b4a55b4e9": "Zu lesende Datei",
+  "aeb4576691e3b4e5": "Genehmigung der App-Berechtigung",
+  "77dfbefcf82a7a2e": "Berechtigungsanfrage",
+  "d59f43c16eeb635a": "Genehmigung des App-Zugriffs",
+  "5e2eb34bf839f05f": "Läuft in",
+  "a1aa5adb2216d8b8": ["Genehmigung von ", ["title"]],
+  "0eff15cf2a20ad82": "Der Agent hat keine Details gesendet.",
+  "ad648f6162e768af": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["omitted"], " weiteres Zeichen wird nicht angezeigt."],
+        "other": [["omitted"], " weitere Zeichen werden nicht angezeigt."]
+      }
+    ]
+  ],
+  "91458fcd6bee4fe5": "Der Anbieterprozess läuft nicht mehr. Unterbrich den untergeordneten Thread oder starte ihn neu, um zu antworten.",
+  "4ef72bb00af44e73": "Provider process is gone. Interrupt or restart the run to respond.",
+  "a1cfd61f9279bc94": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Zeile anzeigen"],
+        "other": ["Alle ", ["count"], " Zeilen anzeigen"]
+      }
+    ]
+  ],
+  "74f2a3cac928b01b": "Alle anzeigen",
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -10308,8 +10412,6 @@
     ],
     " Der Text endet mit:"
   ],
-  "011b1ef726fa9928": "Scrolle in beiden Teilen, um alles zu lesen.",
-  "6c6e16b9488f8b91": "Scrolle, um alles zu lesen.",
   "66d7c8b47243bc61": ["Zur zitierten Antwort: ", ["label"]],
   "68022c0f55362724": ["Zur Antwort, auf die sich dies bezieht: ", ["label"]],
   "f0dee97ffafeeb7d": ["Zitierten Assistententext anzeigen: ", ["label"]],
@@ -10483,16 +10585,8 @@
   "cf29d70fe35f9529": "Auch Repositorys zurücksetzen",
   "95021203628e2378": "Auch Dateien zurücksetzen",
   "c1c9ebabaa960f8c": "Zurücksetzen und Änderungen behalten",
-  "a1aa5adb2216d8b8": ["Genehmigung von ", ["title"]],
+  "2133a2fe84df0e25": "Nächste Genehmigung",
   "a78c8455ab1af621": "Die Genehmigungsentscheidung konnte nicht übermittelt werden.",
-  "3c3c80c2618f768d": [
-    "Genehmigung nötig für ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "1b1131295f62c44c": "Der Anbieterprozess ist beendet. Unterbrich den untergeordneten Thread oder starte ihn neu, um zu antworten.",
   "9aea90dd2673afd1": "Höhe der Befehlsausgabe ändern",
   "410ca2b79a82f31f": [
     "Ausgabe konnte nicht geladen werden: ",
@@ -10600,16 +10694,6 @@
   "bf587ec07350b1ba": "In dieser Sitzung immer erlauben",
   "a33947f17a81a235": "Genehmigen",
   "a8175464e9a87042": "Weitere Genehmigungsoptionen",
-  "d59f43c16eeb635a": "Genehmigung des App-Zugriffs",
-  "c9abb1f1d73b02f5": "Befehlsgenehmigung",
-  "869abeccaab20e89": "Genehmigung zum Lesen der Datei",
-  "aeb4576691e3b4e5": "Genehmigung der App-Berechtigung",
-  "477d148a74f0ac47": "Genehmigung der Dateiänderung",
-  "bc19acf16bc1916c": "Anfrage für App-Zugriff",
-  "23cc5aaa9124554a": "Befehl",
-  "4c02201b4a55b4e9": "Zu lesende Datei",
-  "77dfbefcf82a7a2e": "Berechtigungsanfrage",
-  "4ef72bb00af44e73": "Provider process is gone. Interrupt or restart the run to respond.",
   "6c11f1262e9345cf": "Frage und Optionen anzeigen",
   "8d81f55316b149aa": "Frage und Optionen ausblenden",
   "2b5e43938bc6c7cf": "Frage ohne Antwort schließen",
@@ -10739,14 +10823,13 @@
   ],
   "13f879148d39d7d0": "Stop was requested, but this background run did not stop.",
   "de4efeb7a1405037": "Force stop unresponsive background run",
-  "548f9ef2f47dfee8": [["completed"], " of ", ["total"], " to-do"],
-  "af8736ed175f3ba2": [["completed"], " of ", ["total"], " to-dos"],
   "1638db9afdd67936": "No active task",
   "df644aae480720ae": ["Current task: ", ["task"]],
   "e7a909e0996fee39": ["To-dos: ", ["progress"], ". ", ["current"], ". Show list"],
   "5c13a6473cc480c7": "Active to-dos",
   "e0ba9b3e62d674e1": ["Goal status: ", ["title"], ". ", ["objective"], ". Show controls"],
   "c900a4b6637e9fe6": "Goal details and controls",
+  "23cc5aaa9124554a": "Befehl",
   "3cbac41eddac50a5": "Monitor",
   "fd0846abdd8a6241": "Background job",
   "ee267b92262e525f": [["count"], " tasks"],
@@ -10758,9 +10841,8 @@
   "b9a547b1936fb658": "Stopp erzwingen",
   "814e279cb2aa2ff7": "To-dos",
   "07d9c8bd8ee015c0": "New goal",
-  "5fd3e9d8430ef53c": "Queued",
-  "a1f1a7b8e7f56166": ["Waiting on ", ["name"]],
-  "c6a2cc913112afc5": ["Waiting on ", ["count"], " agents"],
+  "ccc24432aaa3dde6": [["name"], " running"],
+  "60e26a9ce8164bae": [["count"], " agents running"],
   "98a35b2c8d1942a0": "Could not stop work",
   "359e12d215e24940": "Could not stop all work",
   "d7d74ac6a9f96f6a": "Stoppen",
@@ -10810,6 +10892,8 @@
   "a04302f7b098bd15": "Total processed",
   "d57eef71f53204b9": "Kosten",
   "a68d5d74846411f7": "Compact context",
+  "548f9ef2f47dfee8": [["completed"], " of ", ["total"], " to-do"],
+  "af8736ed175f3ba2": [["completed"], " of ", ["total"], " to-dos"],
   "85a31e8954fde454": [
     {
       "i": 1,
@@ -10821,6 +10905,20 @@
       "v": "v"
     },
     " To-dos Completed"
+  ],
+  "b41f34994e04c845": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " earlier"
+  ],
+  "bd3386b20bcef1b8": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " more"
   ],
   "348af08b0abfeedd": "Projekt hinzufügen",
   "29bfe097d485e251": "KM Code Mascot",
@@ -10924,11 +11022,15 @@
   "8d565e4ae2a09706": "Verknüpfen und verschieben",
   "21d0ab2cb7685f9c": "Nicht jetzt",
   "7a8be2a02eeeb420": ["Vergrößerte Vorschau von ", ["title"]],
+  "4cd54eae0d90d79a": "Disable enhanced styling",
+  "15b913325a00c435": "Enable enhanced styling",
   "d14a69aabac45068": "Verkleinern",
   "f4dee37d2c7da429": "Zoom zurücksetzen",
   "ed87d2a3b152b0c5": "Vergrößern",
   "5ccfc760cd68a2d6": "Vollbild öffnen",
   "2fe2e8bfed08e676": "Seite nicht verfügbar",
+  "0431698b6d32fb4f": "Disable enhanced styling",
+  "48c91b5b03d64143": "Enable enhanced styling",
   "f66c9318201502e0": "Vollbild öffnen",
   "4488906ebf9bef95": [
     {
@@ -11117,14 +11219,14 @@
     },
     " kann nicht geladen werden"
   ],
-  "6a8ce5846e51d3bd": [["server"], " für Agenten in T3 Code deaktivieren"],
+  "6e5d0209101545e8": [["server"], " für Agenten in KM Code deaktivieren"],
   "44217ed844aab32e": ["Nicht mehr nach der Anmeldung bei ", ["server"], " fragen"],
   "247271111f0b1553": ["Bei ", ["server"], " anmelden"],
   "f43fa890850a3e27": "Deaktiviert",
   "34866ffe6c166212": "Deaktivieren",
   "7833bb766b06f6d4": "Nicht mehr fragen",
   "03266c0790a8be16": ["Bei ", ["server"], " angemeldet"],
-  "f52e87345a345e4a": [["server"], " braucht eine Anmeldung in T3 Code"],
+  "06c6349235dba4a2": [["server"], " braucht eine Anmeldung in KM Code"],
   "40444c5493b45927": "Der Agent braucht diese Anmeldung, um den Server zu nutzen. Du schließt sie in deinem Browser ab.",
   "8aecbd38f1facf71": "Erlaube den Zugriff in deinem Browser. Danach öffnet er eine Seite, die vielleicht nicht lädt: Kopiere die Adresse dieser Seite und füge sie hier ein.",
   "2281dc87b05d4a4c": "Anmeldung wird gestartet…",
@@ -11163,9 +11265,11 @@
   "95e434270986b514": "Frühere Runden werden geladen…",
   "f2e105ed82b1ed6f": "Übersprungene Einträge werden geladen…",
   "6b499328e2821246": "Übersprungene Einträge laden",
+  "4be486730c28d884": "Receipt unconfirmed",
+  "d709f5b9ca38b7d9": "Wird gesendet…",
+  "9b2c4fa142382ab3": "No receipt from the agent yet. Check the connection before resending.",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " Tokens"],
   "be8f34b3eb795bd9": "Arbeit konnte nicht geladen werden. Klicke zum Wiederholen.",
-  "af6bc7ae73374c91": "Arbeitsverlauf wird geladen",
   "557ad530b49a32cc": "1 earlier update",
   "346f64957de750e5": [["_gt_1"], " earlier updates"],
   "015a485547489ae6": "Noch keine Nachrichten",
@@ -11409,8 +11513,8 @@
   "edc383735f7efaa6": "Planaktionen",
   "b873028b281c2720": "Kopiert!",
   "493f112918702671": "In die Zwischenablage kopieren",
-  "83573caaca81c9e4": "Plan einklappen",
   "ab327fb1fdb92a79": "Plan ausklappen",
+  "83573caaca81c9e4": "Plan einklappen",
   "0a9329ecdd07ae0d": "Wird gespeichert...",
   "ac670afc4c280e6f": "Als Markdown herunterladen",
   "7b4d16e6e203579d": "Im Arbeitsbereich speichern",
@@ -11498,6 +11602,7 @@
   "d620ee3d0cd0801b": "Collapse checks",
   "8e4e0515a8514bca": "Expand checks",
   "8e9aeee24d96f240": "Check-Details können nicht geöffnet werden",
+  "5fd3e9d8430ef53c": "Queued",
   "bae50a65d0e54fe2": "Fix",
   "6b76aed521a09798": "Merge",
   "660cc8dae49b790d": "Eingereihte Nachricht konnte nicht gesendet werden",
@@ -11510,6 +11615,13 @@
         "other": [["count"], " Nachrichten in der Warteschlange"]
       }
     ]
+  ],
+  "e8d2d9bc3912cf86": [
+    "Eingereihte Nachricht ",
+    ["position"],
+    " von ",
+    ["count"],
+    " wird gesendet"
   ],
   "6b837ae5c11a4055": [
     "Eingereihte Nachricht ",
@@ -11552,10 +11664,11 @@
   "5d10a3131a8d5949": "Automatisierung",
   "5582011065039481": "Agent",
   "d506b798402041ab": "Jetzt senden",
+  "99e7972964805ccd": "Wird gesendet",
   "0a390286be34ef82": "Wird gespeichert",
   "aa48b4d278b7fae5": "Wird im Eingabefeld bearbeitet",
   "49414ffb9aed57ab": "Aus der Warteschlange entfernen",
-  "de5c52c3f47ff209": "Von T3 Code gesendet",
+  "e9043f8696b10231": "Sent by KM Code",
   "ded43a280aed9f20": "Thread öffnen",
   "7635dd64bbbe10ec": "Automatisierung öffnen",
   "a5f0bcfda41e0b8c": "Vorlesen fortsetzen",
@@ -11569,9 +11682,9 @@
   "88e63f144acff25e": "Vorlesen beenden",
   "912fdb97fe4427d7": "Sprachausgabe abbrechen",
   "6f0e108a57a89d78": "Pull Requests nicht verfügbar",
-  "41a63028636d3638": "Aktualisiere den T3-Code-Server dieser Umgebung, um Pull Requests zu durchsuchen.",
+  "635daeb42fd856f9": "Aktualisiere den KM-Code-Server dieser Umgebung, um Pull Requests zu durchsuchen.",
   "9d4dd7d1d3c2c1bf": "Issues nicht verfügbar",
-  "c9036646186708d6": "Aktualisiere den T3-Code-Server dieser Umgebung, um Issues zu durchsuchen.",
+  "2be5dec366db8000": "Aktualisiere den KM-Code-Server dieser Umgebung, um Issues zu durchsuchen.",
   "d11234c744676a1e": [["label"], " anzeigen"],
   "993dcd04611f9571": "Sicher speichern",
   "37369a29116b293b": "Zurück zu Subagenten",
@@ -11623,8 +11736,7 @@
     ["failed"],
     " failed"
   ],
-  "19aa95dd336926e0": "Delegating to",
-  "a3d7707e0d4faf5b": "Delegated to",
+  "e9b143ff56fcc911": [["failed"], " fehlgeschlagen"],
   "1772e093ed82c73b": ["Hide details for ", ["title"]],
   "958e2fc57cee41dc": ["Show details for ", ["title"]],
   "8ecb601325fea12b": [["title"], " öffnen"],
@@ -12200,8 +12312,6 @@
   "570979af44ad1b2d": "Benutzernachricht",
   "f7e17fa98210e03d": "Dateien zum Anhängen ablegen",
   "05d9e1b5134052c8": "Zum Ende scrollen",
-  "7b3d8a0f4282aa0f": "Befehl",
-  "b7419ed1c775db7e": "Der Anbieterprozess ist beendet. Unterbrich den Lauf oder starte ihn neu, um zu antworten.",
   "d7dd8bda8962c48f": "Eingefügter Text",
   "799ec087e40f686e": "Datei",
   "070389481f9e36c9": "Anhang wird gesendet",
@@ -12212,13 +12322,15 @@
   "bec2ae5558e973aa": "von einem anderen Rechner",
   "071df873d735b899": "Agent",
   "a15d535be88d2ed9": "Der Snapshot ist zu groß zum Kopieren.",
+  "3667cab15740caeb": [["time"], " · Received by agent"],
   "dfcaa7a8efd41b6e": "Du",
+  "de9ad0c3be2d6e82": "Received by agent",
   "62ded9fcbceb5b7b": [["name"], " (Gast)"],
   "2f61fd8d7d7dc60d": "Wartet darauf, dass der Agent dies liest. Er liest Umlenkungen zwischen Schritten, nachdem ein laufender Befehl beendet ist.",
   "90005ecaf617a07c": "Zuerst eingereiht, dann zum Umlenken der aktiven Runde vorgezogen",
   "ad7ed8b0d622f0f2": "Hat die aktive Runde umgelenkt",
-  "5661986afecc9e5e": "Umlenkung · wartet darauf, gelesen zu werden",
   "7aed2deab99c1f43": "Umlenkung",
+  "5661986afecc9e5e": "Umlenkung · wartet darauf, gelesen zu werden",
   "6e597eeb80483dda": "Ab hier bearbeiten",
   "5b30ae788fdc4fd0": "Wird gesendet…",
   "835b802a3c6cb7ef": [
@@ -12228,7 +12340,7 @@
     },
     " herunterladen"
   ],
-  "e9043f8696b10231": "Sent by KM Code",
+  "bbcf61130e7b92a0": "Received by agent",
   "31c5a7eb89641aba": "Ab hier bearbeiten",
   "918cd5477d0c0e9b": "Vollständige Nachricht anzeigen",
   "b11d48e47593e6a3": ["Tool-Eingabe\n", ["input"]],
@@ -12349,6 +12461,7 @@
       }
     ]
   ],
+  "af6bc7ae73374c91": "Arbeitsverlauf wird geladen",
   "f4863adc6ba72b82": "Setup-Skript",
   "573cc24c455d486e": [
     "Die Einrichtung im Hintergrund läuft noch: ",
@@ -12421,6 +12534,8 @@
   "ba400c7c3881af91": "a thread",
   "b9eddde08dc02dbe": "Copy input",
   "659daa565f6092db": "Copy output",
+  "b1f1a0e4b1af399d": ["Failed (exit ", ["code"], ")"],
+  "2fd8f7b2b667030c": "No matches",
   "7b48d7cd03af3170": "Could not load tool input.",
   "e7588632064e0364": "Kopiert",
   "ffd3cdd328e21c9d": "Kopieren",
@@ -12428,16 +12543,6 @@
   "30a7692c63fcc6e7": "Could not load tool output.",
   "4240ac4425fb21c6": "Copy output",
   "441f9db3c6366116": "Could not load the output.",
-  "77998ee06e0b3d81": [
-    "Failed (exit ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "1168d0b54232a485": "Failed",
-  "e082466cc5345dcf": "No matches",
   "3c6c746fd9d96b14": "Queued",
   "622a159ad0eabdcb": "Running",
   "496f4b9a48eba645": "Completed",
@@ -12460,7 +12565,7 @@
   "43e4a3ac2d0ec6cc": "Unable to update pinned links.",
   "79b4b9784e2e167c": "Der Link konnte nicht in die Zwischenablage kopiert werden.",
   "a772b49a38a3db40": "Was ist schiefgelaufen?",
-  "0cb5a221e9e13a4e": "Der Agent liest hier die Logs und den Quellcode von T3 Code und fragt nach, bevor er eine Korrektur anwendet oder etwas veröffentlicht.",
+  "07f04d3263d98e24": "Der Agent liest hier die Logs und den Quellcode von KM Code und fragt nach, bevor er eine Korrektur anwendet oder etwas veröffentlicht.",
   "b29e1856c4aab31f": "Dieser Rechner",
   "275a97b4af3c6482": "Befehl für ein Terminal kopieren",
   "b5d49146d29126c6": [
@@ -12490,7 +12595,6 @@
   "f10b3c4292c41962": "Jetzt wecken",
   "ed41217140d59b44": "Bis zur Zurücksetzung zurückstellen",
   "114274f13a0c0d40": "Dieser Kontext ist nicht mehr verfügbar.",
-  "d709f5b9ca38b7d9": "Wird gesendet…",
   "2209c5cc5fccb393": ["Videoanhang, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["Dateianhang, ", ["label"], ", ", ["size"]],
   "1856db128592c098": ["Browser-Element, ", ["label"]],
@@ -12707,6 +12811,7 @@
   "3b1f8fa96c8eb400": "Tiny",
   "dc29a21998598b43": "Classifiers, titles, memory",
   "c1a07f59c7c5db2e": "Wiederhole oder entferne fehlgeschlagene Uploads vor dem Speichern.",
+  "8b320d8639d0cf4c": "Cut off here",
   "bd992b8d589981a8": "Beaufsichtigt",
   "112aa42155af0019": "Vor Befehlen und Dateiänderungen nachfragen.",
   "1d90e83ff6260ec8": "Änderungen automatisch annehmen",
@@ -12735,7 +12840,7 @@
   "7b025c3543481089": "Minimal, plus edits, commands and subagents open while they run; the latest few stay open until work moves on.",
   "cd1d0121ed9eb97f": "KM",
   "8a2891aa1a28b854": "Minimal, plus edits, writes, commands and code cells open while they run.",
-  "ea34125314d845d9": "Oh My Pi's terminal look: monospace, its glyphs and colours, framed tool output.",
+  "34c68389f5694a8a": "Oh My Pi's glyphs and colours, with framed monospace tool output.",
   "be81ceabbb653b72": ["Bearbeitet ", ["label"]],
   "42f51f3ddf0d05fa": ["Sucht im Web nach ", ["label"]],
   "d5e49858274cf431": ["Sucht nach ", ["label"]],
@@ -13050,7 +13155,7 @@
   "491887c4084c9d9a": "Server konnte nicht getrennt werden",
   "edf6969e56e3b571": "Trennen fehlgeschlagen.",
   "bc57fdef2cf44507": ["Server ", ["environment"]],
-  "b83f5703f97a76a1": "Server",
+  "25ef55129c78e9b0": "Server",
   "d64269d2c1506700": "Threads dieses Servers ausblenden. Schalte ihn unter Umgebungen wieder ein.",
   "b06850d51cab5711": [["environment"], " wartet darauf, dieses Gerät zu genehmigen"],
   "a6528cf818473317": [["environment"], " verbindet sich neu"],
@@ -13277,7 +13382,7 @@
   "8b883c038d6b98a6": "Rechner konnte nicht abgelehnt werden",
   "d87189f4efe88d9a": "Versuche es gleich noch einmal.",
   "cd54512f1e4f9f95": "Rechner, die beitreten möchten",
-  "d0f0ffdbc8828415": [
+  "6407da877abbe6a7": [
     "Gemeldet: ",
     {
       "i": 1,
@@ -13288,7 +13393,7 @@
       "i": 2,
       "v": "v"
     },
-    ", T3 Code ",
+    ", KM Code ",
     {
       "i": 3,
       "v": "v"
@@ -13809,6 +13914,7 @@
   "2610f6db57c5e312": ["Dateien von ", ["projectName"]],
   "bb60a3700a8053c6": "Weitere Treffer verfügbar. Verfeinere deine Suche.",
   "ffe1f2305d0a274d": "Dateien werden geladen…",
+  "0320fb0db5c813e5": "Keine Dateien gefunden.",
   "723d88a5fa7e2fdd": "Keine passenden Dateien.",
   "4f35510f82831e79": "Datei-Explorer",
   "6e121d73fc197357": "Größe des Datei-Explorers ändern",
@@ -14249,7 +14355,6 @@
     ]
   ],
   "c6cd4fa0f73cfbee": "Beliebig",
-  "74f2a3cac928b01b": "Alle anzeigen",
   "012b7628608bc604": "Keine passenden Projekte.",
   "af7eb4f9c7f0f575": "Filter",
   "08247dd39b0c85ff": "Zugewiesene Person",
@@ -14318,7 +14423,6 @@
   "952ef13679903db1": "Nichts passt dazu.",
   "50d0eefcbc70f840": "Keine Issues mit diesen Filtern.",
   "c9cae7bac5f42342": "Mehr laden",
-  "54f59582f641cbaf": "Issues",
   "5e187b57c02408b8": "Mir zugewiesene Issues",
   "52017fa8bdbb332d": "Preview Markdown",
   "78b491c35f3a1366": "Show graphic",
@@ -14371,6 +14475,7 @@
     ["environment"],
     " diese Adresse. Jede App braucht trotzdem deine Genehmigung."
   ],
+  "a1e59cc794df3c36": ["KM Code auf ", ["environment"], " aktualisieren"],
   "77270e69fabec88c": [
     "Dieses Gerät braucht die Berechtigung „Relay anzeigen“ auf ",
     ["environment"],
@@ -14416,8 +14521,8 @@
   "9ec433045537acfc": "Erneut prüfen",
   "88f60e3d23ebcdd8": "T3 Connect wird geprüft…",
   "5492129175e04f8d": "Dein T3-Connect-Konto hat keine Tunnel mehr.",
-  "303d2bfe3f92dfd1": [
-    "Starte T3 Code auf ",
+  "c0772be3b9b9dfde": [
+    "Starte KM Code auf ",
     {
       "i": 1,
       "v": "v"
@@ -14514,7 +14619,7 @@
   "02b46c0369b573ca": "Mit einem Passkey anmelden",
   "271368293f28803c": "Willkommen",
   "47707c446d5d4f6b": "Vorerst überspringen",
-  "edf393ff951b533a": "Willkommen bei T3 Code",
+  "1529b71360d892a0": "Willkommen bei KM Code",
   "f932a5c20cca3fa7": "Melde dich unten an, um T3 Code optimal zu nutzen",
   "4c55f95d7bf70897": "Einstellungen konnten nicht gelesen werden",
   "a88b5d1676f9a308": "Verbindung wird noch hergestellt",
@@ -14673,7 +14778,7 @@
   ],
   "7f07dbeb56cf7789": ["Projekte konnten nicht erneut geprüft werden. ", ["error"]],
   "37594e7aadec2c39": "Smartphone",
-  "a561dea696a57dbd": "T3-Code-App für iPhone und Android",
+  "907b961143ed69a2": "KM-Code-App für iPhone und Android",
   "d555ef79e7e50037": "T3 Connect prüfen",
   "13cf23e550bff7c3": "T3 Connect ist aktiv, aber die App kann diesen Computer nicht erreichen.",
   "2a87380f9cfca8b4": "Angemeldet. Gib diesen Computer frei, damit die App ihn erreichen kann.",
@@ -14730,8 +14835,8 @@
   "e91952ce5869d80c": "jetzt",
   "3ea437f214bc0c1d": "Zurück",
   "216ab7514aea1d61": "Ohne Agenten starten",
-  "b089e0792d542bed": [
-    "T3 Code erfasst pseudonyme Produktnutzungsdaten, um die App zu verbessern. Wie du widersprichst, steht in der",
+  "acdc4883e20837c4": [
+    "KM Code erfasst pseudonyme Produktnutzungsdaten, um die App zu verbessern. Wie du widersprichst, steht in der",
     " ",
     {
       "t": "a",
@@ -14762,8 +14867,8 @@
   "41c978af6006ea19": "Weitere Agenten in der ACP Registry",
   "2e2db5059c528f47": "Durchsuchen",
   "53d6f3510e1d2505": "Bring deine Projekte mit",
-  "01c6bbc1f4d6794d": [
-    "T3 Code kann deinen ",
+  "e575928eb0d1c52d": [
+    "KM Code kann deinen ",
     {
       "i": 1,
       "v": "v"
@@ -14788,7 +14893,7 @@
     },
     "-Verlauf"
   ],
-  "0070a15f6b693068": "T3 Code auf dem Smartphone nutzen",
+  "62fc77f9648090f5": "KM Code auf dem Smartphone nutzen",
   "37c66042ce1906da": "Scanne mit deinem Smartphone, um die App zu holen.",
   "1b4364ef89b07f35": "T3 Connect konnte nicht geprüft werden.",
   "7b10d40dd15938e5": "Dein Smartphone kann diesen Computer erreichen. Melde dich in der App mit demselben Konto an.",
@@ -14955,7 +15060,6 @@
   "bfb32da66c45e613": "Permission required",
   "c5295b7ae2709a4a": "Preview unavailable",
   "cc668ad666587238": "Available in Preview",
-  "165b1e80e7911320": "Opening…",
   "003213a72cbf1a4f": "Stop all port forwards?",
   "bb46ae8827a237ac": "Closes every port that this app is forwarding, in every environment.",
   "7bf72c5da65c0021": "Spracheingabe für Anmerkungen konnte nicht aktualisiert werden",
@@ -15106,23 +15210,23 @@
   "38227f5b6b4c543f": "Diesen Prompt öffnen",
   "167cf684e9d85641": "Er öffnet sich als Entwurf. Nichts läuft, bevor du auf Senden drückst.",
   "7c0f0bd5e505a698": "Diesen Thread öffnen",
-  "f66c1ed8d17e4dd5": "Er öffnet sich in T3 Code, wenn du mit dem Rechner verbunden bist, auf dem er läuft.",
+  "b1269a0344bab2b6": "Er öffnet sich in KM Code, wenn du mit dem Rechner verbunden bist, auf dem er läuft.",
   "cbc73ea0c2e9b6cb": "Öffnet einen deiner Threads.",
   "368639f5fb5b6e49": ["Pull Request ", ["pullRequest"]],
   "b70691c3397cbb6f": ["Repository ", ["repository"]],
   "cd186c9e57ca07aa": ["Modell ", ["model"]],
-  "69ece49dd9a80d0f": [
+  "2cf0ba51d327fa9e": [
     [
       "count",
       "plural",
       {
         "one": [
-          "T3 Code hat ",
+          "KM Code hat ",
           ["count"],
           " verstecktes Zeichen entfernt. Lies den Prompt, bevor du ihn sendest."
         ],
         "other": [
-          "T3 Code hat ",
+          "KM Code hat ",
           ["count"],
           " versteckte Zeichen entfernt. Lies den Prompt, bevor du ihn sendest."
         ]
@@ -15133,7 +15237,7 @@
   "60abb7032bfcfda5": "In der Desktop-App öffnen",
   "74da45ffb53c3ab1": "Dieser Prompt enthielt versteckte Zeichen und ist möglicherweise bösartig",
   "2053d7c11214c657": "Hier fortfahren",
-  "5765f408ae142259": "T3 Code holen",
+  "245ec1be65842b0d": "KM Code holen",
   "d2e48075c05360e5": "Meine Auswahl merken",
   "f3498c9e655a4498": [
     "Der Link verlangte ",
@@ -15148,7 +15252,7 @@
     " hier nicht anbietet, daher wird dessen Standardmodell verwendet."
   ],
   "4b20f4873b1cf837": "Keiner deiner Rechner kann gerade einen Thread ohne Projekt starten.",
-  "fb8af8e37b486a3b": "Dieser Rechner kann nicht über einen Link klonen. Aktualisiere T3 Code darauf oder klone das Repository über die Befehlspalette.",
+  "89b2f397048d372d": "Dieser Rechner kann nicht über einen Link klonen. Aktualisiere KM Code darauf oder klone das Repository über die Befehlspalette.",
   "d15324f768b3e25e": "Das Klonen wurde gestartet, aber das Projekt ist nicht erschienen.",
   "59be9c259fa76f57": [["repository"], " wird geklont"],
   "1fe57bd1a1dcff23": "Öffne diesen Link erneut, wenn das Klonen abgeschlossen ist.",
@@ -16758,6 +16862,7 @@
   ],
   "47bacdf642ff8831": "Expand all spans",
   "7eb79d35173725bc": "Collapse all spans",
+  "47f89d978a4bd4de": "Slow",
   "daa09941f976c800": "Unable to open CI details",
   "32c4e0cb9b506e43": "Search spans",
   "11860aed79fe36f3": "Timeline overview and zoom selection",
@@ -16767,6 +16872,7 @@
   "0ddfeea811938c09": "Resize timeline window end",
   "1f26da39d8a9d880": "No timing data",
   "36ffc1cd1542358b": ["Start ", ["timestamp"]],
+  "952528fe76716030": "Loading CI trace",
   "8501e93faa145ee7": [
     [
       "count",
@@ -16779,23 +16885,23 @@
   ],
   "7115a96aee66077f": ["Expand ", ["span"], "; ", ["children"]],
   "9481a8afe9c42c41": ["Collapse ", ["span"], "; ", ["children"]],
-  "47f89d978a4bd4de": "Slow",
   "3437b7ee03e3aceb": [["speed"], " compared with the ", ["duration"], " base-branch median"],
-  "6351dcda75e1599e": [
+  "fac35debc8069dd8": [
     "CI trace · ",
     {
       "i": 1,
       "v": "v"
     },
-    " · ",
+    " ·",
+    " ",
     {
       "i": 2,
       "v": "v"
     },
-    " spans"
+    " ",
+    "spans"
   ],
   "545eae96b33a3969": "Search and explore workflow, job, queue, and step timings for this pull request.",
-  "fa042c92e0362c5e": "Loading CI trace",
   "5f5591b9522752ae": "No workflow runs or checks were found for this commit.",
   "4ff6b49f843c8994": "No spans match this search.",
   "92f342eb46986376": "median",
@@ -16807,11 +16913,10 @@
   "d30468c73618914d": "Nach Anbieter filtern",
   "ab01f9bb26df7457": "Alle",
   "b665a3402d3b6132": "Pull Requests aktualisieren",
-  "3e68dc9ebf575f54": "Pull Requests",
   "a29603c0eaad2794": "Pull Requests durchsuchen oder label:bug",
   "15ee8bc75c1646fe": "Wähle zuerst einen Pull Request",
   "73b5306b70c02abc": "Pull Requests werden geladen…",
-  "7b70b87449bbc2ac": "Aktualisiere deine T3-Code-Server, um Pull Requests zu durchsuchen.",
+  "1f7e1305f925aa89": "Aktualisiere deine KM-Code-Server, um Pull Requests zu durchsuchen.",
   "afacf4f25b6a2a2a": [["error"], " Die zuletzt geladenen Pull Requests werden angezeigt."],
   "0dbb6316a2cd3f42": "Pull Requests werden aktualisiert",
   "46980a32845968e2": "Weitere werden geladen",
@@ -16917,7 +17022,6 @@
   "de362c885cc0eb94": "Befunde in einem Thread beheben",
   "1e4cf3ff5b623253": [["pending"], " von ", ["total"], " laufen"],
   "d9d94f6262580527": [["actionRequired"], " von ", ["total"], " warten auf Aktion"],
-  "e9b143ff56fcc911": [["failed"], " fehlgeschlagen"],
   "65188586054eb059": [["failed"], " von ", ["total"], " schlagen fehl"],
   "6ec90227c1607200": "Alle Checks bestanden",
   "60da053abc3c4c8d": [["passed"], " von ", ["total"], " bestanden"],
@@ -17244,7 +17348,7 @@
   "8c12bb4f449dbefc": ["ACP-Anbieter „", ["provider"], "“ deaktivieren?"],
   "20f3cb39c1f669d7": "ACP-Anbieter konnte nicht deaktiviert werden",
   "47d6ece51d3ebbb2": "Abmelden vom ACP-Agenten fehlgeschlagen",
-  "d92270ccb20ba9fd": "Unterhaltungen des Agenten als T3-Threads fortsetzen.",
+  "90b5581f3417702a": "Unterhaltungen des Agenten als Threads fortsetzen.",
   "e516960215bf709e": "Füge ein Projekt hinzu, bevor du Sitzungen importierst.",
   "8b3cdd5bc557db66": "Wird abgemeldet",
   "5271f62a8c9e39ef": "Abmelden",
@@ -17471,6 +17575,14 @@
   "3030dbd27556b44d": "Wie Chat",
   "6e884c1f8bd20472": "Wort",
   "355a2fee28a2a337": "Balken",
+  "236a3358c0e50ed0": "Allgemein",
+  "9a899f73528602e6": "Reduzierte Bewegung ist aktiviert. Seiten wechseln sofort.",
+  "5beb431e45b90e34": "Seiten und Seitenleisten wechseln sofort.",
+  "1e7e76977a5528a5": "Sanft blendet Seiten weich ein und lässt Seitenleisten hineingleiten.",
+  "4b8853eaf8d8d26a": "Seitenübergänge auf Standard zurücksetzen",
+  "dfe5b8c0bbfbdb1d": "Seitenübergänge",
+  "1dd8b8b1e98f2694": "Sanft",
+  "f92135eb5c52c53e": "Sofort",
   "9d870d19f23c6721": "Nur integrierte Designs zeigen Artwork, daher zeigt dieses Design das Versions-Badge.",
   "054c67007b708d88": "Nur integrierte Designs zeigen Artwork.",
   "ad0aa38ee9fe8b32": "Wähle, wie Dev- und Nightly-Umgebungen gekennzeichnet werden.",
@@ -17525,6 +17637,7 @@
   "d63c0bde4186681f": "Lege fest, wie schnell Panels sich öffnen und schließen.",
   "a7bf434e6b31c8fd": "Dauer der Panel-Animation",
   "2d88cd7fbd517a40": "Panel-Animationen auf Standard zurücksetzen",
+  "27cdcdd78ea99961": "Geschwindigkeit",
   "8f0cde70c2e30cf8": "Each shimmer frame is a GPU redraw, and a busy view can have several labels shimmering at once. A lower rate uses less GPU and CPU; a higher one looks smoother. Only labels on screen in a visible window shimmer.",
   "23b9335e655cc1be": "Aus dem Archiv holen",
   "da15b6249d6f5e8c": [["title"], " aus dem Archiv holen"],
@@ -18104,7 +18217,7 @@
   "90f46dbf8782cfde": "Verbinden",
   "2c2103f711ffceb5": "Anmeldung im Browser versuchen",
   "f2400365e53495c3": "Andere Verbindungswege",
-  "90ad13e5c4703e22": "T3 Desktop für automatische Rückkehr verwenden",
+  "c65b10a375c9301e": "KM Code Desktop für automatische Rückkehr verwenden",
   "ee07cdc25d1562d0": "Codex aktualisieren",
   "c4e68ca143d1cb28": "Konto wechseln",
   "d356add77d113720": "Trennen",
@@ -18383,13 +18496,13 @@
   "60edca873aeab5aa": "Diese Datenbanken belegen noch Speicher, der durch die Verlaufsbereinigung frei wurde. Führe den Befehl auf jedem Rechner aus, um ihn zurückzugewinnen. Dabei wird der Hintergrunddienst neu gestartet. Beende zuerst die Desktop-App, falls sie die Umgebung hostet.",
   "63e94f9165c2d8be": [["amount"], " auf ", ["environment"]],
   "5e566004b35a229c": [["amount"], " auf ", ["environment"], " wird zurückgewonnen"],
-  "b1212aaa86cd9e37": [
-    "T3 Code wird dort neu gestartet und ist in etwa ",
+  "381206f07f374f2f": [
+    "KM Code wird dort neu gestartet und ist in etwa ",
     ["minutes"],
     " Min. wieder da."
   ],
   "891e6a0042a5823d": ["Speicher auf ", ["environment"], " konnte nicht zurückgewonnen werden"],
-  "ef19ce3a31623053": ["Startet T3 Code dort neu. Es ist etwa ", ["minutes"], " Min. offline."],
+  "2e7b505a4d2d5b02": ["Startet KM Code dort neu. Es ist etwa ", ["minutes"], " Min. offline."],
   "127d03b4d22e1c7e": ["Der letzte Versuch ist fehlgeschlagen: ", ["reason"]],
   "2b083cdcf213ce2f": "Zurückgewinnen",
   "32441d85d8403ba4": "Befehl kopieren",
@@ -18405,8 +18518,8 @@
     },
     " zurückgewinnen?"
   ],
-  "40864ced7f2450e1": [
-    "T3 Code auf ",
+  "433050bd4e81f003": [
+    "KM Code auf ",
     {
       "i": 1,
       "v": "v"
@@ -18526,7 +18639,7 @@
   "e2ac02a6e1c73828": [["signal"], " konnte nicht gesendet werden."],
   "ce6972cd8f367f64": [["signal"], " konnte nicht gesendet werden"],
   "ffdd21efa04271ce": "Prozess wurde bereits beendet",
-  "9dc8e988e685158a": "Der Prozess ist kein Unterprozess des T3-Servers. Er wurde möglicherweise bereits beendet.",
+  "54a641d6448a2d58": "Der Prozess ist kein Unterprozess des KM-Code-Servers. Er wurde möglicherweise bereits beendet.",
   "ed33043f6024489c": "Verbinde eine Umgebung, um die Diagnose zu sehen.",
   "09dcfad3da6317c4": "Diagnosezugriff wird geprüft…",
   "3eb589386105b027": "Laufende Prozesse",
@@ -18541,7 +18654,7 @@
   "d489f6ab9a0ef0cd": "Ressourcenverlauf",
   "2f19f17367b3ab23": "Ressourcenverlauf aktualisieren",
   "cb4cf9fd738f6d4d": "CPU-Zeit",
-  "4721d7f4ca1f7953": "Ungefähre aktive CPU-Zeit des T3-Server-Stammprozesses und seiner Unterprozesse im gewählten Zeitraum. Sie wächst nur, solange erfasste Prozesse CPU nutzen, und ältere Messwerte fallen heraus, wenn sich das Zeitfenster verschiebt.",
+  "a5cce708f5d4d7a0": "Ungefähre aktive CPU-Zeit des KM-Code-Server-Stammprozesses und seiner Unterprozesse im gewählten Zeitraum. Sie wächst nur, solange erfasste Prozesse CPU nutzen, und ältere Messwerte fallen heraus, wenn sich das Zeitfenster verschiebt.",
   "683c45c1912cd9de": "Messwerte",
   "c3b9d0afcb711282": "Vom Server im Speicher gehaltene Prozessmesswerte. Der Server misst nur, solange die Diagnose geöffnet ist, und die Werte werden beim Neustart des Servers zurückgesetzt.",
   "6fc1033f8bf7f4ed": "Intervall",
@@ -19299,8 +19412,8 @@
   "67b629d0f2dcabdb": "Wenn ich darum bitte",
   "7649181bd2173f19": "Automatisch",
   "a0027242afc82925": "Agenten senden kein Feedback an das T3-Team.",
-  "a5660eb857f3a3e2": "Wenn du darum bittest, zeigen Agenten dir einen kurzen Bericht über T3 Code und senden ihn mit deiner Zustimmung an das T3-Team.",
-  "f3bab99c3035d8e4": "Agenten melden auch selbstständig Probleme mit T3 Code, auf die sie stoßen, etwa ein fehlgeschlagenes T3-Tool.",
+  "459d754e45814fac": "Wenn du darum bittest, zeigen Agenten dir einen kurzen Bericht über KM Code und senden ihn mit deiner Zustimmung an das T3-Team.",
+  "9aa9fd983f1c78bc": "Agenten melden auch selbstständig Probleme mit KM Code, auf die sie stoßen, etwa ein fehlgeschlagenes KM-Code-Tool.",
   "7fb7ec3e37bcad13": "Speichern fehlgeschlagen. Versuch es noch einmal.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
@@ -19314,17 +19427,17 @@
   "d5955ff43dc976f4": "Thread-Pop-out-Fenster",
   "53d1365efb943e75": "Teile einen Thread mit einem Gast, der ihn live im Browser verfolgt und Nachrichten sendet, die du genehmigst. Melde dich bei T3 Connect an, um Gastlinks zu nutzen.",
   "8d64869059ad6f90": "Gastlinks",
-  "612cd1682e2c6ea7": "Führe mehrstufige Workflows aus Dateien im Ordner workflows des T3-Home dieses Servers aus. Öffne sie über die Befehlspalette. Solange es aus ist, läuft nichts aus diesem Ordner; Läufe warten, bis es wieder an ist.",
+  "71c311b3d10a7d98": "Führe mehrstufige Workflows aus Dateien im Ordner workflows des KM-Code-Home dieses Servers aus. Öffne sie über die Befehlspalette. Solange es aus ist, läuft nichts aus diesem Ordner; Läufe warten, bis es wieder an ist.",
   "b43641ed4dc3539a": "Workflows",
   "1740c3938dd7faa9": "Wie viele übersprungene Läufe jeder Workflow in seinem Verlauf behält. Ältere übersprungene Läufe werden gelöscht; Läufe, die etwas getan haben, bleiben immer erhalten.",
   "a8db80235fa5f820": "Behaltene übersprungene Läufe auf Standard zurücksetzen",
   "b02798098387a77e": "Behaltene übersprungene Läufe",
   "bb45f1f3e73b1a88": "Gemischt",
   "bfe8496c33b2169d": "Komprimierung im Hintergrund",
-  "4674823505f89562": "Agenten erreichen HTTP-MCP-Server über T3 Code, das sie anmeldet und die Anmeldung aus der Konfiguration des Agenten heraushält. Anderswo angemeldete Server werden hier neu angemeldet. Offene Threads wechseln, sobald ihr Agent neu startet.",
+  "20ebf31575e13915": "Agenten erreichen HTTP-MCP-Server über KM Code, das sie anmeldet und die Anmeldung aus der Konfiguration des Agenten heraushält. Anderswo angemeldete Server werden hier neu angemeldet. Offene Threads wechseln, sobald ihr Agent neu startet.",
   "889c35cc22f62748": "MCP-Gateway",
   "a9a30551ce8c448f": "Simlock-Geräte-Hosts",
-  "852caba091be79ab": "Auf einem Mac neue Worktrees aus einem im T3-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
+  "a54d78780db972f8": "Auf einem Mac neue Worktrees aus einem im KM-Code-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
   "c883c4e2a030429c": "Die ausgewählten Rechner verwenden unterschiedliche Modi für Agenten-Feedback.",
   "81db114dcfa23e26": "Agenten-Feedback",
@@ -19343,7 +19456,7 @@
     },
     ". Beim Ausschalten werden alle Gastlinks beendet."
   ],
-  "ce6a3933a976ac7e": [
+  "c7f423dd44281c0e": [
     "Lass den Gerätebereich Simulatoren und Emulatoren aus deinem eigenen",
     " ",
     {
@@ -19359,7 +19472,7 @@
       "i": 2,
       "c": "Geräte"
     },
-    ". Eine Alpha-Version, die sich ändern oder kaputtgehen kann. T3 Code installiert Simlock nie."
+    ". Eine Alpha-Version, die sich ändern oder kaputtgehen kann. KM Code installiert Simlock nie."
   ],
   "3836976622328d61": "Was Agenten von hier dort tun dürfen",
   "b20c269e7ad96f42": "Ein Agent bekommt dort nie mehr Zugriff als sein eigener Modus hier. Unterhalb von Vollzugriff kann er nur Threads ändern, die diese Verknüpfung gestartet hat, nicht die eigenen Threads, Projekte oder Einstellungen dieses Rechners.",
@@ -19593,13 +19706,13 @@
   "111dbc8f88feacff": "Keine passenden Sprachen.",
   "003aa9115365f752": "Sortieren nach",
   "736406a96ddadcd8": "Nur heruntergeladene",
-  "3f2d35c74165d3fb": [
+  "9beb00ab7668b1bd": [
     "Wir raten davon ab, mehrere ",
     {
       "i": 1,
       "v": "v"
     },
-    "-Konten in T3 Code zu verwalten.",
+    "-Konten in KM Code zu verwalten.",
     " ",
     {
       "t": "a",
@@ -20081,7 +20194,7 @@
   "49c842ce00271970": "Pfad zur Kiro-CLI-Binärdatei.",
   "8c50f508a32ef536": "Pfad zur Muse-Code-Binärdatei in dieser Umgebung. Melde dich auf diesem Host mit muse login an.",
   "55c5e772a15a272b": "Pfad zur OpenCode-Binärdatei.",
-  "a52641d13d0ce376": "Leer lassen, damit T3 Code den Server bei Bedarf startet.",
+  "8879b2ca55b16045": "Leer lassen, damit KM Code den Server bei Bedarf startet.",
   "85ed7d87f9d82e97": "Wird separat auf dem Host gespeichert.",
   "05100e67460b0231": "Pfad zur Binärdatei des Pi-Coding-Agenten.",
   "0cd1d572e8d4d0de": "Zusätzliche CLI-Argumente, die beim Sitzungsstart an pi --mode rpc übergeben werden.",
@@ -20320,7 +20433,7 @@
   "a7ed9f047a895afc": "Codeblöcke beim Vorlesen überspringen",
   "c4bc14284dfb850e": "Vorschau",
   "327315889483ee44": "Spielt ein kurzes Beispiel mit dem ausgewählten Sprachanbieter ab.",
-  "184c28e16922152d": "Das ist T3 Code. Die Antwort Ihres Agenten kann jetzt vorgelesen werden.",
+  "df8234d987acee8e": "Das ist KM Code. Die Antwort Ihres Agenten kann jetzt vorgelesen werden.",
   "95be9183d2878d55": "Vorschau beenden",
   "92d17671e6a4dff8": "Vorschau abspielen",
   "41713934f94f2521": [
@@ -20391,7 +20504,7 @@
   "34ec2921ef755336": "Electron Main",
   "400a0f9306c4cf67": "Renderer",
   "c087e1da0dc9378b": "Electron Utility",
-  "82d18b1120d49c38": "T3-Prozess",
+  "2030aba7832e50bb": "KM-Code-Prozess",
   "addc78bb457301d6": "Speicher-Bytes",
   "dbcb24b060cb8669": "Logische Bytes",
   "002cdca641ce0cb6": "Alle I/O-Bytes",
@@ -20509,7 +20622,7 @@
   "cd6fd6913adfa373": "Anzahl",
   "4d05417a58dd4fc2": "Es wurden noch keine instrumentierten Anwendungs-I/O erfasst.",
   "ca04162de1fbce83": "Telemetrie-Snapshot aktualisieren",
-  "2b067fba95e3312b": "Systembedarf von T3",
+  "9a1e5a3b4e9e0b82": "Systembedarf von KM Code",
   "68adbf70a881158a": "Native Live-Zähler für den Server, Anbieter, Terminals, Desktop-Prozesse und den Monitor selbst.",
   "d8aa38c63052c605": "Monitor erneut versuchen",
   "1486685f8451aff4": "Host-Zustand",
@@ -20526,7 +20639,7 @@
     }
   ],
   "e3f32bcf2e8f7f4e": "Logische Bytes nach Vorgang",
-  "1f9cf5bf4b81c465": "Native Zähler zeigen, welcher Prozess liest oder schreibt. Diese Zähler auf Anwendungsebene identifizieren bekannte T3-Vorgänge, sodass sich Prozessspitzen bestimmten Persistenz- und Logging-Pfaden zuordnen lassen.",
+  "ba747d5dab21bc2a": "Native Zähler zeigen, welcher Prozess liest oder schreibt. Diese Zähler auf Anwendungsebene identifizieren bekannte KM-Code-Vorgänge, sodass sich Prozessspitzen bestimmten Persistenz- und Logging-Pfaden zuordnen lassen.",
   "e3349eb2353ee27c": "Die Genehmigung neuer Geräte ist aus, daher kann sich ein widerrufenes Gerät, das bei deinem T3-Connect-Konto angemeldet ist, von selbst wieder verbinden.",
   "080160002915c666": "Genehmigung für neue Geräte verlangen",
   "73dd0f86f5363431": "Das Gerät muss hier genehmigt werden, bevor es sich erneut verbinden kann.",
@@ -20555,7 +20668,7 @@
       }
     ]
   ],
-  "356a351409aa54b5": ["Server ", ["label"]],
+  "161d98e7ecf4a9ff": ["Server ", ["label"]],
   "36fe056f9e13d36f": [["label"], " loslösen"],
   "b71568956ab7ff02": [["label"], " anheften"],
   "b0c86b3130480d20": [["label"], " ausschalten"],
@@ -20597,7 +20710,7 @@
   "62af7bbbac72b205": "T3 Connect ist aktiv. Die Erreichbarkeit wurde noch nicht geprüft.",
   "fecead165d17a845": "T3 Connect ist nicht synchron. Diese Umgebung ist nur zum Veröffentlichen der Agentenaktivität verknüpft, daher können sich andere Geräte nicht verbinden. Schalte T3 Connect ein, um das zu reparieren.",
   "96c9afd98d0a44c0": "Diese Umgebung wurde aus T3 Connect entfernt. Führe `t3 connect link` auf dem Host aus, um sie erneut zu verknüpfen.",
-  "a34cfac991ecd766": "Führe `t3 connect link` auf dem Host aus und starte T3 Code dort neu.",
+  "e05f4a178743ee93": "Führe `t3 connect link` auf dem Host aus und starte KM Code dort neu.",
   "6e2e0ba1e1976ebf": "Melde dich an, um Aktivität an mobile Benachrichtigungen und Live-Aktivitäten zu senden.",
   "ca17332d83eb1bd3": "Aktivität ohne T3 Connect an mobile Benachrichtigungen und Live-Aktivitäten senden.",
   "d7034d415686736e": "Agentenaktivität an mobile Clients veröffentlichen",
@@ -20720,7 +20833,7 @@
   "4f24fa4f183c947d": "Ungültiges Intervall",
   "20ff7cde5d7004c3": "Gib ein Intervall von mindestens einer Minute ein.",
   "5e234c337a1af33b": "„Einmal“ ist hier nicht verfügbar",
-  "5c0fceefa6b12b2c": "Diese Umgebung verwendet eine ältere Version von T3 Code. Aktualisiere sie, um eine einmalige Aufgabe zu planen, oder wähle einen anderen Zeitplan.",
+  "48f7e1e79063cfbb": "Diese Umgebung verwendet eine ältere Version von KM Code. Aktualisiere sie, um eine einmalige Aufgabe zu planen, oder wähle einen anderen Zeitplan.",
   "99799e968e7056d2": "Checkout-Pfad ist erforderlich",
   "cab08d42617e77cc": "Gib den Pfad des Checkouts ein, in dem die Aufgabe laufen soll.",
   "e9cb2528597b7ea5": "Geplante Aufgabe konnte nicht gespeichert werden",
@@ -20867,8 +20980,8 @@
   "64f4418aeb64d5dc": "Füge ein 1Password-Konto hinzu und wähle es dann als Quelle einer Anbietervariable.",
   "89f807b5e63060fe": "Kontosichtbarkeit umschalten",
   "c65abbd37077ac5b": ["Nicht unterstützter Anbieter (", ["kind"], ")"],
-  "4894cdf29cd39a41": [
-    "Aktualisiere T3 Code auf ",
+  "b7556a1f4597e04c": [
+    "Aktualisiere KM Code auf ",
     {
       "i": 1,
       "v": "v"
@@ -22106,7 +22219,7 @@
   "4d6851557ad60082": "Nicht committete Änderungen",
   "768b9a26068535b1": "Bearbeitete versionierte Dateien",
   "80efb3b748eec039": [["counts"], " auf jedem Rechner"],
-  "a075d846d0c9faef": "Ordner, in dem neue Worktrees erstellt werden, auf einem beliebigen Laufwerk, etwa D:\\worktrees oder ~/worktrees. Bestehende Worktrees bleiben, wo sie sind. Leer lassen, um den T3-Home-Ordner zu verwenden.",
+  "ac4d4bdd4ab7c143": "Ordner, in dem neue Worktrees erstellt werden, auf einem beliebigen Laufwerk, etwa D:\\worktrees oder ~/worktrees. Bestehende Worktrees bleiben, wo sie sind. Leer lassen, um den KM-Code-Home-Ordner zu verwenden.",
   "d8db23c37e3b4683": "Worktree-Speicherort auf Standard zurücksetzen",
   "06488e13efb35ebc": "Worktree-Speicherort",
   "95e2dbc011342486": [["label"], " verringern"],
@@ -22513,7 +22626,7 @@
   "2d5c2ae988aab0e2": "Diese Design-Datei ist ungültig.",
   "e0dba26c06830eb7": "Dateien auswählen",
   "7a0519cb192a9918": "Wird gelesen…",
-  "d9faaa2e9a656592": "T3-Code- oder VS-Code-.json-Dateien hier ablegen",
+  "1226e11e00aa2f44": "KM-Code- oder VS-Code-.json-Dateien hier ablegen",
   "d9b33fc9ec6e71e5": "Design hinzufügen",
   "bd980445dcea2bc1": "oder eine Datei importieren",
   "00980f2deaad3a4c": "Design-JSON",
@@ -22711,6 +22824,7 @@
   "cf32441dcf84e587": "Added",
   "3b7f35692d960ae2": "Nicht unterstützt",
   "5f8bf21763ff7af8": "Add",
+  "201d23b39a70d0df": "Resume",
   "885c3f0f158e54e3": "System-Monospace",
   "fcb3d30a4941a9ff": "Schrift der Oberfläche auf Standard zurücksetzen",
   "cd06083d34011f56": "Alles außerhalb von Codeblöcken und dem Terminal.",
@@ -22757,7 +22871,7 @@
   ],
   "203b0c7de6b8a59b": ["Zu ", ["label"], " wechseln?"],
   "b12bea69716ccd10": "Updates dieser App sind hier deaktiviert, daher musst du sie selbst neu installieren, um zu wechseln.",
-  "b5e89aa812a44aa8": "Falls sich T3 Code nach dem Neustart nicht wieder öffnet, öffne es erneut.",
+  "6580fd933c369c7a": "Falls sich KM Code nach dem Neustart nicht wieder öffnet, öffne es erneut.",
   "af1ffbe630449b72": ["Zu ", ["label"], " wechseln"],
   "3f2a49a89d19f97d": [
     "Zu ",
@@ -22910,6 +23024,36 @@
   "625f25278bc683ba": "Gewählte Umgebung (nicht verfügbar)",
   "c613b9c5d54f3c91": "Mikrofone aktualisieren",
   "e69e34d4f44d4136": "Integriert",
+  "b8240b6c66a0686d": "Monthly budget",
+  "13f0cac5dac09ff9": "Spent",
+  "8566079a9b29c819": "Remaining",
+  "bd5324bc98d86ec6": "Budget",
+  "bad8bbecdafdfe0a": "Category",
+  "e20c080e1e45a3f1": "Spend",
+  "9842e2fb725a4e46": "Compute",
+  "009d54a3c33f470b": "Storage",
+  "f455d8cf2d01b60c": "Monthly budget used",
+  "1157500ee6cf7d4f": "Spend by category",
+  "bf153d23b9b8a9d4": "Widget theme gallery",
+  "122596400cf02f61": "Theme-aware widget examples",
+  "9d61ee0ca7fa699f": "Release check",
+  "b0894d646da90480": "Canary · 10%",
+  "0e1255a5a5680da0": "Response time · p95",
+  "793f512559c08f7a": "Requests / sec",
+  "8d87824265c42352": "Errors",
+  "90fa715e9b982bba": "24 of 30 minutes sampled",
+  "22f257d19888e1d5": "Now",
+  "f0c62ff409a382eb": ["+", ["month"], " mo"],
+  "ad0ef4b7f2aa38aa": "Interactive forecast",
+  "df37c386c36283a0": "Spending forecast",
+  "dc505745641b24da": "Monthly growth",
+  "93bcf9b90e4cb6bc": "Rendered content",
+  "960a8f95e7323639": "Preview example",
+  "79b0864aa8274031": "Run",
+  "b817a53ef335d9b6": "Forecast",
+  "130012bd288a9882": "Math",
+  "9d6fa5f1b5c26d70": "Compound growth",
+  "e3ab6e32ae8b31df": "With monthly growth of 4%, the projected spend after six months is:",
   "cddc988a3dec56bf": "Verwendet den neuesten Commit des verfolgten Remote-Branches des Basis-Branches, auch wenn der Name abweicht. Andernfalls den gleichnamigen Branch auf origin. Fehlt dieser Remote-Branch, wird dein lokaler Branch verwendet.",
   "16c4d5f3c37666d0": "Neue Worktrees starten vom Remote auf Standard zurücksetzen",
   "d013fecdabd3c75f": "Neue Worktrees standardmäßig vom Remote starten",
@@ -23030,8 +23174,7 @@
   "12036a935185b94f": "Verbinde eine Umgebung, um diese Einstellung zu speichern.",
   "a13bf104e9658b64": "Verbinde die ausgewählten Checkouts oder aktualisiere ihre Umgebungen, um diese Überschreibung zurückzusetzen.",
   "ccbf9b85953438d9": "Verbinde die Umgebungen, um diese Überschreibungen zurückzusetzen.",
-  "16cd2351d95d9dbc": "Diese Einstellung gibt es in der T3 Code-Version dieser Umgebung nicht mehr.",
-  "1e152e52e1854268": "Diese Umgebung unterstützt diese Einstellung nicht. Aktualisiere T3 Code dort.",
+  "1dd9422e16142fe0": "Diese Einstellung gibt es in der KM Code-Version dieser Umgebung nicht mehr.",
   "bb07d11abf370eed": "Details zur Hintergrundrichtlinie",
   "0a8e9faa011e7f80": [["title"], " auf Standard zurücksetzen"],
   "c0b6755ebd063022": "Überschreibung auf Standard zurücksetzen",
@@ -23053,7 +23196,6 @@
   "5145e5f0cbd6a98b": "Dieser Checkout ist im ausgewählten Projekt und in der ausgewählten Umgebung nicht mehr verfügbar.",
   "a1b1741582304d10": "Dieses Projekt hat keinen Checkout in dieser Umgebung.",
   "0ece23c84a555473": "Die Umgebung dieses Checkouts ist nicht mehr verfügbar.",
-  "236a3358c0e50ed0": "Allgemein",
   "009cca2f3dd7fb4d": "Chat",
   "057b5e3a90013be0": "Diffs & Pull Requests",
   "6cc80e231e32f6d3": "Tastenkürzel",
@@ -23104,6 +23246,7 @@
   "b5c67211f1634ede": "anpassen layout seitenleiste thread zeile karte branch worktree umgebung rechner projekt pull request issues terminals agenten ausblenden verschieben",
   "a9c3ac6e1ee4a822": "reasoning aufwand denken balken grafik wort bezeichnung stufe eingabefeld",
   "d588ba32a73e7116": "latex tex katex gleichungen formeln markdown",
+  "72ca2bf20b80bac7": "Seite Übergang Animation Überblendung Geschwindigkeit sanft sofort Bewegung Threads Blätter",
   "16d86fc26e2f27b8": "fps frames shine sweep animation gpu cpu battery performance smooth",
   "083607c9731cf2e5": "dev nightly latest kanal artwork badge bezeichnung ausblenden keine",
   "d63f5cf5fed19b5b": "typografie schriftart größe system sans",
@@ -24013,13 +24156,13 @@
   "e7bc1ae8c3cc7ad1": [["step"], ", Schritt ", ["number"], ", ", ["summary"]],
   "714f828e9d55616b": [["step"], ", Schritt ", ["number"]],
   "8d802467f2a7f93b": "Agenten-Nutzung anzeigen?",
-  "7722abfa18e471c0": "T3 Code liest das systemweit von jedem Agenten. Wähle, welche Agenten du erlaubst.",
+  "7d7790b41d490931": "KM Code liest das systemweit von jedem Agenten. Wähle, welche Agenten du erlaubst.",
   "d0eb90f0a42166b7": "Nicht erlauben",
   "c23c1f8ee3808edb": "Erlauben",
   "bdce0ad68690fdc1": "Liest den Sitzungsverlauf und die Anmeldung, um Limits deinem Konto zuzuordnen und bei Anthropic deine Reset-Guthaben abzufragen.",
   "693a46777fff9c2c": "Liest die Nutzungsdatenbank und den Go-Schlüssel, um bei OpenCode deine Go-Limits abzufragen.",
   "642b2fc0473884a4": "Liest den Gesprächsverlauf und die Anmeldung, um bei Google deine Limits abzufragen.",
-  "c28218a21b0c1bc4": "Fragt bei Grok Build die Nutzung deines Kontos ab, mit dem API-Schlüssel, den du T3 Code gegeben hast.",
+  "d42c4ab9119cdb11": "Fragt bei Grok Build die Nutzung deines Kontos ab, mit dem API-Schlüssel, den du KM Code gegeben hast.",
   "dd05e52097323d6a": "Liest den Sitzungsverlauf.",
   "7c9ec5cf59c9dbda": "Über dem Tempo: Verbrauch schneller als das Zeitfenster vergeht",
   "5c8b7faca2aff2b3": "Im Tempo des Zeitfensters",
@@ -24110,7 +24253,7 @@
       "v": "v"
     }
   ],
-  "2bebb2c9c65ced7b": "T3 Code kann für ChatGPT-Verbindungen keine Limits anzeigen. Sieh dir deine Nutzung in ChatGPT an oder verwende ein Codex-CLI-Abo-Login, um die Limits hier zu sehen.",
+  "d4f89a58725684c5": "KM Code kann für ChatGPT-Verbindungen keine Limits anzeigen. Sieh dir deine Nutzung in ChatGPT an oder verwende ein Codex-CLI-Abo-Login, um die Limits hier zu sehen.",
   "8bd6f07136317c8f": "Kein Anbieter in den ausgewählten Umgebungen meldet Abo-Limits.",
   "794c799ae95f95cd": "Ohne Preis",
   "f22f04439026c7a9": "Tokens",
@@ -24751,13 +24894,12 @@
   "16f1a3f1b6ae2035": "Diesen Thread gibt es nicht mehr.",
   "4963c6955bddfb92": "Thread wird geladen…",
   "11dd359b78813cb2": "Workflows-Breadcrumb",
-  "6dee991a67aeabcf": "Umgebung",
+  "bb3da35391e2d8ab": "Umgebung",
   "1cc2901cea59419c": "Anzeige der Workflows",
   "5a91caa9e89d9378": "Definitionen",
   "97c2f81dfd3f97c7": "Workflows sind aus",
   "6b3d4937bd201f1a": "Keine Umgebung verbunden",
   "1f4cbbe2dbf718ea": "Verbinde eine Umgebung, um ihre Workflow-Ausführungen zu sehen.",
-  "2d6107cb78382d08": "Workflows",
   "16f7df687349b399": "Definitionen",
   "bf25ea7a59cfa33d": "Braucht dich",
   "ff20ebd6cbe36638": "Alle Läufe",

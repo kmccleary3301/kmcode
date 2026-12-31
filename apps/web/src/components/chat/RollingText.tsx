@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { use, useLayoutEffect, useRef, useState } from "react";
 
-import { prefersReducedMotion } from "~/lib/motion";
+import { ARRIVE_EASING, MOTION_MS, prefersReducedMotion } from "~/lib/motion";
 import { TranscriptStyleCtx } from "./transcriptStyle";
 
 export interface RollSplit {
@@ -65,23 +65,27 @@ export function splitRoll(previous: string, next: string): RollSplit {
   };
 }
 
-// The following text glides on the recording's curve (--ease-disclosure) for
-// the length it measured; transforms only, added onto any glide in flight.
-const GLIDE_MS = 470;
-const GLIDE_EASING = "cubic-bezier(0.23, 1, 0.32, 1)";
+/** The words that leave are read until here. Mirrors --motion-swap-lead. */
+const SWAP_WAIT_MS = 60;
 
-function glide(element: Element, fromX: number) {
+/**
+ * Closes a gap by transform, added onto any glide in flight. Text that longer words push away is in
+ * its new place at once, or the two would be read on top of each other.
+ */
+function glide(element: Element, fromX: number, delay = 0) {
+  if (fromX <= 0) return;
   element.animate([{ transform: `translateX(${fromX}px)` }, { transform: "translateX(0)" }], {
-    duration: GLIDE_MS,
-    easing: GLIDE_EASING,
+    duration: MOTION_MS,
+    delay,
+    easing: ARRIVE_EASING,
+    fill: "backwards",
     composite: "add",
   });
 }
 
 /**
  * Where the text itself sits: a block root is as wide as its line, not its
- * words, and a leaving word (positioned out of flow) overhangs the line, so
- * the text ends where its last in-flow part (suffix, slot, or digits) ends.
+ * words, so the text ends where its last part (suffix, slot, or digits) ends.
  */
 function measureText(element: Element): { readonly left: number; readonly width: number } {
   const range = document.createRange();
@@ -108,17 +112,22 @@ interface RollState {
   readonly fromWidth: number;
 }
 
-/** Rolls changed words or digits and glides adjacent text when the line fits. */
+/** Changes words in place, rolls digits, and glides adjacent text when the line fits. */
 export function RollingText({
   text,
+  from = text,
   className,
   ...props
-}: { readonly text: string } & Omit<ComponentProps<"span">, "children" | "ref">) {
+}: {
+  readonly text: string;
+  /** What the line this one takes over from said. */
+  readonly from?: string | undefined;
+} & Omit<ComponentProps<"span">, "children" | "ref">) {
   const enabled = use(TranscriptStyleCtx) !== "terminal";
   const rootRef = useRef<HTMLSpanElement>(null);
   const suffixRef = useRef<HTMLSpanElement>(null);
   const [roll, setRoll] = useState<RollState>({
-    text,
+    text: from,
     split: null,
     version: 0,
     fromLeft: 0,
@@ -129,10 +138,20 @@ export function RollingText({
     const root = rootRef.current;
     if (root === null) return;
     if (roll.text !== text) {
-      const before = enabled ? measureText(root) : undefined;
+      const entering = root
+        .closest(".step-row-enter")
+        ?.getAnimations()
+        .some(
+          (animation) =>
+            Number(animation.currentTime) - Number(animation.effect?.getTiming().delay ?? 0) < 80,
+        );
+      const before =
+        enabled && !entering && !prefersReducedMotion() ? measureText(root) : undefined;
+      const split = before === undefined ? null : splitRoll(roll.text, text);
       setRoll({
         text,
-        split: before === undefined ? null : splitRoll(roll.text, text),
+        // A count that gains or loses a digit has no column to roll it in.
+        split: split?.numeric && split.from.length !== split.to.length ? null : split,
         version: roll.version + 1,
         fromLeft: before?.left ?? 0,
         fromWidth: before?.width ?? 0,
@@ -141,8 +160,8 @@ export function RollingText({
     }
     if (!enabled || roll.split === null) return;
     const after = measureText(root);
-    // A rolled word is one block, which the ellipsis cannot cut: on a line too
-    // long for its row it would draw past the ellipsis (and its blur with it).
+    // A changed word is one block, which the ellipsis cannot cut: on a line too
+    // long for its row it would draw past the ellipsis.
     // Such a line shows the change as plain text before it paints.
     if (after.left + after.width > clipRight(root) + 0.5) {
       setRoll((current) =>
@@ -150,38 +169,55 @@ export function RollingText({
       );
       return;
     }
-    if (prefersReducedMotion()) return;
     const widthDelta = roll.fromWidth - after.width;
-    if (Math.abs(widthDelta) >= 0.5) {
-      if (suffixRef.current) glide(suffixRef.current, widthDelta);
-      for (let sibling = root.nextElementSibling; sibling; sibling = sibling.nextElementSibling) {
-        glide(sibling, widthDelta);
+    // Digit rolls include an offscreen accessible copy in the range. Its negative
+    // margin must never shift the timer or the text beside it.
+    if (!roll.split.numeric && Math.abs(widthDelta) >= 0.5) {
+      // The right edge of a shorter verb travels with its object.
+      const incoming = root.querySelector(".minimal-word-in");
+      if (incoming && root.hasAttribute("data-tool-verb"))
+        glide(incoming, widthDelta, SWAP_WAIT_MS);
+      if (suffixRef.current) glide(suffixRef.current, widthDelta, SWAP_WAIT_MS);
+      // The rest of the line starts where the old words left it, wherever the
+      // changed text is nested.
+      const line = root.closest("[data-roll-line]") ?? root.parentElement;
+      for (let node: Element | null = root; node && node !== line; node = node.parentElement) {
+        for (let next = node.nextElementSibling; next; next = next.nextElementSibling) {
+          glide(next, widthDelta, SWAP_WAIT_MS);
+        }
       }
     }
     // The line itself moved (its status glyph left as it settled): glide it home.
     const leftDelta = roll.fromLeft - after.left;
-    if (Math.abs(leftDelta) >= 0.5 && root.parentElement) glide(root.parentElement, leftDelta);
+    if (!roll.split.numeric && Math.abs(leftDelta) >= 0.5 && root.parentElement)
+      glide(root.parentElement, leftDelta);
+    // Nothing plays here, so no end of it would come: the line is plain text at once.
+    if (!root.getAnimations({ subtree: true }).some((each) => each instanceof CSSAnimation))
+      setRoll((current) =>
+        current.version === roll.version ? { ...current, split: null } : current,
+      );
   }, [enabled, roll, text]);
 
   const split = enabled ? roll.split : null;
   if (split === null) {
     return (
-      <span ref={rootRef} className={className} {...props}>
+      <span ref={rootRef} data-rolling-text className={className} {...props}>
         {roll.text}
       </span>
     );
   }
   return (
-    // Once the new words have risen in, the line settles back to plain text,
+    // Once the new words are in, the line settles back to plain text,
     // so a line too long for its row ellipsizes by letter, not by rolled block.
     <span
       ref={rootRef}
+      data-rolling-text
       className={className}
       onAnimationEnd={(event) => {
         const target = event.target;
         if (!(target instanceof Element)) return;
         if (
-          !target.classList.contains("roll-in") &&
+          !target.classList.contains("minimal-word-in") &&
           !target.classList.contains("digit-roll-column")
         )
           return;
@@ -195,13 +231,9 @@ export function RollingText({
       {split.numeric ? (
         <DigitRoll key={roll.version} from={split.from} to={split.to} />
       ) : (
-        <span key={roll.version} className="roll-slot">
-          <span className="roll-in">{split.to}</span>
-          {split.from.length > 0 ? (
-            <span className="roll-out" aria-hidden="true">
-              {split.from}
-            </span>
-          ) : null}
+        <span key={roll.version} className="roll-word relative">
+          <span aria-hidden="true" className="roll-out" data-from={split.from} />
+          <span className="roll-word minimal-word-in">{split.to}</span>
         </span>
       )}
       {split.suffix.length > 0 ? (
@@ -216,17 +248,15 @@ export function RollingText({
 /** Changed digits spin one place, up when the number grows; unchanged ones hold still. */
 function DigitRoll({ from, to }: { readonly from: string; readonly to: string }) {
   const direction = Number(to) >= Number(from) ? "up" : "down";
-  const offset = from.length - to.length;
   return (
     <>
       <span className="sr-only">{to}</span>
       <span aria-hidden="true">
         {Array.from(to, (digit, index) => {
-          const previous = from[index + offset] ?? "\u00a0";
+          const previous = from[index];
           if (previous === digit) return digit;
           return (
-            // Positions count from the right, so a carry keeps its columns.
-            <span key={to.length - index} className="digit-roll" data-direction={direction}>
+            <span key={index} className="digit-roll" data-direction={direction}>
               <span className="digit-roll-column">
                 {direction === "up" ? (
                   <>

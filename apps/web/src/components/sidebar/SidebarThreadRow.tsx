@@ -3,6 +3,7 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
+import { GlyphSwap } from "../chat/GlyphSwap";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
@@ -156,6 +157,7 @@ import {
 } from "./sidebarRowLayout";
 import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
 import { AsciiLoader } from "../ui/ascii-loader";
+import { MonitoringEye } from "../ui/monitoring-eye";
 import { ShimmerLayers } from "../ui/shimmer";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
@@ -724,22 +726,27 @@ const TOP_STATUS_GLYPHS = {
   finishing: "·",
 } as const;
 
-type TopStatusIconName = keyof typeof TOP_STATUS_GLYPHS | "working";
+type TopStatusIconName = keyof typeof TOP_STATUS_GLYPHS | "working" | "monitoring";
 
 export function TopStatusIcon(props: { icon: TopStatusIconName; className: string }) {
-  if (props.icon === "working") {
-    return <AsciiLoader tone="info" className={props.className} />;
-  }
   return (
-    <span
+    <GlyphSwap
       aria-hidden
       className={cn(
         "inline-flex shrink-0 items-center justify-center font-mono text-xs leading-none",
         props.className,
       )}
-    >
-      {TOP_STATUS_GLYPHS[props.icon]}
-    </span>
+      state={props.icon}
+      render={(icon) =>
+        icon === "working" ? (
+          <AsciiLoader tone="info" className={props.className} />
+        ) : icon === "monitoring" ? (
+          <MonitoringEye className={props.className} />
+        ) : (
+          TOP_STATUS_GLYPHS[icon as keyof typeof TOP_STATUS_GLYPHS]
+        )
+      }
+    />
   );
 }
 
@@ -774,7 +781,7 @@ export function resolveThreadStatusPresentation(
           label: input.monitoring
             ? gt({ context: "thread status" })`Monitoring`
             : gt({ context: "thread status" })`Waiting`,
-          icon: "waiting" as const,
+          icon: input.monitoring ? ("monitoring" as const) : ("waiting" as const),
           className: "text-muted-foreground",
         }
       : input.status === "approval"
@@ -831,6 +838,18 @@ export function resolveThreadStatusPresentation(
                       : null;
 }
 
+/** A waiting thread that background work holds open, rather than another thread. */
+export function isThreadMonitoring(
+  thread: Pick<SidebarThreadSummary, "blockedOnThreadWait" | "pendingBackgroundTasks">,
+  status: ThreadListStatus,
+) {
+  return (
+    status === "waiting" &&
+    thread.blockedOnThreadWait !== true &&
+    backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])
+  );
+}
+
 /** Resolves a thread row's status and top-right badge; null `topStatus` leaves the slot to time. */
 export function resolveSidebarThreadStatus(
   thread: SidebarThreadSummary,
@@ -840,10 +859,6 @@ export function resolveSidebarThreadStatus(
 ) {
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
-  const isMonitoring =
-    status === "waiting" &&
-    thread.blockedOnThreadWait !== true &&
-    backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []);
   const wokeAtDate = wokeAt === null ? null : parseTimestampDate(wokeAt);
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const isWoke =
@@ -867,7 +882,7 @@ export function resolveSidebarThreadStatus(
           goal: thread.goal?.status === "active",
           woke: isWoke,
           unread: isUnread,
-          monitoring: isMonitoring,
+          monitoring: isThreadMonitoring(thread, status),
           finishing: isSidebarThreadFinishing(thread, status),
         });
   return { status, topStatus, isWoke, isUnread };
@@ -2046,7 +2061,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               >
                 <span
                   className={cn(
-                    "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
+                    "inline-flex justify-end tabular-nums text-secondary-label",
                     hoverControlRenders && "group-any-hover/sidebar-row:opacity-0",
                     // Snooze and Settle are wider than the time, so they take its place instead of
                     // covering the title. Hidden, it must not take their clicks.
@@ -2101,7 +2116,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     onClick={handleUnsnoozeClick}
                     onPointerDown={handleActionPointerDown}
                     className={cn(
-                      "pointer-events-none absolute inset-y-0 right-0 -mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
+                      "pointer-events-none absolute inset-y-0 right-0 -mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground opacity-0 hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
                       controlsTakeRoom,
                     )}
                   >
@@ -2117,7 +2132,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         onClick={handleUnsettleClick}
                         onPointerDown={handleActionPointerDown}
                         className={cn(
-                          "pointer-events-none absolute inset-y-0 right-0 -mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
+                          "pointer-events-none absolute inset-y-0 right-0 -mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground opacity-0 hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
                           controlsTakeRoom,
                         )}
                       />
@@ -2133,7 +2148,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ) : (
                   <span
                     className={cn(
-                      "pointer-events-none absolute inset-y-0 right-0 -mr-2 flex items-stretch self-stretch opacity-0 transition-opacity has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
+                      "pointer-events-none absolute inset-y-0 right-0 -mr-2 flex items-stretch self-stretch opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
                       showSnoozeButton && "group-any-hover/sidebar-row:static",
                       controlsTakeRoom,
                       showSnoozeButton && "has-[:focus-visible]:static",

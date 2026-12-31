@@ -1048,6 +1048,163 @@ describe("native provider presentation in the v2 timeline", () => {
     item,
   });
 
+  it("keeps work that overlaps a steer above the message from send through reload", () => {
+    const at = (second: number) => DateTime.add(timestamp, { seconds: second });
+    const command = {
+      ...base,
+      id: TurnItemId.make("long-build"),
+      type: "command_execution" as const,
+      input: "pnpm build",
+      status: "running" as const,
+      completedAt: null,
+      updatedAt: at(19),
+    };
+    const steer = {
+      ...base,
+      id: TurnItemId.make("steer-item"),
+      type: "user_message" as const,
+      messageId: MessageId.make("steer"),
+      inputIntent: "steer" as const,
+      text: "Also check types",
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      attachments: [],
+      ordinal: 1,
+      startedAt: at(10),
+      completedAt: at(10),
+      updatedAt: at(10),
+    };
+    const local = {
+      id: steer.messageId,
+      runId: null,
+      inputIntent: steer.inputIntent,
+      role: "user" as const,
+      text: steer.text,
+      streaming: false,
+      createdAt: DateTime.formatIso(at(10)),
+      updatedAt: DateTime.formatIso(at(10)),
+    };
+    const rows = (
+      visibleTurnItems: OrchestrationV2ProjectedTurnItem[],
+      optimisticMessages: ChatMessage[],
+    ) =>
+      deriveMessagesTimelineRows({
+        timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+          visibleTurnItems,
+          optimisticMessages,
+        }),
+        latestRun: {
+          runId: base.runId,
+          status: "running",
+          startedAt: DateTime.formatIso(timestamp),
+          completedAt: null,
+        },
+        isWorking: true,
+        activeTurnStartedAt: DateTime.formatIso(timestamp),
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      }).map((row) => (row.kind === "work-live" ? row.entry.id : row.id));
+    const order = (ids: string[]) =>
+      ids.filter((id) => id === command.id || id === steer.messageId);
+    expect(order(rows([visible(command)], [local]))).toEqual(["long-build", "steer"]);
+    expect(order(rows([visible(command), visible(steer)], []))).toEqual(["long-build", "steer"]);
+    expect(order(rows([visible(steer), visible({ ...command, ordinal: 2 })], []))).toEqual([
+      "long-build",
+      "steer",
+    ]);
+
+    // The command can begin after the press but before the provider consumes the steer.
+    const waiting = visible({
+      ...steer,
+      inputIntent: "promoted_queued_to_steer",
+      status: "pending",
+      completedAt: null,
+    });
+    const older = visible({ ...command, ordinal: 2, startedAt: at(12) });
+    const before = deriveTimelineEntriesFromVisibleTurnItemsWithState({
+      visibleTurnItems: [waiting, older],
+      optimisticMessages: [],
+    });
+    expect(before.entries.map((row) => row.id)).toEqual(["long-build", "steer"]);
+    const accepted = visible({
+      ...steer,
+      inputIntent: "promoted_queued_to_steer",
+      completedAt: at(15),
+      updatedAt: at(15),
+    });
+    const newer = visible({
+      ...command,
+      id: TurnItemId.make("types"),
+      ordinal: 3,
+      startedAt: at(17),
+    });
+    const after = { visibleTurnItems: [accepted, older, newer], optimisticMessages: [] };
+    expect(
+      deriveTimelineEntriesFromVisibleTurnItemsWithState(after, before).entries.map(
+        (row) => row.id,
+      ),
+    ).toEqual(["long-build", "steer", "types"]);
+    expect(deriveTimelineEntriesFromVisibleTurnItems(after).map((row) => row.id)).toEqual([
+      "long-build",
+      "steer",
+      "types",
+    ]);
+  });
+
+  it("keeps an older run's late work fold above an idle send", () => {
+    const now = DateTime.add(timestamp, { seconds: 20 });
+    const prompt = {
+      ...base,
+      id: TurnItemId.make("prompt"),
+      type: "user_message" as const,
+      inputIntent: "turn_start" as const,
+      messageId: MessageId.make("first"),
+      text: "Build",
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      attachments: [],
+    };
+    const next = {
+      ...prompt,
+      runId: RunId.make("next"),
+      id: TurnItemId.make("next"),
+      messageId: MessageId.make("second"),
+      ordinal: 1,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    };
+    const before = { visibleTurnItems: [visible(prompt), visible(next)], optimisticMessages: [] };
+    const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(before);
+    const late = visible({
+      ...base,
+      type: "command_execution",
+      input: "pnpm build",
+      ordinal: 2,
+      updatedAt: DateTime.add(now, { seconds: 5 }),
+    });
+    const input = { ...before, visibleTurnItems: [...before.visibleTurnItems, late] };
+    const { entries } = deriveTimelineEntriesFromVisibleTurnItemsWithState(input, previous);
+    expect(entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(input));
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: entries,
+      latestRun: {
+        runId: next.runId,
+        status: "running",
+        startedAt: DateTime.formatIso(now),
+        completedAt: null,
+      },
+      isWorking: true,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(rows.slice(0, 3).map((row) => row.id)).toEqual([
+      "first",
+      "turn-fold:native-run",
+      "second",
+    ]);
+  });
+
   it("keeps async answers in the question row, including incrementally appended replies", () => {
     const requestId = RuntimeRequestId.make("question");
     const question: OrchestrationV2TurnItem = {
@@ -1093,6 +1250,51 @@ describe("native provider presentation in the v2 timeline", () => {
       deriveTimelineEntriesFromVisibleTurnItems({ ...input, visibleTurnItems: [visible(reply)] })[0]
         ?.kind,
     ).toBe("message");
+  });
+
+  it("drops an answered approval once its step has a row, in either order", () => {
+    const step: OrchestrationV2TurnItem = {
+      ...base,
+      id: TurnItemId.make("step"),
+      type: "command_execution",
+      input: "bun test",
+      output: "",
+      exitCode: 0,
+    };
+    const waiting: OrchestrationV2TurnItem = {
+      ...base,
+      id: TurnItemId.make("approval"),
+      type: "approval_request",
+      requestId: RuntimeRequestId.make("approval"),
+      requestKind: "command",
+      prompt: "bun test",
+      status: "waiting",
+      completedAt: null,
+    };
+    const answered: OrchestrationV2TurnItem = { ...waiting, status: "completed" };
+    const other: OrchestrationV2TurnItem = {
+      ...answered,
+      id: TurnItemId.make("other-approval"),
+      prompt: "rm -rf dist",
+    };
+    // Each list extends or updates the one before it, as a live thread does.
+    const idsAfter = (...lists: ReadonlyArray<ReadonlyArray<OrchestrationV2TurnItem>>) => {
+      let projection: ReturnType<typeof deriveTimelineEntriesFromVisibleTurnItemsWithState> | null =
+        null;
+      for (const items of lists)
+        projection = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+          { visibleTurnItems: items.map(visible), optimisticMessages: [] },
+          projection,
+        );
+      return projection?.entries.map((entry) => entry.id);
+    };
+    expect(idsAfter([step, waiting])).toEqual(["step", "approval"]);
+    expect(idsAfter([step, waiting], [step, answered])).toEqual(["step"]);
+    expect(idsAfter([answered], [answered, step])).toEqual(["step"]);
+    expect(idsAfter([step], [step, other])).toEqual(["step", "other-approval"]);
+    // An agent that sends its tool's arguments asks for the same command.
+    const asJson = { ...answered, prompt: JSON.stringify({ command: "bun test" }, null, 2) };
+    expect(idsAfter([asJson], [asJson, step])).toEqual(["step"]);
   });
 
   it("excludes checkpoint-only work from the timeline", () => {

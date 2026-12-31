@@ -17,6 +17,7 @@ import { MorphIcon } from "../MorphIcon";
 import { useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
+import { Collapsible, CollapsiblePanel } from "../ui/collapsible";
 import { Spinner } from "~/components/ui/spinner";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
@@ -407,9 +408,14 @@ export function WorktreeSetupCard({
           </Button>
         ) : null}
       </div>
-      {detailsOpen ? (
-        <SetupDetails snapshot={snapshot} projectRoot={checkingProject ? projectRoot : undefined} />
-      ) : null}
+      <Collapsible open={detailsOpen}>
+        <CollapsiblePanel>
+          <SetupDetails
+            snapshot={snapshot}
+            projectRoot={checkingProject ? projectRoot : undefined}
+          />
+        </CollapsiblePanel>
+      </Collapsible>
     </section>
   );
 }

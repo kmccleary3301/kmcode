@@ -39,8 +39,10 @@ import {
   type ComponentProps,
   type KeyboardEvent,
 } from "react";
-import { useStreamingReveal } from "~/lib/useStreamingReveal";
-import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { BottomStickScrollArea } from "../ui/bottom-stick";
+import { observeScrollFade } from "~/lib/scrollFade";
+import { useTranscriptReveal } from "./timelineArrival";
+import { TranscriptStyleCtx } from "./transcriptStyle";
 import {
   workEntryDisplayIndicatesToolFailure,
   workEntrySignalsSevereFailure,
@@ -50,13 +52,14 @@ import ChatMarkdown from "../ChatMarkdown";
 import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { workGroupImageGallery } from "./markdownImageGallery";
+import { useHeldOpen, useLineTravel } from "./lineTravel";
 import { McpSignInAction } from "./McpSignInAction";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
 import { NativeNotice } from "./NativeNotice";
 import { NativeTodoPane } from "./NativeTodoPane";
 import { ToolWorkEntryCard } from "./ToolWorkEntryCard";
-import { readNativeTodoPlan, type NativeTodoPlan } from "./todoPlan";
+import { readNativeTodoPlan } from "./todoPlan";
 import { isNativeWaitTool, isT3ThreadWait } from "./NativeWaitingPane.logic";
 import * as DateTime from "effect/DateTime";
 import {
@@ -331,12 +334,7 @@ function ReasoningTraceEntry({
   const fetchedItem = detail.data?.item;
   const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
   const text = fetchedReasoning !== null ? fetchedReasoning.text : (entry.detail ?? "");
-  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const visibleText = useStreamingReveal(text, {
-    identity: entry.id,
-    streaming: isStreaming,
-    reducedMotion,
-  });
+  const reveal = useTranscriptReveal(text, isStreaming, fetches);
   const pending = fetches && fetchedReasoning === null && detail.isPending;
   const unavailable = fetches && fetchedReasoning === null && detail.data?.item === null;
   const error = fetches && fetchedReasoning === null && !unavailable ? detail.error : null;
@@ -344,12 +342,11 @@ function ReasoningTraceEntry({
     <>
       {text ? (
         <ChatMarkdown
-          className="text-foreground"
-          text={visibleText}
+          className="thinking-trace"
+          {...reveal}
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}
           skills={ctx.skills}
-          isStreaming={isStreaming}
           streamingId={entry.id}
           headingLevelOffset={MESSAGE_HEADING_LEVEL}
           onUseArtifactTemplate={ctx.onUseArtifactTemplate}
@@ -364,15 +361,37 @@ function ReasoningTraceEntry({
   );
 }
 
-export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<TimelineWorkEntry> }) {
+export function ReasoningTraceContent({
+  entries,
+  inTurn = false,
+}: {
+  readonly entries: ReadonlyArray<TimelineWorkEntry>;
+  /** Opened by the turn at work, not by the reader, so it takes no more room than a live one. */
+  readonly inTurn?: boolean;
+}) {
   const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
+  const terminal = use(TranscriptStyleCtx) === "terminal";
   const isStreaming = (entry: TimelineWorkEntry) =>
     isWorking && entry.runId === latestRunId && entry.toolLifecycleStatus === "inProgress";
+  const live = entries.some(isStreaming);
+  // Keep the reader's scroll position on completion, without attaching observers to history.
+  const [startedLive] = useState(
+    live || (inTurn && isWorking && entries.at(-1)?.runId === latestRunId),
+  );
+  const content = entries.map((entry) => (
+    <ReasoningTraceEntry key={entry.id} entry={entry} isStreaming={isStreaming(entry)} />
+  ));
   return (
-    <WorkLogDetails followLive={entries.some(isStreaming)}>
-      {entries.map((entry) => (
-        <ReasoningTraceEntry key={entry.id} entry={entry} isStreaming={isStreaming(entry)} />
-      ))}
+    <WorkLogDetails>
+      {(live || startedLive) && !terminal ? (
+        <div className="cursor-thinking-scroller">
+          <BottomStickScrollArea live carried>
+            {content}
+          </BottomStickScrollArea>
+        </div>
+      ) : (
+        content
+      )}
     </WorkLogDetails>
   );
 }
@@ -383,6 +402,8 @@ type WorkEntryRowProps = {
   displayLabel?: string | undefined;
   groupAnchorKey?: string;
   nativeNoticeRepeat?: Extract<TimelineRow, { kind: "work" }>["nativeNoticeRepeat"];
+  /** What the row this one takes over from said. */
+  from?: string | undefined;
 };
 const NO_LIFECYCLE_ITEMS: ReadonlyArray<OrchestrationV2TurnItem> = [];
 
@@ -449,13 +470,15 @@ function TimelineToolWorkEntryCardRow(props: {
         muted
       />
     ) : null;
-  const detailSource = workEntry.projectedItem
-    ? {
-        kind: "projected" as const,
-        projectedItem: workEntry.projectedItem,
-        environmentId: ctx.activeThreadEnvironmentId,
-      }
-    : undefined;
+  // Recorded items already contain their complete bodies and have no server to hydrate from.
+  const detailSource =
+    workEntry.projectedItem && ctx.replaySpeed === undefined
+      ? {
+          kind: "projected" as const,
+          projectedItem: workEntry.projectedItem,
+          environmentId: ctx.activeThreadEnvironmentId,
+        }
+      : undefined;
   const groupAnchorKey = props.groupAnchorKey;
   const onToggleEntry =
     groupView !== null
@@ -531,15 +554,9 @@ export function TimelineNativeWorkflowToolRow({
   );
 }
 
-function TimelineTodoWorkEntryRow(props: { readonly plan: NativeTodoPlan }) {
-  const ctx = use(TimelineRowCtx);
-  return (
-    <NativeTodoPane plan={props.plan} disclosureCache={ctx.workGroupViewState.expandedEntries} />
-  );
-}
-
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
   const ctx = use(TimelineRowCtx);
+  const terminal = use(TranscriptStyleCtx) === "terminal";
   const item = props.workEntry.projectedItem?.item ?? props.workEntry.structuredPayload;
   if (item?.type === "subagent") {
     return (
@@ -568,10 +585,19 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
       />
     );
   }
+  // A harness's own to-do tool says what it changed, so it stays a step like any other.
   const todoPlan =
-    item?.type === "todo_list" || item?.type === "dynamic_tool" ? readNativeTodoPlan(item) : null;
+    item?.type === "todo_list" || (terminal && item?.type === "dynamic_tool")
+      ? readNativeTodoPlan(item)
+      : null;
   if (todoPlan !== null) {
-    return <TimelineTodoWorkEntryRow plan={todoPlan} />;
+    return (
+      <NativeTodoPane
+        plan={todoPlan}
+        runId={item?.runId ?? null}
+        disclosureCache={ctx.workGroupViewState.expandedEntries}
+      />
+    );
   }
   if (isToolWorkEntry(props.workEntry)) {
     return (
@@ -668,14 +694,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     syncLayout();
   };
   const isReasoning = workEntry.itemType === "reasoning";
+  const thoughtHeld = useHeldOpen(isReasoning && expanded);
+  const { line: thoughtLine, body: thoughtBody } = useLineTravel(expanded);
   const questionHeading = workEntry.questionAnswer
     ? getQuestionTextPreview(workEntry.questionAnswer)
     : "";
+  const thoughtName = workEntry.toolLifecycleStatus === "inProgress" ? gt`Thinking` : gt`Thought`;
   const previewText =
     isReasoning && expanded
-      ? workEntry.toolLifecycleStatus === "inProgress"
-        ? gt`Thinking`
-        : gt`Thought`
+      ? thoughtName
       : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
   const item = workEntry.projectedItem?.item;
   const labelOnly = item !== undefined && inspectorRepeatsLabel(item, previewText);
@@ -831,12 +858,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         }
       >
         {!warning ? (
-          <p className="ms-7.5 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground/80">
+          <p className="ms-6 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground/80">
             {item.failure.message}
           </p>
         ) : null}
         {verificationUrl !== undefined ? (
-          <div className="ms-7.5 pb-1">
+          <div className="ms-6 pb-1">
             <Button
               size="xs"
               variant="outline"
@@ -848,7 +875,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           </div>
         ) : null}
         {retryRunId !== null && onRetryWorkspacePreparation ? (
-          <div className="ms-7.5 pb-1">
+          <div className="ms-6 pb-1">
             <Button
               type="button"
               size="xs"
@@ -945,7 +972,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           )
       : null;
   const plainBody = expandedBody ? (
-    <pre className={toolCallExpandedBodyClassName}>{expandedBody}</pre>
+    <pre ref={observeScrollFade} className={toolCallExpandedBodyClassName}>
+      <span className="block">{expandedBody}</span>
+    </pre>
   ) : null;
   const showsPlainToolOutput =
     plainOutput !== undefined &&
@@ -1056,23 +1085,47 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               ref={labelRef}
               className={cn(
                 answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
-                wrapLabel ? "whitespace-pre-wrap wrap-anywhere" : "truncate",
+                wrapLabel
+                  ? "whitespace-pre-wrap wrap-anywhere"
+                  : isReasoning
+                    ? "cursor-thinking-header relative"
+                    : "truncate",
                 selectableLabel && "select-text!",
-                headingClass,
+                !isReasoning && headingClass,
               )}
             >
-              {isReasoning && !expanded ? (
-                <ChatMarkdown
-                  inline
-                  text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
-                  cwd={ctx.markdownCwd}
-                  parseRawHtml={false}
-                  extensions={
-                    workEntry.toolLifecycleStatus === "inProgress"
-                      ? thoughtPreviewMarkdown(gt`Thinking`)
-                      : thoughtPreviewMarkdown(gt`Thought`)
-                  }
-                />
+              {isReasoning && props.from ? (
+                <span aria-hidden className="roll-out" data-from={props.from} />
+              ) : null}
+              {isReasoning ? (
+                <>
+                  <span
+                    aria-hidden={!expanded}
+                    className={cn(
+                      "absolute inset-y-0 start-0 transition-opacity ease-linear motion-reduce:transition-none",
+                      // It shares its place with the line it names: in once that has left, out
+                      // before it is back.
+                      expanded ? "delay-100 duration-(--motion-exit)" : "opacity-0 duration-50",
+                    )}
+                  >
+                    {thoughtName}
+                  </span>
+                  <span
+                    ref={thoughtLine}
+                    data-thought-line
+                    aria-hidden={expanded}
+                    className={cn("min-w-0 truncate", expanded && "opacity-0")}
+                  >
+                    <ChatMarkdown
+                      inline
+                      className={cn("thinking-trace truncate", props.from && "motion-swap-text")}
+                      text={sliceThoughtPreviewSource(workEntry.detail ?? thoughtName)}
+                      cwd={ctx.markdownCwd}
+                      parseRawHtml={false}
+                      extensions={thoughtPreviewMarkdown(thoughtName)}
+                    />
+                  </span>
+                </>
               ) : threadLabel ? (
                 <ThreadReadLabel label={threadLabel} linked={ctx.threadRef !== null} />
               ) : (
@@ -1145,7 +1198,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             >
               <ChevronRightIcon
                 className={cn(
-                  "size-3 shrink-0 text-icon-muted opacity-70 transition-transform duration-200",
+                  "motion-chevron size-3 shrink-0 text-icon-muted opacity-70",
                   expanded && "rotate-90",
                 )}
               />
@@ -1173,7 +1226,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           questions={userInputRequestQuestions(workEntry.structuredPayload)}
         />
       ) : null}
-      {expanded && isReasoning ? <ReasoningTraceContent entries={[workEntry]} /> : null}
+      {thoughtHeld ? (
+        <div ref={thoughtBody} inert={!expanded} className={cn(!expanded && "h-0 opacity-0")}>
+          <ReasoningTraceContent entries={[workEntry]} />
+        </div>
+      ) : null}
       {expanded &&
       !isReasoning &&
       !labelOnly &&
@@ -1231,7 +1288,7 @@ function QuestionAnswerHistory({
   }));
   const urls = useAssetUrls(activeThreadEnvironmentId, resources);
   return (
-    <div className="ms-7.5 mt-2 space-y-2" onClick={stopRowToggle}>
+    <div className="ms-6 mt-2 space-y-2" onClick={stopRowToggle}>
       {entries.map((entry) => {
         return (
           <div key={entry.id} className="space-y-1">

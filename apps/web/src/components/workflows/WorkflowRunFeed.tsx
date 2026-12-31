@@ -1,3 +1,4 @@
+import { useSurfaceChange } from "~/lib/motion";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -40,6 +41,7 @@ import {
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
+import { AsciiLoader } from "../ui/ascii-loader";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
@@ -182,7 +184,7 @@ export function WorkflowStateWord({ node }: { readonly node: WorkflowRunNode }) 
       )}
     >
       {state.tone === "working" ? (
-        <span aria-hidden className="size-1.5 rounded-full bg-info" />
+        <AsciiLoader tone="info" size="micro" />
       ) : state.tone === "done" ? (
         <CheckIcon aria-hidden className="size-3" />
       ) : null}
@@ -497,6 +499,9 @@ export function WorkflowRunFeed({
     (row) => row.kind === "quick" && `quick:${row.steps[0]?.name}` === shown,
   );
 
+  const surfaceRef = useSurfaceChange<HTMLElement>(
+    detail.error ? "error" : feed === null ? null : run.runId,
+  );
   const withoutSteps =
     Boolean(detail.error) ||
     feed === null ||
@@ -504,7 +509,11 @@ export function WorkflowRunFeed({
 
   return (
     <AnswerDrafts.Provider value={answerDrafts}>
-      <article aria-label={run.title} className="flex w-full min-w-0 flex-col px-5 pt-5 pb-10">
+      <article
+        aria-label={run.title}
+        ref={surfaceRef}
+        className="flex w-full min-w-0 flex-col px-5 pt-5 pb-10"
+      >
         <header className="space-y-1">
           {context}
           <Button
@@ -720,8 +729,8 @@ const VERB_TONE = {
 } as const;
 
 /**
- * A step's place on the rail: a ring, filled while it works, ticked when it is done. `pulse` and
- * `draw` never change for a step, so each plays once, when its part of the mark first appears.
+ * A step's place on the rail: animated while it works, ticked when it is done. `pulse` and `draw`
+ * never change for a step, so each plays once, when its part of the mark first appears.
  */
 function StepMark({
   tone,
@@ -734,7 +743,14 @@ function StepMark({
   /** It ended while the run was open here. */
   readonly draw: boolean;
 }) {
-  const live = tone === "working" || tone === "input";
+  if (tone === "working") {
+    return (
+      <span aria-hidden className="relative z-10 grid size-5 shrink-0 place-items-center">
+        <AsciiLoader tone="info" size="sm" />
+      </span>
+    );
+  }
+  const live = tone === "input";
   return (
     <span aria-hidden className="relative z-10 grid size-5 shrink-0 place-items-center">
       {live && pulse ? (
@@ -865,20 +881,22 @@ function TimelineRow({
       />
       {sub ? (
         <span aria-hidden className="relative z-10 grid size-5 shrink-0 place-items-center">
-          <span
-            className={cn(
-              "size-2.5 rounded-full border-2",
-              tone === "done"
-                ? "border-transparent bg-muted-foreground/45"
-                : tone === "failed"
-                  ? "border-destructive bg-destructive"
-                  : tone === "input"
-                    ? "border-warning bg-warning"
-                    : tone === "working"
-                      ? "border-info bg-info"
+          {tone === "working" ? (
+            <AsciiLoader tone="info" size="sm" />
+          ) : (
+            <span
+              className={cn(
+                "size-2.5 rounded-full border-2",
+                tone === "done"
+                  ? "border-transparent bg-muted-foreground/45"
+                  : tone === "failed"
+                    ? "border-destructive bg-destructive"
+                    : tone === "input"
+                      ? "border-warning bg-warning"
                       : "border-muted-foreground/50 bg-background",
-            )}
-          />
+              )}
+            />
+          )}
         </span>
       ) : (
         <StepMark tone={tone} pulse={enters} draw={draw} />
@@ -1715,7 +1733,7 @@ function WorkflowBeatCard({
         return (
           <FeedCard tone="quiet" label={beat.name}>
             <CardHead
-              mark={<span aria-hidden className="size-1.5 rounded-full bg-info" />}
+              mark={<AsciiLoader tone="info" size="micro" />}
               name={beat.name}
               sub={`${gt`running for ${{ duration: length }}`}${tries}`}
             />

@@ -27,8 +27,6 @@ export const TRANSCRIPT_STYLE_OPTIONS: Record<
   },
   terminal: {
     label: msg("Terminal"),
-    description: msg(
-      "Oh My Pi's terminal look: monospace, its glyphs and colours, framed tool output.",
-    ),
+    description: msg("Oh My Pi's glyphs and colours, with framed monospace tool output."),
   },
 };

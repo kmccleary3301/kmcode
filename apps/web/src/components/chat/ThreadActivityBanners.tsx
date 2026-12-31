@@ -33,6 +33,7 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import { Fragment } from "react";
+import { AsciiLoader } from "../ui/ascii-loader";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { tickLiveDuration } from "~/lib/tickTextContent";
 import { isMacPlatform } from "~/lib/utils";
@@ -332,8 +333,10 @@ function backgroundWorkNowItem(
       <UserExclamationIcon className="text-info-foreground" />
     ) : rows.every(isCommand) ? (
       <TerminalIcon />
-    ) : (
+    ) : presentation.waiting ? (
       <CircleDashedIcon />
+    ) : (
+      <AsciiLoader tone="info" size="sm" />
     ),
     title: forUser ? (
       <T>Waiting on you</T>

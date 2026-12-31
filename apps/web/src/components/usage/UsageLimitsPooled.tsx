@@ -497,7 +497,7 @@ function SegmentTriggers({
             </span>
           ) : null}
           {resetsIn || credits ? (
-            <span className="ms-auto flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums">
+            <span className="ms-auto flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums">
               {refillIn ?? ""}
               {credits ? (
                 <>
@@ -699,7 +699,7 @@ type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];
 function ExternalUsageMessage({ link }: { readonly link: ExternalUsageLink }) {
   return link.url === CHATGPT_USAGE_URL ? (
     <T>
-      T3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex
+      KM Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex
       CLI subscription login to see limits here.
     </T>
   ) : (

@@ -18,6 +18,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render, stubGlobal } from "../../test/render";
+import "../index.css";
 import { environmentCatalog } from "../connection/catalog";
 import { environmentSession } from "../state/session";
 
@@ -137,6 +138,146 @@ async function renderChatMarkdownDocument(element: ReactNode, expectedText?: str
   );
 }
 
+const trainingWidget = [
+  '<Widget title="Training progress">',
+  '<Metric label="Accuracy" value="94.2%" delta="+3.1%" />',
+  '<LineChart data={[{"label":"Start","value":80},{"label":"End","value":94.2}]} format="percent" />',
+  "<Progress value={72} />",
+  "</Widget>",
+].join("\n\n");
+
+it.each([false, true])(
+  "renders one themed data-only report in chat (streaming=%s)",
+  async (isStreaming) => {
+    const message = (text: string, streaming: boolean) => (
+      <ChatMarkdown cwd={undefined} text={text} isStreaming={streaming} />
+    );
+    const content = `Sample readings\n\n${trainingWidget}\n\n| Check | Result |\n|---|---|\n| Smoke | Passed |\n\nReview the result.`;
+    await using screen = await renderChatMarkdown(
+      message(isStreaming ? "Sample readings" : content, isStreaming),
+    );
+    if (isStreaming) await screen.rerender(message(content, true));
+    const report = () => screen.container.querySelector("iframe")?.contentDocument;
+    await vi.waitFor(() => {
+      expect(report()?.body.textContent).toContain("Accuracy");
+      expect(report()?.body.textContent).toContain("+3.1%");
+      expect(report()?.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe(
+        "72",
+      );
+      expect(report()?.querySelector('[role="slider"]')?.getAttribute("aria-valuetext")).toBe(
+        "End: 94.2%",
+      );
+    });
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector("tbody td")?.textContent).toBe("Smoke"),
+    );
+    expect(screen.container.querySelectorAll("iframe")).toHaveLength(1);
+    expect(report()?.querySelector("iframe")).toBeNull();
+    expect(report()?.documentElement.style.getPropertyValue("--widget-accent")).not.toBe("");
+    const frame = screen.container.querySelector("iframe");
+    if (!frame) throw new Error("Missing report");
+    await vi.waitFor(() => {
+      const body = frame.contentDocument?.body;
+      if (!body) throw new Error("Missing report content");
+      expect(body.scrollWidth).toBeLessThanOrEqual(frame.clientWidth + 1);
+      expect(body.getBoundingClientRect().height).toBeLessThanOrEqual(frame.clientHeight + 1);
+    });
+    if (import.meta.env.VITE_CAPTURE_WIDGETS === "1") {
+      await screen.getByTitle(frame.title).screenshot({
+        path: `../../../../.parity-shots/report-${isStreaming ? "live" : "snapshot"}.png`,
+      });
+    }
+    if (isStreaming) {
+      await screen.rerender(message(content, false));
+      await waitForMarkdown(screen.container, "Review the result.");
+      expect(report()?.body.textContent).toContain("94.2%");
+    }
+  },
+);
+
+it("keeps the colors of a code line while more of it streams in", async () => {
+  const code = "const height = heights.get(key) ?? 0;\nconst total = height + 1;";
+  const message = (length: number) => (
+    <ChatMarkdown cwd={undefined} text={`\`\`\`ts\n${code.slice(0, length)}`} isStreaming />
+  );
+  await using screen = await renderChatMarkdown(message(5));
+  const plainAgain: string[] = [];
+  const colored = new Set<string>();
+  using cleanup = new DisposableStack();
+  const observer = cleanup.adopt(
+    new MutationObserver(() => {
+      for (const line of screen.container.querySelectorAll<HTMLElement>("[data-line]")) {
+        const text = line.textContent;
+        if (!text) continue;
+        if (line.querySelector("[style]")) colored.add(line.dataset.line!);
+        else if (colored.has(line.dataset.line!)) plainAgain.push(text);
+      }
+    }),
+    (active) => active.disconnect(),
+  );
+  observer.observe(screen.container, { childList: true, characterData: true, subtree: true });
+  for (let length = 6; length <= code.length; length += 1) {
+    await screen.rerender(message(length));
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector("pre")?.textContent.trimEnd()).toBe(
+        code.slice(0, length).trimEnd(),
+      ),
+    );
+  }
+  await vi.waitFor(() => expect([...colored]).toEqual(["1", "2"]));
+  expect(plainAgain).toEqual([]);
+});
+
+it("keeps code samples literal and does not run expressions from chat widget props", async () => {
+  const text = [
+    "```jsx",
+    trainingWidget,
+    "```",
+    "",
+    "<Progress value={window.innerWidth} />",
+    "",
+    '<Progress value={25} onClick="not allowed" />',
+    "",
+    '<Metric label="Tokens" value={22} trend={[4,0,-1]} href="/surprise" />',
+    "",
+    "After preview",
+  ].join("\n");
+  await using screen = await renderChatMarkdown(<ChatMarkdown cwd={undefined} text={text} />);
+  await waitForMarkdown(screen.container, "After preview");
+  expect(screen.container.querySelector("pre")?.textContent).toContain("Training progress");
+  expect(screen.container.querySelector("iframe")).toBeNull();
+});
+
+it("groups adjacent readings and renders a trend without paragraph breaks", async () => {
+  const text =
+    '<Widget title="Throughput"><Metric label="Today" value={53} trend={[10,0,-1,53]} /><Metric label="Yesterday" value={28} /></Widget>';
+  await using screen = await renderChatMarkdown(<ChatMarkdown cwd={undefined} text={text} />);
+  await vi.waitFor(() => {
+    const doc = screen.container.querySelector("iframe")?.contentDocument;
+    expect(doc?.querySelectorAll(".smx-metric")).toHaveLength(2);
+    expect(doc?.querySelector(".smx-metric svg")).not.toBeNull();
+    expect(doc?.querySelector(".smx-metric + .smx-metric")).not.toBeNull();
+  });
+});
+
+it("does not turn inert, inline or user-provided sample text into interactive widgets", async () => {
+  const text = `${trainingWidget}\n\nEnd of sample`;
+  await using screen = await renderChatMarkdown(
+    <ChatMarkdown cwd={undefined} text={text} extensions={{ userMessage: true }} />,
+  );
+  await waitForMarkdown(screen.container, "End of sample");
+  expect(screen.container.querySelector("iframe")).toBeNull();
+  for (const props of [
+    { inline: true },
+    { extensions: { inert: true } },
+    { parseRawHtml: false },
+  ]) {
+    await screen.rerender(<ChatMarkdown cwd={undefined} text={text} {...props} />);
+    await waitForMarkdown(screen.container, "End of sample");
+    expect(screen.container.querySelector("iframe")).toBeNull();
+  }
+});
+
 it.each(reportCases)(
   "renders the full flywheel report in $mode mode (streaming=$isStreaming)",
   async ({ mode, isStreaming }) => {
@@ -160,6 +301,17 @@ it.each(reportCases)(
       await screen.rerender(report(flywheelReport, true));
     }
     await vi.waitFor(() => expectFlywheelReport(screen.container));
+    const rule = screen.container.querySelector("hr");
+    if (!rule) throw new Error("Missing Markdown divider");
+    const divider = getComputedStyle(rule);
+    expect(divider.borderTopColor).not.toBe(divider.color);
+    if (mode === "dark") {
+      const reference = document.createElement("span");
+      reference.style.color = "var(--contrast-border)";
+      rule.after(reference);
+      expect(divider.borderTopColor).toBe(getComputedStyle(reference).color);
+      reference.remove();
+    }
     if (isStreaming) {
       await screen.rerender(report(flywheelReport, false));
       await vi.waitFor(() => expectFlywheelReport(screen.container));
@@ -648,7 +800,162 @@ describe("ChatMarkdown fenced Markdown previews", () => {
   });
 });
 
+it.each([
+  { surface: "assistant prose", className: "" },
+  { surface: "reasoning trace", className: "thinking-trace" },
+])(
+  "keeps $surface fallback metrics stable as its block settles",
+  async ({ surface, className }) => {
+    const text = `First-paint metrics for ${surface}.`;
+    const fallbackText = `${text}\n\n[^unused]: keep the synchronous document fallback active.`;
+    const message = (currentText: string) => (
+      <div className="km-transcript" data-transcript-style="minimal">
+        <ChatMarkdown cwd="/tmp/project" text={currentText} className={className} />
+      </div>
+    );
+    await using screen = await renderChatMarkdown(message(fallbackText));
+    const fallbackParagraph = screen.container.querySelector("[data-markdown-document] p");
+    if (!(fallbackParagraph instanceof HTMLParagraphElement)) {
+      throw new Error("Fallback Markdown paragraph was not rendered");
+    }
+    const fallbackRange = document.createRange();
+    fallbackRange.selectNodeContents(fallbackParagraph);
+    const fallbackRoot = screen.container.querySelector('[data-t3-part="markdown"]');
+    if (!fallbackRoot) throw new Error("Fallback Markdown root was not rendered");
+    const fallbackTextTop =
+      fallbackRange.getBoundingClientRect().top - fallbackRoot.getBoundingClientRect().top;
+    const fallbackBoxHeight = fallbackRoot.getBoundingClientRect().height;
+
+    await screen.rerender(message(text));
+    await waitForMarkdown(screen.container, text);
+    const settledParagraph = screen.container.querySelector(".markdown-v2-output p");
+    if (!(settledParagraph instanceof HTMLParagraphElement)) {
+      throw new Error("Settled Markdown paragraph was not rendered");
+    }
+    const settledRange = document.createRange();
+    settledRange.selectNodeContents(settledParagraph);
+    const settledRoot = screen.container.querySelector('[data-t3-part="markdown"]');
+    if (!settledRoot) throw new Error("Settled Markdown root was not rendered");
+    const settledTextTop =
+      settledRange.getBoundingClientRect().top - settledRoot.getBoundingClientRect().top;
+    const settledBoxHeight = settledRoot.getBoundingClientRect().height;
+
+    expect(Math.abs(settledTextTop - fallbackTextTop)).toBeLessThan(0.5);
+    expect(Math.abs(settledBoxHeight - fallbackBoxHeight)).toBeLessThan(0.5);
+  },
+);
+
 describe("ChatMarkdown streaming", () => {
+  it("keeps the last safe blocks until a finished Markdown snapshot is ready", async () => {
+    const initialText = "The answer is still arriving.";
+    const finalText = `${initialText}\n\n| Step | Result |\n| --- | --- |\n| Read | Ready |\n\nAll checks pass.`;
+    const message = (text: string, isStreaming: boolean) => (
+      <ChatMarkdown cwd="/tmp/project" text={text} isStreaming={isStreaming} />
+    );
+    await using screen = await renderChatMarkdown(message(initialText, true));
+    await waitForMarkdown(screen.container, initialText);
+
+    let paintedRawTableSyntax = false;
+    const observer = new MutationObserver(() => {
+      if (screen.container.querySelector('[data-t3-part="markdown"]')?.textContent?.includes("|")) {
+        paintedRawTableSyntax = true;
+      }
+    });
+    observer.observe(screen.container, { characterData: true, childList: true, subtree: true });
+    await screen.rerender(message(finalText, false));
+    await waitForMarkdown(screen.container, "All checks pass.");
+    observer.disconnect();
+
+    expect(paintedRawTableSyntax).toBe(false);
+    expect(
+      Array.from(screen.container.querySelectorAll("tbody td"), (cell) => cell.textContent),
+    ).toEqual(["Read", "Ready"]);
+  });
+
+  it("keeps fading words in finished blocks and staggers complete table rows", async () => {
+    const message = (text: string) => (
+      <div className="km-transcript" data-transcript-style="minimal">
+        <ChatMarkdown cwd="/tmp/project" text={text} isStreaming streamWordFade />
+      </div>
+    );
+    let text = "Opening";
+    await using screen = await renderChatMarkdown(message(text));
+    for (const [selector, word, next] of [
+      ["p", "Opening", "## Heading"],
+      ["h2", "Heading", "- First"],
+      ["li", "First", "> Quote"],
+      ["blockquote", "Quote", "| Column |\n| --- |\n| Alpha |\n| Beta |"],
+    ] as const) {
+      await waitForMarkdown(screen.container, word);
+      const span = screen.container.querySelector(selector + " .stream-word");
+      expect(span?.textContent).toBe(word);
+      text += "\n\n" + next;
+      await screen.rerender(message(text));
+      await waitForMarkdown(
+        screen.container,
+        next.startsWith("|") ? "Beta" : next.split(" ").at(-1)!,
+      );
+      expect(screen.container.querySelector(selector + " .stream-word")).toBe(span);
+    }
+    await waitForMarkdown(screen.container, "Beta");
+    const rows = [...screen.container.querySelectorAll("tr")];
+    expect(rows.map((row) => row.textContent)).toEqual(["Column", "Alpha", "Beta"]);
+    expect(
+      getComputedStyle(screen.container.querySelector("li")!, "::marker").animationName,
+    ).not.toBe("none");
+    const delays = rows.map((row) => Number.parseFloat(getComputedStyle(row).animationDelay));
+    expect(delays[1]).toBeGreaterThan(delays[0]!);
+    expect(delays[2]).toBeGreaterThan(delays[1]!);
+    const control = screen.container.querySelector(".chat-markdown-table-container button")!;
+    expect(getComputedStyle(control).visibility).toBe("hidden");
+    await screen.rerender(message(text + "\n\nAfter"));
+    await waitForMarkdown(screen.container, "After");
+    expect(screen.container.querySelector("tbody tr:last-child")).toBe(rows.at(-1));
+    expect(getComputedStyle(control).visibility).toBe("visible");
+  });
+
+  it.each([
+    { surface: "thinking", lineBreaks: true, streamWordFade: true },
+    { surface: "reply", lineBreaks: false, streamWordFade: true },
+    { surface: "reduced motion", lineBreaks: false, streamWordFade: false },
+  ])("keeps settled $surface spans visible while later markup is open", async (options) => {
+    const message = (text: string, isStreaming = true) => (
+      <ChatMarkdown
+        cwd="/tmp/project"
+        text={text}
+        isStreaming={isStreaming}
+        lineBreaks={options.lineBreaks}
+        streamWordFade={options.streamWordFade}
+      />
+    );
+    let text = "Check `firstValue` before **saving**. ";
+    await using screen = await renderChatMarkdown(message(text));
+    await waitForMarkdown(screen.container, "saving");
+    const code = screen.container.querySelector("code");
+    const strong = screen.container.querySelector("strong");
+    expect(code?.textContent).toBe("firstValue");
+    expect(strong?.textContent).toBe("saving");
+
+    const context = "More context for this paragraph. ".repeat(20);
+    for (const [chunk, visible] of [
+      ["Read `secondValue", "secondValue"],
+      ["` and **verify", "verify"],
+      [`**. ${context}Check \`thirdValue`, "thirdValue"],
+      ["` and compare $x", "compare"],
+      [`$ ${context.repeat(12)}Check \`pastBudget`, "pastBudget"],
+    ] as const) {
+      text += chunk;
+      await screen.rerender(message(text));
+      await waitForMarkdown(screen.container, visible);
+      expect(screen.container.querySelector("code")).toBe(code);
+      expect(screen.container.querySelector("strong")).toBe(strong);
+    }
+
+    await screen.rerender(message(`${text}\` with \`unfinished`, false));
+    await waitForMarkdown(screen.container, "`unfinished");
+    expect(screen.container.querySelector("code")?.textContent).toBe("firstValue");
+  });
+
   it("matches the static render after appending chunks across Markdown split points", async () => {
     const text = [
       "# Streaming parity",
@@ -1536,6 +1843,31 @@ describe("ChatMarkdown Windows file links", () => {
 });
 
 describe("ChatMarkdown math and graphics safety", () => {
+  it("keeps short subscripts out of scrollbars while letting wide inline math scroll", async () => {
+    await using screen = await renderChatMarkdown(
+      <div style={{ width: 240 }}>
+        <ChatMarkdown
+          cwd={undefined}
+          text={`1. History $h_t$, action $a_t^*$, reasoning $z_t$.\n\nWide $${"x".repeat(60)}$`}
+        />
+      </div>,
+    );
+    const outputs = () =>
+      screen.container.querySelectorAll<HTMLElement>(
+        '[data-markdown-math="inline"] .chat-markdown-katex-output',
+      );
+    await vi.waitFor(() => expect(outputs()).toHaveLength(4));
+    await document.fonts.ready;
+    const formulas = [...outputs()];
+    const wide = formulas.pop()!;
+    for (const formula of formulas) {
+      expect(formula.scrollWidth).toBe(formula.clientWidth);
+      expect(formula.offsetHeight).toBe(formula.clientHeight);
+    }
+    wide.scrollLeft = 20;
+    expect(wide.scrollLeft).toBeGreaterThan(0);
+  });
+
   it("typesets accessible inline and display math without trusting TeX links", async () => {
     const document = await renderChatMarkdownDocument(
       <ChatMarkdown

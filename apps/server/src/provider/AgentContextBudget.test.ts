@@ -11,6 +11,11 @@ import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
 import { McpSchema, McpServer } from "effect/ai";
 
+import { ApertureConnection } from "../aperture/ApertureConnection.ts";
+import { ApertureEmbedToken } from "../aperture/ApertureEmbedToken.ts";
+import { AperturePages } from "../aperture/AperturePages.ts";
+import { ApertureRuntime } from "../aperture/ApertureRuntime.ts";
+import { ApertureWidgetStore } from "../aperture/ApertureWidgetStore.ts";
 import { AssetSigner } from "../assets/AssetSigner.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../config.ts";
@@ -67,6 +72,11 @@ import budget from "./agentContextBudget.json" with { type: "json" };
 // Registration only stores tool definitions, so the handlers' services are never called.
 const toolHandlerServices = Layer.mergeAll(
   Layer.mock(AnalyticsService)({}),
+  Layer.mock(ApertureConnection)({}),
+  Layer.mock(ApertureEmbedToken)({}),
+  Layer.mock(AperturePages)({}),
+  Layer.mock(ApertureRuntime)({}),
+  Layer.mock(ApertureWidgetStore)({}),
   Layer.mock(AssetSigner)({}),
   Layer.mock(DeviceService)({}),
   Layer.mock(DocumentText)({}),
@@ -105,7 +115,7 @@ const toolHandlerServices = Layer.mergeAll(
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-agent-context-budget-" }),
   Layer.mock(ServerEnvironment)({}),
   Layer.mock(ServerSecretStore)({}),
-  Layer.mock(ServerSettingsService)({}),
+  ServerSettingsService.layerTest(),
   Layer.mock(SourceControlRepositoryService)({}),
   Layer.mock(ThreadIssueService)({}),
   Layer.mock(ThreadLaunchService)({}),

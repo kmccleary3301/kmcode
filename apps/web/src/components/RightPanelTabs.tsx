@@ -1,3 +1,4 @@
+import { useSurfaceChange } from "~/lib/motion";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
@@ -87,6 +88,7 @@ import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
 import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
+import { AsciiLoader } from "./ui/ascii-loader";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
 import { issueEnvironment } from "~/state/issues";
 import {
@@ -840,12 +842,11 @@ function SurfaceIcon({
       return (
         <>
           <Bot className="size-3 shrink-0" />
-          {subagentsStatus ? (
+          {subagentsStatus === "running" ? (
+            <AsciiLoader size="micro" className="absolute -top-0.5 -right-0.5" />
+          ) : subagentsStatus ? (
             <span
-              className={cn(
-                "absolute -top-0.5 -right-0.5 size-1.5 rounded-full",
-                subagentsStatus === "running" ? "bg-muted-foreground" : "bg-info",
-              )}
+              className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-info"
               aria-hidden
             />
           ) : null}
@@ -888,7 +889,6 @@ function sideChatTabState(shell: EnvironmentThreadShell | null) {
   return threadRuntimeIsActive(shell.runtime) ? "running" : null;
 }
 
-// Static dots: a side chat or subagent tab can stay open for a whole run.
 function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId: ThreadId }) {
   const shell = useQuietThreadShell(
     props.environmentId === null ? null : scopeThreadRef(props.environmentId, props.threadId),
@@ -898,15 +898,11 @@ function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId:
   return (
     <>
       <Icon className="size-3 shrink-0" />
-      {state === null ? null : (
-        <span
-          className={cn(
-            "absolute -top-0.5 -right-0.5 size-1.5 rounded-full",
-            state === "running" ? "bg-muted-foreground" : "bg-info",
-          )}
-          aria-hidden
-        />
-      )}
+      {state === "running" ? (
+        <AsciiLoader size="micro" className="absolute -top-0.5 -right-0.5" />
+      ) : state !== null ? (
+        <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-info" aria-hidden />
+      ) : null}
     </>
   );
 }
@@ -1544,6 +1540,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     context: { rightPanelOpen: true, terminalFocus: false },
   });
 
+  const surfaceRef = useSurfaceChange<HTMLDivElement>(props.activeSurfaceId);
   // The panel's own window: a thread pop-out's panel must not take the main window's keys.
   const view = useOwnerWindow();
   const addSurfaceMenuBlocked = () =>
@@ -2076,6 +2073,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       <div
         className="flex min-h-0 flex-1 flex-col"
         data-right-panel-surface-content
+        ref={surfaceRef}
         data-t3-surface="split-pane"
       >
         {props.activeSurfaceId === null ? (

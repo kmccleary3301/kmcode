@@ -1,4 +1,6 @@
+import { FOLLOW_PROMPT } from "./rowGlide";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { type DockTiming, glideTimeline, type TimelineGlide } from "./dockMotion";
 import { type MessageId, type RunId } from "@t3tools/contracts";
 import { CHAT_LIST_ANCHOR_OFFSET } from "@t3tools/shared/chatList";
 import { Debouncer } from "@tanstack/react-pacer";
@@ -17,10 +19,9 @@ import {
   observeTimelineRun,
   type TimelineRunObservation,
 } from "./timelineScrollAnchoring";
+import { GLIDE_MS, GLIDE_PEAK, glideAt, motionPreference } from "~/lib/motion";
 import {
-  animatePageScroll,
   createPageScrollController,
-  getPageScrollEnv,
   type PageScrollKey,
   type TimelineScrollKey,
 } from "./pageScrollController";
@@ -163,6 +164,41 @@ interface TimelineFollowInput {
   readonly setTimelineAnchor: Dispatch<SetStateAction<TimelineAnchor>>;
 }
 
+/** The furthest a jump travels, in screens. What lies further off is skipped at full speed. */
+const FURTHEST_JUMP = 2;
+
+/** Rides the house spring to the top or the end, which can still move while it is on its way. */
+function glideScroll(
+  node: HTMLElement,
+  target: (node: HTMLElement) => number,
+  scrollTo: (offset: number) => void,
+  signal: AbortSignal,
+) {
+  const view = node.ownerDocument.defaultView ?? window;
+  const start = node.scrollTop;
+  const by = target(node) - start;
+  const furthest = FURTHEST_JUMP * node.clientHeight;
+  const skips = Math.abs(by) > furthest;
+  if (motionPreference(node) !== "full") {
+    scrollTo(target(node));
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    const from = view.performance.now();
+    const step = (now: number) => {
+      if (signal.aborted) return resolve();
+      const part = (now - from) / GLIDE_MS;
+      const gone = glideAt(part);
+      const end = target(node);
+      const way = skips ? Math.sign(by) * furthest : end - start;
+      scrollTo(gone < GLIDE_PEAK ? start + way * gone : end - way * (1 - gone));
+      if (part < 1) view.requestAnimationFrame(step);
+      else resolve();
+    };
+    view.requestAnimationFrame(step);
+  });
+}
+
 async function scrollToTimelineBoundary(
   viewport: TimelineViewport,
   list: LegendListRef,
@@ -177,27 +213,35 @@ async function scrollToTimelineBoundary(
   if (signal.aborted) return;
 
   const releaseHold = viewport.holdProgrammaticScroll();
-  const cancelListScroll = () => list.cancelScroll();
+  if (key === "End") viewport.scrollNode.dataset.scrollingToEnd = "";
+  const cancelListScroll = () => {
+    delete viewport.scrollNode.dataset.scrollingToEnd;
+    list.cancelScroll();
+  };
   signal.addEventListener("abort", cancelListScroll, { once: true });
   const target = key === "Home" ? () => 0 : measuredEndOffset;
   try {
-    const start = viewport.scrollNode.scrollTop;
-    if (start !== target(viewport.scrollNode)) {
-      // A frame can cross the entire render buffer. Let the list mount its rows before paint.
-      await animatePageScroll(
-        (progress) => {
-          const offset = start + (target(viewport.scrollNode) - start) * progress;
-          void list.scrollToOffset({ offset, animated: false });
-        },
+    // A frame can cross the entire render buffer. Let the list mount its rows before paint.
+    if (viewport.scrollNode.scrollTop !== target(viewport.scrollNode))
+      await glideScroll(
+        viewport.scrollNode,
+        target,
+        (offset) => void list.scrollToOffset({ offset, animated: false }),
         signal,
-        getPageScrollEnv(view),
       );
-    }
     if (!signal.aborted) await settleListScroll(list, target, () => signal.aborted);
   } finally {
     signal.removeEventListener("abort", cancelListScroll);
+    if (!signal.aborted) delete viewport.scrollNode.dataset.scrollingToEnd;
     releaseHold();
   }
+}
+
+/** A frame hears of its scrolling before it paints, so what is on screen is the one before. */
+interface PaintedScrollTops {
+  readonly frame: CSSNumberish | null;
+  readonly now: number;
+  readonly before: number;
 }
 
 /**
@@ -281,6 +325,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const anchorPending =
     timelineAnchorMessageId !== null && laidOutAnchor !== timelineAnchorMessageId;
   const viewportRef = useRef<TimelineViewport | null>(null);
+  const [explicitSend, setExplicitSend] = useState<string | null>(null);
   const releaseFollowForNavigation = () => {
     const { before } = followStore.dispatch(visit, { type: "navigated" });
     if (before.mode === "following") viewportRef.current?.followReleased();
@@ -317,7 +362,12 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   if (!sameRunObservation(runObservation.observation, observedRun)) {
     setObservedRun(runObservation.observation);
     const startedRunAnchor = runObservation.anchorMessageId;
-    if (startedRunAnchor !== null && !anchorPending && timelineLiveFollowEnabled) {
+    if (
+      startedRunAnchor !== null &&
+      startedRunAnchor !== explicitSend &&
+      !anchorPending &&
+      timelineLiveFollowEnabled
+    ) {
       setShowScrollToBottom(false);
       setTimelineAnchor({ threadKey: activeThreadKey, messageId: startedRunAnchor });
     }
@@ -352,7 +402,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     setShowScrollToBottom(false);
     setTimelineAnchor(releaseChatTimelineAnchor);
   };
-  const scrollToEnd = (animated: boolean = false) => {
+  const scrollToEnd = () => {
     followEnd();
     // The anchored end space must be gone before the scroll measures, or the
     // list lands short of the real end.
@@ -361,11 +411,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       const isCancelled = () =>
         readCurrentVisit() !== visit || readCurrentFollow().mode !== "following";
       if (!list || isCancelled()) return;
-      void Promise.resolve(
-        list.scrollToEnd?.({
-          animated: animated && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-        }),
-      ).then(() =>
+      void Promise.resolve(list.scrollToEnd?.({ animated: false })).then(() =>
         settleListScroll(
           list,
           measuredEndOffset,
@@ -431,12 +477,47 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   // The list does not follow footer layout, so the resting composer cannot scroll it. Growth
   // above the composer (a new notice) would cover the last rows instead.
   const followedInsetRef = useRef(composerTimelineInset);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the list after its bottom inset grows
+  const dockGlideRef = useRef<TimelineGlide | null>(null);
+  const scrollTopsRef = useRef<PaintedScrollTops>({ frame: null, now: 0, before: 0 });
+  /** Call before publishing the inset of a dock that gained or lost a card. */
+  const followDock = (timing: DockTiming) => {
+    dockGlideRef.current?.stop();
+    const node = viewportRef.current?.scrollNode;
+    const tops = scrollTopsRef.current;
+    dockGlideRef.current = node
+      ? glideTimeline(
+          node,
+          tops.frame === document.timeline.currentTime ? tops.before : tops.now,
+          timing,
+          () => readCurrentFollow().mode === "following",
+        )
+      : null;
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the list after its bottom inset changes, before the frame paints
   useLayoutEffect(() => {
     const grew = composerTimelineInset > followedInsetRef.current;
     followedInsetRef.current = composerTimelineInset;
-    if (grew && readCurrentFollow().mode === "following") scrollToEndStable();
+    const node = viewportRef.current?.scrollNode;
+    if (!node || readCurrentFollow().mode !== "following") return;
+    // A ride to the end aims at the new end by itself.
+    if (grew && !boundaryScrollRef.current) {
+      // In the same frame as the composer: waiting for the list leaves its last line covered.
+      node.scrollTo({ top: measuredEndOffset(node), behavior: "instant" });
+      scrollToEndStable();
+    }
+    dockGlideRef.current?.follow();
   }, [composerTimelineInset, readCurrentFollow, scrollToEndStable]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops watching list sizes when the thread or the chat goes
+  useLayoutEffect(
+    () => () => {
+      dockGlideRef.current?.stop();
+      dockGlideRef.current = null;
+    },
+    [
+      // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A glide belongs to the thread it started in.
+      activeThreadKey,
+    ],
+  );
 
   const handleNavigation = (navigation: TimelineNavigation) => {
     cancelBoundaryScroll();
@@ -455,6 +536,23 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const attachTimelineViewport = (viewport: TimelineViewport) => {
     viewportRef.current = viewport;
     const unsubscribe = viewport.subscribe(handleNavigationStable);
+    const rememberScrollTop = () => {
+      const { frame, now, before } = scrollTopsRef.current;
+      const current = document.timeline.currentTime;
+      scrollTopsRef.current = {
+        frame: current,
+        now: viewport.scrollNode.scrollTop,
+        before: current === frame ? before : now,
+      };
+    };
+    const followPrompt = (event: Event) => {
+      const { id, now } = (event as CustomEvent<{ id: string; now: boolean }>).detail;
+      setExplicitSend(id);
+      if (now) scrollToEndStable();
+    };
+    viewport.scrollNode.addEventListener(FOLLOW_PROMPT, followPrompt);
+    rememberScrollTop();
+    viewport.scrollNode.addEventListener("scroll", rememberScrollTop, { passive: true });
     const controller = createPageScrollController({
       getContainer: () => viewport.scrollNode,
       getScrollPaddingBottomPx: followStore.readComposerOverlayHeight,
@@ -463,6 +561,8 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     pageScrollControllerRef.current = controller;
     return () => {
       unsubscribe();
+      viewport.scrollNode.removeEventListener("scroll", rememberScrollTop);
+      viewport.scrollNode.removeEventListener(FOLLOW_PROMPT, followPrompt);
       controller.dispose();
       cancelBoundaryScroll();
       if (pageScrollControllerRef.current === controller) pageScrollControllerRef.current = null;
@@ -565,7 +665,11 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   // The list ignores footer layout, so a new queued turn or status line there would land
   // under the composer. Follow it when the reader was following the end.
   const onTimelineFooterGrow = () => {
-    if (readFollow().mode === "following") scrollToEndStable();
+    if (readFollow().mode !== "following") return;
+    const node = viewportRef.current?.scrollNode;
+    // Before this frame paints: waiting for the list shows the new line under the composer first.
+    node?.scrollTo({ top: measuredEndOffset(node), behavior: "instant" });
+    scrollToEndStable();
   };
   const onTimelineFooterGrowStable = useStableCallback(onTimelineFooterGrow);
 
@@ -624,13 +728,12 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     timelineLiveFollowEnabled,
   ]);
 
-  /** Arms the anchor for a message the user just sent, before its run exists. */
+  /** An explicit send follows the real end. Keep a later run echo from anchoring it again. */
   const anchorNewTurn = (threadKey: string, messageId: MessageId) => {
     if (boundaryScrollRef.current?.visit === visit) cancelBoundaryScroll();
-    followStore.dispatch(visit, { type: "followEnd" });
-    visitScroll().showScrollDebouncer.cancel();
-    setShowScrollToBottom(false);
-    setTimelineAnchor({ threadKey, messageId });
+    setExplicitSend(messageId);
+    if (threadKey === activeThreadKey) scrollToEndStable();
+    else setTimelineAnchor({ threadKey, messageId });
   };
 
   return {
@@ -648,5 +751,6 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     anchorNewTurn,
     attachTimelineViewport,
     attachComposerOverlay: followStore.attachComposerOverlay,
+    followDock,
   };
 }

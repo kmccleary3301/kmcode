@@ -1,7 +1,9 @@
 import { T } from "gt-react";
 import { ChevronDownIcon, PaperclipIcon } from "lucide-react";
 
+import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
+import { useHeldOpen } from "./lineTravel";
 
 export function WorkspaceFileDropOverlay() {
   return (
@@ -25,20 +27,24 @@ export function WorkspaceFileDropOverlay() {
  * what waits at the end of the timeline, which is out of view while it shows.
  */
 export function ScrollToEndButton(props: {
+  readonly shown: boolean;
   readonly bottom: number;
   readonly summary: string | null;
   readonly onScrollToEnd: () => void;
 }) {
+  if (!useHeldOpen(props.shown)) return null;
   return (
     <div
       className="chat-scroll-to-bottom pointer-events-none absolute z-30 flex justify-center py-1.5"
+      data-shown={props.shown}
+      inert={!props.shown}
       style={{ bottom: props.bottom }}
     >
       <Button
         data-scroll-to-end="true"
         onPointerDown={(event) => event.preventDefault()}
         onClick={props.onScrollToEnd}
-        className="pointer-events-auto"
+        className={cn(props.shown && "pointer-events-auto")}
         size="xs"
         variant="glass"
       >

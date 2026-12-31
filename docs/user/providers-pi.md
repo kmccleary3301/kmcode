@@ -19,6 +19,25 @@ Run your existing [Pi](https://pi.dev) (**0.84.3+**, Node.js **22.19+**) install
 - **Skills & extensions**: Pi user and trusted project skills appear in `$`. Extension `select`, `confirm`, `input`, and `editor` dialogs render in the composer, notifications appear in the activity log, and status text appears near the composer.
 - **Subagents**: T3 Code's `delegate_task` creates full child threads; Pi's example `subagent` extension also displays task progress/results (read-only).
 
+## OMP working memory
+
+OMP schedules its own background summaries. **Settings → Labs → Background compaction**
+adds working memory on the next OMP process launch. It does not start a second summarizer.
+OMP's `compaction.asyncEnabled`, method order and context threshold still apply. Another
+extension that overrides `session_before_compact` can prevent speculation.
+
+The agent keeps recent messages intact and can use `km_recall` to page through earlier text
+by entry ID. Long tool results can appear as excerpts. After compaction the agent also gets
+a bounded record of earlier requests, edits, failures and measurements. This record is drawn
+from the current branch, not previous summaries. `/clear` excludes earlier entries from recall.
+Disable the Labs option and reopen the session to use OMP without the extra memory.
+
+For a separate summarizer, choose a trusted model in OMP's `models.yml` under
+`providers.<provider>.modelOverrides.<model-id>.compactionModel` (value: `provider/model`).
+Put `soft` first in `compaction.methodOrder` for text summarization. This preference can send
+conversation contents to the other provider and incur additional usage. It does not change
+the model answering you. OMP can fall back if the preferred model isn't available.
+
 ## Permission modes
 
 - **Supervised**: Asks before commands, file edits, and extension tools (reads proceed).

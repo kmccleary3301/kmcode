@@ -13,10 +13,27 @@ function stripRelativePrefixes(path: string): string {
   return path.replace(/^\.\/+/, "").replace(/^\/+/, "");
 }
 
+const URL_SCHEME = /^[a-z][a-z0-9+.-]+:\/\//iu;
+
+/**
+ * The file a step worked on, as its line names it: from the workspace when inside it, from `~`
+ * when in the home folder, and a web address without its scheme.
+ */
+export function formatStepPath(path: string, workspaceRoot: string | undefined): string {
+  if (URL_SCHEME.test(path))
+    return path.replace(/^https?:\/\/(?:www\.)?/iu, "").replace(/\/$/u, "");
+  const root = workspaceRoot?.replace(/[\\/]+$/u, "");
+  if (root && path.startsWith(root) && /^[\\/]./u.test(path.slice(root.length))) {
+    return path.slice(root.length + 1);
+  }
+  return path.replace(/^\/(?:Users|home)\/[^/]+(?=\/)/u, "~").replace(/^\.\//u, "");
+}
+
 export function formatWorkspaceRelativePath(
   pathWithPosition: string,
   workspaceRoot: string | undefined,
 ): string {
+  if (URL_SCHEME.test(pathWithPosition)) return pathWithPosition;
   const position = splitFilePathPosition(pathWithPosition);
   // A POSIX file name may contain `\`, so only Windows roots fold it into a separator.
   const windows =

@@ -50,7 +50,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-new(root) {
 
 html[data-mobile-composer-route-transition="true"]::view-transition-group(t3-mobile-composer) {
   animation-duration: var(--mobile-composer-transition-duration);
-  animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  animation-timing-function: var(--ease-move);
 }
 
 html[data-mobile-composer-route-transition="true"]::view-transition-image-pair(t3-mobile-composer) {
@@ -98,7 +98,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-group(t3-mob
 
 html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobile-draft-headline) {
   animation: t3-mobile-draft-headline-exit var(--mobile-composer-transition-duration)
-    cubic-bezier(0.4, 0, 1, 1) both;
+    var(--ease-disclosure) both;
   mix-blend-mode: normal;
 }
 
@@ -115,6 +115,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 :root {
   --app-scrollbar-width: 6px;
+  --app-scrollbar-inset: 1px;
   --appearance-contrast-base: 100%;
   --appearance-contrast-boost: 0%;
   --appearance-contrast-border-boost: 0%;
@@ -201,9 +202,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --t3-motion-duration-normal: 200ms;
     --t3-motion-duration-slow: 350ms;
     --t3-motion-easing-linear: linear;
-    --t3-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
-    --t3-motion-easing-enter: cubic-bezier(0, 0, 0.2, 1);
-    --t3-motion-easing-exit: cubic-bezier(0.4, 0, 1, 1);
+    --t3-motion-easing-standard: cubic-bezier(0.23, 1, 0.32, 1);
+    --t3-motion-easing-enter: cubic-bezier(0.23, 1, 0.32, 1);
+    --t3-motion-easing-exit: cubic-bezier(0.23, 1, 0.32, 1);
     --t3-space-sm: 8px;
     --t3-space-md: 12px;
     --t3-space-lg: 16px;
@@ -269,11 +270,70 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --text-4xs--line-height: 1;
   --text-5xs: 0.4375rem;
   --text-5xs--line-height: 1;
-  /* Motion. drawer is the decelerating curve for surfaces that slide or pop in
-     (composer context, pills). */
+  /* Motion. One critically damped spring (GLIDE_EASING in lib/motion.ts) moves everything that
+     answers the reader or slides. It leaves gently, so the eye catches the start of it. move:
+     what the app moves by itself (reflow, autoscroll). linear: progress and playback. */
   --inset-shadow-control-highlight: 0 1px rgb(255 255 255 / 16%);
   --inset-shadow-control-pressed: 0 1px rgb(0 0 0 / 8%);
-  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-glide: linear(
+    0,
+    0.0276,
+    0.0935,
+    0.1792,
+    0.2723,
+    0.3653,
+    0.4534,
+    0.5341,
+    0.6063,
+    0.6697,
+    0.7247,
+    0.7718,
+    0.8118,
+    0.8454,
+    0.8736,
+    0.8971,
+    0.9165,
+    0.9325,
+    0.9457,
+    0.9565,
+    0.9653,
+    0.9725,
+    0.9784,
+    0.9831,
+    0.9869,
+    0.99,
+    0.9925,
+    0.9945,
+    0.9962,
+    0.9975,
+    0.9985,
+    0.9993,
+    1
+  );
+  --ease-drawer: var(--ease-glide);
+  --ease-disclosure: var(--ease-glide);
+  --ease-move: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-out: var(--ease-glide);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --default-transition-timing-function: var(--ease-glide);
+  /* Keep in sync with lib/motion.ts. */
+  --ease-arrive: cubic-bezier(0.33, 1, 0.68, 1);
+  /* Something new comes up evenly. A curve that starts fast shows it all but at once. */
+  --ease-appear: cubic-bezier(0.3, 0.3, 0.4, 1);
+  --motion-arrive: 280ms;
+  --motion-row-stagger: 45ms;
+  /* One text for another in place: the old one is all but gone before the new one shows. */
+  --motion-swap-out: 120ms;
+  --motion-swap-lead: 60ms;
+  --motion-swap-in: 180ms;
+  --motion-row-delay-limit: calc(4 * var(--motion-row-stagger));
+  --motion-duration: 280ms;
+  /* What a press unfolds and folds: the panel, the rows around it and its chevron share a clock. */
+  --motion-open: 400ms;
+  --motion-close: 300ms;
+  --motion-adjust: 220ms;
+  --motion-move: 280ms;
+  --motion-exit: 140ms;
   /* The composer's elevation: a soft drop pulled in under the surface, shared
      by the composer, its context strip and attached banners. */
   --shadow-composer: 0 1px 2px rgb(0 0 0 / 5%);
@@ -312,9 +372,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --animate-stash-pulse-row-alt: stash-pulse-row-alt 1400ms;
   --animate-stash-pulse-count: stash-pulse-count 1400ms step-start;
   /* One-off arrivals in a workflow run's timeline; nothing here loops. */
-  --animate-step-in: step-in 180ms ease-out;
-  --animate-step-ping: step-ping 520ms ease-out;
-  --animate-check-draw: check-draw 200ms ease-out;
+  --animate-step-in: step-in var(--motion-duration) var(--ease-disclosure);
+  --animate-step-ping: step-ping 520ms var(--ease-disclosure);
+  --animate-check-draw: check-draw 200ms var(--ease-disclosure);
   --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
@@ -707,11 +767,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-:where(.shimmer-base) {
-  display: contents;
-}
-:where(.shimmer-clip) {
-  display: none;
+/* In the base layer, so the shine utilities below can lay the copies out. */
+@layer base {
+  .shimmer-base {
+    display: contents;
+  }
+  .shimmer-clip {
+    display: none;
+  }
 }
 
 @keyframes live-tool-shine-window {
@@ -1151,7 +1214,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
   [data-settings-page-scroll] div.settings-search-target-pulse,
   [data-settings-page-scroll] section.settings-search-target-pulse > div:first-child {
-    animation: settings-search-target-pulse 650ms ease-in-out 2;
+    animation: settings-search-target-pulse 650ms var(--ease-move) 2;
     border-radius: 0.75rem;
   }
 
@@ -1232,8 +1295,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     background: var(--background);
     box-shadow: 0 1px 2px color-mix(in srgb, var(--contrast-foreground) 12%, transparent);
     transition:
-      transform 120ms ease,
-      box-shadow 120ms ease;
+      transform 120ms var(--ease-disclosure),
+      box-shadow 120ms var(--ease-disclosure);
   }
 
   .settings-slider::-moz-range-thumb {
@@ -1244,8 +1307,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     background: var(--background);
     box-shadow: 0 1px 2px color-mix(in srgb, var(--contrast-foreground) 12%, transparent);
     transition:
-      transform 120ms ease,
-      box-shadow 120ms ease;
+      transform 120ms var(--ease-disclosure),
+      box-shadow 120ms var(--ease-disclosure);
   }
 
   .settings-slider:hover::-webkit-slider-thumb {
@@ -2220,6 +2283,7 @@ code {
 /* Keep parent scrollbar styles off iframe owners to avoid WebKit resize loops: https://webkit.org/b/324485 */
 :where(:not(iframe))::-webkit-scrollbar {
   width: var(--app-scrollbar-width);
+  height: var(--app-scrollbar-width);
 }
 
 :where(:not(iframe))::-webkit-scrollbar-track {
@@ -2227,12 +2291,20 @@ code {
 }
 
 :where(:not(iframe))::-webkit-scrollbar-thumb {
-  background: var(--t3-scrollbar, var(--app-scrollbar-thumb));
-  border-radius: var(--t3-radius-sm, 3px);
+  border: var(--app-scrollbar-inset) solid transparent;
+  border-radius: 999px;
+  background-color: var(--t3-scrollbar, var(--app-scrollbar-thumb));
+  background-clip: padding-box;
 }
 
 :where(:not(iframe))::-webkit-scrollbar-thumb:hover {
-  background: var(--t3-scrollbar-hover, var(--app-scrollbar-thumb-hover));
+  background-color: var(--t3-scrollbar-hover, var(--app-scrollbar-thumb-hover));
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  :where(:not(iframe)) {
+    scrollbar-width: thin;
+  }
 }
 
 [data-t3-surface="terminal"] {
@@ -2250,7 +2322,7 @@ code {
   min-height: var(--t3-size-tab-min, 32px);
   border-radius: var(--t3-radius-sm, 4px);
   transition-duration: var(--t3-motion-duration-fast, 100ms);
-  transition-timing-function: var(--t3-motion-easing-standard, cubic-bezier(0.2, 0, 0, 1));
+  transition-timing-function: var(--t3-motion-easing-standard, var(--ease-disclosure));
 }
 
 [data-t3-surface="timeline"],
@@ -2282,7 +2354,7 @@ code {
   border-width: var(--t3-border-thin, 1px);
   border-style: var(--t3-border-style, solid);
   transition-duration: var(--t3-motion-duration-fast, 100ms);
-  transition-timing-function: var(--t3-motion-easing-standard, cubic-bezier(0.2, 0, 0, 1));
+  transition-timing-function: var(--t3-motion-easing-standard, var(--ease-disclosure));
 }
 
 /* Popover, menu and tooltip surfaces mark the Base UI positioner, whose height is
@@ -2296,9 +2368,12 @@ code {
   box-shadow: var(--t3-shadow-high, 0 12px 32px rgb(0 0 0 / 18%));
 }
 
-[data-t3-app] :where(button, input, textarea, select, a, [tabindex]):focus-visible {
-  outline: var(--t3-outline-width, 2px) var(--t3-outline-style, solid) var(--contrast-ring);
-  outline-offset: var(--t3-outline-offset, 2px);
+/* In the base layer, so a control that draws its own focus ring does not get a second one. */
+@layer base {
+  [data-t3-app] :where(button, input, textarea, select, a, [tabindex]):focus-visible {
+    outline: var(--t3-outline-width, 2px) var(--t3-outline-style, solid) var(--contrast-ring);
+    outline-offset: var(--t3-outline-offset, 2px);
+  }
 }
 
 [data-app-sidebar] [data-slot="sidebar-inner"],
@@ -2315,13 +2390,204 @@ code {
   background-size: contain;
 }
 
-[data-t3-part="send-button"],
-[data-t3-part="stop-button"],
 [data-t3-part="mode-control"],
 [data-t3-part="tab"],
 [data-t3-part="timeline-tool-call"],
 [data-t3-part="timeline-message"] {
   transition-property: color, background-color, border-color, opacity, transform;
+}
+
+/* Layout reserves the final space once; PaneGlide moves what the pane holds on this clock. */
+[data-panel-animations="true"] [data-panel-slide] {
+  transition: translate var(--panel-animation-duration) var(--ease-glide);
+}
+
+/* What floats over the chat stands still while the panel passes over it. */
+[data-pane-gliding] [data-panel-slide="right"] {
+  z-index: 25;
+}
+
+/* The chat travels to its new edges with the panel, so they must not cut it off on the way.
+   Only the header above it still does. */
+[data-pane-gliding] [data-chat-column] {
+  overflow: visible;
+}
+[data-pane-gliding] [data-assistant-citation-viewport] {
+  clip-path: inset(0 -100vw -100vh);
+  > .topbar-scroll-fade {
+    mask: none;
+  }
+  /* The fade stays under the header while the rows it belongs to move. */
+  &:has(> .topbar-scroll-fade)::before {
+    content: "";
+    position: absolute;
+    z-index: 11;
+    inset: 0 0 auto;
+    height: var(--workspace-titlebar-scroll-fade-height);
+    pointer-events: none;
+    background: linear-gradient(
+      to bottom,
+      var(--background),
+      color-mix(in srgb, var(--background) 70%, transparent) 24%,
+      color-mix(in srgb, var(--background) 18%, transparent) 62%,
+      transparent
+    );
+  }
+}
+
+@starting-style {
+  [data-panel-animations="true"] [data-panel-slide="right"][data-panel-open] {
+    translate: 100% 0;
+  }
+  [data-panel-animations="true"] [data-panel-slide="bottom"][data-panel-open] {
+    translate: 0 100%;
+  }
+}
+
+@media (forced-colors: none) {
+  [data-segment-indicator] ~ [data-slot="toggle"][data-pressed] {
+    background-color: transparent;
+    box-shadow: none;
+  }
+}
+
+/* Keep the press independent of hover. Releasing a short click reverses the
+   current scale without waiting for the pointer to leave. */
+.motion-press {
+  transition:
+    scale var(--motion-exit) var(--ease-disclosure),
+    opacity var(--motion-exit) var(--ease-disclosure);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-keyboard-action])
+    .motion-press:active:where(
+      :not([aria-haspopup], :disabled, [aria-disabled="true"], [class~="active:scale-100"])
+    ) {
+    scale: 0.97;
+    transition-duration: 60ms, var(--motion-exit), var(--motion-exit), var(--motion-exit);
+  }
+}
+
+:is(
+  [data-sidebar-row],
+  [data-sidebar="menu-button"],
+  [data-slot="select-trigger"],
+  [data-slot="toggle"],
+  [data-slot="toast-close"],
+  [role^="menuitem"],
+  [data-slot="select-item"],
+  [data-slot="combobox-item"],
+  [data-t3-part="tab"],
+  [data-t3-surface="terminal-subtabs"] button
+) {
+  transition: none;
+  @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+    transition:
+      background-color 80ms var(--ease-disclosure),
+      color 80ms var(--ease-disclosure);
+
+    &:is(:hover, [data-highlighted]) {
+      transition-duration: var(--motion-exit);
+    }
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .motion-press {
+    --fill-time: 80ms;
+    &:hover {
+      --fill-time: var(--motion-exit);
+    }
+    transition:
+      scale var(--motion-exit) var(--ease-disclosure),
+      opacity var(--motion-exit) var(--ease-disclosure),
+      background-color var(--fill-time) var(--ease-disclosure),
+      color var(--fill-time) var(--ease-disclosure);
+  }
+}
+
+.motion-copy > svg {
+  transition:
+    opacity var(--motion-close) var(--ease-disclosure),
+    scale var(--motion-close) var(--ease-disclosure);
+}
+.motion-copy[data-copied="true"] > :first-child,
+.motion-copy[data-copied="false"] > :last-child {
+  opacity: 0;
+  scale: 0.85;
+}
+
+/* Keep Base UI's placement and presence. Only the surface changes size. */
+:is(
+  [data-slot="menu-popup"],
+  [data-slot="select-popup"],
+  [data-slot="combobox-popup"],
+  [data-slot="autocomplete-popup"],
+  [data-slot="popover-popup"],
+  [data-slot="preview-card-popup"]
+):not([data-instant]) {
+  transition-duration: var(--motion-duration);
+
+  &:is([data-starting-style], [data-ending-style]) {
+    scale: 0.95;
+  }
+  &[data-ending-style] {
+    scale: 0.98;
+    transition-duration: 160ms;
+  }
+}
+
+[data-slot="tooltip-popup"]:not([data-instant]) {
+  transition-duration: 125ms;
+}
+
+[data-slot="tooltip-popup"][data-instant] {
+  transition: none;
+  scale: none;
+  opacity: 1;
+}
+
+[data-t3-part="toast"]:has(~ [data-ending-style]),
+[data-t3-part="toast"][data-ending-style] ~ [data-t3-part="toast"] {
+  transition-duration: 200ms;
+}
+
+/* Arrow keys step through a list faster than its fills can fade. */
+body[data-keyboard-action]
+  :is(
+    [data-highlighted],
+    [role^="menuitem"],
+    [role="option"],
+    [data-sidebar-row],
+    [data-sidebar="menu-button"]
+  ) {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body
+    :is(
+      [data-slot$="-popup"]:not([data-instant]),
+      [data-t3-part="toast"],
+      [data-t3-part="toast"] *,
+      .motion-press,
+      .motion-copy > svg,
+      [data-slot="switch"],
+      [data-slot="switch-thumb"],
+      [data-slot="checkbox-indicator"],
+      [data-slot="menu-checkbox-item"] *,
+      [data-sidebar-row],
+      [data-t3-part="tab"],
+      [data-slot="toggle"],
+      [data-panel-slide]
+    ) {
+    transition: none !important;
+  }
+  body [data-slot$="-popup"]:is([data-starting-style], [data-ending-style]) {
+    opacity: 1 !important;
+    scale: none !important;
+  }
 }
 
 /* Chat markdown rendering */
@@ -2343,10 +2609,14 @@ code {
 .chat-markdown ol,
 .chat-markdown blockquote,
 .chat-markdown pre,
-.chat-markdown .chat-markdown-table-container,
 .composer-tiptap ul,
 .composer-tiptap ol {
   margin: 0.65rem 0;
+}
+
+/* A grid needs a little more air than a code block to sit apart from the prose. */
+.chat-markdown .chat-markdown-table-container {
+  margin: 1rem 0;
 }
 
 :is(.chat-markdown, .composer-tiptap) h1,
@@ -2491,11 +2761,11 @@ code {
 }
 
 /* GitHub-style task lists: the checkbox replaces the list marker. */
-.chat-markdown li.task-list-item {
+.chat-markdown li:is(.task-list-item, .markdown-list-item-task) {
   list-style-type: none;
 }
 
-.chat-markdown li.task-list-item input[type="checkbox"] {
+.chat-markdown li:is(.task-list-item, .markdown-list-item-task) input[type="checkbox"] {
   margin-block: 0 0.15em;
   margin-inline: calc(-1 * var(--list-gutter, 1.25rem)) 0.35em;
   vertical-align: middle;
@@ -2520,6 +2790,18 @@ code {
   overflow-x: clip;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A line may break on either side of an inline block, even against a bracket or a full stop.
+   These two joiners keep the chip on the line of the punctuation touching it. */
+.chip-glue {
+  white-space: nowrap;
+}
+.chip-glue::before {
+  content: "\034F";
+}
+.chip-glue::after {
+  content: "\2060";
 }
 
 /* Italic ink overhangs the content box; the clip stops at the padding edge, so padding makes
@@ -2583,14 +2865,16 @@ code {
   margin: 0.65rem 0;
 }
 
-/* Surface borders can blend into dark message bubbles; rules need a readable color. */
-:is(.chat-markdown, .composer-tiptap) hr {
+.chat-markdown hr {
   @variant dark {
-    border-color: var(--contrast-muted-foreground);
+    border-color: var(--contrast-border);
   }
 }
 
 .composer-tiptap hr {
+  @variant dark {
+    border-color: var(--contrast-muted-foreground);
+  }
   margin: 0.65rem 0;
 }
 
@@ -2665,27 +2949,12 @@ code {
   border-radius: 0.5rem;
   background: var(--muted);
   padding: 0.8rem 0.9rem;
-  scrollbar-width: thin;
-  scrollbar-color: var(--app-scrollbar-thumb) transparent;
 }
 
 .chat-markdown pre code {
   border: none;
   background: transparent;
   padding: 0;
-}
-
-.chat-markdown pre::-webkit-scrollbar {
-  height: var(--app-scrollbar-width);
-}
-
-.chat-markdown pre::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: var(--app-scrollbar-thumb);
-}
-
-.chat-markdown pre::-webkit-scrollbar-thumb:hover {
-  background: var(--app-scrollbar-thumb-hover);
 }
 
 :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock-header {
@@ -2748,21 +3017,32 @@ code {
   color: var(--contrast-foreground) !important;
 }
 
-/* Paragraphs and code blocks arrive in chunks while a response streams. Fade
-   each new block in so the chunk does not pop. @starting-style only applies
-   when an element is first inserted, and ChatMarkdown leaves data-streaming off
-   a reply it already showed until new text arrives, so remounting it (thread
-   switch, virtualized scroll) never replays the fade. Opacity only, one shot,
-   no layout change. */
+/* Fade individual blocks, never the entire StreamMDX document or the snapshot
+   that holds its place while a corrected stream catches up. */
 @media (prefers-reduced-motion: no-preference) {
-  .chat-markdown[data-streaming] > *,
-  .chat-markdown[data-streaming] .chat-markdown-shiki,
-  .chat-markdown[data-streaming] .chat-markdown-mermaid {
-    transition: opacity 600ms ease-out;
+  .chat-markdown[data-streaming] > :not([data-stream-mdx], [data-markdown-pending]),
+  .chat-markdown[data-streaming] :is(.chat-markdown-shiki, .chat-markdown-mermaid),
+  .km-transcript:not([data-transcript-style="terminal"])
+    .chat-markdown[data-streaming]
+    :is(
+      .chat-markdown-codeblock,
+      img,
+      a:not(:has(.stream-word)),
+      :not(pre) > code,
+      [data-markdown-math]
+    ) {
+    transition:
+      opacity var(--motion-arrive) var(--ease-arrive),
+      filter var(--motion-arrive) var(--ease-arrive);
 
     @starting-style {
       opacity: 0;
+      filter: blur(2px);
     }
+  }
+  /* The words around it start up to 48ms apart, so inline code and math do not lead them. */
+  .chat-markdown[data-streaming] :is(:not(pre) > code, [data-markdown-math="inline"]) {
+    transition-delay: 32ms;
   }
 }
 
@@ -2780,22 +3060,13 @@ code {
   font-size: 0.875rem;
 }
 
-/* Top-aligned so wrapped rows share a first line, and the outer columns sit
-   flush with the surrounding prose. */
+/* Keep wrapped rows top-aligned and inset text from both outer borders. */
 .chat-markdown th,
 .chat-markdown td {
   padding: 0.45rem 0.75rem;
   text-wrap: pretty;
   text-align: start;
   vertical-align: top;
-}
-
-.chat-markdown :is(th, td):first-child {
-  padding-inline-start: 0;
-}
-
-.chat-markdown :is(th, td):last-child {
-  padding-inline-end: 0;
 }
 
 .chat-markdown thead th {
@@ -2833,8 +3104,15 @@ code {
   .chat-markdown-table-container
   [data-slot="scroll-area-scrollbar"][data-orientation="horizontal"] {
   opacity: 1;
+  transition: opacity 150ms linear;
   --app-scrollbar-thumb: color-mix(in srgb, var(--muted-foreground) 60%, transparent);
   --app-scrollbar-thumb-hover: color-mix(in srgb, var(--muted-foreground) 80%, transparent);
+}
+
+.chat-markdown
+  .chat-markdown-table-container[data-growing]
+  [data-slot="scroll-area-scrollbar"][data-orientation="horizontal"] {
+  opacity: 0;
 }
 
 :root {
@@ -3018,8 +3296,8 @@ code {
   opacity: 0;
   transform: scaleX(1);
   transition:
-    transform 150ms ease-out,
-    opacity 150ms ease-out 220ms;
+    transform 150ms var(--ease-disclosure),
+    opacity 150ms var(--ease-disclosure) 220ms;
 }
 
 .preview-loading-progress[data-loading="true"] {
@@ -3065,7 +3343,19 @@ code {
    Chromium reshapes edited text from a reused prefix that assumes two
    characters of context, so long contextual runs (Fira Code's dots) vanish.
    Any non-zero word-spacing makes it reshape the whole run instead. */
-.composer-tiptap.ProseMirror {
+.composer-tiptap.ProseMirror,
+[data-queued-message-text],
+.km-transcript:not([data-transcript-style="terminal"]) .user-message-markdown {
+  font-family: var(--font-composer, var(--font-interface, var(--font-sans)));
+  font-size: var(--font-size-prompt, var(--text-sm));
+  font-weight: var(--font-weight-composer, 400);
+  font-variation-settings: var(--font-variation-settings-composer, normal);
+  line-height: var(--leading-relaxed);
+  letter-spacing: normal;
+  text-rendering: optimizeLegibility;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+  word-break: normal;
   font-variant-ligatures: normal;
   font-feature-settings: normal;
   word-spacing: 0.01px;
@@ -3080,8 +3370,67 @@ code {
   outline: none;
 }
 
-.composer-tiptap :not(pre) > code {
+@media (width < 40rem) and (pointer: coarse) {
+  .composer-tiptap.ProseMirror,
+  .km-transcript:not([data-transcript-style="terminal"]) .user-message-markdown {
+    font-size: var(--font-size-prompt-touch);
+  }
+}
+
+/* The Markdown renderer normally uses the assistant's prose rhythm and code face. */
+.km-transcript:not([data-transcript-style="terminal"]) .user-message-markdown {
+  :is(.markdown-renderer, [data-markdown-pending]) {
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+  }
+  p,
+  li {
+    margin-block: 0;
+    padding-inline-start: 0;
+  }
+  :is(ul, ol) {
+    margin-block: 0.65rem;
+    padding-inline-start: var(--list-gutter);
+  }
+  ol {
+    --list-gutter: max(1.25rem, 3ch);
+  }
+  ul {
+    --list-gutter: max(1.25rem, 2ch);
+  }
+  strong {
+    font-weight: bold;
+  }
+  :is(strong, em) {
+    color: inherit;
+  }
+  .chat-markdown-file-link:not(:hover, :focus-visible) {
+    text-decoration: none;
+  }
+  :is([data-slot="context-chip"], .chat-markdown-file-link) {
+    --context-chip-message-ink: var(--context-chip-accent);
+    color: var(--context-chip-ink);
+    font-weight: 500;
+    line-height: normal;
+  }
+}
+
+:is(.composer-tiptap, .user-message-markdown .markdown-renderer) > :is(ul, ol):first-child {
+  margin-block-start: 0;
+}
+:is(.composer-tiptap, .user-message-markdown .markdown-renderer) > :is(ul, ol):last-child {
+  margin-block-end: 0;
+}
+
+.composer-tiptap :not(pre) > code,
+.km-transcript:not([data-transcript-style="terminal"]) .user-message-markdown :not(pre) > code {
   font-family: var(--font-mono);
+  color: inherit;
+  font-weight: 400;
+  border: 0;
+  box-decoration-break: clone;
+  line-height: var(--leading-relaxed);
   font-size: 0.92em;
   background: color-mix(in oklab, var(--muted-foreground) 12%, transparent);
   border-radius: 0.3em;
@@ -3168,6 +3517,35 @@ code {
 
 .composer-tiptap li[data-checked] > div > p {
   margin: 0;
+}
+
+/* Rows go under the composer when the reader scrolls up. They sink into the page there instead of
+   coming out again below it. */
+[data-chat-composer-overlay]:not([data-chat-draft-hero]) [data-chat-composer-stack]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: auto -2.5rem -1.5rem;
+  height: 10.5rem;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    color-mix(in srgb, var(--background) 55%, transparent) 24%,
+    var(--background) 62%
+  );
+}
+
+/* The details card can dock when the sidebar closes. Stop the canvas
+   insets at the boxes that consume them, before they reach every message. */
+:is(.messages-timeline-scroll, .chat-composer-lane, .chat-banner-lane, .chat-scroll-to-bottom) > * {
+  --chat-lane-inset-start: initial;
+  --chat-lane-inset-end: initial;
+  --chat-timeline-gutter: initial;
+}
+
+[data-thread-details-card] {
+  contain: layout paint style;
 }
 
 @layer components {

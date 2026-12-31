@@ -212,6 +212,52 @@ it.effect("loads only due tasks and skips corrupt due rows without decoding sett
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("holds a due task until the host is ready, then runs it once", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const now = "2026-09-09T12:00:00.000Z";
+    yield* insertRow(
+      sql,
+      {
+        id: "overnight",
+        next: now,
+        enabled: 1,
+        status: "never",
+        scheduleJson: '{"type":"once","runAt":"2026-09-09T12:00:00.000Z"}',
+      },
+      now,
+    );
+    yield* TestClock.setTime(Date.parse(now) + 1_000);
+    const ready = yield* Ref.make(false);
+    const launches = yield* Ref.make(0);
+    const readRow = sql<{ last_run_status: string; next_run_at: string | null }>`
+      SELECT last_run_status, next_run_at FROM scheduled_tasks WHERE task_id = 'overnight'`;
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(
+          makeScheduledTaskServiceLayer({
+            sql,
+            hostIsReady: Ref.get(ready),
+            decorateLaunch: (real) => ({
+              ...real,
+              launch: () =>
+                Ref.update(launches, (count) => count + 1).pipe(
+                  Effect.andThen(Effect.die(new Error("test launch failure"))),
+                ),
+            }),
+          }),
+        );
+        yield* TestClock.adjust("2 hours");
+        assert.equal(yield* Ref.get(launches), 0);
+        assert.deepEqual(yield* readRow, [{ last_run_status: "never", next_run_at: now }]);
+        yield* Ref.set(ready, true);
+        yield* TestClock.adjust("20 seconds");
+        assert.equal(yield* Ref.get(launches), 1);
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect(
   "releases interrupted runs on startup and still executes due tasks, skipping corrupt rows",
   () =>

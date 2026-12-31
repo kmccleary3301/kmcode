@@ -11,10 +11,9 @@ import {
   getProviderUpdateSidebarPillView,
   type ProviderUpdateSidebarPillView,
 } from "../ProviderUpdateLaunchNotification.logic";
+import { MOTION_MS } from "../../lib/motion";
+import { cn } from "../../lib/utils";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-
-// Matches the pill's `duration-180` class.
-const PROVIDER_UPDATE_PILL_EXIT_MS = 180;
 
 const PROVIDER_UPDATE_PILL_STYLES = {
   loading:
@@ -124,7 +123,7 @@ export function SidebarProviderUpdatePill() {
   useEffect(() => {
     if (exitingKey === null) return;
     // A cancelled or skipped CSS transition must not keep a hidden spinner mounted.
-    const timeoutId = window.setTimeout(finishExit, PROVIDER_UPDATE_PILL_EXIT_MS);
+    const timeoutId = window.setTimeout(finishExit, MOTION_MS);
     return () => window.clearTimeout(timeoutId);
   }, [exitingKey]);
 
@@ -147,15 +146,13 @@ export function SidebarProviderUpdatePill() {
     return null;
   }
 
-  return (
+  const exiting = exitingKey === displayedView.key;
+  const pill = (
     <div
-      className={`group/provider-update relative mx-(--sidebar-row-content-inset) flex min-h-7 shrink-0 items-center overflow-hidden rounded-lg text-2xs leading-4 font-medium transform-gpu transition-all duration-180 ease-drawer will-change-transform ${
-        PROVIDER_UPDATE_PILL_STYLES[displayedView.tone]
-      } ${
-        exitingKey === displayedView.key
-          ? "pointer-events-none translate-y-1.5 opacity-0"
-          : "translate-y-0 opacity-100"
-      }`}
+      className={cn(
+        "group/provider-update relative mx-(--sidebar-row-content-inset) flex min-h-7 items-center overflow-hidden rounded-lg text-2xs leading-4 font-medium",
+        PROVIDER_UPDATE_PILL_STYLES[displayedView.tone],
+      )}
     >
       {showDismissProgress ? (
         <div
@@ -214,6 +211,19 @@ export function SidebarProviderUpdatePill() {
           }
         />
       )}
+    </div>
+  );
+
+  // Its space closes with it, unless another notice is about to take the same place.
+  return (
+    <div
+      className={cn(
+        "grid shrink-0 transition-[grid-template-rows,opacity] duration-(--motion-duration) ease-disclosure starting:grid-rows-[0fr] starting:opacity-0 motion-reduce:transition-opacity motion-reduce:starting:grid-rows-[1fr]",
+        exiting && "pointer-events-none opacity-0",
+        exiting && !pendingView ? "grid-rows-[0fr]" : "grid-rows-[1fr]",
+      )}
+    >
+      <div className="min-h-0 overflow-hidden">{pill}</div>
     </div>
   );
 }

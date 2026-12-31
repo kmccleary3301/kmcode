@@ -45,12 +45,26 @@ const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
+it("keeps other client preferences when the page motion setting is missing or unknown", () => {
+  expect(decodeClientSettings({}).pageTransitions).toBe("smooth");
+  expect(
+    decodeClientSettings({ pageTransitions: "unknown", pageSpeed: 0, panelGlideMs: 0 }),
+  ).toMatchObject({
+    pageTransitions: "smooth",
+    pageSpeed: 100,
+    panelGlideMs: 0,
+  });
+  const instant = decodeClientSettings({ pageTransitions: "instant" });
+  expect(decodeClientSettings(encodeClientSettings(instant)).pageTransitions).toBe("instant");
+});
+
 describe("ClientSettings transcript style", () => {
   it("defaults to Minimal for existing clients", () => {
     expect(decodeClientSettings({}).transcriptStyle).toBe("minimal");
+    expect(decodeClientSettings({ transcriptStyle: "default" }).transcriptStyle).toBe("minimal");
   });
 
-  it.each(["default", "minimal", "minimal-plus", "km", "terminal"])(
+  it.each(["minimal", "minimal-plus", "km", "terminal"])(
     "accepts the %s style",
     (transcriptStyle) => {
       expect(decodeClientSettings({ transcriptStyle }).transcriptStyle).toBe(transcriptStyle);

@@ -9,9 +9,8 @@ import {
 } from "./kmMarkdownExtensions.ts";
 const kmMarkdownInit = createKmMarkdownInitOptions();
 
-// While a list item streams, stream-mdx shows it as raw text once it outgrows the
-// 512-char lookahead budget. Items that later scroll out of the reparse window kept
-// that raw text for good, so finished long items showed literal `**` and `[x](y)`.
+// Force the raw-text fallback with a small budget. Items that scrolled out of
+// the reparse window used to keep literal `**` and `[x](y)` after finalization.
 async function streamListItemInline(
   markdown: string,
   chunkSize: number,
@@ -28,6 +27,10 @@ async function streamListItemInline(
       schemaVersion: STREAM_MDX_SCHEMA_VERSION,
       extensionId: KM_MARKDOWN_EXTENSION_ID,
       ...kmMarkdownInit,
+      docPlugins: {
+        ...kmMarkdownInit.docPlugins,
+        lookaheadBudgets: { ...kmMarkdownInit.docPlugins.lookaheadBudgets, maxScanChars: 512 },
+      },
     });
     for (let offset = 0; offset < markdown.length; offset += chunkSize) {
       await engine.handle({ type: "APPEND", text: markdown.slice(offset, offset + chunkSize) });

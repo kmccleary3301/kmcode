@@ -12,6 +12,7 @@ import {
   formatDiffStats,
   formatTurnFoldSummary,
   liveThoughtLine,
+  resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   toolItemForDisplay,
@@ -196,6 +197,28 @@ describe("workEntriesViewedImages", () => {
     toolLifecycleStatus,
   });
 
+  it("loads immutable attachments for successive views of one path and keeps old paths readable", () => {
+    const path = "/tmp/shot #1.png";
+    const entry = (id: string): WorkLogPresentationEntry => ({
+      ...read(id, path, "completed"),
+      structuredPayload: dynamicToolItem({ viewedImagePath: path, viewedImageAttachmentId: id }),
+    });
+    const threadId = ThreadId.make("thread");
+    const images = workEntriesViewedImages([
+      entry("first"),
+      entry("first"),
+      entry("replacement"),
+      read("old", path, "completed"),
+    ]);
+    expect(
+      images.map((image) => resolveViewedImageAsset(image.path, { threadId })?.resource),
+    ).toEqual([
+      { _tag: "attachment", attachmentId: "first", fileName: "shot #1.png" },
+      { _tag: "attachment", attachmentId: "replacement", fileName: "shot #1.png" },
+      { _tag: "media-file", threadId, path },
+    ]);
+  });
+
   it("marks an image pending until a Read of it finishes", () => {
     expect(
       workEntriesViewedImages([
@@ -258,6 +281,28 @@ describe("summarizeToolGroup read counts", () => {
   });
 });
 
+describe("summarizeToolGroup searches", () => {
+  const search = (id: string, pattern: string) =>
+    ({
+      id,
+      createdAt: "2026-11-27T00:00:00.000Z",
+      label: "Grep",
+      tone: "tool",
+      itemType: "dynamic_tool",
+      toolLifecycleStatus: "completed",
+      structuredPayload: dynamicToolItem({ toolName: "grep", input: { pattern } }),
+    }) satisfies WorkLogPresentationEntry;
+
+  it("says what the only search looked for, when that is short", () => {
+    const summary = (...patterns: string[]) =>
+      summarizeToolGroup(patterns.map((pattern, index) => search(`${index}`, pattern))).summary;
+    expect(summary("useRowHeight")).toBe("Searched for useRowHeight");
+    expect(summary("useRowHeight", "rowHeight")).toBe("Searched code 2 times");
+    expect(summary("a".repeat(41))).toBe("Searched code");
+    expect(summary("")).toBe("Searched code");
+  });
+});
+
 describe("summarizeToolGroup follow-on clauses", () => {
   const entry = (id: string, itemType: "command_execution" | "file_search", title: string) =>
     ({
@@ -271,7 +316,7 @@ describe("summarizeToolGroup follow-on clauses", () => {
     }) satisfies WorkLogPresentationEntry;
   const german: Record<string, string> = {
     "Ran 1 command": "1 Befehl ausgeführt",
-    "Searched code 1 time": "Code 1-mal durchsucht",
+    "Searched code": "Code durchsucht",
   };
   const resolve: M = (message, options) => {
     const english = mFallback(message, options);
@@ -284,10 +329,10 @@ describe("summarizeToolGroup follow-on clauses", () => {
 
   it("keeps German nouns capitalized after the first clause", () => {
     expect(summarizeToolGroup(entries, resolve, "de-DE").summary).toBe(
-      "1 Befehl ausgeführt and Code 1-mal durchsucht",
+      "1 Befehl ausgeführt and Code durchsucht",
     );
     expect(summarizeToolGroup(entries, resolve).summary).toBe(
-      "1 Befehl ausgeführt and code 1-mal durchsucht",
+      "1 Befehl ausgeführt and code durchsucht",
     );
   });
 });
@@ -407,9 +452,9 @@ describe("restored work-log presentation helpers", () => {
         toolName: "mcp__t3-code__t3_thread_read",
         args: {},
         running: false,
-        displayName: "Read a T3 thread",
+        displayName: "Read a thread",
       }).verb,
-    ).toBe("Read a T3 thread");
+    ).toBe("Read a thread");
     expect(
       deriveToolVerbObject({
         toolName: "read",
@@ -417,6 +462,37 @@ describe("restored work-log presentation helpers", () => {
         running: false,
       }),
     ).toMatchObject({ verb: "Checked usage for", objectIsPath: false });
+  });
+
+  it.each([
+    [
+      "bash",
+      { command: "cd /Users/kyle/app && pnpm test" },
+      { verb: "Ran", object: "pnpm test", folder: "/Users/kyle/app" },
+    ],
+    [
+      "eval",
+      { language: "py", title: "Compare heights", code: "import json" },
+      { verb: "Ran", object: "Python · Compare heights" },
+    ],
+    [
+      "todo",
+      { op: "init", list: [{ phase: "Fix", items: ["Cache it", "Test it"] }] },
+      { verb: "Planned", object: "2 steps" },
+    ],
+    ["todo", { op: "done", task: "Cache it" }, { verb: "Checked off", object: "Cache it" }],
+    [
+      "edit",
+      { input: "*** Update File: src/a.ts\n+x\n*** Update File: src/b.ts\n+y" },
+      { verb: "Edited", object: "src/a.ts +1", objectIsPath: true },
+    ],
+    [
+      "task",
+      { tasks: [{ name: "MapRows" }, { name: "AuditTests" }] },
+      { verb: "Delegated to", object: "MapRows +1" },
+    ],
+  ])("says what a finished %s step did", (toolName, args, expected) => {
+    expect(deriveToolVerbObject({ toolName, args, running: false })).toMatchObject(expected);
   });
 
   it("summarizes exploration targets by basename and caps the subline", () => {
@@ -455,6 +531,13 @@ describe("restored work-log presentation helpers", () => {
         structuredPayload: dynamicToolItem({ toolName: "eval" }),
       }),
     ).toBe("individual");
+    const tool = (toolName: string) => ({
+      ...entry(toolName, {}),
+      itemType: "dynamic_tool" as const,
+      structuredPayload: dynamicToolItem({ toolName }),
+    });
+    expect(workEntryCoalesceCategory(tool("todo"))).toBe("individual");
+    expect(workEntryCoalesceCategory(tool("glob"))).toBe("explore");
     expect(workEntryCoalesceCategory(entry("preview", { itemType: "dynamic_tool" }))).toBe("other");
   });
 
@@ -509,6 +592,12 @@ describe("restored work-log presentation helpers", () => {
       input: { task: "Run checks" },
     });
     expect(workEntryDeviceOperation(fileChangeItem())).toBeNull();
+    expect(
+      workEntryDeviceOperation(
+        commandItem({ input: `sleep 240; ${deviceName} -j '{"task":"Run checks"}'` }),
+      ),
+    ).toEqual({ kind: "call", toolName: deviceName, input: { task: "Run checks" } });
+    expect(workEntryDeviceOperation(commandItem({ input: `rg ${deviceName}` }))).toBeNull();
   });
 
   it("extracts text from provider command output shapes", () => {

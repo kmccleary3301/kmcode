@@ -3,7 +3,7 @@ import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threa
 import { RunId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
-import { createRef, Profiler, type ComponentProps } from "react";
+import { createRef, Profiler, useRef, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -80,6 +80,8 @@ import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/th
 import { act, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
+import { useQueuedFlight } from "./useQueuedFlight";
+import { QueuedDeparture } from "./QueuedDeparture";
 
 function setup() {
   state.workflow = null;
@@ -99,6 +101,7 @@ const baseProps = {
   timestampFormat: "locale",
   onOpenThread: () => undefined,
   onImageExpand: () => undefined,
+  flightRef: { current: undefined },
 } satisfies ComponentProps<typeof QueuedRunsControl>;
 
 async function renderQueue(props: Partial<ComponentProps<typeof QueuedRunsControl>> = {}) {
@@ -202,6 +205,181 @@ it("keeps the send shortcut without sending while editing the first queued messa
   await expect.element(moveDown).toBeEnabled();
   await screen.rerender(<QueuedRunsControl {...baseProps} canOperateThread={false} />);
   await expect.element(moveDown).not.toBeInTheDocument();
+});
+
+it("says which message it is sending when the server is slow", async () => {
+  setup();
+  const answer = Promise.withResolvers<{ _tag: "Success" }>();
+  state.commandResult = answer.promise as never;
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: ["first", "second"].map((name) => ({
+      run: { id: RunId.make(`run:${name}`), userMessageId: `message:${name}` },
+      text: name,
+      attachments: [],
+      stopBlocksPromotion: false,
+    })),
+  };
+  await using _ = await renderQueue();
+  await page.getByRole("button", { name: "Send now" }).first().click();
+  const sending = page.getByRole("button", { name: "Sending" });
+  await expect.element(sending).toHaveAttribute("aria-busy", "true");
+  await expect.element(page.getByRole("button", { name: "Send now" })).toBeDisabled();
+  await expect.element(page.getByRole("status")).toHaveTextContent("Sending queued message 1 of 2");
+  answer.resolve({ _tag: "Success" });
+  await expect.element(sending).not.toBeInTheDocument();
+  await expect.element(page.getByRole("status")).toBeEmptyDOMElement();
+});
+
+function Thread({
+  threadId,
+  sent,
+  following = true,
+}: {
+  readonly threadId: string;
+  readonly sent: boolean;
+  readonly following?: boolean;
+}) {
+  const flightRef = useQueuedFlight(threadId, !sent);
+  const viewport = useRef<HTMLDivElement>(null);
+  return (
+    <div data-t3-surface="canvas">
+      <QueuedDeparture
+        threadId={threadId}
+        queued={sent ? [] : ["message:last"]}
+        started={sent ? "message:last" : undefined}
+        following={following}
+        viewport={() => viewport.current}
+        flightRef={flightRef}
+      />
+      <div ref={viewport} className="messages-timeline-scroll">
+        {sent && threadId === baseProps.threadId ? (
+          <div data-message-id="message:last" className="km-transcript">
+            <div data-user-message-bubble="">
+              <div className="user-message-markdown">The last one</div>
+            </div>
+          </div>
+        ) : null}
+        {sent ? null : <QueuedRunsControl {...baseProps} flightRef={flightRef} />}
+      </div>
+      <div data-chat-composer-surface="" />
+    </div>
+  );
+}
+
+it.each([
+  ["the thread", baseProps.threadId, true],
+  ["another thread", "thread:other", false],
+])(
+  "carries the last queued message over as the queue goes away in %s",
+  async (_, threadId, flies) => {
+    setup();
+    state.commandResult = { _tag: "Success" };
+    state.workflow = {
+      activeRun: { id: "run:active" },
+      canPromoteToSteer: true,
+      queuedRuns: [
+        {
+          run: { id: RunId.make("run:last"), userMessageId: "message:last" },
+          text: "The last one",
+          attachments: [],
+          stopBlocksPromotion: false,
+        },
+      ],
+    };
+    await using screen = await renderUi(<Thread threadId={baseProps.threadId} sent={false} />);
+    await page.getByRole("button", { name: "Send now" }).click();
+    expect(state.commandCalls).toBe(1);
+    await screen.rerender(<Thread threadId={threadId} sent />);
+    expect(document.querySelector(".prompt-flight") !== null).toBe(flies);
+    await vi.waitFor(() => expect(document.querySelector(".prompt-flight")).toBeNull());
+  },
+);
+
+it.each([
+  ["flies in for a reader at the end", true],
+  ["leaves a reader further up alone", false],
+])("a queued message that the server starts %s", async (_, following) => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:last"), userMessageId: "message:last" },
+        text: "The last one",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  const { threadId } = baseProps;
+  await using screen = await renderUi(
+    <Thread threadId={threadId} sent={false} following={following} />,
+  );
+  await screen.rerender(<Thread threadId={threadId} sent following={following} />);
+  expect(document.querySelector(".prompt-flight") !== null).toBe(following);
+  await vi.waitFor(() => expect(document.querySelector(".prompt-flight")).toBeNull());
+});
+
+it("keeps Send now in place while the turn takes in the message before it", async () => {
+  setup();
+  const show = (canPromoteToSteer: boolean, stopBlocksPromotion = false) => {
+    state.workflow = {
+      activeRun: { id: "run:active" },
+      canPromoteToSteer,
+      queuedRuns: [
+        {
+          run: { id: RunId.make("run:next"), userMessageId: "message:next" },
+          text: "Then this",
+          attachments: [],
+          stopBlocksPromotion,
+        },
+      ],
+    };
+  };
+  show(true);
+  await using screen = await renderQueue();
+  const button = page.getByRole("button", { name: "Send now" });
+  await expect.element(button).toBeEnabled();
+  show(false);
+  await screen.rerender(<QueuedRunsControl {...baseProps} editBlockedReason="Sending" />);
+  await expect.element(button).toBeDisabled();
+  show(false, true);
+  await screen.rerender(<QueuedRunsControl {...baseProps} />);
+  await expect.element(button).not.toBeInTheDocument();
+});
+
+it("keeps the newest message in sight when a longer queue folds", async () => {
+  setup();
+  const show = (names: readonly string[]) => {
+    state.workflow = {
+      activeRun: { id: "run:active" },
+      canPromoteToSteer: false,
+      queuedRuns: names.map((name) => ({
+        run: { id: RunId.make(`run:${name}`), userMessageId: `message:${name}` },
+        text: name,
+        attachments: [],
+        stopBlocksPromotion: false,
+      })),
+    };
+  };
+  const shown = () =>
+    [...document.querySelectorAll("[data-thread-queue] ol > li")].map(
+      (card) => card.querySelector("[data-queued-message-text]")?.textContent,
+    );
+  show(["one", "two", "three"]);
+  await using screen = await renderQueue();
+  expect(shown()).toEqual(["one", "two", "three"]);
+  show(["one", "two", "three", "four"]);
+  await screen.rerender(<QueuedRunsControl {...baseProps} editBlockedReason="Sending" />);
+  await vi.waitFor(() => expect(shown()).toEqual(["one", "four"]));
+  await expect.element(page.getByLabelText("Queued message 4 of 4, not sent")).toBeVisible();
+  await page.getByRole("button", { name: "Show all 4 queued" }).click();
+  expect(shown()).toEqual(["one", "two", "three", "four"]);
+  await page.getByRole("button", { name: "Show fewer" }).click();
+  await vi.waitFor(() => expect(shown()).toEqual(["one", "four"]));
 });
 
 it("shows a queued code fragment with its first line's indentation", async () => {

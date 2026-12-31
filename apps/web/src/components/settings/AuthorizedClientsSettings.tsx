@@ -54,6 +54,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { QRCodeSvg } from "../ui/qr-code";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel } from "../ui/collapsible";
 import { Textarea } from "../ui/textarea";
 import {
   type ServerClientSessionRecord,
@@ -407,98 +408,99 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
           </Button>
         </div>
       </div>
-      {isQrPanelOpen && qrPairingUrl !== null ? (
-        <div
-          id={qrPanelId}
-          className="mt-3 flex flex-col gap-4 border-t border-border/50 pt-3 sm:flex-row sm:items-start sm:justify-between"
-        >
-          <div className="min-w-0 flex-1 space-y-3">
-            {endpointCopyOptions.length > 1 ? (
-              <div
-                className="space-y-1.5"
-                role="radiogroup"
-                aria-label={gt`Endpoint the pairing QR code and URL use`}
-              >
-                <p className="text-2xs text-muted-foreground/70">
-                  <T>Reach this machine via</T>
-                </p>
-                {endpointCopyOptions.map((option) => {
-                  const isSelected = option.id === selectedQrOption?.id;
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={isSelected}
-                      className={cn(
-                        "flex w-full items-baseline gap-2 rounded-lg border px-2.5 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2 forced-colors:aria-checked:focus-visible:outline-4 forced-colors:aria-checked:focus-visible:outline-double forced-colors:aria-checked:focus-visible:-outline-offset-4",
-                        isSelected
-                          ? "border-foreground/60 bg-muted/30 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
-                          : "border-border/50 hover:bg-muted/20",
-                      )}
-                      onClick={() => setQrEndpointId(option.id)}
-                    >
-                      <span
-                        className={cn(
-                          "text-xs font-medium",
-                          isSelected ? "text-foreground" : "text-muted-foreground",
-                        )}
-                      >
-                        {option.label}
-                      </span>
-                      <span className="min-w-0 truncate text-2xs text-muted-foreground/70">
-                        {option.detail}
-                      </span>
-                    </button>
-                  );
-                })}
+      {qrPairingUrl !== null ? (
+        <Collapsible open={isQrPanelOpen}>
+          <CollapsiblePanel id={qrPanelId}>
+            <div className="mt-3 flex flex-col gap-4 border-t border-border/50 pt-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0 flex-1 space-y-3">
+                {endpointCopyOptions.length > 1 ? (
+                  <div
+                    className="space-y-1.5"
+                    role="radiogroup"
+                    aria-label={gt`Endpoint the pairing QR code and URL use`}
+                  >
+                    <p className="text-2xs text-muted-foreground/70">
+                      <T>Reach this machine via</T>
+                    </p>
+                    {endpointCopyOptions.map((option) => {
+                      const isSelected = option.id === selectedQrOption?.id;
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={isSelected}
+                          className={cn(
+                            "flex w-full items-baseline gap-2 rounded-lg border px-2.5 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2 forced-colors:aria-checked:focus-visible:outline-4 forced-colors:aria-checked:focus-visible:outline-double forced-colors:aria-checked:focus-visible:-outline-offset-4",
+                            isSelected
+                              ? "border-foreground/60 bg-muted/30 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+                              : "border-border/50 hover:bg-muted/20",
+                          )}
+                          onClick={() => setQrEndpointId(option.id)}
+                        >
+                          <span
+                            className={cn(
+                              "text-xs font-medium",
+                              isSelected ? "text-foreground" : "text-muted-foreground",
+                            )}
+                          >
+                            {option.label}
+                          </span>
+                          <span className="min-w-0 truncate text-2xs text-muted-foreground/70">
+                            {option.detail}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+                <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5">
+                  <SharedTooltipTrigger
+                    render={
+                      <code className="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground">
+                        {qrPairingUrl}
+                      </code>
+                    }
+                    label={qrPairingUrl}
+                  />
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    className="shrink-0"
+                    onClick={() => copyPairingValue(qrPairingUrl, copyKindForUrl(qrPairingUrl))}
+                  >
+                    {isLinkCopied ? <CheckIcon aria-hidden /> : null}
+                    {isLinkCopied ? gt`Copied` : gt`Copy link`}
+                  </Button>
+                </div>
+                <Button size="xs" variant="ghost" onClick={handleCopyCode}>
+                  {isCodeCopied ? <CheckIcon aria-hidden /> : null}
+                  {isCodeCopied ? gt`Copied` : gt`Copy code only`}
+                </Button>
               </div>
-            ) : null}
-            <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5">
-              <SharedTooltipTrigger
-                render={
-                  <code className="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground">
-                    {qrPairingUrl}
-                  </code>
-                }
-                label={qrPairingUrl}
-              />
-              <Button
-                size="xs"
-                variant="ghost"
-                className="shrink-0"
-                onClick={() => copyPairingValue(qrPairingUrl, copyKindForUrl(qrPairingUrl))}
-              >
-                {isLinkCopied ? <CheckIcon aria-hidden /> : null}
-                {isLinkCopied ? gt`Copied` : gt`Copy link`}
-              </Button>
+              {canRenderQrForSelection ? (
+                <div className="w-fit shrink-0 self-center rounded-xl bg-white p-3 sm:self-start">
+                  <QRCodeSvg
+                    value={qrPairingUrl}
+                    size={168}
+                    level="M"
+                    marginSize={1}
+                    title={gt`Pairing link. Scan to open on another device`}
+                  />
+                </div>
+              ) : (
+                <div className="flex size-[192px] shrink-0 items-center justify-center self-center rounded-xl border border-border/50 p-4 sm:self-start">
+                  <p className="text-center text-2xs text-muted-foreground/70">
+                    <T>
+                      No QR for this endpoint. Another device scanning a loopback link would dial
+                      itself; copy the URL for use on this machine instead.
+                    </T>
+                  </p>
+                </div>
+              )}
             </div>
-            <Button size="xs" variant="ghost" onClick={handleCopyCode}>
-              {isCodeCopied ? <CheckIcon aria-hidden /> : null}
-              {isCodeCopied ? gt`Copied` : gt`Copy code only`}
-            </Button>
-          </div>
-          {canRenderQrForSelection ? (
-            <div className="w-fit shrink-0 self-center rounded-xl bg-white p-3 sm:self-start">
-              <QRCodeSvg
-                value={qrPairingUrl}
-                size={168}
-                level="M"
-                marginSize={1}
-                title={gt`Pairing link. Scan to open on another device`}
-              />
-            </div>
-          ) : (
-            <div className="flex size-[192px] shrink-0 items-center justify-center self-center rounded-xl border border-border/50 p-4 sm:self-start">
-              <p className="text-center text-2xs text-muted-foreground/70">
-                <T>
-                  No QR for this endpoint. Another device scanning a loopback link would dial
-                  itself; copy the URL for use on this machine instead.
-                </T>
-              </p>
-            </div>
-          )}
-        </div>
+          </CollapsiblePanel>
+        </Collapsible>
       ) : null}
     </div>
   );

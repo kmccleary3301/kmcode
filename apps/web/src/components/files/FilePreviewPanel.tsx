@@ -1,3 +1,4 @@
+import { useSurfaceChange } from "~/lib/motion";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
 import { DownloadIcon, CopyIcon, CheckIcon, QuoteIcon } from "lucide-react";
@@ -2003,6 +2004,9 @@ function FilePreviewPanelContent({
     })();
   };
 
+  const surfaceRef = useSurfaceChange<HTMLDivElement>(
+    file.error ? "error" : file.data ? previewPath : null,
+  );
   if (attachment === undefined && !canReadFiles) {
     if (fileAccess.isPending) {
       return (
@@ -2024,6 +2028,7 @@ function FilePreviewPanelContent({
     <div
       className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
       data-t3-surface="files"
+      ref={surfaceRef}
     >
       {showsHeader ? (
         <div

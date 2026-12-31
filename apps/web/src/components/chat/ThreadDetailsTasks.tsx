@@ -6,6 +6,7 @@ import { useState } from "react";
 import { cn } from "../../lib/utils";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { type TaskListPlan } from "../../session-logic";
+import { AnimatedHeight } from "../AnimatedHeight";
 import { Button } from "../ui/button";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 
@@ -79,57 +80,62 @@ export function ThreadDetailsTasks({
           {count}
           <ChevronDownIcon
             aria-hidden
-            className={cn("size-3 shrink-0 transition-transform", !expanded && "-rotate-90")}
+            className={cn("motion-chevron size-3 shrink-0", !expanded && "-rotate-90")}
           />
         </Button>
       }
     >
-      <ul data-thread-details-task-list className="flex max-h-48 flex-col overflow-y-auto text-xs">
-        {!expanded && !current ? (
-          <li className="px-2.5 py-1 text-muted-foreground/60">{gt`All done`}</li>
-        ) : null}
-        {(expanded ? plan.steps : current ? [current] : []).map((step) => (
-          <li key={step.id} className="flex min-w-0 items-start gap-2 px-2.5 py-1">
-            <span
-              aria-hidden
-              className={cn(
-                "flex h-4 shrink-0 items-center [&>svg]:size-3.5",
-                step.status === "completed"
-                  ? "text-success"
-                  : step.status === "running"
-                    ? "text-primary"
-                    : "text-muted-foreground/40",
-              )}
-            >
-              {step.status === "completed" ? (
-                <CheckIcon />
-              ) : step.status === "running" ? (
-                <CircleDotIcon />
-              ) : (
-                <CircleIcon />
-              )}
-            </span>
-            <span
-              className={cn(
-                "min-w-0 flex-1 wrap-anywhere",
-                step.status === "completed"
-                  ? "text-muted-foreground/60"
-                  : step.status === "running"
-                    ? "text-foreground/90"
-                    : "text-muted-foreground",
-              )}
-            >
-              <span className="sr-only">{m(STATUS_LABEL[step.status])}: </span>
-              {step.text}
-            </span>
-            {step.durationMs !== undefined ? (
-              <span className="shrink-0 text-3xs/4 text-muted-foreground/50 tabular-nums">
-                {formatDuration(step.durationMs, m)}
+      <AnimatedHeight>
+        <ul
+          data-thread-details-task-list
+          className="flex max-h-48 flex-col overflow-y-auto text-xs"
+        >
+          {!expanded && !current ? (
+            <li className="px-2.5 py-1 text-muted-foreground/60">{gt`All done`}</li>
+          ) : null}
+          {(expanded ? plan.steps : current ? [current] : []).map((step) => (
+            <li key={step.id} className="flex min-w-0 items-start gap-2 px-2.5 py-1">
+              <span
+                aria-hidden
+                className={cn(
+                  "flex h-4 shrink-0 items-center [&>svg]:size-3.5",
+                  step.status === "completed"
+                    ? "text-success"
+                    : step.status === "running"
+                      ? "text-primary"
+                      : "text-muted-foreground/40",
+                )}
+              >
+                {step.status === "completed" ? (
+                  <CheckIcon />
+                ) : step.status === "running" ? (
+                  <CircleDotIcon />
+                ) : (
+                  <CircleIcon />
+                )}
               </span>
-            ) : null}
-          </li>
-        ))}
-      </ul>
+              <span
+                className={cn(
+                  "min-w-0 flex-1 wrap-anywhere",
+                  step.status === "completed"
+                    ? "text-muted-foreground/60"
+                    : step.status === "running"
+                      ? "text-foreground/90"
+                      : "text-muted-foreground",
+                )}
+              >
+                <span className="sr-only">{m(STATUS_LABEL[step.status])}: </span>
+                {step.text}
+              </span>
+              {step.durationMs !== undefined ? (
+                <span className="shrink-0 text-3xs/4 text-muted-foreground/50 tabular-nums">
+                  {formatDuration(step.durationMs, m)}
+                </span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      </AnimatedHeight>
     </ThreadDetailsSection>
   );
 }

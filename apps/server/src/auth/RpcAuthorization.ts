@@ -228,6 +228,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.apertureFetch]: AuthOrchestrationReadScope,
   [WS_METHODS.apertureResolveObjects]: AuthOrchestrationReadScope,
   [WS_METHODS.apertureListProjects]: AuthOrchestrationReadScope,
+  [WS_METHODS.aperturePageServe]: AuthOrchestrationOperateScope,
+  [WS_METHODS.aperturePageAnswer]: AuthOrchestrationOperateScope,
   [WS_METHODS.assetsPersistChatAttachments]: AuthOrchestrationOperateScope,
   [WS_METHODS.attachmentsCreateUploadUrl]: AuthOrchestrationOperateScope,
   [WS_METHODS.attachmentsDelete]: AuthOrchestrationOperateScope,

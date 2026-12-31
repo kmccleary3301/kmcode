@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 
+import { embedHost } from "../embed/host";
 import { isGuestPage } from "../guestPage";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 
@@ -77,12 +78,13 @@ const layerConnection = BackgroundActivityReporter.layer.pipe(
 /**
  * A guest has no session here. Building the connection would open the page origin's environment
  * with whatever cookie this browser holds, plus every environment saved in it, so on the guest
- * page the runtime fails to build and every atom on it keeps its empty value.
+ * page the runtime fails to build and every atom on it keeps its empty value. The same goes for a
+ * page that shows a recorded transcript and not the app.
  */
 const layerForPage = Layer.unwrap(
   Effect.suspend((): Effect.Effect<typeof layerConnection> =>
-    isGuestPage()
-      ? Effect.die(new Error("The guest page has no environment connection."))
+    isGuestPage() || embedHost()?.hasApp() === false
+      ? Effect.die(new Error("This page has no environment connection."))
       : Effect.succeed(layerConnection),
   ),
 );

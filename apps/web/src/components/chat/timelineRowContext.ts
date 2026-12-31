@@ -47,6 +47,8 @@ export interface TurnItemSource {
 }
 
 export interface TimelineRowSharedState {
+  replaySpeed?: number | undefined;
+  instantText?: boolean;
   pendingApprovals: ReadonlyMap<RuntimeRequestId, PendingApproval>;
   respondingRequestIds: ReadonlyArray<RuntimeRequestId>;
   canOperateThread: boolean;
@@ -72,6 +74,8 @@ export interface TimelineRowSharedState {
   onUseArtifactTemplate: (template: CodexArtifactTemplate) => void;
   onSendAppMessage: ((text: string) => Promise<void>) | undefined;
   onAppFullscreenChange: (rowId: string, fullscreen: boolean) => void;
+  /** A reply that came in live has its last words on screen. */
+  onReplyDrawn: (messageId: MessageId) => void;
   onRunShellCommand: ((command: string) => void) | undefined;
   findActive: boolean;
   onImageExpand: (preview: ExpandedImagePreview) => void;
@@ -113,6 +117,8 @@ export interface TimelineRowSharedState {
   onOpenWorktreeSetupTerminal: ((terminalId: string) => void) | null;
   onOpenNativeTerminal?: (fallback: NonNullable<WorkLogEntry["nativeTerminalFallback"]>) => void;
   workGroupViewState: WorkGroupViewState;
+  /** In a recording, the run each row starts. */
+  runStarts?: ReadonlyMap<string, RunId> | undefined;
 }
 
 export interface TimelineRowActivityState {

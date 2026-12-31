@@ -3,7 +3,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeUtil from "node:util";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
-import { readToolOutputImage } from "@t3tools/shared/toolOutput";
+import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
+import { htmlRenderFromToolItem, readToolOutputImage } from "@t3tools/shared/toolOutput";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as Predicate from "effect/Predicate";
 import {
@@ -35,7 +36,7 @@ import {
 } from "@t3tools/contracts";
 import type { OmpSettings, PiSettings } from "../settings.ts";
 import { OMP_DIALECT, PI_DIALECT, type PiDialect } from "./dialect.ts";
-import { isOmpNarration } from "./narration.ts";
+import { isOmpNarration, ompTextPhase } from "./narration.ts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -86,7 +87,7 @@ import {
   piRecordNumber as recordNumber,
   piRecordString as recordString,
   type PiRpcConnection,
-  type PiRpcError,
+  PiRpcError,
   type PiRpcRecord,
 } from "./rpc.ts";
 import {
@@ -94,6 +95,7 @@ import {
   materializePiT3McpExtension,
   resolvePiLaunchArgs,
 } from "./mcpInjection.ts";
+import { materializeOmpMemoryExtension } from "./ompMemoryExtension.ts";
 import {
   PI_FILE_CHANGE_TOOLS,
   PI_T3_COMPACTION_EXTENSION_SOURCE,
@@ -120,7 +122,10 @@ const PI_WORKPOOL_BATCH_RESULT_PATTERN =
   /^## ([^\r\n]+?) · agent `[^`\r\n]+` · (completed|failed|cancelled)\s*$/gm;
 const decodePiJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const encodePiJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const isPiRpcError = Schema.is(PiRpcError);
 const PI_SESSION_TIMEOUT_MS = 60_000;
+/** Waits before each relaunch of an omp that started without its logins; a waking Mac needs a few seconds. */
+const OMP_LOGIN_RETRY_DELAYS = ["0 seconds", "5 seconds", "10 seconds", "15 seconds"] as const;
 // A compaction of a large session takes minutes; one still running after this is stuck.
 const PI_BACKGROUND_COMPACTION_TIMEOUT_MS = 20 * 60_000;
 const PI_PROMPT_SUGGESTION_TIMEOUT = "2 minutes";
@@ -433,11 +438,80 @@ function piToolOutput(result: unknown, toolName: string): unknown {
   };
 }
 
+/** The to-do list or the waited jobs, as OMP reports them beside the text of these tools. */
+function ompToolDetails(toolName: string, result: unknown) {
+  const details = recordField(result, "details");
+  const op = recordString(details, "op");
+  const common = op === undefined ? {} : { op };
+  if (toolName === "todo") {
+    const phases = recordField(details, "phases");
+    return Array.isArray(phases) ? { details: { ...common, phases } } : {};
+  }
+  if (toolName !== "wait" && toolName !== "hub") return {};
+  const jobs = recordField(details, "jobs");
+  if (!Array.isArray(jobs)) return {};
+  return {
+    details: {
+      ...common,
+      jobs: jobs.map((job) => ({
+        id: recordField(job, "id"),
+        type: recordField(job, "type"),
+        status: recordField(job, "status"),
+        label: recordField(job, "label"),
+        durationMs: recordField(job, "durationMs"),
+      })),
+    },
+  };
+}
+
+function printedT3HtmlRenderText(value: string): string | undefined {
+  const prefix = "{'text': '";
+  const suffix = "', 'details': {'server': 't3-code', 'tool': 'html_render'}}";
+  if (!value.startsWith(prefix) || value.length > 16_384) return undefined;
+
+  const start = prefix.length;
+  let end = -1;
+  for (let index = start; index < value.length; index++) {
+    if (value[index] === "\\") {
+      index++;
+    } else if (value[index] === "'") {
+      end = index;
+      break;
+    }
+  }
+  if (end === -1 || value.slice(end) !== suffix) return undefined;
+
+  // eval prints a Python repr around the nested MCP JSON; undo only its string escaping.
+  return value.slice(start, end).replaceAll("\\'", "'").replaceAll("\\\\", "\\");
+}
+
+function piEvalHtmlRenderReference(result: unknown, output: unknown) {
+  const details = recordField(result, "details");
+  const server = recordString(details, "server");
+  const toolName = recordString(details, "tool");
+  if (server === "t3-code" && toolName === HTML_RENDER_TOOL_NAME) {
+    const rendered = htmlRenderFromToolItem({
+      toolName: `${server}.${toolName}`,
+      output: recordString(result, "text") ?? output,
+    });
+    if (rendered !== undefined) return rendered;
+  }
+
+  const printedText = typeof output === "string" ? printedT3HtmlRenderText(output) : undefined;
+  return printedText === undefined
+    ? undefined
+    : htmlRenderFromToolItem({
+        toolName: `t3-code.${HTML_RENDER_TOOL_NAME}`,
+        output: printedText,
+      });
+}
+
 const PI_THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
 interface PiStreamItemState {
   readonly nativeItemId: string;
   kind: "assistant_message" | "reasoning";
+  phase?: ReturnType<typeof ompTextPhase>;
   text: string;
   completed: boolean;
   flushScheduled: boolean;
@@ -502,6 +576,7 @@ interface ActivePiTurn {
   sawAgentActivity: boolean;
   adoptedWake: boolean;
   promptMayBeCommandOnly: boolean;
+  promptAccepted: boolean;
   latestCompactionAfterTokens: number | null;
   lastLiveUsedTokens: number | null;
   lastMessageUsage: PiMessageTokenUsage | undefined;
@@ -669,6 +744,19 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       if (!resolvedLaunchArgs.ok) {
         return yield* protocolError(resolvedLaunchArgs.message);
       }
+      const ompNoTools =
+        dialect.binary === "omp" &&
+        (resolvedLaunchArgs.args.includes("--no-tools") || resolvedLaunchArgs.args.includes("-nt"));
+      const ompMemoryExtensionPath =
+        dialect.binary === "omp" && !ompNoTools && (yield* backgroundCompactionEnabled)
+          ? yield* provideCacheFs(materializeOmpMemoryExtension(host.paths.providerStatusCacheDir))
+          : undefined;
+      const ompReferenceToolsAvailable =
+        dialect.binary === "omp" &&
+        mcpSession !== undefined &&
+        !resolvedLaunchArgs.args.some((arg) =>
+          ["--no-tools", "-nt", "--tools", "-t", "--exclude-tools", "-xt"].includes(arg),
+        );
       // A relative --session-dir yields a cwd-relative sessionFile; a moved thread must still find it.
       const stateSessionFile = (stateData: unknown) => {
         const file = recordString(stateData, "sessionFile");
@@ -700,6 +788,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         return yield* Effect.gen(function* () {
           const launch = buildPiRpcLaunch({
             launchArgs: resolvedLaunchArgs.args,
+            dialect: dialect.binary,
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
             environment: { ...options.environment, T3CODE_THREAD_ID: input.threadId },
             mcpSession,
@@ -711,6 +800,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 : input.modelSelection.model,
             runtimeMode: input.runtimePolicy.runtimeMode,
             runtimeInstructions,
+            ...(ompMemoryExtensionPath === undefined ? {} : { ompMemoryExtensionPath }),
           });
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || dialect.binary,
@@ -819,6 +909,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       // In-flight tool calls by toolCallId so updates/completions after their turn settles still
       // land on the originating turn item (e.g. backgrounded nested calls via ctx.executeTool).
       const openTools = new Map<string, ActivePiTurn>();
+      // An OMP job can outlive the call that launched it. Keep the returned
+      // result until the job's last frame or an authoritative idle snapshot.
+      const returnedOmpJobs = new Map<string, PiRpcRecord>();
       // Subagents a `subagent` call showed as running, by call and task key, until they finish.
       const openSubagentTasks = new Map<string, Map<string, OpenPiSubagentTask>>();
       const openSubagentTaskTurns = new Map<string, ActivePiTurn>();
@@ -873,6 +966,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       let runtimeRetired = false;
       // Open while registration's lifecycle request may terminate Pi, so the pump awaits its replacement.
       let registrationLifecycle: Deferred.Deferred<void> | null = null;
+      // Turns whose prompt or compaction was sent, even if the send then failed.
+      const promptedTurns = new WeakSet<ProviderAdapter.ProviderAdapterTurnInput>();
       let pendingWake: PiWake | null = null;
       let extensionStatusReset: {
         previous: NonNullable<OrchestrationV2ProviderSession["extensionStatuses"]>;
@@ -1124,15 +1219,19 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         return ordinal;
       };
 
-      const replaceConnection = Effect.fnUntraced(function* () {
+      const replaceConnection = Effect.fnUntraced(function* (
+        options: { readonly sessionPath?: string | undefined; readonly permitHeld?: boolean } = {},
+      ) {
+        const exclusively = (effect: Effect.Effect<void>) =>
+          options.permitHeld === true ? effect : sessionEventPermit.withPermits(1)(effect);
         yield* Scope.close(started.scope, Exit.void);
-        yield* sessionEventPermit.withPermits(1)(cancelPendingPrompts(yield* DateTime.now));
-        started = yield* startConnection().pipe(
+        yield* exclusively(cancelPendingPrompts(yield* DateTime.now));
+        started = yield* startConnection(options.sessionPath).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
         connection = started.connection;
         // The replaced Pi's compaction never ends, so prompts it held would wait forever.
-        yield* sessionEventPermit.withPermits(1)(
+        yield* exclusively(
           Effect.sync(() => {
             nativeCompacting = false;
             preparedMayBeInstalled = false;
@@ -1564,6 +1663,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 type: "assistant_message",
                 messageId,
                 text: item.text,
+                ...(item.phase === undefined ? {} : { phase: item.phase }),
                 streaming,
               },
             });
@@ -1705,21 +1805,46 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       const emitToolItem = Effect.fnUntraced(function* (
         turn: ActivePiTurn,
         event: PiRpcRecord,
-        phase: "start" | "update" | "end",
+        phase: "start" | "update" | "end" | "interrupted",
       ) {
         const toolCallId = recordString(event, "toolCallId");
         const toolName = recordString(event, "toolName") ?? "tool";
         // Pi tags every phase of a call made through ctx.executeTool, such as from a codemode script.
         const parentToolCallId = recordString(event, "parentToolCallId");
         if (toolCallId === undefined) return;
-        if (phase === "end") {
+        const resultRecord = phase === "update" ? event["partialResult"] : event["result"];
+        const jobState =
+          driver === "omp"
+            ? recordString(recordField(recordField(resultRecord, "details"), "async"), "state")
+            : undefined;
+        const isError = event["isError"] === true || jobState === "failed";
+        const returnedRunning = phase === "end" && jobState === "running" && !isError;
+        // OMP sends job results as updates, sometimes *before* the launcher
+        // returns. Never reopen a settled item with that stale acknowledgement.
+        if (
+          (returnedRunning || phase === "update") &&
+          driver === "omp" &&
+          turn.toolStartedAt.has(toolCallId) &&
+          !openTools.has(toolCallId)
+        ) {
+          return;
+        }
+        const completed =
+          phase === "interrupted" ||
+          (phase === "end" && !returnedRunning) ||
+          jobState === "completed" ||
+          jobState === "failed" ||
+          jobState === "cancelled";
+        if (completed) {
           openTools.delete(toolCallId);
-        } else if (!openTools.has(toolCallId)) {
-          openTools.set(toolCallId, turn);
+          returnedOmpJobs.delete(toolCallId);
+        } else {
+          if (!openTools.has(toolCallId)) openTools.set(toolCallId, turn);
+          if (returnedRunning) returnedOmpJobs.set(toolCallId, event);
         }
         if (phase === "update" && (toolName === "bash" || toolName === "powershell")) {
-          yield* emitCommandOutputDelta(turn, toolCallId, event["partialResult"]);
-          return;
+          yield* emitCommandOutputDelta(turn, toolCallId, resultRecord);
+          if (!completed) return;
         }
         if (phase === "start") {
           turn.toolArgs.set(toolCallId, event["args"]);
@@ -1728,17 +1853,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const emittedAt = yield* DateTime.now;
         const startedAt = turn.toolStartedAt.get(toolCallId) ?? emittedAt;
         turn.toolStartedAt.set(toolCallId, startedAt);
-        const completed = phase === "end";
-        const isError = event["isError"] === true;
-        const resultRecord = completed ? event["result"] : event["partialResult"];
         const outputText = contentText(recordField(resultRecord, "content"));
-        const status = completed
-          ? isError
-            ? turn.interrupted
-              ? "interrupted"
-              : "failed"
-            : "completed"
-          : "running";
+        const status = !completed
+          ? "running"
+          : phase === "interrupted" || jobState === "cancelled" || (isError && turn.interrupted)
+            ? "interrupted"
+            : isError
+              ? "failed"
+              : "completed";
         const base = baseItemFields(turn, toolCallId, startedAt, emittedAt, parentToolCallId);
         yield* emitItemNode(
           turn,
@@ -1795,6 +1917,18 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           }
         }
         const output = piToolOutput(resultRecord, toolName);
+        let projectedOutput = output;
+        if (completed && !isError && toolName === "eval") {
+          const reportedRender = piEvalHtmlRenderReference(resultRecord, output);
+          if (reportedRender !== undefined) {
+            const publishedRender = yield* mcpSessions.takeHtmlRender(
+              turn.turnInput.threadId,
+              {},
+              reportedRender,
+            );
+            if (publishedRender !== undefined) projectedOutput = { htmlRender: publishedRender };
+          }
+        }
         // Pi strips @ only at the start of the raw argument, before preview trimming.
         const readPath =
           toolName === "read"
@@ -1813,7 +1947,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             ...mcpToolPresentation({ toolName }),
             toolName,
             input: args ?? {},
-            ...(output === undefined ? {} : { output }),
+            ...(projectedOutput === undefined ? {} : { output: projectedOutput }),
+            ...(driver === "omp" ? ompToolDetails(toolName, resultRecord) : {}),
             ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
           },
         });
@@ -1955,16 +2090,20 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         }
       });
 
-      const interruptOpenOmpSubagents = Effect.fnUntraced(function* () {
+      const interruptOpenOmpWork = Effect.fnUntraced(function* () {
         if (driver !== "omp") return;
+        for (const [toolCallId, event] of returnedOmpJobs) {
+          const turn = openTools.get(toolCallId);
+          if (turn !== undefined) yield* emitToolItem(turn, event, "interrupted");
+        }
         for (const [toolCallId, turn] of openSubagentTaskTurns) {
           yield* closeOpenSubagentTasks(turn, toolCallId, "interrupted", "");
         }
       });
 
-      const reconcileOmpSubagents = Effect.fnUntraced(function* (stateData: unknown) {
+      const reconcileOmpWork = Effect.fnUntraced(function* (stateData: unknown) {
         if (driver === "omp" && recordField(stateData, "hasPendingAsyncWork") === false) {
-          yield* interruptOpenOmpSubagents();
+          yield* interruptOpenOmpWork();
         }
       });
 
@@ -2516,6 +2655,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           yield* updateAsyncSubagents(event);
           return;
         }
+        // Widget updates are one-way, including the clear sent after each OMP stop.
         if (method === "setWidget") return;
         if (
           method !== "select" &&
@@ -2605,7 +2745,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           nodeId,
           providerTurnId,
           nativeRequestRef: providerRefForDriver(nativeRequestId),
-          kind: method === "confirm" ? "command" : "user_input",
+          kind: method === "confirm" ? piApprovalRequestKind(title) : "user_input",
           status: "pending",
           responseCapability: { type: "live", providerSessionId: input.providerSessionId },
           createdAt,
@@ -3147,6 +3287,21 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             if (turn !== null && readSteer !== undefined) {
               yield* emitSteerStatus(turn, readSteer, "completed", true);
             }
+            // Pi echoes the prompt before it answers.
+            if (
+              turn !== null &&
+              !turn.promptAccepted &&
+              (role === "user" || role === "assistant")
+            ) {
+              turn.promptAccepted = true;
+              yield* emit({
+                type: "prompt.accepted",
+                driver,
+                threadId: turn.turnInput.threadId,
+                runId: turn.turnInput.runId,
+                messageId: turn.turnInput.message.messageId,
+              });
+            }
             return;
           }
           case "message_update": {
@@ -3177,7 +3332,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               deltaType === "thinking_end";
             if (isThinking || deltaType === "text_delta" || deltaType === "text_end") {
               const block =
-                dialect.binary === "omp" && isThinking
+                dialect.binary === "omp" && (isThinking || deltaType === "text_end")
                   ? piUpdateBlock(event, delta, contentIndex)
                   : undefined;
               const item = yield* streamItemFor(
@@ -3188,6 +3343,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               );
               if (deltaType === "thinking_start") return;
               if (deltaType === "text_end" || deltaType === "thinking_end") {
+                if (deltaType === "text_end" && block !== undefined) {
+                  item.phase = ompTextPhase(recordString(block, "textSignature"), false);
+                }
                 yield* completeStreamItem(
                   turn,
                   item,
@@ -3234,6 +3392,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               turn.lastEndedMessageOrdinal = turn.messageOrdinal;
               const content = recordField(message, "content");
               if (Array.isArray(content)) {
+                const stoppedWithoutTools =
+                  recordString(message, "stopReason") === "stop" &&
+                  !content.some((part) => recordString(part, "type") === "toolCall");
                 for (const [index, block] of content.entries()) {
                   const type = recordString(block, "type");
                   if (type !== "text" && type !== "thinking") continue;
@@ -3245,7 +3406,16 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     index,
                     isOmpNarration(block),
                   );
-                  if (item.text !== text) item.completed = false;
+                  // text_end can precede the signature. Republish the same item even
+                  // when only its phase changed, so later tools cannot fold the answer.
+                  const phase =
+                    type === "text"
+                      ? (ompTextPhase(recordString(block, "textSignature"), false) ??
+                        item.phase ??
+                        (stoppedWithoutTools ? "final_answer" : undefined))
+                      : undefined;
+                  if (item.text !== text || item.phase !== phase) item.completed = false;
+                  item.phase = phase;
                   yield* completeStreamItem(turn, item, text);
                 }
               }
@@ -3295,7 +3465,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             if (driver === "omp") yield* reconcileOmpProcSnapshot(event);
             return;
           }
-          case "compaction_start": {
+          case "compaction_start":
+          case "auto_compaction_start": {
+            if (event["type"] === "auto_compaction_start" && driver !== "omp") return;
             if (turn === null) return;
             turn.settleProbeGeneration += 1;
             if (turn.activeCompaction !== null) {
@@ -3310,7 +3482,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             yield* emitCompaction(turn, compaction, "running");
             return;
           }
-          case "compaction_end": {
+          case "compaction_end":
+          case "auto_compaction_end": {
+            if (event["type"] === "auto_compaction_end" && driver !== "omp") return;
             if (turn === null) return;
             const observedAt = yield* DateTime.now;
             const compaction = turn.activeCompaction ?? {
@@ -3321,21 +3495,19 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             turn.compactionCancelled = event["aborted"] === true;
             const result = event["result"];
             if (result === null || result === undefined) {
-              if (event["aborted"] === true) {
+              const errorMessage = recordString(event, "errorMessage");
+              if (event["aborted"] === true || event["skipped"] === true) {
                 yield* emitCompaction(turn, compaction, "cancelled");
-                if (
-                  (turn.settleWhenIdle || !turn.sawAgentActivity) &&
-                  releasedPromptTurnId !== turn.providerTurn.id
-                ) {
-                  yield* scheduleSettleProbe(turn, turn.settleWhenIdle);
-                }
-                return;
+              } else if (event["type"] === "auto_compaction_end" && errorMessage === undefined) {
+                // OMP can also compact by dropping old tool output, which leaves no summary.
+                yield* emitCompaction(turn, compaction, "completed");
+              } else {
+                yield* emitCompaction(turn, compaction, "failed", {
+                  summary: (
+                    errorMessage ?? `${dialect.displayName} context compaction failed.`
+                  ).slice(0, 1_000),
+                });
               }
-              const errorMessage =
-                recordString(event, "errorMessage") ?? "Pi context compaction failed.";
-              yield* emitCompaction(turn, compaction, "failed", {
-                summary: errorMessage.slice(0, 1_000),
-              });
               if (
                 (turn.settleWhenIdle || !turn.sawAgentActivity) &&
                 releasedPromptTurnId !== turn.providerTurn.id
@@ -3459,7 +3631,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 Effect.orElseSucceed(() => undefined),
               );
               adoptLiveSessionFile(state, liveState);
-              yield* reconcileOmpSubagents(liveState);
+              yield* reconcileOmpWork(liveState);
               yield* finalizeTurn(state);
               return;
             }
@@ -3475,7 +3647,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 Effect.orElseSucceed(() => undefined),
               );
               adoptLiveSessionFile(state, liveState);
-              yield* reconcileOmpSubagents(liveState);
+              yield* reconcileOmpWork(liveState);
               yield* finalizeTurn(state);
               return;
             }
@@ -3711,7 +3883,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               turn.settleWhenIdle = false;
               if (state === null) return;
               adoptLiveSessionFile(state, data);
-              yield* reconcileOmpSubagents(data);
+              yield* reconcileOmpWork(data);
               yield* finalizeTurn(state);
             }
             return;
@@ -3749,11 +3921,17 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               if (activeConnection !== connection) return;
               // Tracked here rather than in handleSessionEvent, which also
               // replays buffered wake events after they were observed.
-              if (event["type"] === "compaction_start") {
+              if (
+                event["type"] === "compaction_start" ||
+                (driver === "omp" && event["type"] === "auto_compaction_start")
+              ) {
                 nativeCompacting = true;
                 nativeCompactions += 1;
               }
-              if (event["type"] === "compaction_end") {
+              if (
+                event["type"] === "compaction_end" ||
+                (driver === "omp" && event["type"] === "auto_compaction_end")
+              ) {
                 nativeCompacting = false;
                 if (preparedMayBeInstalled) {
                   yield* handPreparedCompaction(undefined).pipe(
@@ -3803,7 +3981,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 extensionStatusReset === null &&
                 pendingPromptResponsesDrained === null;
               closed = true;
-              yield* interruptOpenOmpSubagents();
+              yield* interruptOpenOmpWork();
               openTools.clear();
               if (pendingPromptResponsesDrained !== null)
                 yield* Deferred.fail(
@@ -4005,6 +4183,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       }) {
         const launch = buildPiRpcLaunch({
           launchArgs: resolvedLaunchArgs.args,
+          dialect: dialect.binary,
           shortLived: true,
           ...(copyInput.liveLike === true
             ? {
@@ -4608,6 +4787,35 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           ),
       );
 
+      // Runs inside startTurn, which holds sessionEventPermit.
+      const relaunchOnSession = Effect.fnUntraced(function* (state: PiThreadState) {
+        // omp writes a new session's file with its first message; it exits when given a missing one.
+        const sessionFile = state.providerThread.nativeThreadRef?.nativeId;
+        const persisted =
+          sessionFile != null &&
+          (yield* fileSystem.exists(sessionFile).pipe(Effect.orElseSucceed(() => false)));
+        // Terminating ends the event pump's read; it waits for this gate, then moves to the new
+        // connection. Closing the scope alone would leave it reading the old one.
+        const gate = yield* Deferred.make<void>();
+        registrationLifecycle = gate;
+        yield* connection.terminate.pipe(
+          Effect.andThen(
+            replaceConnection({
+              sessionPath: persisted ? sessionFile : undefined,
+              permitHeld: true,
+            }),
+          ),
+          Effect.ensuring(
+            Effect.suspend(() => {
+              if (registrationLifecycle === gate) registrationLifecycle = null;
+              return Deferred.succeed(gate, undefined);
+            }),
+          ),
+        );
+        adoptLiveSessionFile(state, yield* request({ type: "get_state" }, PI_SESSION_TIMEOUT_MS));
+        appliedThinking = null;
+      });
+
       const applySelection = Effect.fnUntraced(function* (modelSelection: ModelSelection) {
         const thinking = getModelSelectionStringOptionValue(modelSelection, "thinking");
         // pi.setModel and /preset can change the model without an RPC event.
@@ -4703,8 +4911,48 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         }
       });
 
+      // A provider without a single model has no login. A mistyped model leaves the others listed.
+      const lacksModelLogin = (
+        modelSelection: ModelSelection,
+        error: { readonly _tag: string },
+      ) => {
+        if (!isPiRpcError(error) || error.operation !== "set_model") return false;
+        const provider = resolvePiModelSlug(modelSelection.model, discoveredModels)?.provider;
+        return (
+          provider !== undefined &&
+          !(discoveredModels ?? []).some((model) => recordString(model, "provider") === provider)
+        );
+      };
+
+      // omp reads its logins once, at launch. One launched without a network keeps no models until
+      // it is relaunched. No turn has run in a process that never applied a model.
+      const applySelectionWithLogin = Effect.fnUntraced(function* (
+        state: PiThreadState,
+        modelSelection: ModelSelection,
+      ) {
+        const relaunchable = dialect.binary === "omp" && appliedModel === null;
+        let attempt = yield* Effect.result(applySelection(modelSelection));
+        for (const delay of relaunchable ? OMP_LOGIN_RETRY_DELAYS : []) {
+          if (attempt._tag === "Success" || !lacksModelLogin(modelSelection, attempt.failure))
+            break;
+          yield* Effect.sleep(delay);
+          if (closed || stopRequested || threadState !== state) break;
+          yield* relaunchOnSession(state);
+          attempt = yield* Effect.result(applySelection(modelSelection));
+        }
+        if (attempt._tag === "Success") return;
+        if (!lacksModelLogin(modelSelection, attempt.failure)) return yield* attempt.failure;
+        return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+          driver,
+          detail: `${dialect.displayName} lists no models for the provider of '${modelSelection.model}'`,
+          reason: "model_login_unavailable",
+          cause: attempt.failure,
+        });
+      });
+
       // Before every turn; cleanup runs on wakes too. Best effort: without it Pi compacts as before.
       const syncBackgroundCompaction = Effect.fnUntraced(function* (continuation: boolean) {
+        if (dialect.binary === "omp") return;
         if (yield* backgroundCompactionEnabled) {
           if (continuation) return;
           // Each turn, so a setting turned on mid-session or a reloaded extension reports too.
@@ -4753,6 +5001,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         instanceId: options.instanceId,
         driver,
         providerSessionId: input.providerSessionId,
+        ...(ompReferenceToolsAvailable ? { prefersMessageReferences: true } : {}),
         get providerSession() {
           return sessionEntity;
         },
@@ -4827,19 +5076,23 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           }),
         // Pi uses a prepared compaction at its own compaction point, mid-turn or at /compact,
         // without moving sessions, so turn start has nothing to apply.
-        prepareCompaction,
-        discardPreparedCompaction,
-        compactionThreshold: (nativeThreadId: string) =>
-          backgroundCompactionEnabled.pipe(
-            Effect.map((enabled) =>
-              !enabled ||
-              threadState?.providerThread.nativeThreadRef?.nativeId !== nativeThreadId ||
-              compactionPoint === null ||
-              copyUnsupportedModels.has(compactionPoint.model)
-                ? undefined
-                : compactionPoint.tokens,
-            ),
-          ),
+        ...(dialect.binary === "pi"
+          ? {
+              prepareCompaction,
+              discardPreparedCompaction,
+              compactionThreshold: (nativeThreadId: string) =>
+                backgroundCompactionEnabled.pipe(
+                  Effect.map((enabled) =>
+                    !enabled ||
+                    threadState?.providerThread.nativeThreadRef?.nativeId !== nativeThreadId ||
+                    compactionPoint === null ||
+                    copyUnsupportedModels.has(compactionPoint.model)
+                      ? undefined
+                      : compactionPoint.tokens,
+                  ),
+                ),
+            }
+          : {}),
         startTurn: Effect.fn("PiAdapter.startTurn")(
           function* (turnInput) {
             if (turnInput.runtimePolicy.interactionMode === "plan")
@@ -4872,7 +5125,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             const continuation =
               turnInput.message.createdBy === "agent" &&
               turnInput.message.creationSource === "provider";
-            if (!continuation) yield* applySelection(turnInput.modelSelection);
+            if (!continuation) yield* applySelectionWithLogin(state, turnInput.modelSelection);
             yield* syncBackgroundCompaction(continuation);
             if (turnInput.appThread.title !== appliedSessionName) {
               yield* request({
@@ -4929,6 +5182,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               nativeAborted: false,
               sawAgentActivity: false,
               adoptedWake: false,
+              promptAccepted: false,
               promptMayBeCommandOnly:
                 compactCommand !== null || (payload?.message.trimStart().startsWith("/") ?? false),
               latestCompactionAfterTokens: null,
@@ -4973,6 +5227,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 state.activeTurn = activeTurn;
                 activeTurn.adoptedWake = wake !== null && !continuation;
                 yield* releaseAsyncCompletionWakeHolds();
+                promptedTurns.add(turnInput);
                 if (compactCommand !== null) {
                   yield* connection.send(compactRpcRecord(compactCommand));
                   pendingCompactResponses.push({
@@ -5045,6 +5300,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     providerThreadId: turnInput.providerThread.id,
                     runId: turnInput.runId,
                     cause,
+                    // Without this, the next turn abandons the native session as possibly corrupt.
+                    ...(promptedTurns.has(turnInput) ? {} : { refusedBeforePrompt: true }),
                   }),
               ),
             ),
@@ -5218,6 +5475,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               sessionApprovals.add(pending.approvalKey);
             }
             const resolvedAt = yield* DateTime.now;
+            // As the orchestrator records it, or a refused request turns into a completed one.
+            const status =
+              requestInput.decision === "decline" || requestInput.decision === "cancel"
+                ? "cancelled"
+                : "completed";
             pending.runtimeRequest = {
               ...pending.runtimeRequest,
               status: "resolved",
@@ -5232,14 +5494,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             yield* emit({
               type: "node.updated",
               driver,
-              node: { ...pending.node, status: "completed", completedAt: resolvedAt },
+              node: { ...pending.node, status, completedAt: resolvedAt },
             });
             yield* emit({
               type: "turn_item.updated",
               driver,
               turnItem: {
                 ...pending.turnItem,
-                status: "completed",
+                status,
                 completedAt: resolvedAt,
                 updatedAt: resolvedAt,
               },
@@ -5541,7 +5803,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     return piThreadSnapshot(state.providerThread);
                   }
                   let forkEntryId: string | undefined;
-                  let sourceEntries = switchedTo === undefined ? readCurrentEntries : readEntries;
+                  const sourceEntries = switchedTo === undefined ? readCurrentEntries : readEntries;
                   if (recoveredLegacySource !== undefined) {
                     const listing = piSessionListing(yield* sourceEntries);
                     const completedAt = target?.completedAt;
@@ -5568,9 +5830,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                       );
                     forkEntryId = retained.forkEntryId;
                   } else if (verifySource) {
-                    const data = yield* sourceEntries;
-                    sourceEntries = Effect.succeed(data);
-                    const listing = piSessionListing(data);
+                    // The persisted file has no RPC size limit; a long session's entries exceed it.
+                    const listing =
+                      switchedTo === undefined
+                        ? piSessionListing(yield* sourceEntries)
+                        : yield* readSessionFile(switchedTo);
                     // Without a captured checkpoint prompt, verify back to an earlier retained
                     // prompt in the same file or to the root if none was captured.
                     const anchorId =

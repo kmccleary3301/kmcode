@@ -300,8 +300,8 @@ function ModelCard(props: ModelCardProps) {
                 className="h-1 overflow-hidden rounded-full bg-muted forced-colors:border"
               >
                 <div
-                  className="h-full bg-primary transition-[width] duration-200 forced-colors:bg-[Highlight]"
-                  style={{ width: `${percent}%` }}
+                  className="h-full origin-left bg-primary transition-[scale] duration-200 ease-linear forced-colors:bg-[Highlight]"
+                  style={{ scale: `${percent / 100} 1` }}
                 />
               </div>
               <p className="mt-1 text-2xs text-muted-foreground">

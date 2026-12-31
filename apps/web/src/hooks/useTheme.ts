@@ -1,3 +1,4 @@
+import { resolveSurface } from "~/lib/motion";
 import { pipe } from "effect/Function";
 import type { DesktopBridge } from "@t3tools/contracts";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
@@ -25,6 +26,7 @@ import {
   type ThemeHalves,
   type ThemePreferenceMode,
 } from "../themePalette";
+import { embedHost } from "../embed/host";
 
 type Theme = ThemePreference;
 type ThemeSnapshot = {
@@ -278,6 +280,8 @@ function resolveBrowserChromeSurface(): HTMLElement {
 
 export function syncBrowserChromeTheme() {
   if (typeof document === "undefined" || typeof getComputedStyle === "undefined") return;
+  // The page around an embedded app paints its own chrome.
+  if (embedHost() !== undefined) return;
   const rootStyles = getComputedStyle(document.documentElement);
   const themeChromeColor = document.documentElement.dataset.themeId
     ? normalizeThemeColor(rootStyles.getPropertyValue("--app-chrome-background"))
@@ -333,11 +337,16 @@ function applyTheme(theme: Theme, { suppressTransitions = false, preservePreview
     appearanceMode,
     themeHalves,
   );
+  const changing = lastAppliedTheme !== null;
   applyThemePalette(resolveThemeHalf(theme, themeHalves, resolvedAppearance), resolvedAppearance);
   document.documentElement.classList.toggle("dark", resolvedAppearance === "dark");
   lastAppliedTheme = { theme, systemDark, followSystem, appearanceMode, themeHalves };
   syncBrowserChromeTheme();
   syncDesktopTheme(theme, followSystem, appearanceMode);
+  if (changing) {
+    resolveSurface(document.querySelector?.<HTMLElement>('[data-t3-surface="app-shell"]'));
+    resolveSurface(document.querySelector?.<HTMLElement>("[data-app-modal]"));
+  }
   if (suppressTransitions) {
     // Force a reflow so the no-transitions class takes effect before removal
     void document.documentElement.offsetHeight;
@@ -632,7 +641,8 @@ function clearThemeHalves(): boolean {
   return true;
 }
 
-export function refreshTheme({ preservePreview = false } = {}): void {
+// An embedded app wears the page's theme as a preview, which nothing it stores replaces.
+export function refreshTheme({ preservePreview = embedHost() !== undefined } = {}): void {
   if (typeof window === "undefined") return;
   lastAppliedTheme = null;
   applyTheme(getStored(), { suppressTransitions: true, preservePreview });
@@ -641,7 +651,9 @@ export function refreshTheme({ preservePreview = false } = {}): void {
 
 export function useTheme() {
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-  const { theme, resolvedTheme } = snapshot;
+  const { theme } = snapshot;
+  const renderedAppearance = useRenderedAppearance();
+  const resolvedTheme = embedHost() === undefined ? snapshot.resolvedTheme : renderedAppearance;
 
   const setFollowSystem = (nextFollowSystem: boolean): boolean => {
     const currentMode = readAppearanceModePreference(theme);

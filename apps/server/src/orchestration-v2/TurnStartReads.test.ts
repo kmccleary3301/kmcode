@@ -472,6 +472,29 @@ it.effect.each(["sqlite"] as const)(
           },
         },
       });
+      const viewedImageAttachmentId =
+        "thread-completion-reads-0b9f6c1e-3c1d-4f7a-9d2e-5a6b7c8d9e0e";
+      const imageId = TurnItemId.make("attachment:viewed-image");
+      yield* store.apply({
+        id: EventId.make("attachment:viewed-image-event"),
+        type: "turn-item.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: {
+          ...item,
+          id: imageId,
+          type: "dynamic_tool",
+          toolName: "view_image",
+          input: { path: "/tmp/shot.jpg" },
+          viewedImagePath: "/tmp/shot.jpg",
+          viewedImageAttachmentId,
+        },
+      });
+      assert.include(yield* store.getTurnItem({ threadId, itemId: imageId }), {
+        viewedImagePath: "/tmp/shot.jpg",
+        viewedImageAttachmentId,
+      });
       const recordingId = "thread-completion-reads-0b9f6c1e-3c1d-4f7a-9d2e-5a6b7c8d9e0f-webm";
       yield* store.apply({
         id: EventId.make("attachment:recording-event"),
@@ -495,6 +518,7 @@ it.effect.each(["sqlite"] as const)(
         "answer-image",
         "attachment:old",
         "message-file",
+        viewedImageAttachmentId,
         recordingId,
       ]);
     }).pipe(Effect.provide(layerDatabase)),

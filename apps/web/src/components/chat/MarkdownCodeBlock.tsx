@@ -155,7 +155,7 @@ export function MarkdownCodeBlock({
 }) {
   const gt = useGT();
   const { copyToClipboard, isCopied: copied } = useCopyToClipboard({
-    timeout: 1200,
+    timeout: 1400,
     onError: (cause) =>
       reportMarkdownActionFailure(
         {
@@ -198,7 +198,10 @@ export function MarkdownCodeBlock({
         />
       }
     >
-      {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
+      <span aria-hidden className="grid size-3 motion-copy" data-copied={copied}>
+        <CopyIcon className="col-start-1 row-start-1 size-3" />
+        <CheckIcon className="col-start-1 row-start-1 size-3" />
+      </span>
     </SharedTooltipTrigger>
   );
 

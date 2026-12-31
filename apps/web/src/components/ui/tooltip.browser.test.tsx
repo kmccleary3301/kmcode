@@ -87,6 +87,55 @@ it.each([
   },
 );
 
+it("keeps a list's side card open across the gap between rows and glides it to the next row", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <div className="flex w-60 flex-col gap-3 p-4">
+        {["First", "Second"].map((name) => (
+          <SharedTooltipTrigger
+            key={name}
+            label={`${name} details`}
+            side="right"
+            align="start"
+            render={<button type="button" className="h-16" />}
+          >
+            {name}
+          </SharedTooltipTrigger>
+        ))}
+      </div>
+    </SharedTooltipProvider>,
+  );
+  const second = screen.getByRole("button", { name: "Second" });
+  await userEvent.hover(screen.getByRole("button", { name: "First" }));
+  await expect.element(page.getByText("First details")).toBeVisible();
+  const popup = document.querySelector<HTMLElement>('[data-slot="tooltip-popup"]')!;
+  const positioner = popup.closest<HTMLElement>('[data-slot="tooltip-positioner"]')!;
+  await vi.waitFor(() => expect(document.getAnimations()).toEqual([]));
+
+  let glides = 0;
+  const closings: string[] = [];
+  positioner.addEventListener("transitionrun", (event) => {
+    if (event.target === positioner && event.propertyName === "transform") glides += 1;
+  });
+  const observer = new MutationObserver(() => {
+    if (popup.hasAttribute("data-closed")) closings.push("closed");
+  });
+  observer.observe(popup, { attributes: true });
+  await userEvent.hover(second);
+
+  await expect.element(page.getByText("Second details")).toBeVisible();
+  await vi.waitFor(() => expect(glides).toBe(1));
+  await vi.waitFor(() =>
+    expect(popup.getBoundingClientRect().top).toBeCloseTo(
+      second.element().getBoundingClientRect().top,
+      0,
+    ),
+  );
+  observer.disconnect();
+  expect(popup.isConnected).toBe(true);
+  expect(closings).toEqual([]);
+});
+
 it("closes a nested tooltip when exiting both nested and enclosing triggers directly", async () => {
   await using screen = await render(
     <SharedTooltipProvider>

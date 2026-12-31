@@ -19,7 +19,9 @@ import {
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { markdownDestinationHostPath } from "@t3tools/shared/markdownLinks";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { fileBasename } from "@t3tools/shared/path";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { parseToolDeviceArguments, parseToolDeviceName } from "@t3tools/shared/toolDevice";
 import {
@@ -36,6 +38,7 @@ import {
   type T3ToolSummaryCall,
 } from "@t3tools/client-runtime/t3ToolSummary";
 import { mFallback, msg, plural, part, type Msg } from "gt-i18n";
+import { commandHeadline } from "./commandLabel.ts";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
 import type { M } from "gt-i18n";
 
@@ -180,29 +183,65 @@ const TOOL_VERBS: Record<string, readonly [active: string | Msg, settled: string
   ast_grep: [msg("Searching"), msg("Searched")],
   search: [msg("Searching"), msg("Searched")],
   web_search: [msg("Searching the web for"), msg("Searched the web for")],
-  find: [msg("Finding"), msg("Found")],
-  glob: [msg("Finding"), msg("Found")],
+  find: [msg("Looking for"), msg("Looked for")],
+  glob: [msg("Looking for"), msg("Looked for")],
   ls: [msg("Listing"), msg("Listed")],
   list: [msg("Listing"), msg("Listed")],
   bash: [msg("Running"), msg("Ran")],
   shell: [msg("Running"), msg("Ran")],
-  eval: [msg("Evaluating"), msg("Evaluated")],
+  eval: [msg("Running"), msg("Ran")],
   todo: [msg("Updating plan"), msg("Updated plan")],
   hub: [msg("Waiting for"), msg("Waited for")],
   wait: [msg("Waiting for"), msg("Waited for")],
   task: [msg("Delegating"), msg("Delegated")],
   browser: [msg("Browsing"), msg("Browsed")],
   fetch: [msg("Fetching"), msg("Fetched")],
+  view_image: [msg("Viewing"), msg("Viewed")],
 };
+
+const TODO_VERBS: Record<string, readonly [active: string | Msg, settled: string | Msg]> = {
+  init: [msg("Planning"), msg("Planned")],
+  append: [msg("Adding to plan"), msg("Added to plan")],
+  start: [msg("Starting"), msg("Started")],
+  done: [msg("Checking off"), msg("Checked off")],
+  rm: [msg("Dropping"), msg("Dropped")],
+  drop: [msg("Dropping"), msg("Dropped")],
+  view: TOOL_VERBS.read!,
+};
+
+const CODE_LANGUAGE_NAMES: Record<string, string> = {
+  py: "Python",
+  python: "Python",
+  js: "JavaScript",
+  javascript: "JavaScript",
+  ts: "TypeScript",
+  typescript: "TypeScript",
+};
+
+/** Files a patch names itself, for edit tools whose arguments carry no path of their own. */
+const PATCHED_FILE = /^(?:@@:open|\*\*\* (?:Add|Update|Delete) File:) (.+)$/gmu;
+
+/** Arguments of T3's own tools that add to a sentence which already says what happened. */
+const T3_TOOL_OBJECT_KEYS = ["query", "title", "name", "message"] as const;
+
+function firstOfMany(values: ReadonlyArray<string>): string {
+  const [first = "", ...rest] = values;
+  return rest.length > 0 ? `${first} +${rest.length}` : first;
+}
+
+function stringList(value: unknown): string[] {
+  return (Array.isArray(value) ? value : [value]).filter(
+    (entry): entry is string => typeof entry === "string" && entry.trim().length > 0,
+  );
+}
 
 /** Verb for a tool in the tense its status implies; unknown tools read "Running x" or "Ran x". */
 export function toolVerb(toolName: string, running: boolean, resolve: M = mFallback): string {
   const name = toolName.trim().toLowerCase();
   const verbs = Object.hasOwn(TOOL_VERBS, name) ? TOOL_VERBS[name] : undefined;
   if (verbs !== undefined) return resolve(running ? verbs[0] : verbs[1]);
-  return running
-    ? resolve(msg`Running ${{ name: toolName.trim() }}`)
-    : resolve(msg`Ran ${{ name: toolName.trim() }}`);
+  const title = toolName.trim().replace(/^run\s+(?=\S)/iu, "");
+  return running ? resolve(msg`Running ${{ name: title }}`) : resolve(msg`Ran ${{ name: title }}`);
 }
 
 export interface ToolVerbObject {
@@ -210,6 +249,8 @@ export interface ToolVerbObject {
   readonly object: string;
   /** The object is a file path: render basename bold, folder muted. */
   readonly objectIsPath: boolean;
+  /** Where a command ran, when its script changed folder first. */
+  readonly folder?: string | undefined;
   /** The agent's own description of the step (`i`, `_i`, `description`). */
   readonly intent: string | undefined;
   /** A search that settled without results: informative, not a failure. */
@@ -280,6 +321,8 @@ export function deriveToolVerbObject(
     readonly result?: SearchResultEvidence | undefined;
     /** A curated name ("Read a T3 thread") that reads better than "Ran mcp__…" for unknown tools. */
     readonly displayName?: string | undefined;
+    /** Shortens a folder a search ran in; paths a client renders itself stay as they came. */
+    readonly formatPath?: ((path: string) => string) | undefined;
   },
   resolve: M = mFallback,
 ): ToolVerbObject {
@@ -303,13 +346,24 @@ export function deriveToolVerbObject(
   }
   let object: string;
   let objectIsPath = false;
+  let folder: string | undefined;
   let noMatch = false;
+  let verbs: readonly [active: string | Msg, settled: string | Msg] | undefined;
   switch (name) {
     case "read":
     case "edit":
     case "ast_edit":
-    case "write": {
-      const path = text("path") ?? text("file_path");
+    case "write":
+    case "view_image": {
+      const path =
+        text("path") ??
+        text("file_path") ??
+        (firstOfMany(
+          Array.from((text("input") ?? text("patch") ?? "").matchAll(PATCHED_FILE), (match) =>
+            match[1]!.trim(),
+          ),
+        ) ||
+          undefined);
       object = path ?? resolve(msg("file"));
       objectIsPath = path !== undefined;
       break;
@@ -321,7 +375,10 @@ export function deriveToolVerbObject(
     case "find":
     case "glob": {
       const pattern = text("pattern") ?? text("query") ?? "";
-      const scope = text("path");
+      const scope = text("path")
+        ?.split(";")
+        .map((path) => input.formatPath?.(path.trim()) ?? path.trim())
+        .join(", ");
       object =
         scope && pattern ? `${pattern} in ${scope}` : pattern || scope || resolve(msg("files"));
       noMatch = !input.running && input.result !== undefined && searchFoundNothing(input.result);
@@ -332,24 +389,45 @@ export function deriveToolVerbObject(
       object = text("path") ?? ".";
       break;
     case "bash":
-    case "shell":
-      object = text("command")?.split("\n")[0]?.trim() || resolve(msg("command"));
+    case "shell": {
+      const headline = commandHeadline(text("command") ?? "");
+      object = headline.text || resolve(msg("command"));
+      folder = headline.folder;
       break;
+    }
     case "eval": {
-      const language = text("language") ?? text("lang") ?? resolve(msg("code"));
-      const firstLine = text("code")
-        ?.split("\n")
-        .find((line) => line.trim().length > 0)
-        ?.trim();
-      object = firstLine ? `${language} · ${firstLine}` : language;
+      const code = text("language") ?? text("lang");
+      const language = code
+        ? (CODE_LANGUAGE_NAMES[code.toLowerCase()] ?? code)
+        : resolve(msg("code"));
+      const headline = text("title") ?? text("code")?.split("\n", 1)[0]?.trim();
+      object = headline ? `${language} · ${headline}` : language;
       break;
     }
     case "todo": {
-      const phases = Array.isArray(args.phases) ? args.phases.length : 0;
+      const op = text("op");
+      const phases = Array.isArray(args.phases) ? args.phases : [];
+      if (op === undefined || !Object.hasOwn(TODO_VERBS, op)) {
+        object =
+          phases.length > 0
+            ? localizedCount(phases.length, "phase", resolve)
+            : (op ?? resolve(msg("plan")));
+        break;
+      }
+      verbs = TODO_VERBS[op];
+      if (op === "init") {
+        const lists = Array.isArray(args.list) ? args.list : [args];
+        const steps = lists.reduce(
+          (count: number, list) => count + stringList(asRecord(list)?.items).length,
+          0,
+        );
+        object = steps > 0 ? localizedCount(steps, "step", resolve) : resolve(msg("the work"));
+        break;
+      }
       object =
-        phases > 0
-          ? localizedCount(phases, "phase", resolve)
-          : (text("op") ?? resolve(msg("plan")));
+        firstOfMany(stringList(op === "append" ? args.items : args.task)) ||
+        text("phase") ||
+        resolve(msg("plan"));
       break;
     }
     case "hub":
@@ -368,32 +446,59 @@ export function deriveToolVerbObject(
         text("agent") ||
         resolve(msg("task"));
       object = tasks.length > 1 ? `${label} +${tasks.length - 1}` : label;
+      // A named agent is who gets the work; the tracker that takes this row's place says the same.
+      if (typeof first?.name === "string" && first.name)
+        verbs = [msg("Delegating to"), msg("Delegated to")];
       break;
     }
     case "web_search":
       object = text("query") ?? resolve(msg("the web"));
       break;
     default: {
+      if (input.displayName && resolveT3McpToolDefinition(input.toolName)) {
+        const key = T3_TOOL_OBJECT_KEYS.find((candidate) => text(candidate) !== undefined);
+        object = key ? text(key)!.split("\n")[0]!.trim() : "";
+        break;
+      }
+      // Markup is a document the tool was given, not its subject.
       const firstValue = Object.entries(args).find(
         ([key, value]) =>
-          key !== "i" && key !== "_i" && key !== "description" && typeof value === "string",
+          key !== "i" &&
+          key !== "_i" &&
+          key !== "description" &&
+          typeof value === "string" &&
+          !value.trimStart().startsWith("<"),
       )?.[1];
       object = typeof firstValue === "string" ? (firstValue.split("\n")[0]?.trim() ?? "") : "";
     }
   }
   const knownTool = Object.hasOwn(TOOL_VERBS, name);
   return {
-    verb:
-      !knownTool && input.displayName?.trim()
+    verb: verbs
+      ? resolve(input.running ? verbs[0] : verbs[1])
+      : !knownTool && input.displayName?.trim()
         ? input.displayName.trim()
         : toolVerb(input.toolName, input.running, resolve),
     object,
     objectIsPath,
+    folder,
     intent:
       intent !== undefined && intent.toLowerCase() === object.toLowerCase() ? undefined : intent,
     noMatch,
   };
 }
+
+/** What a search looked for. */
+function searchedPattern(entry: WorkLogPresentationEntry): string | undefined {
+  if (toolGroupAction(entry) !== "code-search") return undefined;
+  const item = entry.structuredPayload;
+  const args = asRecord(workEntryToolInput(entry) ?? entry.toolData);
+  const pattern = item?.type === "file_search" ? item.pattern : (args?.pattern ?? args?.query);
+  return typeof pattern === "string" ? pattern.trim() || undefined : undefined;
+}
+
+/** A longer pattern would push the rest of a summary out of its line. */
+const SUMMARY_PATTERN_LENGTH = 40;
 
 /** `└ a.ts, b.ts, +4`: files by basename, searches by pattern. */
 export function explorationSubline(entries: ReadonlyArray<WorkLogPresentationEntry>): string {
@@ -403,20 +508,13 @@ export function explorationSubline(entries: ReadonlyArray<WorkLogPresentationEnt
     const item = entry.structuredPayload;
     const args = asRecord(item?.type === "dynamic_tool" ? item.input : entry.toolData) ?? {};
     const path = entry.changedFiles?.[0] ?? (typeof args.path === "string" ? args.path : undefined);
-    const pattern =
-      typeof args.pattern === "string"
-        ? args.pattern
-        : typeof args.query === "string"
-          ? args.query
-          : undefined;
     const target =
-      toolGroupAction(entry) === "code-search" && pattern
-        ? pattern.trim()
-        : path
-            ?.trim()
-            .replace(/[\\/]+$/, "")
-            .split(/[\\/]/)
-            .pop();
+      searchedPattern(entry) ??
+      path
+        ?.trim()
+        .replace(/[\\/]+$/, "")
+        .split(/[\\/]/)
+        .pop();
     if (!target || seen.has(target)) continue;
     seen.add(target);
     targets.push(target);
@@ -428,17 +526,19 @@ export function explorationSubline(entries: ReadonlyArray<WorkLogPresentationEnt
 
 /**
  * Which consecutive steps merge into one row: exploration, edits, or other
- * generic tools ("Used 3 tools"). Commands, eval, web search, and task
- * delegation always stand alone.
+ * generic tools ("Used 3 tools"). Commands, eval, web search, plan updates and
+ * task delegation always stand alone.
  */
 export type ToolCoalesceCategory = "explore" | "edit" | "other" | "individual";
 
-const STANDALONE_DYNAMIC_TOOLS = new Set(["eval", "task", "web_search"]);
+const STANDALONE_DYNAMIC_TOOLS = new Set(["eval", "task", "todo", "web_search"]);
+
+const EXPLORE_ACTIONS = new Set<ToolGroupAction>(["read", "code-search", "file-search"]);
 
 export function workEntryCoalesceCategory(entry: WorkLogPresentationEntry): ToolCoalesceCategory {
   if (entry.itemType === "reasoning") return "individual";
   const action = toolGroupAction(entry);
-  if (action === "read" || action === "code-search") return "explore";
+  if (EXPLORE_ACTIONS.has(action)) return "explore";
   if (action === "edit" && entry.itemType === "file_change") return "edit";
   if (action === "command" || action === "search") return "individual";
   const payload = entry.structuredPayload;
@@ -449,6 +549,16 @@ export function workEntryCoalesceCategory(entry: WorkLogPresentationEntry): Tool
     return "individual";
   }
   return "other";
+}
+
+/** Who a delegation names, in the order it starts them. */
+export function delegatedAgentNames(entry: WorkLogPresentationEntry): ReadonlyArray<string> {
+  const tasks = asRecord(workEntryToolInput(entry))?.tasks;
+  if (!Array.isArray(tasks)) return [];
+  return tasks.flatMap((task) => {
+    const name = asRecord(task)?.name;
+    return typeof name === "string" && name ? [name] : [];
+  });
 }
 
 /** `Worked for 39s · 14 steps · edited 3 files +120 −8` */
@@ -683,10 +793,27 @@ export type WorkEntryDeviceOperation =
   | { readonly kind: "call"; readonly toolName: string; readonly input: unknown }
   | { readonly kind: "lookup"; readonly toolName: string };
 
-/** The call or usage lookup represented by an OMP tool-device turn item. */
+// Some agents call the app's own tools from the shell, plain or in a loop that waits for a result.
+const APP_TOOL_COMMAND =
+  /^(?:(?:while|until|for)\b[^;]*;\s*do\s+|sleep\s+[\d.]+\w?\s*(?:;|&&)\s*)*(?:\w+=\$\()?(mcp__[\w-]+?__\w+)\b(?:\s+(?:-j|--json)\s+'([^']*)')?/u;
+
+function appToolCommand(command: string): WorkEntryDeviceOperation | null {
+  if (!command.includes("mcp__")) return null;
+  const [, toolName, json] = APP_TOOL_COMMAND.exec(commandHeadline(command).text) ?? [];
+  if (toolName === undefined || resolveT3McpToolDefinition(toolName) === null) return null;
+  try {
+    return { kind: "call", toolName, input: json === undefined ? {} : JSON.parse(json) };
+  } catch {
+    // The shell filled part of it in, so only the tool is known.
+    return { kind: "call", toolName, input: {} };
+  }
+}
+
+/** The call or usage lookup represented by an OMP tool-device turn item, or by a shell command. */
 export function workEntryDeviceOperation(
   item: OrchestrationV2TurnItem | undefined,
 ): WorkEntryDeviceOperation | null {
+  if (item?.type === "command_execution") return appToolCommand(item.input);
   if (item?.type === "file_change") {
     const toolName = parseToolDeviceName(item.fileName);
     return toolName === undefined
@@ -979,6 +1106,8 @@ function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
       : typeof data.toolName === "string"
         ? data.toolName
         : entry.toolTitle;
+  // These find files by name; the other searches read what is in them.
+  if (/^(?:glob|find(?:[-\s]+files)?)$/iu.test(toolName ?? "")) return "file-search";
   const classified = classifyToolActivity({
     itemType:
       entry.itemType === "command_execution" ||
@@ -1017,12 +1146,19 @@ export function workEntryViewedImagePath(entry: WorkLogPresentationEntry): strin
     : viewedImagePathOf(entry);
 }
 
+// Timeline rows and galleries use the image href as their identity. Include the snapshot
+// there so two revisions of one path stay distinct, without changing the tool's file path.
+const VIEWED_IMAGE_ATTACHMENT = /^t3-attachment:\/\/([a-z0-9_-]+)\//i;
+
 function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
-  return (
+  const path =
     viewedImagePreviewPath(entry.viewedImagePath) ??
     (toolGroupAction(entry) === "read" ? viewedImagePreviewPath(entry.detail) : undefined) ??
-    null
-  );
+    null;
+  const item = entry.structuredPayload;
+  return path && item?.type === "dynamic_tool" && item.viewedImageAttachmentId
+    ? `t3-attachment://${item.viewedImageAttachmentId}/${path}`
+    : path;
 }
 
 /** Distinct images the agent opened across a tool group, in viewing order. */
@@ -1054,7 +1190,7 @@ export function workEntriesViewedImages(
 }
 
 export interface ViewedImageAsset {
-  readonly resource: Extract<AssetResource, { readonly _tag: "media-file" }>;
+  readonly resource: Extract<AssetResource, { readonly _tag: "media-file" | "attachment" }>;
   readonly alt: string;
   readonly srcFragment: string;
 }
@@ -1063,7 +1199,8 @@ export interface ViewedImageAsset {
  * A tool reports the literal path it read, not a markdown destination. Escape what markdown
  * resolution would decode or split off, so a name like Grok's `sessions/%2FUsers...` survives.
  */
-export function viewedImageMarkdownSource(path: string): string {
+export function viewedImageMarkdownSource(href: string): string {
+  const path = href.replace(VIEWED_IMAGE_ATTACHMENT, "");
   return /^file:/i.test(path) ? path : path.replace(/[%#?]/g, encodeURIComponent);
 }
 
@@ -1075,6 +1212,15 @@ export function resolveViewedImageAsset(
   },
 ): ViewedImageAsset | null {
   const source = viewedImageMarkdownSource(path);
+  const attachmentId = VIEWED_IMAGE_ATTACHMENT.exec(path)?.[1];
+  if (attachmentId) {
+    const alt = fileBasename(markdownDestinationHostPath(source) ?? source).trim();
+    return {
+      resource: { _tag: "attachment", attachmentId, fileName: alt.slice(0, 255) },
+      alt,
+      srcFragment: "",
+    };
+  }
   const imageSource = classifyMarkdownImageSource(source, input.workspaceRoot ?? ".");
   if (imageSource._tag !== "WorkspaceFile") return null;
   const resolvedFilePath =
@@ -1237,7 +1383,7 @@ function toolGroupActionLabel(action: ToolGroupAction, count: number, resolve: M
         msg`${plural(
           { count },
           {
-            one: part`Searched the web ${{ count }} time`,
+            one: part`Searched the web`,
             other: part`Searched the web ${{ count }} times`,
           },
         )}`,
@@ -1249,7 +1395,7 @@ function toolGroupActionLabel(action: ToolGroupAction, count: number, resolve: M
         msg`${plural(
           { count },
           {
-            one: part`Searched code ${{ count }} time`,
+            one: part`Searched code`,
             other: part`Searched code ${{ count }} times`,
           },
         )}`,
@@ -1341,6 +1487,7 @@ function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction)
       return 0;
     case "other":
     case "update":
+    case "tool-search":
       return 2;
     default:
       return 1;
@@ -1353,6 +1500,19 @@ function summarizedSteps(
 ): ReadonlyArray<WorkLogPresentationEntry> {
   const steps = entries.filter((entry) => entry.itemType !== "approval_request");
   return steps.length > 0 ? steps : entries;
+}
+
+function toolGroupLabel(
+  action: ToolGroupAction,
+  entries: ReadonlyArray<WorkLogPresentationEntry>,
+  resolve: M,
+): string {
+  const pattern = entries.length === 1 ? searchedPattern(entries[0]!) : undefined;
+  return pattern !== undefined &&
+    pattern.length <= SUMMARY_PATTERN_LENGTH &&
+    !pattern.includes("\n")
+    ? resolve(msg`Searched for ${{ pattern }}`)
+    : toolGroupActionLabel(action, toolGroupActionCount(action, entries), resolve);
 }
 
 export function summarizeToolGroup(
@@ -1405,11 +1565,7 @@ export function summarizeToolGroup(
     ...(group.t3Action
       ? summarizeT3ToolCalls(group.t3Action, group.entries.map(t3ToolSummaryCall), resolve)
       : {
-          label: toolGroupActionLabel(
-            group.action,
-            toolGroupActionCount(group.action, group.entries),
-            resolve,
-          ),
+          label: toolGroupLabel(group.action, group.entries, resolve),
           failedCount: group.entries.filter(workEntryDisplayIndicatesToolFailure).length,
         }),
   }));
@@ -1483,7 +1639,8 @@ export function toolGroupSummaryKind(
   )
     return "pull-request";
   const actions = new Set(entries.map(toolGroupAction));
-  if (actions.size !== 1) return "mixed";
+  if (actions.size !== 1)
+    return [...actions].every((action) => EXPLORE_ACTIONS.has(action)) ? "code-search" : "mixed";
   const action = actions.values().next().value!;
   if (action !== "other") return action;
   const fallbackKinds = new Set(

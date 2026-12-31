@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { T } from "gt-react";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 
@@ -29,6 +30,7 @@ export function FaviconStack({ sources, active, className, max = 4 }: FaviconSta
     if (faviconUrl !== null) uniqueSources.push({ domain, faviconUrl });
   }
 
+  const [initial] = useState(() => new Set(uniqueSources.map(({ domain }) => domain)));
   if (uniqueSources.length === 0 && !active) return null;
   if (uniqueSources.length === 0) {
     return (
@@ -59,7 +61,7 @@ export function FaviconStack({ sources, active, className, max = 4 }: FaviconSta
             key={source.domain}
             className="favicon-stack-item"
             data-latest={index === visibleSources.length - 1 ? "true" : undefined}
-            style={{ animationDelay: `${index * 70}ms` }}
+            data-arrival={(active && !initial.has(source.domain)) || undefined}
           >
             <img
               src={source.faviconUrl}

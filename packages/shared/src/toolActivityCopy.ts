@@ -20,6 +20,22 @@ export function dynamicToolTitle(
       return resolve(msg("Computer use"));
     case "run-javascript":
       return resolve(msg("Run JavaScript"));
+    case "task-stop":
+      return resolve(msg("Stopped a background task"));
+    case "task-check":
+      return resolve(msg("Checked a background task"));
+    case "task-list":
+      return resolve(msg("Listed background tasks"));
+    case "task-manage":
+      return resolve(msg("Managed a background task"));
+    case "timer":
+      return title.minutes === undefined
+        ? resolve(msg("Set a timer"))
+        : resolve(msg`Set a timer for ${{ minutes: title.minutes }} min`);
+    case "steps-update":
+      return resolve(msg("Updated to-dos"));
+    case "question":
+      return resolve(msg("Asked a question"));
     case "skill":
       return resolve(msg`Skill: ${{ name: title.name }}`);
   }

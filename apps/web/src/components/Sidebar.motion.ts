@@ -1,20 +1,22 @@
-const motionTiming = { duration: 150, easing: "ease-out" };
-const rowTravel = (height: number) => Math.min(height, 40);
-// Fades clone removed rows and animate clones and entries; intervening layout reads force reflows.
-const MAX_FADED_ROWS_PER_UPDATE = 40;
+import {
+  allowsInteractionMotion,
+  DISCLOSURE_EASING,
+  FEEDBACK_MS,
+  MOTION_MS,
+  MOVE_EASING,
+} from "~/lib/motion";
+
+const motionTiming = { duration: 200, easing: MOVE_EASING };
+const exitTiming = { duration: FEEDBACK_MS, easing: DISCLOSURE_EASING };
+const rowTravel = (height: number) => Math.min(height, 4);
+const MAX_MOVING_ROWS = 8;
 
 type RowPosition = {
   top: number;
   left: number;
   width: number;
   height: number;
-  section: string | undefined;
 };
-
-// Starting or finishing a run can carry a row across the whole list, so it fades out at its old
-// place and in at its new one instead of sliding.
-const crossesWorking = (from: RowPosition, to: RowPosition) =>
-  from.section !== to.section && (from.section === "working" || to.section === "working");
 
 function progress(animation: Animation) {
   return animation.playState === "finished"
@@ -23,12 +25,9 @@ function progress(animation: Animation) {
 }
 
 /** Position the list so all direct children's offsetTop share an origin. */
-export function createSidebarListMotion(parent: HTMLUListElement) {
+export function createSidebarListMotion(parent: HTMLUListElement | HTMLOListElement) {
   let positions: Map<HTMLElement, RowPosition> | null = null;
   let disposed = false;
-  const reducedMotion = parent.ownerDocument.defaultView?.matchMedia(
-    "(prefers-reduced-motion: reduce)",
-  );
   const running = new Map<HTMLElement, { animation: Animation; offset: number }>();
   const entering = new Map<HTMLElement, { animation: Animation; travel: number }>();
   const exiting = new Map<HTMLElement, Animation>();
@@ -84,6 +83,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       for (const attribute of Array.from(element.attributes)) {
         if (
           (attribute.name === "id" && element.namespaceURI !== "http://www.w3.org/2000/svg") ||
+          attribute.name === "data-queued-message-id" ||
           attribute.name === "data-thread-item" ||
           attribute.name === "data-thread-selection-safe" ||
           attribute.name === "data-testid"
@@ -115,7 +115,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         { opacity: entryProgress, transform: "translateY(0px)" },
         { opacity: 0, transform: `translateY(${travel}px)` },
       ],
-      motionTiming,
+      exitTiming,
     );
     exiting.set(clone, animation);
     animation.addEventListener(
@@ -131,6 +131,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
   const cancel = (node: HTMLElement) => {
     running.get(node)?.animation.cancel();
     running.delete(node);
+    delete node.dataset.sidebarCarried;
   };
   const suspend = () => {
     for (const node of running.keys()) cancel(node);
@@ -143,18 +144,40 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     const entry = entering.get(node);
     if (entry) entry.travel = 0;
     if (offset === 0 && !entry) return;
+    // The lower-priority queued message passes behind the promoted one. Its text
+    // and controls must disappear before their baselines cross.
+    const yieldSpace = offset < 0 && node.hasAttribute("data-queued-message-id");
     const animation = node.animate(
-      [{ transform: `translateY(${offset}px)` }, { transform: "translateY(0px)" }],
+      yieldSpace
+        ? [
+            { transform: `translateY(${offset}px)`, opacity: 1 },
+            { opacity: 0, offset: 0.2 },
+            { opacity: 0, offset: 0.8 },
+            { transform: "none", opacity: 1 },
+          ]
+        : [{ transform: `translateY(${offset}px)` }, { transform: "translateY(0px)" }],
       motionTiming,
     );
     running.set(node, { animation, offset });
     animation.addEventListener(
       "finish",
       () => {
-        if (running.get(node)?.animation === animation) running.delete(node);
+        if (running.get(node)?.animation !== animation) return;
+        running.delete(node);
+        delete node.dataset.sidebarCarried;
       },
       { once: true },
     );
+  };
+  /** Rows that pass each other would print over one another. The one that goes furthest is
+   * carried over the rest. */
+  const carry = (moved: ReadonlyMap<HTMLElement, number>) => {
+    const ways = [...moved.values()];
+    if (!ways.some((way) => way > 0) || !ways.some((way) => way < 0)) return;
+    const furthest = Math.max(...ways.map(Math.abs));
+    const carried = [...moved].find(([, way]) => Math.abs(way) === furthest)?.[0];
+    if (carried && !carried.hasAttribute("data-queued-message-id"))
+      carried.dataset.sidebarCarried = "";
   };
 
   return {
@@ -184,31 +207,10 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
               left: node.offsetLeft,
               width: node.offsetWidth,
               height: node.offsetHeight,
-              section: node.dataset.sidebarSection,
             },
           ]),
       );
-      // Rows that fade out and back in instead of moving.
-      const crossed = new Set<HTMLElement>();
-      let fadeCount = 0;
-      if (positions !== null) {
-        for (const [node, position] of positions) {
-          const nextPosition = next.get(node);
-          if (nextPosition !== undefined && crossesWorking(position, nextPosition)) {
-            crossed.add(node);
-          }
-          if ((!nextPosition || crossed.has(node)) && position.height > 0) fadeCount++;
-        }
-        for (const [node, position] of next) {
-          if ((!positions.has(node) || crossed.has(node)) && position.height > 0) fadeCount++;
-        }
-      }
-      const kept = (node: HTMLElement) => next.has(node) && !crossed.has(node);
-      const shouldAnimate =
-        animate &&
-        positions !== null &&
-        !reducedMotion?.matches &&
-        fadeCount <= MAX_FADED_ROWS_PER_UPDATE;
+      const enabled = (animate || released !== null) && allowsInteractionMotion(parent);
       // A removal near the bottom shrinks the list and the browser clamps scrollTop, moving
       // every row on screen; offsets include that shift so those rows slide instead of jump.
       let shift = 0;
@@ -233,23 +235,48 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         }
         return undefined;
       };
+      let shouldAnimate = enabled && animate && positions !== null;
+      if (shouldAnimate || (enabled && released)) {
+        const origin = parent.getBoundingClientRect().top;
+        const viewport = scroller?.getBoundingClientRect();
+        const top = (viewport?.top ?? 0) - origin;
+        const bottom =
+          (viewport?.bottom ?? parent.ownerDocument.documentElement.clientHeight) - origin;
+        const visible = (y: number, height: number) => y < bottom && y + height > top;
+        // Count the whole move before starting any of it, including a drag release.
+        let changes = 0;
+        for (const [node, position] of next) {
+          const previous = positions?.get(node);
+          const previousTop = released ? released.tops.get(node) : previous && previous.top + shift;
+          if (previousTop === position.top || (released && previousTop === undefined)) continue;
+          const from = previousTop === undefined ? undefined : previousTop + remainingOffset(node);
+          if (
+            ++changes > MAX_MOVING_ROWS ||
+            (from !== undefined && !visible(from, previous?.height ?? position.height)) ||
+            !visible(position.top, position.height)
+          ) {
+            shouldAnimate = false;
+            movedDelta.clear();
+            break;
+          }
+          if (from !== undefined) movedDelta.set(node, from - position.top);
+        }
+        if (shouldAnimate && positions) {
+          for (const [node, previous] of positions) {
+            if (next.has(node)) continue;
+            if (++changes > MAX_MOVING_ROWS || !visible(previous.top + shift, previous.height)) {
+              shouldAnimate = false;
+              break;
+            }
+          }
+        }
+      }
       if (!shouldAnimate) clearFades();
       else {
-        for (const [node, position] of next) {
-          const previousTop = crossed.has(node) ? undefined : positions!.get(node)?.top;
-          if (previousTop === undefined || previousTop + shift === position.top) continue;
-          movedDelta.set(node, previousTop + remainingOffset(node) - position.top + shift);
-        }
         for (const [node, position] of positions!) {
-          if (kept(node)) continue;
-          const delta = ridingDelta(oldOrder, oldOrder.indexOf(node), kept);
+          if (next.has(node)) continue;
+          const delta = ridingDelta(oldOrder, oldOrder.indexOf(node), (n) => next.has(n));
           fadeOut(node, position, delta === undefined ? rowTravel(position.height) : -delta, shift);
-        }
-        // The clones above read these animations, so they stop only now.
-        for (const node of crossed) {
-          cancel(node);
-          entering.get(node)?.animation.cancel();
-          entering.delete(node);
         }
       }
       for (const [node, entry] of entering) {
@@ -265,20 +292,19 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         for (const [index, node] of nextOrder.entries()) {
           const position = next.get(node)!;
           const previousTop = positions!.get(node)?.top;
-          if (previousTop === undefined || crossed.has(node)) {
+          if (previousTop === undefined) {
             if (position.height > 0) {
-              const delta = ridingDelta(
-                nextOrder,
-                index,
-                (n) => positions!.has(n) && !crossed.has(n),
-              );
+              const delta = ridingDelta(nextOrder, index, (n) => positions!.has(n));
               const travel = delta === undefined ? -rowTravel(position.height) : delta;
               const animation = node.animate(
                 [
-                  { opacity: 0, transform: `translateY(${travel}px)` },
+                  {
+                    opacity: 0,
+                    transform: `translateY(${travel}px)`,
+                  },
                   { opacity: 1, transform: "translateY(0px)" },
                 ],
-                motionTiming,
+                { duration: MOTION_MS, easing: DISCLOSURE_EASING },
               );
               entering.set(node, { animation, travel });
               animation.addEventListener(
@@ -296,14 +322,11 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
           // transforms.
           if (delta !== undefined) move(node, delta);
         }
+        carry(movedDelta);
       }
       if (released !== null) {
-        if (!reducedMotion?.matches) {
-          for (const [node, position] of next) {
-            const top = released.tops.get(node);
-            if (top !== undefined) move(node, top - position.top);
-          }
-        }
+        for (const [node, delta] of movedDelta) move(node, delta);
+        carry(movedDelta);
         released = null;
       }
       positions = next;

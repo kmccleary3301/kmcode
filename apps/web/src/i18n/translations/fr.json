@@ -31,10 +31,10 @@
   "ece7c59acc26a52f": "Résolution des deltas",
   "72ff7998c0bc5796": "Extraction des fichiers",
   "f999afca00c8768e": "Bloqué",
-  "1c0b60942485e277": [["organization"], " gère les mises à jour de T3 Code."],
-  "3790963245580be2": [
+  "b696940817e6e36a": [["organization"], " gère les mises à jour de KM Code."],
+  "67e385b99770d725": [
     ["organization"],
-    " gère les mises à jour de T3 Code. Seules les versions stables peuvent être installées."
+    " gère les mises à jour de KM Code. Seules les versions stables peuvent être installées."
   ],
   "78f24f0bffc911e5": [["organization"], " limite les fils au mode Supervisé."],
   "3d01047596ba4f86": [
@@ -69,12 +69,12 @@
     ["organization"],
     " n’autorise pas les commandes de disposition des worktrees des projets."
   ],
-  "b13dfb8a465528df": [
+  "163f1a55aba3311b": [
     "Prépare le contexte pendant que l’agent travaille avec ",
     ["providers"],
     ". Pour ",
     ["openCode"],
-    ", les changements prennent effet au prochain démarrage du serveur par T3 Code. Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
+    ", les changements prennent effet au prochain démarrage du serveur par KM Code. Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
   ],
   "5d32a2f2dc3fa825": "Utiliser la valeur par défaut",
   "9166fb07e13f1ba7": "À votre retour",
@@ -83,7 +83,7 @@
   "173fdc5b4643db9d": "Non installé sur cette machine.",
   "844111bf06abda7b": "Nécessite l’accès au Trousseau pour lire ses cookies.",
   "5200d1e06ba2b6af": "Aucune clé de chiffrement dans votre Trousseau. Connectez-vous une fois à ce navigateur, puis réessayez.",
-  "5ca851d41763ed6e": "Accordez à T3 Code l’accès complet au disque dans Réglages Système → Confidentialité et sécurité, puis réessayez.",
+  "6241438af200c597": "Accordez à KM Code l’accès complet au disque dans Réglages Système → Confidentialité et sécurité, puis réessayez.",
   "0014fd338f658c7e": "Quittez d’abord le navigateur pour que sa base de cookies puisse être lue.",
   "a9c9b92f663fa340": "L’import depuis ce navigateur n’est pas possible sur cette plateforme.",
   "d8429a8868b599d8": "Impossible d’accéder au trousseau du système. Vérifiez que le trousseau de votre bureau est lancé et déverrouillé, puis réessayez.",
@@ -237,11 +237,11 @@
   "883d489d2c10e9c0": ["Accepté pour ", ["machine"]],
   "9438f05ee269d191": "Refusé",
   "d507ee6caf81d7fd": "Fermé",
-  "127f416f5b8ac336": "macOS peut inclure la mémoire des agents locaux et de leurs outils dans le total de T3 Code.",
-  "0720c6a62e83b5b4": [
+  "25de32e5351e9817": "macOS peut inclure la mémoire des agents locaux et de leurs outils dans le total de KM Code.",
+  "26848f6d0cf5db59": [
     "Les agents locaux et leurs outils utilisent environ ",
     ["usage"],
-    ". macOS peut inclure cette mémoire dans le total de T3 Code."
+    ". macOS peut inclure cette mémoire dans le total de KM Code."
   ],
   "cd1f04ec5213bc69": ["a fermé ce ticket comme ", ["reason"]],
   "37e7b53aa3d58048": "a fermé ce ticket",
@@ -299,8 +299,8 @@
   "36f90da0385c22bf": ["Connexion à ", ["target"], "…"],
   "a225a064cdcfc41a": [["target"], " n’a pas encore approuvé cet appareil."],
   "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
-  "308d0f4d21435be5": [["target"], " n’est pas en ligne dans T3 Code."],
-  "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage.",
+  "696fec053f03da5e": [["target"], " n’est pas en ligne dans KM Code."],
+  "80b17f1f51ef4450": "Lancez KM Code dessus, puis reconnectez-vous pour associer sans code d’appairage.",
   "3286abe604774ebb": "En attente d’une réponse dans le fil d’origine",
   "c2214771bde36125": "Machine associée",
   "2cf067643b7be5e5": [["target"], " associé"],
@@ -2210,6 +2210,26 @@
       }
     ]
   ],
+  "46b147179b4527d9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Searched tools ", ["count"], " time"],
+        "other": ["Searched tools ", ["count"], " times"]
+      }
+    ]
+  ],
+  "296240180258980e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to search tools ", ["count"], " time"],
+        "other": ["Tried to search tools ", ["count"], " times"]
+      }
+    ]
+  ],
   "555b6cd70adc9a09": [
     [
       "count",
@@ -2942,22 +2962,22 @@
     ["host"],
     "."
   ],
-  "c74f5d4944999841": [
-    "Ce client nécessite un serveur plus récent. Mettez à jour T3 Code sur ",
+  "1011c6ed17bb67d1": [
+    "Ce client nécessite un serveur plus récent. Mettez à jour KM Code sur ",
     ["host"],
     " pour vous connecter."
   ],
   "061db4286660c980": "Cet appareil est hors ligne",
   "7ada273df5553bca": "Cet appareil charge encore sa connexion T3 Connect",
   "bc1e9f13486ec3a5": [["host"], " attend que quelqu’un approuve cet appareil"],
-  "48914c27b7c236c1": [["host"], " utilise une ancienne version de T3 Code"],
+  "e160cd52dd836410": [["host"], " utilise une ancienne version de KM Code"],
   "1264a8595d7f54c0": "L’horloge de cet appareil est décalée",
   "4b3c32488aeb6888": ["La session de cet appareil sur ", ["host"], " a expiré"],
   "4f999b756625e3c9": ["L’accès de cet appareil à ", ["host"], " a été révoqué"],
-  "2c0262f6931c8c4d": ["T3 Code sur ", ["host"], " n’a pas reçu la connexion de cet appareil"],
+  "8c96a76a0d4dc5a1": ["KM Code sur ", ["host"], " n’a pas reçu la connexion de cet appareil"],
   "96b19540d3b0d48b": "T3 Connect a rejeté la preuve de connexion de cet appareil",
-  "133b5b6c6db541b9": [
-    "T3 Code sur ",
+  "81212587b25a7790": [
+    "KM Code sur ",
     ["host"],
     " a rejeté la preuve de connexion de cet appareil"
   ],
@@ -2966,8 +2986,8 @@
   "9cb566bb725d2984": ["Le tunnel de ", ["host"], " est encore en cours de configuration"],
   "57dea97fc7fb406f": ["T3 Connect n’est pas activé sur ", ["host"]],
   "ec84381209552a7a": ["Le tunnel de ", ["host"], " est hors ligne"],
-  "ff7dd3aab2eb7853": ["Le tunnel fonctionne, mais T3 Code sur ", ["host"], " n’a pas répondu"],
-  "d5e292bd317ce0f5": ["T3 Code sur ", ["host"], " a envoyé une réponse inattendue"],
+  "d53f4a603c3c1973": ["Le tunnel fonctionne, mais KM Code sur ", ["host"], " n’a pas répondu"],
+  "f59aad691c9ab8e0": ["KM Code sur ", ["host"], " a envoyé une réponse inattendue"],
   "1eaee247ae41504e": ["L’adresse du tunnel de ", ["host"], " n’a pas pu être résolue"],
   "e10f24b8aaffb6cc": ["La connexion sécurisée au tunnel de ", ["host"], " a échoué"],
   "89afd6fd3f7e1da0": ["Le tunnel de ", ["host"], " a refusé la connexion"],
@@ -2978,16 +2998,16 @@
   "8f820ec6dbabefd2": ["Cet appareil ne parvient pas à joindre le tunnel de ", ["host"]],
   "5ec39810fe974f5c": ["T3 Connect n’a pas pu joindre le tunnel de ", ["host"]],
   "99764ff16fb386f2": ["Cet appareil n’a pas la permission d’accéder à ", ["host"]],
-  "51ae508ed80acee6": ["T3 Code sur ", ["host"], " n’a pas accepté cet appareil"],
-  "0bdc021cb93821d7": ["T3 Code sur ", ["host"], " n’a pas répondu"],
+  "1704a4e6758d517b": ["KM Code sur ", ["host"], " n’a pas accepté cet appareil"],
+  "b3a78d75e5c4e1e9": ["KM Code sur ", ["host"], " n’a pas répondu"],
   "bb54c41bcdcd711b": [
     "Sur ",
     ["host"],
     ", vérifiez Paramètres > Partage et accès ou exécutez `t3 connect status`."
   ],
-  "b3fb340aca1c3cf1": "Connectez cet appareil à Internet. T3 Code se reconnecte tout seul.",
-  "6c121f1343c70355": "Patientez un instant. T3 Code réessaie tout seul.",
-  "50aa3d832d08ed63": "Si l’attente se prolonge, rechargez ou redémarrez T3 Code sur cet appareil.",
+  "f99872d2084d91ee": "Connectez cet appareil à Internet. KM Code se reconnecte tout seul.",
+  "3e7dabf67a5af23b": "Patientez un instant. KM Code réessaie tout seul.",
+  "1de5e7ebf8950ef3": "Si l’attente se prolonge, rechargez ou redémarrez KM Code sur cet appareil.",
   "d8acbd125d2486c5": [
     "Sur un appareil déjà connecté à ",
     ["host"],
@@ -3007,7 +3027,7 @@
     ["host"],
     "."
   ],
-  "2cdb53a074eaf3e2": ["Mettez à jour T3 Code sur ", ["host"], "."],
+  "8ec5b1a06eccd501": ["Mettez à jour KM Code sur ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Activez la date et l’heure automatiques sur cet appareil et sur ",
     ["host"],
@@ -3058,18 +3078,18 @@
     ["host"],
     ", ouvrez Paramètres > Partage et accès et activez T3 Connect."
   ],
-  "5aa542d96a0586e4": "Patientez une minute. T3 Code réessaie tout seul.",
-  "da20a85d67fc4a71": "Patientez quelques minutes. T3 Code réessaie tout seul.",
+  "386216b925309d48": "Patientez une minute. KM Code réessaie tout seul.",
+  "4a99fbdf9128ec88": "Patientez quelques minutes. KM Code réessaie tout seul.",
   "e3f82d69d5f4af68": "Si l’échec persiste, copiez les diagnostics et signalez-le.",
-  "22c061bbf746d551": ["Vérifiez que ", ["host"], " est allumé et que T3 Code y est lancé."],
+  "30f3854094686c18": ["Vérifiez que ", ["host"], " est allumé et que KM Code y est lancé."],
   "39eb7a38b5f05efa": [
     "Un VPN ou un nœud de sortie Tailscale sur ",
     ["host"],
     " peut bloquer le tunnel (port 7844). Désactivez-le ou autorisez le tunnel."
   ],
-  "3819e28f9f4791d8": ["Ouvrez ou redémarrez T3 Code sur ", ["host"], "."],
+  "3892c0633fbb6483": ["Ouvrez ou redémarrez KM Code sur ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Vérifiez que ", ["host"], " est allumé et en ligne."],
-  "66be29976146fa46": "Redémarrez T3 Code sur cet appareil.",
+  "1ce72c0bc368f9d6": "Redémarrez KM Code sur cet appareil.",
   "a06bdd94d9a766d7": [
     "Si l’échec persiste, retirez ",
     ["host"],
@@ -3092,8 +3112,8 @@
     ["host"],
     " qui accorde les permissions nécessaires."
   ],
-  "a424fe10a4cfed9d": [
-    "T3 Code sur ",
+  "b17ffe070e50214d": [
+    "KM Code sur ",
     ["host"],
     " n’a pas accepté la connexion de cet appareil. Réessayez, ou déconnectez-vous de T3 Connect puis reconnectez-vous."
   ],
@@ -3104,11 +3124,11 @@
     ["host"],
     "."
   ],
-  "af6e26f55b8534f4": ["Vérifiez que T3 Code est lancé sur ", ["host"], "."],
+  "b3e103916d68d9ca": ["Vérifiez que KM Code est lancé sur ", ["host"], "."],
   "908211dc25baaa25": "Réessayez. Si l’échec persiste, copiez les diagnostics.",
   "d794ec1b0592d85a": "Cet appareil",
   "febd60fc49e52e52": ["Tunnel de ", ["host"]],
-  "77cf0dd437e97fc8": ["T3 Code sur ", ["host"]],
+  "3d9c9e80e7eff9a3": ["KM Code sur ", ["host"]],
   "19525502f7f9d83d": "Cause",
   "142615b813f083e3": "Statut HTTP",
   "5097e97ca9105f0b": "Tentatives",
@@ -3126,8 +3146,8 @@
     ["connectionId"],
     " ne sont pas disponibles."
   ],
-  "14c3786a3f156c23": [
-    "Cette adresse exécute désormais une autre installation de T3 Code (",
+  "c250880be1c0fd36": [
+    "Cette adresse exécute désormais une autre installation de KM Code (",
     ["actual"],
     ", et non ",
     ["expected"],
@@ -3157,7 +3177,7 @@
     ],
     ")."
   ],
-  "c8b5aa11f271a13f": ["T3 Code sur ", ["host"], " était trop occupé pour répondre."],
+  "808989bc0f442117": ["KM Code sur ", ["host"], " était trop occupé pour répondre."],
   "8abbb805af80b2a5": "Les informations d’appairage ne sont pas valides.",
   "f0d1a3ad1f6a872f": [
     "Cette adresse mène à ",
@@ -3167,7 +3187,7 @@
   "a00650204a67f954": "Seule une adresse trouvée par T3 Connect peut être associée directement.",
   "3706b4712aa54731": "Connectez-vous à cet environnement avant de l’associer directement.",
   "4d46008614db6682": "Connectez-vous à cet environnement via T3 Connect avant de l’associer directement.",
-  "19ec7f443ee94399": "Mettez à jour T3 Code sur cet environnement pour l’associer directement.",
+  "ef5afbe5f0463bd9": "Mettez à jour KM Code sur cet environnement pour l’associer directement.",
   "2f27f3ecb9bf8c15": ["L’environnement n’a pas pu émettre de code d’association : ", ["cause"]],
   "fdf05ae83a79abfe": "Cet environnement n’est plus enregistré.",
   "515cd49a93147b17": "Cet appareil n’a pas pu signer la demande d’association.",
@@ -3175,12 +3195,12 @@
   "9e0bfb0117e752dd": "L’URL de l’environnement n’est pas valide.",
   "78b74c9039fcde9a": "Seuls les environnements bearer enregistrés peuvent être modifiés.",
   "3aebd53b885b54da": "Les identifiants bearer enregistrés ne sont pas disponibles.",
-  "b621c5f18bf15dbe": [
-    "Mettez à jour T3 Code sur ",
+  "882a9c473c43eb6d": [
+    "Mettez à jour KM Code sur ",
     ["host"],
     " manuellement ; il ne peut pas se mettre à jour seul."
   ],
-  "eb5348123c451d7e": [["host"], " n’est pas revenu sur une version compatible de T3 Code."],
+  "9da2a815e49bf182": [["host"], " n’est pas revenu sur une version compatible de KM Code."],
   "967e098b5f1cd486": "Disponible",
   "7ca97056e5a14fad": "Hors ligne",
   "e5178e2feb17b236": "Connexion...",
@@ -3350,7 +3370,7 @@
   "95690dfe04bff138": ["Le relais a rencontré une erreur interne (", ["reason"], ")."],
   "451052f59781a678": "Le relais a expiré avant de terminer la requête (HTTP 504). Réessayez dans quelques minutes. Si l’échec persiste, copiez l’ID de trace lorsque vous le signalez.",
   "cd1b7f7fe4209f60": ["Le relais a renvoyé un HTTP ", ["status"], " inattendu."],
-  "9aaa21da01497d8d": "Hors ligne depuis un moment, son tunnel T3 Connect a donc été supprimé. Lancez T3 Code sur cet ordinateur et mettez-le à jour vers la dernière version pour vous reconnecter.",
+  "7b7130bf215ea9c9": "Hors ligne depuis un moment, son tunnel T3 Connect a donc été supprimé. Lancez KM Code sur cet ordinateur et mettez-le à jour vers la dernière version pour vous reconnecter.",
   "2047a3b7ca77f365": "Impossible de charger la clé de preuve DPoP du relais.",
   "9516251633488486": "Délai dépassé pour l’échange du jeton d’accès DPoP du relais.",
   "1860144bdea16f13": "Délai dépassé pour la liste des environnements du relais.",
@@ -3492,7 +3512,7 @@
   "805d4132c9755233": "Les versions n’ont pas été vérifiées. Reconnectez l’hôte et vérifiez les versions.",
   "ee8f10f9673d9aa2": "Mise à jour en attente. Les outils requis s’installeront automatiquement à leur prochaine utilisation. L’hôte doit avoir accès au réseau ; une installation plus ancienne n’est pas utilisée en secours.",
   "97ecf466ac79272d": "Les outils requis s’installent automatiquement quand ils sont nécessaires. Vérifier les versions n’installe ni ne lance rien.",
-  "6f99299bcc321604": "Le serveur T3 de cet environnement choisit les versions des outils d’appareil pour lui-même et ses hôtes SSH. Mettez à jour ce serveur pour recevoir des versions plus récentes ; mettre à jour uniquement votre navigateur ou l’app mobile ne met pas à jour un serveur distant.",
+  "03d44c0658969503": "Le serveur KM Code de cet environnement choisit les versions des outils d’appareil pour lui-même et ses hôtes SSH. Mettez à jour ce serveur pour recevoir des versions plus récentes ; mettre à jour uniquement votre navigateur ou l’app mobile ne met pas à jour un serveur distant.",
   "eb6ece736b73c30b": "Aucun signataire DPoP n’est disponible pour autoriser la requête vers l’environnement.",
   "1cc3606699b32265": "Impossible de créer la preuve d’autorisation de la requête vers l’environnement.",
   "80f2e896f90df81a": "L’environnement n’est pas connecté.",
@@ -3748,14 +3768,14 @@
   "94e485621988ab44": ["Chemin : ", ["path"]],
   "ff56417bdb195448": ["Environnement : ", ["environment"]],
   "d4c2ae84e841347e": ["Cela retire ", ["count"], " entrées de projet regroupées."],
-  "883dcb0264d65bf1": "Ces fils et tous les fils archivés sont supprimés de T3 Code. Les sessions du fournisseur sont conservées.",
-  "f8991a490732b907": "Tous les fils archivés sont supprimés de T3 Code. Les sessions du fournisseur sont conservées.",
+  "65d53e140939360c": "Ces fils et tous les fils archivés sont supprimés de KM Code. Les sessions du fournisseur sont conservées.",
+  "c91c6bd7393166b6": "Tous les fils archivés sont supprimés de KM Code. Les sessions du fournisseur sont conservées.",
   "bebcd316dae945d9": "Cela retire uniquement les entrées de projet, pas les fichiers sur le disque.",
   "35dbd4fa0d95b57e": "Les autres entrées de ce projet regroupé ne sont pas affectées.",
   "0e54bead1984a4c7": "Cette action est irréversible.",
   "dfed99393c514126": "Cette session d’environnement a expiré. Actualisez la page ou appairez cet appareil à nouveau.",
   "e86e515f1ecc08b7": "Cette session d’environnement a été révoquée. Appairez cet appareil à nouveau pour rétablir l’accès.",
-  "fc2ffe5f298d89fa": "Cette session d’environnement n’est plus valide (invalid_credential). Actualisez la page ou quittez et rouvrez T3 Code.",
+  "3b5271ce6d12d583": "Cette session d’environnement n’est plus valide (invalid_credential). Actualisez la page ou quittez et rouvrez KM Code.",
   "f35ed412353e4761": "L’environnement n’a pas répondu à la requête de PR.",
   "fbd8f6c6e68baa18": "L’environnement a été supprimé.",
   "d08ccb18ce9f350f": "La connexion HTTP de l’environnement n’est pas prête.",
@@ -4011,7 +4031,7 @@
   "86fd5e56fce46f08": "Hook configuré",
   "983f531acc51c3c2": "Pourquoi cette question ?",
   "2f74dfe54d8347e3": "L’accès complet ignore les approbations, mais une règle « ask » dans les paramètres de l’agent correspond à cette action ; il demande donc quand même. Supprimez ou restreignez cette règle pour ne plus voir ces demandes.",
-  "ec72bcb7a2beb08b": "L’accès complet ignore les approbations, mais l’agent s’arrête quand même pour quelques contrôles de sécurité qui lui sont propres et qu’aucun paramètre ne peut ignorer, comme une suppression dont il ne peut pas vérifier le chemin. T3 Code ne peut pas les désactiver ; vérifiez donc la demande et approuvez-la si elle correspond à ce que vous attendez.",
+  "63c29bc80186f0e7": "L’accès complet ignore les approbations, mais l’agent s’arrête quand même pour quelques contrôles de sécurité qui lui sont propres et qu’aucun paramètre ne peut ignorer, comme une suppression dont il ne peut pas vérifier le chemin. KM Code ne peut pas les désactiver ; vérifiez donc la demande et approuvez-la si elle correspond à ce que vous attendez.",
   "1c7d050a23500052": [
     [
       "count",
@@ -4253,6 +4273,15 @@
   "08a665e9d68c0120": "Impossible de se connecter à la transcription en direct.",
   "e5dd1bc7e06d05c5": "Impossible d’envoyer l’audio du microphone.",
   "2aa7bc5b038bc9b2": "Impossible de terminer la transcription en direct.",
+  "441f63444a413e43": "Exécuter une commande",
+  "d366a58177edda24": "Modifier un fichier",
+  "9c4d031715e45d4d": "Lire un fichier",
+  "4946f0b5b099a18b": "Accorder une autorisation à une app",
+  "bc19acf16bc1916c": "Demande d'accès d'une app",
+  "06499c0973b6f2e6": ["Exécuter ", ["language"]],
+  "ea3b59cb49d5d053": "Écrire un fichier",
+  "ac241207e63320f4": "Modifier un fichier",
+  "a37aa784e179f6e6": ["Utiliser ", ["tool"]],
   "35bce3e0c031e2f9": "Échec du compactage du contexte",
   "e6f8df86f9a695b1": "Compactage du contexte arrêté",
   "9993eae2878cea04": "Compactage du contexte",
@@ -4268,14 +4297,12 @@
   "0745ea74f03145e2": "Searched",
   "ea574da92ebcba02": "Searching the web for",
   "6d07faf247417c31": "Searched the web for",
-  "f5e042679c75b2ef": "Finding",
-  "21cedf89de93448e": "Found",
+  "861ac98be08b1de8": "Looking for",
+  "d5718a1b93c6b0d9": "Looked for",
   "f88b7cfde6563aae": "Listing",
   "af8bb0ed271cc3bf": "Listed",
   "8e87a705b94895b2": "En cours",
   "655a9b2155c83a1f": "Ran",
-  "701ef5afd818caf7": "Evaluating",
-  "4b2dd6c4829667e5": "Evaluated",
   "c4aa9146e51406fa": "Updating plan",
   "ef98ad961fd57035": "Updated plan",
   "f1634da646f6c2b0": "Waiting for",
@@ -4286,6 +4313,17 @@
   "283cc977193dc945": "Browsed",
   "4125a3ad55d1b013": "Fetching",
   "541664c4b6951120": "Fetched",
+  "d2f1f49377d898f6": "Viewing",
+  "fa327bfae95210d9": "Viewed",
+  "93222917228e794b": "Planning",
+  "a9aa3cec035efa0b": "Planned",
+  "70911945d26264a6": "Adding to plan",
+  "96dde0cad1a154eb": "Added to plan",
+  "d9e1765307098ba6": "Started",
+  "66fb853d9a4889c7": "Checking off",
+  "b798de4fa5ec1143": "Checked off",
+  "e682c151a657654e": "Dropping",
+  "15a77cf7f2e0dd2b": "Dropped",
   "41dd939fd452631b": ["Running ", ["name"]],
   "e34f1e2c16b5711c": ["Ran ", ["name"]],
   "8e1289daf71cb3a1": [
@@ -4324,8 +4362,11 @@
   "8f402ebc41a46bea": "files",
   "dbdb82c640c38d87": "code",
   "3be74a43370d5b9b": "plan",
+  "2e48e2d0c1a93b42": "the work",
   "0715044669d02061": "background jobs",
   "27e5b4084d300af6": "task",
+  "19aa95dd336926e0": "Delegating to",
+  "a3d7707e0d4faf5b": "Delegated to",
   "6e4eada167f0d943": "the web",
   "5adf4a9b90f2f182": ["A travaillé pendant ", ["duration"]],
   "29b81a372276b911": "A travaillé",
@@ -4385,23 +4426,23 @@
       }
     ]
   ],
-  "77c48c3c35e9fdd6": [
+  "5301c5ee83e21b8f": [
     [
       "count",
       "plural",
       {
-        "one": ["Recherche web effectuée ", ["count"], " fois"],
+        "one": "Recherche web effectuée",
         "other": ["Recherche web effectuée ", ["count"], " fois"]
       }
     ]
   ],
   "87c10abe82b4aaef": "Fichiers recherchés",
-  "7701f3e9568afec7": [
+  "fdd5e278bb421e80": [
     [
       "count",
       "plural",
       {
-        "one": ["Recherche dans le code effectuée ", ["count"], " fois"],
+        "one": "Recherche dans le code effectuée",
         "other": ["Recherche dans le code effectuée ", ["count"], " fois"]
       }
     ]
@@ -4428,6 +4469,7 @@
   ],
   "55be5bf2ac6ed38e": [["first"], " et ", ["second"]],
   "b3b574a4fc90cc14": [["items"], " et ", ["last"]],
+  "aef6f4c9d1f9ac52": ["Recherche de ", ["pattern"]],
   "645318050ff9cf71": "Réflexion",
   "fa44b4c161a9e427": ["Réflexion (×", ["count"], ")"],
   "db156f54150910d9": [
@@ -4885,87 +4927,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "d887ddb62862767b": [
     [
       "status",
       "select",
       {
-        "completed": "Fils T3 créés",
-        "declined": "Refus de créer des fils T3",
-        "failed": "Impossible de créer des fils T3",
-        "inProgress": "Création de fils T3",
-        "other": "Création de fils T3",
-        "stopped": "Arrêt de la création de fils T3"
+        "completed": "Fils créés",
+        "declined": "Refus de créer des fils",
+        "failed": "Impossible de créer des fils",
+        "inProgress": "Création de fils",
+        "other": "Création de fils",
+        "stopped": "Arrêt de la création de fils"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "5f13da8eda542ea7": [
     [
       "status",
       "select",
       {
-        "completed": "Fil T3 démarré",
-        "declined": "Refus de démarrer un fil T3",
-        "failed": "Impossible de démarrer un fil T3",
-        "inProgress": "Démarrage d’un fil T3",
-        "other": "Démarrage d’un fil T3",
-        "stopped": "Arrêt du démarrage d’un fil T3"
+        "completed": "Fil démarré",
+        "declined": "Refus de démarrer un fil",
+        "failed": "Impossible de démarrer un fil",
+        "inProgress": "Démarrage d’un fil",
+        "other": "Démarrage d’un fil",
+        "stopped": "Arrêt du démarrage d’un fil"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "9f9fa34752e49eff": [
     [
       "status",
       "select",
       {
-        "completed": "Fils T3 listés",
-        "declined": "Refus de lister les fils T3",
-        "failed": "Impossible de lister les fils T3",
-        "inProgress": "Liste des fils T3",
-        "other": "Liste des fils T3",
-        "stopped": "Arrêt de la liste des fils T3"
+        "completed": "Fils listés",
+        "declined": "Refus de lister les fils",
+        "failed": "Impossible de lister les fils",
+        "inProgress": "Liste des fils",
+        "other": "Liste des fils",
+        "stopped": "Arrêt de la liste des fils"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "fec60f2fc696f742": [
     [
       "status",
       "select",
       {
-        "completed": "Fil T3 lu",
-        "declined": "Refus de lire un fil T3",
-        "failed": "Impossible de lire un fil T3",
-        "inProgress": "Lecture d’un fil T3",
-        "other": "Lecture d’un fil T3",
-        "stopped": "Arrêt de la lecture d’un fil T3"
+        "completed": "Fil lu",
+        "declined": "Refus de lire un fil",
+        "failed": "Impossible de lire un fil",
+        "inProgress": "Lecture d’un fil",
+        "other": "Lecture d’un fil",
+        "stopped": "Arrêt de la lecture d’un fil"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "87d8ec21ec5fccac": [
     [
       "status",
       "select",
       {
-        "completed": "Envoyé vers un fil T3",
-        "declined": "Refus d’envoyer vers un fil T3",
-        "failed": "Impossible d’envoyer vers un fil T3",
-        "inProgress": "Envoi vers un fil T3",
-        "other": "Envoi vers un fil T3",
-        "stopped": "Arrêt de l’envoi vers un fil T3"
+        "completed": "Envoyé vers un fil",
+        "declined": "Refus d’envoyer vers un fil",
+        "failed": "Impossible d’envoyer vers un fil",
+        "inProgress": "Envoi vers un fil",
+        "other": "Envoi vers un fil",
+        "stopped": "Arrêt de l’envoi vers un fil"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "9b6391627c3c0751": [
     [
       "status",
       "select",
       {
-        "completed": "Fil T3 attendu",
-        "declined": "Refus d’attendre un fil T3",
-        "failed": "Impossible d’attendre un fil T3",
-        "inProgress": "Attente d’un fil T3",
-        "other": "Attente d’un fil T3",
-        "stopped": "Arrêt de l’attente d’un fil T3"
+        "completed": "Fil attendu",
+        "declined": "Refus d’attendre un fil",
+        "failed": "Impossible d’attendre un fil",
+        "inProgress": "Attente d’un fil",
+        "other": "Attente d’un fil",
+        "stopped": "Arrêt de l’attente d’un fil"
       }
     ]
   ],
@@ -4997,17 +5039,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "d08b92814779d800": [
     [
       "status",
       "select",
       {
-        "completed": "Interruption d’un fil T3 demandée",
-        "declined": "Refus d’interrompre un fil T3",
-        "failed": "Impossible d’interrompre un fil T3",
-        "inProgress": "Interruption d’un fil T3",
-        "other": "Interruption d’un fil T3",
-        "stopped": "Arrêt de l’interruption d’un fil T3"
+        "completed": "Interruption d’un fil demandée",
+        "declined": "Refus d’interrompre un fil",
+        "failed": "Impossible d’interrompre un fil",
+        "inProgress": "Interruption d’un fil",
+        "other": "Interruption d’un fil",
+        "stopped": "Arrêt de l’interruption d’un fil"
       }
     ]
   ],
@@ -5655,17 +5697,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "af08267c163559f1": [
     [
       "status",
       "select",
       {
-        "completed": "Métadonnées du fil T3 mises à jour",
-        "declined": "Refus de mettre à jour les métadonnées d’un fil T3",
-        "failed": "Impossible de mettre à jour les métadonnées d’un fil T3",
-        "inProgress": "Mise à jour des métadonnées d’un fil T3",
-        "other": "Mise à jour des métadonnées d’un fil T3",
-        "stopped": "Arrêt de la mise à jour des métadonnées d’un fil T3"
+        "completed": "Métadonnées du fil mises à jour",
+        "declined": "Refus de mettre à jour les métadonnées d’un fil",
+        "failed": "Impossible de mettre à jour les métadonnées d’un fil",
+        "inProgress": "Mise à jour des métadonnées d’un fil",
+        "other": "Mise à jour des métadonnées d’un fil",
+        "stopped": "Arrêt de la mise à jour des métadonnées d’un fil"
       }
     ]
   ],
@@ -6033,6 +6075,20 @@
       }
     ]
   ],
+  "bfe3f4b8cbc8e4ef": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Searched tools",
+        "declined": "Declined to search tools",
+        "failed": "Failed to search tools",
+        "inProgress": "Searching tools",
+        "other": "Searching tools",
+        "stopped": "Stopped searching tools"
+      }
+    ]
+  ],
   "946012c2d263ccd3": "Réflexion",
   "e9425ec49c42b470": "Réflexion",
   "547f96861c267f10": "Fichier lu",
@@ -6158,15 +6214,15 @@
   "b6696b946a92478c": [["name"], " (configuration, à la clôture)"],
   "28876a1af0f91aaf": [["name"], " (configuration)"],
   "88cabe9d3d76aa3c": [["name"], " (à la clôture)"],
-  "1d532ae8b2574e59": [
+  "dd9cf673af74fbda": [
     "Ce prompt dépasse ",
     ["maxLength"],
-    " caractères, T3 Code ne l’a donc pas ouvert."
+    " caractères, KM Code ne l’a donc pas ouvert."
   ],
-  "6c259b0d84925fb1": "Ce prompt ne contenait que des caractères masqués, il est peut-être malveillant. T3 Code ne l’a pas ouvert.",
-  "5ce2e1997e265e92": "Ce lien désigne une pull request que T3 Code ne peut pas lire.",
+  "9ddb013594c52085": "Ce prompt ne contenait que des caractères masqués, il est peut-être malveillant. KM Code ne l’a pas ouvert.",
+  "10085cd32cabe834": "Ce lien désigne une pull request que KM Code ne peut pas lire.",
   "7e2a2a42f64ae9aa": "Ce lien ne contient aucun prompt.",
-  "a1c2c8fb58478ef7": "Ce lien désigne un dépôt que T3 Code ne peut pas lire.",
+  "a0c05671208e093d": "Ce lien désigne un dépôt que KM Code ne peut pas lire.",
   "f6dd82054d2c8b75": [
     "Une fois l’enregistrement arrêté, ",
     ["environment"],
@@ -6215,15 +6271,15 @@
   "40c8e225eed10ca7": "Mettre à jour une tâche planifiée",
   "0e50139ae52e8574": "Supprimer une tâche planifiée",
   "426e688beafeafb5": "Demander un secret",
-  "65c6ae1b8c479bd9": "Créer des fils T3",
-  "0bf893cf81f4d690": "Démarrer un fil T3",
-  "991645bf3b64de7e": "Lister les fils T3",
-  "fd3ad10da61be23e": "Lire un fil T3",
-  "a4ec28193a956093": "Envoyer vers un fil T3",
-  "aff5dac41c1f2c66": "Attendre un fil T3",
+  "23335ef221ff6421": "Créer des fils",
+  "263ab8779a823d5a": "Démarrer un fil",
+  "c86921c6af96297a": "Lister les fils",
+  "847dd314b32bb1d8": "Lire un fil",
+  "5593e14419312e8a": "Envoyer vers un fil",
+  "d8d7655113d294a6": "Attendre un fil",
   "6c0f36e93d8e8707": "Arrêter un workflow",
   "ad9eee7524568002": "Mettre à jour les attentes en arrière-plan",
-  "19b48fcc52328f1a": "Interrompre un fil T3",
+  "df75fea5b068f22c": "Interrompre un fil",
   "c2df5bdda884d8bc": "Transférer le fil vers un worktree git",
   "d27ed5407327d529": "Récupérer le statut du worktree du fil",
   "fc504215ae399b8d": "Récupérer le statut du navigateur d’aperçu",
@@ -6270,7 +6326,7 @@
   "b8f026420851a65e": "Rechercher dans le contenu des fils",
   "5f92fd5ae0997594": "Lire les transferts de fil",
   "51dba0dc3fafe4af": "Organiser un fil",
-  "aabc7679b1936396": "Mettre à jour les métadonnées d’un fil T3",
+  "9a10773794884add": "Mettre à jour les métadonnées d’un fil",
   "bfe15d7f26aa7012": "Lister les branches de l’espace de travail",
   "509b376752a0aaac": "Lister les onglets d’aperçu",
   "289a225a6b746ff3": "Fermer un onglet d’aperçu",
@@ -6304,6 +6360,7 @@
   "fc6e6959207d8cf5": "Preview an Aperture widget",
   "158e9ca9b8a7944c": "Render an Aperture widget",
   "badd5d18a9ce67c5": "Envoyer un message",
+  "bfaef42cc1be5510": "Search tools",
   "0a88f7770070aeed": ["Terminal ", ["number"]],
   "c6fd2848c9e031cd": ["L’entrée de licence ", ["number"], " n’est pas un objet."],
   "2b05c9878fcc5d2a": ["L’entrée de licence ", ["number"], " a une forme non valide."],
@@ -6322,6 +6379,14 @@
   "fa3ff3772d3cb1ba": "Fil sur une autre machine",
   "2a69e5a7c987613a": "Contrôle de l’ordinateur",
   "cade4b3919fbf44c": "Exécuter du JavaScript",
+  "cdc8bd72e48f5923": "Stopped a background task",
+  "02084efa2f5da93c": "Checked a background task",
+  "24a1daf806dac54a": "Listed background tasks",
+  "5b5781c8cf9700e5": "Managed a background task",
+  "2fb37866788d6834": "Set a timer",
+  "e376d2a24eadb348": ["Set a timer for ", ["minutes"], " min"],
+  "caacd4c40af8bf38": "Updated to-dos",
+  "1dbeaaf112606a13": "Asked a question",
   "406c5498b85143cb": ["Skill : ", ["name"]],
   "0a8819ea096ec814": ["Recherche de ", ["query"], " dans ", ["target"]],
   "e7b09b2e4c6c3bf5": ["Recherche des fichiers ", ["glob"], " dans ", ["target"]],
@@ -7122,7 +7187,7 @@
   "7ad1ff3a368cfe88": "Nouveau fil dans...",
   "571ffaa4bc0b1432": "Nouveau fil sans projet",
   "9a9813c9ac981d18": "Trier un ticket",
-  "e11e974339bb75ad": "Un agent examine un problème de T3 Code et vous aide à ouvrir un ticket",
+  "e72c3eebfe6e270b": "Un agent examine un problème de KM Code et vous aide à ouvrir un ticket",
   "cfbdf75fdb0c8102": "Frontend personnalisé",
   "3fe91fa543770231": "Configurer…",
   "a348c948219c6dbf": "Restaurer le frontend intégré",
@@ -7145,7 +7210,7 @@
   "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
   "62b66356b58cb841": "Ouvrir les pull requests",
   "6e63446be265174c": "Ouvrir les tickets",
-  "c239ef746faef305": "Utiliser T3 Code dans une autre app (MCP)",
+  "6eabb1f94dfc1b4d": "Utiliser KM Code dans une autre app (MCP)",
   "c4a57796810f295b": "Ouvrir les workflows",
   "cb786d50180baabf": "Ouvrir l’utilisation",
   "43bf8f748f083289": "Activer la zone de travail suivante",
@@ -7459,7 +7524,7 @@
   "2c7dd1701c1e4878": "Le fournisseur a enregistré le contenu du fichier sans diff.",
   "7af7238975f15a8f": "Chargement du code...",
   "0b9f7b7a24d4faf3": ["Machine, ", ["label"]],
-  "6d1ddb14a32cd331": "Environnement T3 Code",
+  "a1520b3774c08b14": "Environnement KM Code",
   "6f06b922ea9c03e7": "Machine absente de cette app",
   "ad68fc61081a248e": "VM cloud",
   "4d1054ac404cc03d": "Linux/WSL",
@@ -7797,9 +7862,9 @@
   "809d74fd98dd8b0f": "Basculer sur une branche de fonctionnalité et continuer",
   "cfb1a85746fe42a4": "Ajout de l’étoile…",
   "567b7f461cf778d0": "Merci pour l’étoile !",
-  "db949852ac5b4c41": "Ça aide vraiment T3 Code à grandir.",
+  "f52b0facaeb68f05": "Ça aide vraiment KM Code à grandir.",
   "3c5be802ccc64b05": "Ouvrir GitHub",
-  "dd3a8796f47ecdb8": "Vous aimez T3 Code ?",
+  "bbdc03768ba8c54d": "Vous aimez KM Code ?",
   "99020a2649fd8ba8": "Donnez-nous une étoile sur GitHub pour nous le faire savoir !",
   "0bd1b8f50cb4b363": "Mettre une étoile sur GitHub",
   "a9c009ddc444e832": "Ignorer",
@@ -7807,7 +7872,7 @@
   "ae659281075cedc6": "Aucun ordinateur connecté",
   "3ad17519c118edf8": "Rallumez-le ou connectez un autre ordinateur.",
   "1fa714c0c7855545": "Vos agents tournent sur votre ordinateur.",
-  "5ba39b13f1bfe4f5": "Vos agents tournent sur votre ordinateur. Lancez d’abord T3 Code dessus.",
+  "9613fc746f2d1f91": "Vos agents tournent sur votre ordinateur. Lancez d’abord KM Code dessus.",
   "0e2f68b7c6915c72": "Ouvrir Environnements",
   "6b4bbecf3df324fa": "Réessayer la connexion",
   "83be7aade7ff6360": "Connecté",
@@ -8749,6 +8814,7 @@
   "d1f5354a78226035": "Ce fil est dans sa propre fenêtre",
   "8f854df0cff4fba4": "Ramener ici",
   "42b160509203f90d": "Afficher la fenêtre",
+  "165b1e80e7911320": "Opening…",
   "f3de0e2fedbaace6": "Impossible de charger ce fil",
   "70bdebaa3d291d3b": "Fil indisponible",
   "a351ebbdcf1a3f7a": "Ce fil se trouve dans un environnement auquel cette app n’est pas connectée.",
@@ -9454,13 +9520,13 @@
     ["label"],
     ", une autre machine. Ajoutez-la plutôt comme environnement à part entière."
   ],
-  "5931f5f876e1383d": [
+  "5da757d5735eeb4d": [
     ["label"],
-    " exécute T3 Code ",
+    " exécute KM Code ",
     ["serverVersion"],
     ", mais cette app desktop est en ",
     ["appVersion"],
-    ", et ce serveur n’a pas pu accepter l’appairage. Redémarrez le serveur T3 sur ",
+    ", et ce serveur n’a pas pu accepter l’appairage. Redémarrez le serveur KM Code sur ",
     ["label"],
     " pour qu’il exécute ",
     ["appVersion"],
@@ -9514,6 +9580,7 @@
   "95f022c48452dc26": "Erreur de suppression IndexedDB inconnue",
   "209af684ae725118": "Erreur de curseur IndexedDB inconnue",
   "3d972ff4e82a7a4a": "Le stockage sécurisé de l’app desktop n’est pas disponible dans ce contexte système.",
+  "80afd51ecfdcce2f": ["Never ran ", ["tool"]],
   "fc37d0dc21caa8aa": [
     [
       "count",
@@ -9643,7 +9710,7 @@
     ["error"],
     " Il apparaîtra dans la barre latérale une fois ce client synchronisé."
   ],
-  "d2c9a067a5175e4c": "T3 Code n’a pas pu ajouter le projet.",
+  "ed0da519f5be9431": "KM Code n’a pas pu ajouter le projet.",
   "fb68ae7ea4686b5e": "Connectez l’environnement sélectionné et réessayez.",
   "12c17fc60b42a941": ["Connectez ", ["environment"], " et réessayez."],
   "03a98c96b3759e56": [["title"], " sur l’environnement actuel"],
@@ -9686,7 +9753,7 @@
     ["command"],
     " dans un terminal sur cette machine."
   ],
-  "540d71acaee1e158": "T3 Code n’a pas pu ouvrir de nouveau fil.",
+  "5d726bccf7b08383": "KM Code n’a pas pu ouvrir de nouveau fil.",
   "6e01e12de3f3f856": "Cette machine ne peut pas démarrer de fils sans projet.",
   "2154e532c4f5d9e7": "Lancement du tri…",
   "e596ad8f305bdce1": "Live view paused (too much data)",
@@ -10009,8 +10076,11 @@
     },
     " pour modifier ses paramètres."
   ],
+  "54f59582f641cbaf": "Tickets",
+  "3e68dc9ebf575f54": "Pull requests",
+  "2d6107cb78382d08": "Workflows",
   "886648d451e3a22e": "L’aperçu est réservé à l’app desktop",
-  "5941315e5a7107f4": "Ouvrez T3 Code dans l’app desktop pour utiliser l’aperçu intégré.",
+  "d13e69f7490fa083": "Ouvrez KM Code dans l’app desktop pour utiliser l’aperçu intégré.",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -10185,8 +10255,8 @@
   ],
   "c54cc9c75db9dc58": "N’approuvez qu’une connexion que vous venez de lancer.",
   "e9f4b93c4ec30453": "Code de connexion",
-  "33194f3e1b80f838": [
-    "Obtenez-en un via Utiliser T3 Code dans une autre app (MCP), Paramètres → Partage et accès, ou",
+  "48b49a142b475be6": [
+    "Obtenez-en un via Utiliser KM Code dans une autre app (MCP), Paramètres → Partage et accès, ou",
     " ",
     {
       "t": "code",
@@ -10280,6 +10350,40 @@
   "da538f16f19de0d3": "Chargement…",
   "b42abef133daf48c": "Impossible de changer le projet Aperture",
   "0fce5650b0ec1fad": "Aperture",
+  "c9abb1f1d73b02f5": "Approbation de commande",
+  "7b3d8a0f4282aa0f": "Commande",
+  "477d148a74f0ac47": "Approbation de modification de fichier",
+  "869abeccaab20e89": "Approbation de lecture de fichier",
+  "4c02201b4a55b4e9": "Fichier à lire",
+  "aeb4576691e3b4e5": "Approbation d’autorisation d’app",
+  "77dfbefcf82a7a2e": "Demande d’autorisation",
+  "d59f43c16eeb635a": "Approbation d’accès d’app",
+  "5e2eb34bf839f05f": "S'exécute dans",
+  "a1aa5adb2216d8b8": ["Approbation de ", ["title"]],
+  "0eff15cf2a20ad82": "L'agent n'a envoyé aucun détail.",
+  "ad648f6162e768af": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["omitted"], " caractère de plus n'est pas affiché."],
+        "other": [["omitted"], " caractères de plus ne sont pas affichés."]
+      }
+    ]
+  ],
+  "91458fcd6bee4fe5": "Le processus du fournisseur n'existe plus. Interrompez ou relancez le fil enfant pour répondre.",
+  "4ef72bb00af44e73": "Provider process is gone. Interrupt or restart the run to respond.",
+  "a1cfd61f9279bc94": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Afficher ", ["count"], " ligne"],
+        "other": ["Afficher les ", ["count"], " lignes"]
+      }
+    ]
+  ],
+  "74f2a3cac928b01b": "Tout afficher",
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -10291,8 +10395,6 @@
     ],
     " Le texte se termine par :"
   ],
-  "011b1ef726fa9928": "Faites défiler chaque partie pour la lire en entier.",
-  "6c6e16b9488f8b91": "Faites défiler pour tout lire.",
   "66d7c8b47243bc61": ["Aller à la réponse citée : ", ["label"]],
   "68022c0f55362724": ["Aller à la réponse à laquelle ceci répond : ", ["label"]],
   "f0dee97ffafeeb7d": ["Voir le texte cité de l’assistant : ", ["label"]],
@@ -10466,16 +10568,8 @@
   "cf29d70fe35f9529": "Annuler aussi les dépôts",
   "95021203628e2378": "Annuler aussi les fichiers",
   "c1c9ebabaa960f8c": "Revenir en arrière en gardant les modifications",
-  "a1aa5adb2216d8b8": ["Approbation de ", ["title"]],
+  "2133a2fe84df0e25": "Approbation suivante",
   "a78c8455ab1af621": "Échec de l’envoi de la décision d’approbation.",
-  "3c3c80c2618f768d": [
-    "Approbation requise par ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "1b1131295f62c44c": "Le processus du fournisseur n’existe plus. Interrompez ou redémarrez le fil enfant pour répondre.",
   "9aea90dd2673afd1": "Redimensionner la sortie de la commande",
   "410ca2b79a82f31f": [
     "Impossible de charger la sortie : ",
@@ -10583,16 +10677,6 @@
   "bf587ec07350b1ba": "Toujours autoriser pour cette session",
   "a33947f17a81a235": "Approuver",
   "a8175464e9a87042": "Plus d’options d’approbation",
-  "d59f43c16eeb635a": "Approbation d’accès d’app",
-  "c9abb1f1d73b02f5": "Approbation de commande",
-  "869abeccaab20e89": "Approbation de lecture de fichier",
-  "aeb4576691e3b4e5": "Approbation d’autorisation d’app",
-  "477d148a74f0ac47": "Approbation de modification de fichier",
-  "bc19acf16bc1916c": "Demande d’accès d’app",
-  "23cc5aaa9124554a": "Commande",
-  "4c02201b4a55b4e9": "Fichier à lire",
-  "77dfbefcf82a7a2e": "Demande d’autorisation",
-  "4ef72bb00af44e73": "Provider process is gone. Interrupt or restart the run to respond.",
   "6c11f1262e9345cf": "Afficher la question et ses options",
   "8d81f55316b149aa": "Masquer la question et ses options",
   "2b5e43938bc6c7cf": "Ignorer la question sans répondre",
@@ -10730,14 +10814,13 @@
   ],
   "13f879148d39d7d0": "Stop was requested, but this background run did not stop.",
   "de4efeb7a1405037": "Force stop unresponsive background run",
-  "548f9ef2f47dfee8": [["completed"], " of ", ["total"], " to-do"],
-  "af8736ed175f3ba2": [["completed"], " of ", ["total"], " to-dos"],
   "1638db9afdd67936": "No active task",
   "df644aae480720ae": ["Current task: ", ["task"]],
   "e7a909e0996fee39": ["To-dos: ", ["progress"], ". ", ["current"], ". Show list"],
   "5c13a6473cc480c7": "Active to-dos",
   "e0ba9b3e62d674e1": ["Goal status: ", ["title"], ". ", ["objective"], ". Show controls"],
   "c900a4b6637e9fe6": "Goal details and controls",
+  "23cc5aaa9124554a": "Commande",
   "3cbac41eddac50a5": "Moniteur",
   "fd0846abdd8a6241": "Background job",
   "ee267b92262e525f": [["count"], " tasks"],
@@ -10749,9 +10832,8 @@
   "b9a547b1936fb658": "Forcer l’arrêt",
   "814e279cb2aa2ff7": "To-dos",
   "07d9c8bd8ee015c0": "New goal",
-  "5fd3e9d8430ef53c": "Queued",
-  "a1f1a7b8e7f56166": ["Waiting on ", ["name"]],
-  "c6a2cc913112afc5": ["Waiting on ", ["count"], " agents"],
+  "ccc24432aaa3dde6": [["name"], " running"],
+  "60e26a9ce8164bae": [["count"], " agents running"],
   "98a35b2c8d1942a0": "Could not stop work",
   "359e12d215e24940": "Could not stop all work",
   "d7d74ac6a9f96f6a": "Arrêter",
@@ -10796,6 +10878,8 @@
   "a04302f7b098bd15": "Total processed",
   "d57eef71f53204b9": "Coût",
   "a68d5d74846411f7": "Compact context",
+  "548f9ef2f47dfee8": [["completed"], " of ", ["total"], " to-do"],
+  "af8736ed175f3ba2": [["completed"], " of ", ["total"], " to-dos"],
   "85a31e8954fde454": [
     {
       "i": 1,
@@ -10807,6 +10891,20 @@
       "v": "v"
     },
     " To-dos Completed"
+  ],
+  "b41f34994e04c845": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " earlier"
+  ],
+  "bd3386b20bcef1b8": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " more"
   ],
   "348af08b0abfeedd": "Ajouter un projet",
   "29bfe097d485e251": "KM Code Mascot",
@@ -10910,11 +11008,15 @@
   "8d565e4ae2a09706": "Lier et déplacer",
   "21d0ab2cb7685f9c": "Pas maintenant",
   "7a8be2a02eeeb420": ["Aperçu agrandi de ", ["title"]],
+  "4cd54eae0d90d79a": "Disable enhanced styling",
+  "15b913325a00c435": "Enable enhanced styling",
   "d14a69aabac45068": "Zoom arrière",
   "f4dee37d2c7da429": "Réinitialiser le zoom",
   "ed87d2a3b152b0c5": "Zoom avant",
   "5ccfc760cd68a2d6": "Ouvrir en plein écran",
   "2fe2e8bfed08e676": "Page indisponible",
+  "0431698b6d32fb4f": "Disable enhanced styling",
+  "48c91b5b03d64143": "Enable enhanced styling",
   "f66c9318201502e0": "Ouvrir en plein écran",
   "4488906ebf9bef95": [
     "Impossible de charger ",
@@ -11102,14 +11204,14 @@
       "v": "v"
     }
   ],
-  "6a8ce5846e51d3bd": ["Désactiver ", ["server"], " pour les agents dans T3 Code"],
+  "6e5d0209101545e8": ["Désactiver ", ["server"], " pour les agents dans KM Code"],
   "44217ed844aab32e": ["Ne plus demander de se connecter à ", ["server"]],
   "247271111f0b1553": ["Se connecter à ", ["server"]],
   "f43fa890850a3e27": "Désactivé",
   "34866ffe6c166212": "Désactiver",
   "7833bb766b06f6d4": "Ne plus demander",
   "03266c0790a8be16": ["Connecté à ", ["server"]],
-  "f52e87345a345e4a": [["server"], " nécessite une connexion dans T3 Code"],
+  "06c6349235dba4a2": [["server"], " nécessite une connexion dans KM Code"],
   "40444c5493b45927": "L'agent a besoin de cette connexion pour utiliser le serveur. Vous la terminerez dans votre navigateur.",
   "8aecbd38f1facf71": "Autorisez l’accès dans votre navigateur. Il ouvre ensuite une page qui peut ne pas se charger : copiez l’adresse de cette page et collez-la ici.",
   "2281dc87b05d4a4c": "Démarrage de la connexion…",
@@ -11148,9 +11250,11 @@
   "95e434270986b514": "Chargement des tours précédents…",
   "f2e105ed82b1ed6f": "Chargement des éléments ignorés…",
   "6b499328e2821246": "Charger les éléments ignorés",
+  "4be486730c28d884": "Receipt unconfirmed",
+  "d709f5b9ca38b7d9": "Envoi…",
+  "9b2c4fa142382ab3": "No receipt from the agent yet. Check the connection before resending.",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " jetons"],
   "be8f34b3eb795bd9": "Impossible de charger le travail. Cliquez pour réessayer.",
-  "af6bc7ae73374c91": "Chargement de l’historique du travail",
   "557ad530b49a32cc": "1 earlier update",
   "346f64957de750e5": [["_gt_1"], " earlier updates"],
   "015a485547489ae6": "Pas encore de messages",
@@ -11393,8 +11497,8 @@
   "edc383735f7efaa6": "Actions du plan",
   "b873028b281c2720": "Copié !",
   "493f112918702671": "Copier dans le presse-papiers",
-  "83573caaca81c9e4": "Réduire le plan",
   "ab327fb1fdb92a79": "Développer le plan",
+  "83573caaca81c9e4": "Réduire le plan",
   "0a9329ecdd07ae0d": "Enregistrement...",
   "ac670afc4c280e6f": "Télécharger en Markdown",
   "7b4d16e6e203579d": "Enregistrer dans l’espace de travail",
@@ -11482,6 +11586,7 @@
   "d620ee3d0cd0801b": "Collapse checks",
   "8e4e0515a8514bca": "Expand checks",
   "8e9aeee24d96f240": "Impossible d’ouvrir les détails du check",
+  "5fd3e9d8430ef53c": "Queued",
   "bae50a65d0e54fe2": "Fix",
   "6b76aed521a09798": "Merge",
   "660cc8dae49b790d": "Impossible d’envoyer le message en file d’attente",
@@ -11495,6 +11600,7 @@
       }
     ]
   ],
+  "e8d2d9bc3912cf86": ["Envoi du message en file d’attente ", ["position"], " sur ", ["count"]],
   "6b837ae5c11a4055": [
     "Message en file d’attente ",
     ["position"],
@@ -11528,10 +11634,11 @@
   "5d10a3131a8d5949": "Automatisation",
   "5582011065039481": "Agent",
   "d506b798402041ab": "Envoyer maintenant",
+  "99e7972964805ccd": "Envoi en cours",
   "0a390286be34ef82": "Enregistrement",
   "aa48b4d278b7fae5": "Modification dans la zone de saisie",
   "49414ffb9aed57ab": "Retirer de la file d’attente",
-  "de5c52c3f47ff209": "Envoyé par T3 Code",
+  "e9043f8696b10231": "Sent by KM Code",
   "ded43a280aed9f20": "Ouvrir le fil",
   "7635dd64bbbe10ec": "Ouvrir l’automatisation",
   "a5f0bcfda41e0b8c": "Reprendre la lecture",
@@ -11545,9 +11652,9 @@
   "88e63f144acff25e": "Arrêter la lecture",
   "912fdb97fe4427d7": "Annuler la génération vocale",
   "6f0e108a57a89d78": "Pull requests indisponibles",
-  "41a63028636d3638": "Mettez à jour le serveur T3 Code de cet environnement pour parcourir les pull requests.",
+  "635daeb42fd856f9": "Mettez à jour le serveur KM Code de cet environnement pour parcourir les pull requests.",
   "9d4dd7d1d3c2c1bf": "Tickets indisponibles",
-  "c9036646186708d6": "Mettez à jour le serveur T3 Code de cet environnement pour parcourir les tickets.",
+  "2be5dec366db8000": "Mettez à jour le serveur KM Code de cet environnement pour parcourir les tickets.",
   "d11234c744676a1e": ["Afficher ", ["label"]],
   "993dcd04611f9571": "Enregistrer de façon sécurisée",
   "37369a29116b293b": "Retour aux sous-agents",
@@ -11599,8 +11706,7 @@
     ["failed"],
     " failed"
   ],
-  "19aa95dd336926e0": "Delegating to",
-  "a3d7707e0d4faf5b": "Delegated to",
+  "e9b143ff56fcc911": [["failed"], " en échec"],
   "1772e093ed82c73b": ["Hide details for ", ["title"]],
   "958e2fc57cee41dc": ["Show details for ", ["title"]],
   "8ecb601325fea12b": ["Ouvrir ", ["title"]],
@@ -12152,8 +12258,6 @@
   "570979af44ad1b2d": "Message de l’utilisateur",
   "f7e17fa98210e03d": "Déposez des fichiers pour les joindre",
   "05d9e1b5134052c8": "Faire défiler jusqu’à la fin",
-  "7b3d8a0f4282aa0f": "Commande",
-  "b7419ed1c775db7e": "Le processus du fournisseur n’existe plus. Interrompez ou redémarrez l’exécution pour répondre.",
   "d7dd8bda8962c48f": "Texte collé",
   "799ec087e40f686e": "Fichier",
   "070389481f9e36c9": "Envoi de la pièce jointe",
@@ -12164,13 +12268,15 @@
   "bec2ae5558e973aa": "depuis une autre machine",
   "071df873d735b899": "Agent",
   "a15d535be88d2ed9": "L’instantané est trop volumineux pour être copié.",
+  "3667cab15740caeb": [["time"], " · Received by agent"],
   "dfcaa7a8efd41b6e": "Vous",
+  "de9ad0c3be2d6e82": "Received by agent",
   "62ded9fcbceb5b7b": [["name"], " (invité)"],
   "2f61fd8d7d7dc60d": "En attente de lecture par l’agent. Il lit les réorientations entre deux étapes, une fois la commande en cours terminée.",
   "90005ecaf617a07c": "Initialement en file d’attente, puis promu pour réorienter le tour actif",
   "ad7ed8b0d622f0f2": "A réorienté le tour actif",
-  "5661986afecc9e5e": "Réorientation · en attente de lecture",
   "7aed2deab99c1f43": "Réorientation",
+  "5661986afecc9e5e": "Réorientation · en attente de lecture",
   "6e597eeb80483dda": "Modifier à partir d’ici",
   "5b30ae788fdc4fd0": "Envoi…",
   "835b802a3c6cb7ef": [
@@ -12180,7 +12286,7 @@
       "v": "v"
     }
   ],
-  "e9043f8696b10231": "Sent by KM Code",
+  "bbcf61130e7b92a0": "Received by agent",
   "31c5a7eb89641aba": "Modifier à partir d’ici",
   "918cd5477d0c0e9b": "Afficher le message complet",
   "b11d48e47593e6a3": ["Entrée de l’outil\n", ["input"]],
@@ -12301,6 +12407,7 @@
       }
     ]
   ],
+  "af6bc7ae73374c91": "Chargement de l’historique du travail",
   "f4863adc6ba72b82": "Script de configuration",
   "573cc24c455d486e": [
     "La configuration en arrière-plan est toujours en cours : ",
@@ -12373,6 +12480,8 @@
   "ba400c7c3881af91": "a thread",
   "b9eddde08dc02dbe": "Copy input",
   "659daa565f6092db": "Copy output",
+  "b1f1a0e4b1af399d": ["Failed (exit ", ["code"], ")"],
+  "2fd8f7b2b667030c": "No matches",
   "7b48d7cd03af3170": "Could not load tool input.",
   "e7588632064e0364": "Copié",
   "ffd3cdd328e21c9d": "Copier",
@@ -12380,16 +12489,6 @@
   "30a7692c63fcc6e7": "Could not load tool output.",
   "4240ac4425fb21c6": "Copy output",
   "441f9db3c6366116": "Could not load the output.",
-  "77998ee06e0b3d81": [
-    "Failed (exit ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "1168d0b54232a485": "Failed",
-  "e082466cc5345dcf": "No matches",
   "3c6c746fd9d96b14": "Queued",
   "622a159ad0eabdcb": "Running",
   "496f4b9a48eba645": "Completed",
@@ -12412,7 +12511,7 @@
   "43e4a3ac2d0ec6cc": "Unable to update pinned links.",
   "79b4b9784e2e167c": "Impossible de copier le lien dans le presse-papiers.",
   "a772b49a38a3db40": "Qu’est-ce qui n’a pas marché ?",
-  "0cb5a221e9e13a4e": "L’agent lit ici les journaux et le code source de T3 Code, et demande avant d’appliquer un correctif ou de publier quoi que ce soit.",
+  "07f04d3263d98e24": "L’agent lit ici les journaux et le code source de KM Code, et demande avant d’appliquer un correctif ou de publier quoi que ce soit.",
   "b29e1856c4aab31f": "Cette machine",
   "275a97b4af3c6482": "Copier la commande, pour un terminal",
   "b5d49146d29126c6": [
@@ -12442,7 +12541,6 @@
   "f10b3c4292c41962": "Réveiller maintenant",
   "ed41217140d59b44": "Reporter jusqu’à la réinitialisation",
   "114274f13a0c0d40": "Ce contexte n’est plus disponible.",
-  "d709f5b9ca38b7d9": "Envoi…",
   "2209c5cc5fccb393": ["Vidéo jointe, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["Fichier joint, ", ["label"], ", ", ["size"]],
   "1856db128592c098": ["Élément du navigateur, ", ["label"]],
@@ -12659,6 +12757,7 @@
   "3b1f8fa96c8eb400": "Tiny",
   "dc29a21998598b43": "Classifiers, titles, memory",
   "c1a07f59c7c5db2e": "Relancez ou retirez les envois en échec avant d’enregistrer.",
+  "8b320d8639d0cf4c": "Cut off here",
   "bd992b8d589981a8": "Supervisé",
   "112aa42155af0019": "Demander avant les commandes et les modifications de fichiers.",
   "1d90e83ff6260ec8": "Accepter les modifications automatiquement",
@@ -12687,7 +12786,7 @@
   "7b025c3543481089": "Minimal, plus edits, commands and subagents open while they run; the latest few stay open until work moves on.",
   "cd1d0121ed9eb97f": "KM",
   "8a2891aa1a28b854": "Minimal, plus edits, writes, commands and code cells open while they run.",
-  "ea34125314d845d9": "Oh My Pi's terminal look: monospace, its glyphs and colours, framed tool output.",
+  "34c68389f5694a8a": "Oh My Pi's glyphs and colours, with framed monospace tool output.",
   "be81ceabbb653b72": ["Modification de ", ["label"]],
   "42f51f3ddf0d05fa": ["Recherche web de ", ["label"]],
   "d5e49858274cf431": ["Recherche de ", ["label"]],
@@ -13007,7 +13106,7 @@
   "491887c4084c9d9a": "Impossible de déconnecter le serveur",
   "edf6969e56e3b571": "Échec de la déconnexion.",
   "bc57fdef2cf44507": ["Serveur ", ["environment"]],
-  "b83f5703f97a76a1": "serveur",
+  "25ef55129c78e9b0": "serveur",
   "d64269d2c1506700": "Masquer les fils de ce serveur. Réactivez-le dans Environnements.",
   "b06850d51cab5711": [["environment"], " attend d’approuver cet appareil"],
   "a6528cf818473317": [["environment"], " se reconnecte"],
@@ -13239,7 +13338,7 @@
   "8b883c038d6b98a6": "Impossible de refuser la machine",
   "d87189f4efe88d9a": "Réessayez dans un instant.",
   "cd54512f1e4f9f95": "Machines en attente d'ajout",
-  "d0f0ffdbc8828415": [
+  "6407da877abbe6a7": [
     "Indiqué : ",
     {
       "i": 1,
@@ -13250,7 +13349,7 @@
       "i": 2,
       "v": "v"
     },
-    ", T3 Code ",
+    ", KM Code ",
     {
       "i": 3,
       "v": "v"
@@ -13772,6 +13871,7 @@
   "2610f6db57c5e312": ["Fichiers de ", ["projectName"]],
   "bb60a3700a8053c6": "D’autres résultats sont disponibles. Affinez votre recherche.",
   "ffe1f2305d0a274d": "Chargement des fichiers…",
+  "0320fb0db5c813e5": "Aucun fichier trouvé.",
   "723d88a5fa7e2fdd": "Aucun fichier correspondant.",
   "4f35510f82831e79": "Explorateur de fichiers",
   "6e121d73fc197357": "Redimensionner l’explorateur de fichiers",
@@ -14204,7 +14304,6 @@
     ]
   ],
   "c6cd4fa0f73cfbee": "N’importe qui",
-  "74f2a3cac928b01b": "Tout afficher",
   "012b7628608bc604": "Aucun projet correspondant.",
   "af7eb4f9c7f0f575": "Filtres",
   "08247dd39b0c85ff": "Assigné",
@@ -14273,7 +14372,6 @@
   "952ef13679903db1": "Rien ne correspond.",
   "50d0eefcbc70f840": "Aucun ticket avec ces filtres.",
   "c9cae7bac5f42342": "Charger plus",
-  "54f59582f641cbaf": "Tickets",
   "5e187b57c02408b8": "Tickets qui me sont assignés",
   "52017fa8bdbb332d": "Preview Markdown",
   "78b491c35f3a1366": "Show graphic",
@@ -14326,6 +14424,7 @@
     ["environment"],
     ". Chaque app nécessite toujours votre approbation."
   ],
+  "a1e59cc794df3c36": ["Mettez à jour KM Code sur ", ["environment"]],
   "77270e69fabec88c": [
     "Cet appareil a besoin de l’autorisation Voir le relais sur ",
     ["environment"],
@@ -14367,8 +14466,8 @@
   "9ec433045537acfc": "Vérifier à nouveau",
   "88f60e3d23ebcdd8": "Vérification de T3 Connect…",
   "5492129175e04f8d": "Votre compte T3 Connect n’a plus de tunnels.",
-  "303d2bfe3f92dfd1": [
-    "Redémarrez T3 Code sur ",
+  "c0772be3b9b9dfde": [
+    "Redémarrez KM Code sur ",
     {
       "i": 1,
       "v": "v"
@@ -14465,7 +14564,7 @@
   "02b46c0369b573ca": "Se connecter avec une clé d’accès",
   "271368293f28803c": "Bienvenue",
   "47707c446d5d4f6b": "Passer pour l’instant",
-  "edf393ff951b533a": "Bienvenue dans T3 Code",
+  "1529b71360d892a0": "Bienvenue dans KM Code",
   "f932a5c20cca3fa7": "Connectez-vous ci-dessous pour une expérience optimale",
   "4c55f95d7bf70897": "Impossible de lire les paramètres",
   "a88b5d1676f9a308": "Connexion en cours",
@@ -14620,7 +14719,7 @@
   ],
   "7f07dbeb56cf7789": ["Impossible de vérifier à nouveau les projets. ", ["error"]],
   "37594e7aadec2c39": "Téléphone",
-  "a561dea696a57dbd": "App T3 Code pour iPhone et Android",
+  "907b961143ed69a2": "App KM Code pour iPhone et Android",
   "d555ef79e7e50037": "Vérifier T3 Connect",
   "13cf23e550bff7c3": "T3 Connect est activé, mais l’app ne parvient pas à joindre cet ordinateur.",
   "2a87380f9cfca8b4": "Connecté. Partagez cet ordinateur pour que l’app puisse le joindre.",
@@ -14671,8 +14770,8 @@
   "e91952ce5869d80c": "maintenant",
   "3ea437f214bc0c1d": "Retour",
   "216ab7514aea1d61": "Commencer sans agent",
-  "b089e0792d542bed": [
-    "T3 Code collecte des données d’utilisation du produit pseudonymisées pour améliorer l’app. Pour vous désinscrire, consultez la",
+  "acdc4883e20837c4": [
+    "KM Code collecte des données d’utilisation du produit pseudonymisées pour améliorer l’app. Pour vous désinscrire, consultez la",
     " ",
     {
       "t": "a",
@@ -14704,8 +14803,8 @@
   "41c978af6006ea19": "Plus d’agents dans l’ACP Registry",
   "2e2db5059c528f47": "Parcourir",
   "53d6f3510e1d2505": "Importez vos projets",
-  "01c6bbc1f4d6794d": [
-    "T3 Code peut lire votre historique de sessions ",
+  "e575928eb0d1c52d": [
+    "KM Code peut lire votre historique de sessions ",
     {
       "i": 1,
       "v": "v"
@@ -14729,7 +14828,7 @@
       "v": "v"
     }
   ],
-  "0070a15f6b693068": "Utilisez T3 Code sur votre téléphone",
+  "62fc77f9648090f5": "Utilisez KM Code sur votre téléphone",
   "37c66042ce1906da": "Scannez avec votre téléphone pour obtenir l’app.",
   "1b4364ef89b07f35": "Impossible de vérifier T3 Connect.",
   "7b10d40dd15938e5": "Votre téléphone peut joindre cet ordinateur. Connectez-vous à l’app avec le même compte.",
@@ -14896,7 +14995,6 @@
   "bfb32da66c45e613": "Permission required",
   "c5295b7ae2709a4a": "Preview unavailable",
   "cc668ad666587238": "Available in Preview",
-  "165b1e80e7911320": "Opening…",
   "003213a72cbf1a4f": "Stop all port forwards?",
   "bb46ae8827a237ac": "Closes every port that this app is forwarding, in every environment.",
   "7bf72c5da65c0021": "Impossible de mettre à jour la saisie vocale des annotations",
@@ -15047,23 +15145,23 @@
   "38227f5b6b4c543f": "Ouvrir ce prompt",
   "167cf684e9d85641": "Il s’ouvre en brouillon. Rien ne s’exécute tant que vous n’appuyez pas sur Envoyer.",
   "7c0f0bd5e505a698": "Ouvrir ce fil",
-  "f66c1ed8d17e4dd5": "Il s’ouvre dans T3 Code si vous êtes connecté à la machine sur laquelle il tourne.",
+  "b1269a0344bab2b6": "Il s’ouvre dans KM Code si vous êtes connecté à la machine sur laquelle il tourne.",
   "cbc73ea0c2e9b6cb": "Ouvre l’un de vos fils.",
   "368639f5fb5b6e49": ["Pull request ", ["pullRequest"]],
   "b70691c3397cbb6f": ["Dépôt ", ["repository"]],
   "cd186c9e57ca07aa": ["Modèle ", ["model"]],
-  "69ece49dd9a80d0f": [
+  "2cf0ba51d327fa9e": [
     [
       "count",
       "plural",
       {
         "one": [
-          "T3 Code a supprimé ",
+          "KM Code a supprimé ",
           ["count"],
           " caractère caché. Lisez le prompt avant de l’envoyer."
         ],
         "other": [
-          "T3 Code a supprimé ",
+          "KM Code a supprimé ",
           ["count"],
           " caractères cachés. Lisez le prompt avant de l’envoyer."
         ]
@@ -15074,7 +15172,7 @@
   "60abb7032bfcfda5": "Ouvrir dans l’app desktop",
   "74da45ffb53c3ab1": "Ce prompt contenait des caractères cachés, il est peut-être malveillant",
   "2053d7c11214c657": "Continuer ici",
-  "5765f408ae142259": "Obtenir T3 Code",
+  "245ec1be65842b0d": "Obtenir KM Code",
   "d2e48075c05360e5": "Mémoriser mon choix",
   "f3498c9e655a4498": [
     "Le lien demandait ",
@@ -15089,7 +15187,7 @@
     " ne propose pas ici ; son modèle par défaut est donc utilisé."
   ],
   "4b20f4873b1cf837": "Aucune de vos machines ne peut démarrer de fil sans projet pour le moment.",
-  "fb8af8e37b486a3b": "Cette machine ne peut pas cloner depuis un lien. Mettez-y T3 Code à jour, ou clonez le dépôt depuis la palette de commandes.",
+  "89b2f397048d372d": "Cette machine ne peut pas cloner depuis un lien. Mettez-y KM Code à jour, ou clonez le dépôt depuis la palette de commandes.",
   "d15324f768b3e25e": "Le clonage a démarré, mais son projet n’est pas apparu.",
   "59be9c259fa76f57": ["Clonage de ", ["repository"]],
   "1fe57bd1a1dcff23": "Ouvrez à nouveau ce lien une fois le clonage terminé.",
@@ -16773,6 +16871,7 @@
   ],
   "47bacdf642ff8831": "Expand all spans",
   "7eb79d35173725bc": "Collapse all spans",
+  "47f89d978a4bd4de": "Slow",
   "daa09941f976c800": "Unable to open CI details",
   "32c4e0cb9b506e43": "Search spans",
   "11860aed79fe36f3": "Timeline overview and zoom selection",
@@ -16782,6 +16881,7 @@
   "0ddfeea811938c09": "Resize timeline window end",
   "1f26da39d8a9d880": "No timing data",
   "36ffc1cd1542358b": ["Start ", ["timestamp"]],
+  "952528fe76716030": "Loading CI trace",
   "8501e93faa145ee7": [
     [
       "count",
@@ -16794,23 +16894,23 @@
   ],
   "7115a96aee66077f": ["Expand ", ["span"], "; ", ["children"]],
   "9481a8afe9c42c41": ["Collapse ", ["span"], "; ", ["children"]],
-  "47f89d978a4bd4de": "Slow",
   "3437b7ee03e3aceb": [["speed"], " compared with the ", ["duration"], " base-branch median"],
-  "6351dcda75e1599e": [
+  "fac35debc8069dd8": [
     "CI trace · ",
     {
       "i": 1,
       "v": "v"
     },
-    " · ",
+    " ·",
+    " ",
     {
       "i": 2,
       "v": "v"
     },
-    " spans"
+    " ",
+    "spans"
   ],
   "545eae96b33a3969": "Search and explore workflow, job, queue, and step timings for this pull request.",
-  "fa042c92e0362c5e": "Loading CI trace",
   "5f5591b9522752ae": "No workflow runs or checks were found for this commit.",
   "4ff6b49f843c8994": "No spans match this search.",
   "92f342eb46986376": "median",
@@ -16822,11 +16922,10 @@
   "d30468c73618914d": "Filtrer par fournisseur",
   "ab01f9bb26df7457": "Tous",
   "b665a3402d3b6132": "Actualiser les pull requests",
-  "3e68dc9ebf575f54": "Pull requests",
   "a29603c0eaad2794": "Rechercher des pull requests, ou label:bug",
   "15ee8bc75c1646fe": "Sélectionnez d’abord une pull request",
   "73b5306b70c02abc": "Chargement des pull requests…",
-  "7b70b87449bbc2ac": "Mettez à jour vos serveurs T3 Code pour parcourir les pull requests.",
+  "1f7e1305f925aa89": "Mettez à jour vos serveurs KM Code pour parcourir les pull requests.",
   "afacf4f25b6a2a2a": [["error"], " Affichage des dernières pull requests chargées."],
   "0dbb6316a2cd3f42": "Mise à jour des pull requests",
   "46980a32845968e2": "Chargement d’autres éléments",
@@ -16938,7 +17037,6 @@
   "de362c885cc0eb94": "Corriger les remarques dans un fil",
   "1e4cf3ff5b623253": [["pending"], " sur ", ["total"], " en cours"],
   "d9d94f6262580527": [["actionRequired"], " sur ", ["total"], " en attente d’action"],
-  "e9b143ff56fcc911": [["failed"], " en échec"],
   "65188586054eb059": [["failed"], " sur ", ["total"], " en échec"],
   "6ec90227c1607200": "Tous les checks sont passés",
   "60da053abc3c4c8d": [["passed"], " sur ", ["total"], " réussis"],
@@ -17259,7 +17357,7 @@
   "8c12bb4f449dbefc": ["Désactiver le fournisseur ACP « ", ["provider"], " » ?"],
   "20f3cb39c1f669d7": "Impossible de désactiver le fournisseur ACP",
   "47d6ece51d3ebbb2": "Impossible de se déconnecter de l’agent ACP",
-  "d92270ccb20ba9fd": "Reprenez les conversations gérées par l’agent sous forme de fils T3.",
+  "90b5581f3417702a": "Reprenez les conversations gérées par l’agent sous forme de fils.",
   "e516960215bf709e": "Ajoutez un projet avant d’importer des sessions.",
   "8b3cdd5bc557db66": "Déconnexion",
   "5271f62a8c9e39ef": "Se déconnecter",
@@ -17486,6 +17584,14 @@
   "3030dbd27556b44d": "Comme la discussion",
   "6e884c1f8bd20472": "Mot",
   "355a2fee28a2a337": "Barres",
+  "236a3358c0e50ed0": "Général",
+  "9a899f73528602e6": "La réduction des animations est activée. Les pages changent instantanément.",
+  "5beb431e45b90e34": "Les pages et les volets changent instantanément.",
+  "1e7e76977a5528a5": "Le mode Fluide adoucit les changements de page et fait glisser les volets.",
+  "4b8853eaf8d8d26a": "Réinitialiser les transitions de page",
+  "dfe5b8c0bbfbdb1d": "Transitions de page",
+  "1dd8b8b1e98f2694": "Fluide",
+  "f92135eb5c52c53e": "Instantané",
   "9d870d19f23c6721": "Seuls les thèmes intégrés affichent une illustration ; ce thème affiche donc la pastille de version.",
   "054c67007b708d88": "Seuls les thèmes intégrés affichent une illustration.",
   "ad0aa38ee9fe8b32": "Choisissez comment les environnements Dev et Nightly sont identifiés.",
@@ -17540,6 +17646,7 @@
   "d63c0bde4186681f": "Définissez la vitesse d’ouverture et de fermeture des panneaux.",
   "a7bf434e6b31c8fd": "Durée d’animation des panneaux",
   "2d88cd7fbd517a40": "Réinitialiser les animations des panneaux à la valeur par défaut",
+  "27cdcdd78ea99961": "Vitesse",
   "8f0cde70c2e30cf8": "Each shimmer frame is a GPU redraw, and a busy view can have several labels shimmering at once. A lower rate uses less GPU and CPU; a higher one looks smoother. Only labels on screen in a visible window shimmer.",
   "23b9335e655cc1be": "Désarchiver",
   "da15b6249d6f5e8c": ["Désarchiver ", ["title"]],
@@ -18114,7 +18221,7 @@
   "90f46dbf8782cfde": "Se connecter",
   "2c2103f711ffceb5": "Essayer la connexion dans votre navigateur",
   "f2400365e53495c3": "Autres moyens de connexion",
-  "90ad13e5c4703e22": "Utilisez T3 desktop pour un retour automatique",
+  "c65b10a375c9301e": "Utilisez KM Code desktop pour un retour automatique",
   "ee07cdc25d1562d0": "Mettre à jour Codex",
   "c4e68ca143d1cb28": "Changer de compte",
   "d356add77d113720": "Déconnecter",
@@ -18394,10 +18501,10 @@
   "60edca873aeab5aa": "Ces bases de données occupent encore l’espace libéré par le nettoyage de l’historique. Lancez la commande sur chaque machine pour le récupérer. Elle redémarre le service en arrière-plan. Quittez d’abord l’app de bureau si elle héberge l’environnement.",
   "63e94f9165c2d8be": [["amount"], " sur ", ["environment"]],
   "5e566004b35a229c": ["Récupération de ", ["amount"], " sur ", ["environment"]],
-  "b1212aaa86cd9e37": ["T3 Code y redémarre et revient dans environ ", ["minutes"], " min."],
+  "381206f07f374f2f": ["KM Code y redémarre et revient dans environ ", ["minutes"], " min."],
   "891e6a0042a5823d": ["Impossible de récupérer l’espace sur ", ["environment"]],
-  "ef19ce3a31623053": [
-    "Redémarre T3 Code sur cette machine. Il sera hors ligne pendant environ ",
+  "2e7b505a4d2d5b02": [
+    "Redémarre KM Code sur cette machine. Il sera hors ligne pendant environ ",
     ["minutes"],
     " min."
   ],
@@ -18417,8 +18524,8 @@
     },
     " ?"
   ],
-  "40864ced7f2450e1": [
-    "T3 Code sur ",
+  "433050bd4e81f003": [
+    "KM Code sur ",
     {
       "i": 1,
       "v": "v"
@@ -18538,7 +18645,7 @@
   "e2ac02a6e1c73828": ["Échec de l’envoi de ", ["signal"], "."],
   "ce6972cd8f367f64": ["Impossible d’envoyer ", ["signal"]],
   "ffdd21efa04271ce": "Le processus est déjà terminé",
-  "9dc8e988e685158a": "Le processus n’est pas un enfant du serveur T3. Il est peut-être déjà terminé.",
+  "54a641d6448a2d58": "Le processus n’est pas un enfant du serveur KM Code. Il est peut-être déjà terminé.",
   "ed33043f6024489c": "Connectez un environnement pour voir les diagnostics.",
   "09dcfad3da6317c4": "Vérification de l’accès aux diagnostics…",
   "3eb589386105b027": "Processus actifs",
@@ -18553,7 +18660,7 @@
   "d489f6ab9a0ef0cd": "Historique des ressources",
   "2f19f17367b3ab23": "Actualiser l’historique des ressources",
   "cb4cf9fd738f6d4d": "Temps CPU",
-  "4721d7f4ca1f7953": "Temps CPU actif approximatif du processus racine du serveur T3 et de ses descendants pendant la fenêtre choisie. Il n’augmente que lorsque les processus échantillonnés utilisent le CPU, et les anciens échantillons sortent à mesure que la fenêtre avance.",
+  "a5cce708f5d4d7a0": "Temps CPU actif approximatif du processus racine du serveur KM Code et de ses descendants pendant la fenêtre choisie. Il n’augmente que lorsque les processus échantillonnés utilisent le CPU, et les anciens échantillons sortent à mesure que la fenêtre avance.",
   "683c45c1912cd9de": "Échantillons",
   "c3b9d0afcb711282": "Échantillons de processus conservés en mémoire par le serveur. Le serveur échantillonne seulement quand les diagnostics sont ouverts, et ils sont réinitialisés au redémarrage du serveur.",
   "6fc1033f8bf7f4ed": "Intervalle",
@@ -19305,8 +19412,8 @@
   "67b629d0f2dcabdb": "À ma demande",
   "7649181bd2173f19": "Automatique",
   "a0027242afc82925": "Les agents n'envoient aucun retour à l'équipe T3.",
-  "a5660eb857f3a3e2": "À votre demande, les agents vous présentent un court rapport sur T3 Code et l'envoient à l'équipe T3 si vous l'approuvez.",
-  "f3bab99c3035d8e4": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans T3 Code, comme un outil T3 qui échoue.",
+  "459d754e45814fac": "À votre demande, les agents vous présentent un court rapport sur KM Code et l'envoient à l'équipe KM Code si vous l'approuvez.",
+  "9aa9fd983f1c78bc": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans KM Code, comme un outil KM Code qui échoue.",
   "7fb7ec3e37bcad13": "Impossible d’enregistrer. Réessayez.",
   "9d32746c0e493ffb": "Bêta",
   "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
@@ -19320,17 +19427,17 @@
   "d5955ff43dc976f4": "Fenêtres de fil détachées",
   "53d1365efb943e75": "Partagez un fil avec un invité qui le suit en direct dans un navigateur et envoie des messages que vous approuvez. Connectez-vous à T3 Connect pour utiliser les liens invités.",
   "8d64869059ad6f90": "Liens invités",
-  "612cd1682e2c6ea7": "Exécutez des workflows en plusieurs étapes à partir des fichiers du dossier workflows du répertoire T3 de ce serveur. Ouvrez-les depuis la palette de commandes. Tant que c'est désactivé, rien dans ce dossier ne s'exécute ; les exécutions attendent sa réactivation.",
+  "71c311b3d10a7d98": "Exécutez des workflows en plusieurs étapes à partir des fichiers du dossier workflows du répertoire KM Code de ce serveur. Ouvrez-les depuis la palette de commandes. Tant que c'est désactivé, rien dans ce dossier ne s'exécute ; les exécutions attendent sa réactivation.",
   "b43641ed4dc3539a": "Workflows",
   "1740c3938dd7faa9": "Nombre d’exécutions ignorées que chaque workflow conserve dans son historique. Les exécutions ignorées plus anciennes sont supprimées ; celles qui ont fait quelque chose sont toujours conservées.",
   "a8db80235fa5f820": "Rétablir la valeur par défaut des exécutions ignorées conservées",
   "b02798098387a77e": "Exécutions ignorées conservées",
   "bb45f1f3e73b1a88": "Mixte",
   "bfe8496c33b2169d": "Compactage en arrière-plan",
-  "4674823505f89562": "Les agents accèdent aux serveurs MCP HTTP via T3 Code, qui s'y connecte et garde la connexion hors de la configuration de l'agent. Les serveurs connectés ailleurs se reconnectent ici. Les fils ouverts basculent au redémarrage de leur agent.",
+  "20ebf31575e13915": "Les agents accèdent aux serveurs MCP HTTP via KM Code, qui s'y connecte et garde la connexion hors de la configuration de l'agent. Les serveurs connectés ailleurs se reconnectent ici. Les fils ouverts basculent au redémarrage de leur agent.",
   "889c35cc22f62748": "Passerelle MCP",
   "a9a30551ce8c448f": "Hôtes d’appareils Simlock",
-  "852caba091be79ab": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier T3 home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
+  "a54d78780db972f8": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier KM Code home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
   "eaa192350a5a77de": "Checkout rapide des worktrees",
   "c883c4e2a030429c": "Les machines sélectionnées utilisent des modes de retour des agents différents.",
   "81db114dcfa23e26": "Retours des agents",
@@ -19349,7 +19456,7 @@
     },
     ". La désactivation arrête tous les liens invités."
   ],
-  "ce6a3933a976ac7e": [
+  "c7f423dd44281c0e": [
     "Permet au panneau Appareils de louer des simulateurs et des émulateurs depuis votre propre pool",
     " ",
     {
@@ -19366,7 +19473,7 @@
       "i": 2,
       "c": "Appareils"
     },
-    ". Une version alpha susceptible de changer ou de casser. T3 Code n’installe jamais Simlock."
+    ". Une version alpha susceptible de changer ou de casser. KM Code n’installe jamais Simlock."
   ],
   "3836976622328d61": "Ce que les agents d’ici peuvent faire là-bas",
   "b20c269e7ad96f42": "Un agent n’a jamais plus d’accès là-bas que son propre mode ici. Sans accès complet, il ne peut modifier que les fils lancés par cette association, pas les fils, projets ou paramètres propres à cette machine.",
@@ -19605,13 +19712,13 @@
   "111dbc8f88feacff": "Aucune langue ne correspond.",
   "003aa9115365f752": "Trier par",
   "736406a96ddadcd8": "Téléchargés uniquement",
-  "3f2d35c74165d3fb": [
+  "9beb00ab7668b1bd": [
     "Nous déconseillons de gérer plusieurs comptes ",
     {
       "i": 1,
       "v": "v"
     },
-    " dans T3 Code.",
+    " dans KM Code.",
     " ",
     {
       "t": "a",
@@ -20093,7 +20200,7 @@
   "49c842ce00271970": "Chemin du binaire de la CLI Kiro.",
   "8c50f508a32ef536": "Chemin du binaire Muse Code sur cet environnement. Connectez-vous avec muse login sur cet hôte.",
   "55c5e772a15a272b": "Chemin du binaire OpenCode.",
-  "a52641d13d0ce376": "Laissez vide pour que T3 Code lance le serveur quand nécessaire.",
+  "8879b2ca55b16045": "Laissez vide pour que KM Code lance le serveur quand nécessaire.",
   "85ed7d87f9d82e97": "Stocké séparément sur l’hôte.",
   "05100e67460b0231": "Chemin du binaire de l’agent de code Pi.",
   "0cd1d572e8d4d0de": "Arguments CLI supplémentaires passés à pi --mode rpc au démarrage de la session.",
@@ -20340,7 +20447,7 @@
   "a7ed9f047a895afc": "Ignorer les blocs de code pendant la lecture",
   "c4bc14284dfb850e": "Aperçu",
   "327315889483ee44": "Lit un court extrait avec le fournisseur vocal sélectionné.",
-  "184c28e16922152d": "Voici T3 Code. La réponse de votre agent est prête à être lue à voix haute.",
+  "df8234d987acee8e": "Voici KM Code. La réponse de votre agent est prête à être lue à voix haute.",
   "95be9183d2878d55": "Arrêter l’aperçu",
   "92d17671e6a4dff8": "Lire l’aperçu",
   "41713934f94f2521": [
@@ -20410,7 +20517,7 @@
   "34ec2921ef755336": "Processus principal Electron",
   "400a0f9306c4cf67": "Renderer",
   "c087e1da0dc9378b": "Utilitaire Electron",
-  "82d18b1120d49c38": "Processus T3",
+  "2030aba7832e50bb": "Processus KM Code",
   "addc78bb457301d6": "Octets de stockage",
   "dbcb24b060cb8669": "Octets logiques",
   "002cdca641ce0cb6": "Tous les octets d’E/S",
@@ -20544,7 +20651,7 @@
   "cd6fd6913adfa373": "Nombre",
   "4d05417a58dd4fc2": "Aucune E/S applicative instrumentée n’a encore été enregistrée.",
   "ca04162de1fbce83": "Actualiser l’instantané de télémétrie",
-  "2b067fba95e3312b": "Empreinte système de T3",
+  "9a1e5a3b4e9e0b82": "Empreinte système de KM Code",
   "68adbf70a881158a": "Compteurs natifs en direct pour le serveur, les fournisseurs, les terminaux, les processus de bureau et le moniteur lui-même.",
   "d8aa38c63052c605": "Relancer le moniteur",
   "1486685f8451aff4": "État de l’hôte",
@@ -20561,7 +20668,7 @@
     }
   ],
   "e3f32bcf2e8f7f4e": "Octets logiques par opération",
-  "1f9cf5bf4b81c465": "Les compteurs natifs indiquent quel processus lit ou écrit. Ces compteurs applicatifs identifient des opérations T3 connues, pour relier les pics des processus à des chemins de persistance et de journalisation précis.",
+  "ba747d5dab21bc2a": "Les compteurs natifs indiquent quel processus lit ou écrit. Ces compteurs applicatifs identifient des opérations KM Code connues, pour relier les pics des processus à des chemins de persistance et de journalisation précis.",
   "e3349eb2353ee27c": "L’approbation des nouveaux appareils est désactivée : un appareil révoqué connecté à votre compte T3 Connect peut donc se reconnecter de lui-même.",
   "080160002915c666": "Exiger l’approbation des nouveaux appareils",
   "73dd0f86f5363431": "L’appareil doit être approuvé ici avant de pouvoir se reconnecter.",
@@ -20590,7 +20697,7 @@
       }
     ]
   ],
-  "356a351409aa54b5": ["serveur ", ["label"]],
+  "161d98e7ecf4a9ff": ["serveur ", ["label"]],
   "36fe056f9e13d36f": ["Désépingler ", ["label"]],
   "b71568956ab7ff02": ["Épingler ", ["label"]],
   "b0c86b3130480d20": ["Éteindre ", ["label"]],
@@ -20635,7 +20742,7 @@
   "62af7bbbac72b205": "T3 Connect est activé. L’accessibilité n’a pas encore été vérifiée.",
   "fecead165d17a845": "T3 Connect est désynchronisé. Cet environnement est associé uniquement pour publier l’activité des agents, les autres appareils ne peuvent donc pas se connecter. Activez T3 Connect pour le réparer.",
   "96c9afd98d0a44c0": "Cet environnement a été retiré de T3 Connect. Lancez `t3 connect link` sur l’hôte pour l’associer à nouveau.",
-  "a34cfac991ecd766": "Lancez `t3 connect link` sur l’hôte, puis redémarrez T3 Code sur cette machine.",
+  "e05f4a178743ee93": "Lancez `t3 connect link` sur l’hôte, puis redémarrez KM Code sur cette machine.",
   "6e2e0ba1e1976ebf": "Connectez-vous pour envoyer l’activité vers les notifications mobiles et les Live Activities.",
   "ca17332d83eb1bd3": "Envoie l’activité vers les notifications mobiles et les Live Activities sans T3 Connect.",
   "d7034d415686736e": "Publier l’activité des agents sur les clients mobiles",
@@ -20758,7 +20865,7 @@
   "4f24fa4f183c947d": "Intervalle non valide",
   "20ff7cde5d7004c3": "Saisissez un intervalle d’au moins une minute.",
   "5e234c337a1af33b": "Une fois n’est pas disponible ici",
-  "5c0fceefa6b12b2c": "Cet environnement exécute une ancienne version de T3 Code. Mettez-le à jour pour planifier une tâche ponctuelle, ou choisissez une autre planification.",
+  "48f7e1e79063cfbb": "Cet environnement exécute une ancienne version de KM Code. Mettez-le à jour pour planifier une tâche ponctuelle, ou choisissez une autre planification.",
   "99799e968e7056d2": "Le chemin du checkout est requis",
   "cab08d42617e77cc": "Saisissez le chemin du checkout où exécuter la tâche.",
   "e9cb2528597b7ea5": "Impossible d’enregistrer la tâche planifiée",
@@ -20905,8 +21012,8 @@
   "64f4418aeb64d5dc": "Ajoutez un compte 1Password, puis choisissez-le comme source d’une variable de fournisseur.",
   "89f807b5e63060fe": "Afficher ou masquer le compte",
   "c65abbd37077ac5b": ["Fournisseur non pris en charge (", ["kind"], ")"],
-  "4894cdf29cd39a41": [
-    "Mettez à jour T3 Code sur ",
+  "b7556a1f4597e04c": [
+    "Mettez à jour KM Code sur ",
     {
       "i": 1,
       "v": "v"
@@ -22141,7 +22248,7 @@
   "4d6851557ad60082": "Modifications non commitées",
   "768b9a26068535b1": "Fichiers suivis modifiés",
   "80efb3b748eec039": [["counts"], " sur chaque machine"],
-  "a075d846d0c9faef": "Dossier où les nouveaux worktrees sont créés, sur n’importe quel disque, comme D:\\worktrees ou ~/worktrees. Les worktrees existants restent où ils sont. Laissez vide pour utiliser le dossier T3 home.",
+  "ac4d4bdd4ab7c143": "Dossier où les nouveaux worktrees sont créés, sur n’importe quel disque, comme D:\\worktrees ou ~/worktrees. Les worktrees existants restent où ils sont. Laissez vide pour utiliser le dossier KM Code home.",
   "d8db23c37e3b4683": "Réinitialiser l’emplacement des worktrees à la valeur par défaut",
   "06488e13efb35ebc": "Emplacement des worktrees",
   "95e2dbc011342486": ["Diminuer ", ["label"]],
@@ -22541,7 +22648,7 @@
   "2d5c2ae988aab0e2": "Ce fichier de thème n’est pas valide.",
   "e0dba26c06830eb7": "Choisir des fichiers",
   "7a0519cb192a9918": "Lecture…",
-  "d9faaa2e9a656592": "Déposez des fichiers .json T3 Code ou VS Code",
+  "1226e11e00aa2f44": "Déposez des fichiers .json KM Code ou VS Code",
   "d9b33fc9ec6e71e5": "Ajouter un thème",
   "bd980445dcea2bc1": "ou importer un fichier",
   "00980f2deaad3a4c": "JSON du thème",
@@ -22755,6 +22862,7 @@
   "cf32441dcf84e587": "Added",
   "3b7f35692d960ae2": "Non pris en charge",
   "5f8bf21763ff7af8": "Add",
+  "201d23b39a70d0df": "Resume",
   "885c3f0f158e54e3": "Monospace du système",
   "fcb3d30a4941a9ff": "Réinitialiser la police de l’interface à la valeur par défaut",
   "cd06083d34011f56": "Tout ce qui est hors des blocs de code et du terminal.",
@@ -22801,7 +22909,7 @@
   ],
   "203b0c7de6b8a59b": ["Passer à ", ["label"], " ?"],
   "b12bea69716ccd10": "Les mises à jour de cette app sont désactivées ici, réinstallez-la vous-même pour changer.",
-  "b5e89aa812a44aa8": "Si T3 Code ne se rouvre pas après le redémarrage, ouvrez-le à nouveau.",
+  "6580fd933c369c7a": "Si KM Code ne se rouvre pas après le redémarrage, ouvrez-le à nouveau.",
   "af1ffbe630449b72": ["Passer à ", ["label"]],
   "3f2a49a89d19f97d": [
     "Passer à ",
@@ -22953,6 +23061,36 @@
   "625f25278bc683ba": "Environnement choisi (indisponible)",
   "c613b9c5d54f3c91": "Actualiser les microphones",
   "e69e34d4f44d4136": "Intégrées",
+  "b8240b6c66a0686d": "Monthly budget",
+  "13f0cac5dac09ff9": "Spent",
+  "8566079a9b29c819": "Remaining",
+  "bd5324bc98d86ec6": "Budget",
+  "bad8bbecdafdfe0a": "Category",
+  "e20c080e1e45a3f1": "Spend",
+  "9842e2fb725a4e46": "Compute",
+  "009d54a3c33f470b": "Storage",
+  "f455d8cf2d01b60c": "Monthly budget used",
+  "1157500ee6cf7d4f": "Spend by category",
+  "bf153d23b9b8a9d4": "Widget theme gallery",
+  "122596400cf02f61": "Theme-aware widget examples",
+  "9d61ee0ca7fa699f": "Release check",
+  "b0894d646da90480": "Canary · 10%",
+  "0e1255a5a5680da0": "Response time · p95",
+  "793f512559c08f7a": "Requests / sec",
+  "8d87824265c42352": "Errors",
+  "90fa715e9b982bba": "24 of 30 minutes sampled",
+  "22f257d19888e1d5": "Now",
+  "f0c62ff409a382eb": ["+", ["month"], " mo"],
+  "ad0ef4b7f2aa38aa": "Interactive forecast",
+  "df37c386c36283a0": "Spending forecast",
+  "dc505745641b24da": "Monthly growth",
+  "93bcf9b90e4cb6bc": "Rendered content",
+  "960a8f95e7323639": "Preview example",
+  "79b0864aa8274031": "Run",
+  "b817a53ef335d9b6": "Forecast",
+  "130012bd288a9882": "Math",
+  "9d6fa5f1b5c26d70": "Compound growth",
+  "e3ab6e32ae8b31df": "With monthly growth of 4%, the projected spend after six months is:",
   "cddc988a3dec56bf": "Utilise le dernier commit de la branche distante suivie par la branche de base, même si son nom diffère. Sinon, utilise la branche du même nom sur origin. Utilise votre branche locale si cette branche distante n’existe pas.",
   "16c4d5f3c37666d0": "Réinitialiser le démarrage des nouveaux worktrees depuis le remote à la valeur par défaut",
   "d013fecdabd3c75f": "Faire partir les nouveaux worktrees du distant par défaut",
@@ -23077,8 +23215,7 @@
   "12036a935185b94f": "Connectez un environnement pour enregistrer ce paramètre.",
   "a13bf104e9658b64": "Connectez les checkouts sélectionnés, ou mettez à jour leurs environnements, pour réinitialiser ce remplacement.",
   "ccbf9b85953438d9": "Connectez les environnements pour réinitialiser ces remplacements.",
-  "16cd2351d95d9dbc": "Ce paramètre n'existe plus dans la version de T3 Code de cet environnement.",
-  "1e152e52e1854268": "Cet environnement ne prend pas en charge ce paramètre. Mettez-y T3 Code à jour.",
+  "1dd9422e16142fe0": "Ce paramètre n'existe plus dans la version de KM Code de cet environnement.",
   "bb07d11abf370eed": "Détails de la règle d’arrière-plan",
   "0a8e9faa011e7f80": ["Réinitialiser ", ["title"], " à la valeur par défaut"],
   "c0b6755ebd063022": "Réinitialiser le remplacement à la valeur par défaut",
@@ -23100,7 +23237,6 @@
   "5145e5f0cbd6a98b": "Ce checkout n’est plus disponible dans le projet et l’environnement sélectionnés.",
   "a1b1741582304d10": "Ce projet n’a pas de checkout dans cet environnement.",
   "0ece23c84a555473": "L’environnement de ce checkout n’est plus disponible.",
-  "236a3358c0e50ed0": "Général",
   "009cca2f3dd7fb4d": "Discussion",
   "057b5e3a90013be0": "Diffs et pull requests",
   "6cc80e231e32f6d3": "Raccourcis clavier",
@@ -23151,6 +23287,7 @@
   "b5c67211f1634ede": "personnaliser disposition barre latérale fil ligne carte branche worktree environnement machine projet pull request tickets terminaux agents masquer déplacer",
   "a9c3ac6e1ee4a822": "effort de raisonnement réflexion barres graphique mot libellé niveau zone de saisie",
   "d588ba32a73e7116": "latex tex katex équations formules markdown",
+  "72ca2bf20b80bac7": "page transition animation fondu vitesse fluide instantané mouvement fils panneaux",
   "16d86fc26e2f27b8": "fps frames shine sweep animation gpu cpu battery performance smooth",
   "083607c9731cf2e5": "dev nightly dernière canal illustration pastille libellé masquer aucun",
   "d63f5cf5fed19b5b": "typographie famille taille système sans",
@@ -24045,13 +24182,13 @@
   "e7bc1ae8c3cc7ad1": [["step"], ", étape ", ["number"], ", ", ["summary"]],
   "714f828e9d55616b": [["step"], ", étape ", ["number"]],
   "8d802467f2a7f93b": "Afficher l’utilisation des agents ?",
-  "7722abfa18e471c0": "T3 Code lit ces données pour chaque agent, sur tout le système. Choisissez les agents à autoriser.",
+  "7d7790b41d490931": "KM Code lit ces données pour chaque agent, sur tout le système. Choisissez les agents à autoriser.",
   "d0eb90f0a42166b7": "Ne pas autoriser",
   "c23c1f8ee3808edb": "Autoriser",
   "bdce0ad68690fdc1": "Lit son historique de sessions, ainsi que sa connexion pour rattacher les limites à votre compte et demander à Anthropic vos crédits de réinitialisation.",
   "693a46777fff9c2c": "Lit sa base de données d’utilisation, ainsi que sa clé Go pour demander à OpenCode vos limites Go.",
   "642b2fc0473884a4": "Lit son historique de conversations, ainsi que sa connexion pour demander à Google vos limites.",
-  "c28218a21b0c1bc4": "Demande à Grok Build l’utilisation de votre compte, avec la clé d’API fournie à T3 Code.",
+  "d42c4ab9119cdb11": "Demande à Grok Build l’utilisation de votre compte, avec la clé d’API fournie à KM Code.",
   "dd05e52097323d6a": "Lit son historique de sessions.",
   "7c9ec5cf59c9dbda": "En avance : consommation plus rapide que l’écoulement de la fenêtre",
   "5c8b7faca2aff2b3": "Au rythme de la fenêtre",
@@ -24142,7 +24279,7 @@
       "v": "v"
     }
   ],
-  "2bebb2c9c65ced7b": "T3 Code ne peut pas afficher les limites des connexions ChatGPT. Consultez votre utilisation dans ChatGPT ou utilisez une connexion par abonnement Codex CLI pour voir les limites ici.",
+  "d4f89a58725684c5": "KM Code ne peut pas afficher les limites des connexions ChatGPT. Consultez votre utilisation dans ChatGPT ou utilisez une connexion par abonnement Codex CLI pour voir les limites ici.",
   "8bd6f07136317c8f": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
   "794c799ae95f95cd": "Sans prix",
   "f22f04439026c7a9": "Tokens",
@@ -24791,13 +24928,12 @@
   "16f1a3f1b6ae2035": "Ce fil n’existe plus.",
   "4963c6955bddfb92": "Chargement du fil…",
   "11dd359b78813cb2": "Fil d’Ariane des workflows",
-  "6dee991a67aeabcf": "Environnement",
+  "bb3da35391e2d8ab": "Environnement",
   "1cc2901cea59419c": "Affichage des workflows",
   "5a91caa9e89d9378": "Définitions",
   "97c2f81dfd3f97c7": "Les workflows sont désactivés",
   "6b3d4937bd201f1a": "Aucun environnement connecté",
   "1f4cbbe2dbf718ea": "Connectez un environnement pour voir ses exécutions de workflow.",
-  "2d6107cb78382d08": "Workflows",
   "16f7df687349b399": "Définitions",
   "bf25ea7a59cfa33d": "Vous attendent",
   "ff20ebd6cbe36638": "Toutes les exécutions",

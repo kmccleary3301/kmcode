@@ -3,6 +3,7 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
+import { Collapsible, CollapsiblePanel } from "../ui/collapsible";
 import { SectionHeaderStatus } from "../ui/collapsible-section-header";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -231,20 +232,22 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
             aria-hidden
             className={cn(
               THREAD_DETAILS_PANEL_CHEVRON_CLASS,
-              "transition-transform",
+              "motion-chevron",
               !expanded && "-rotate-90",
             )}
           />
         </ThreadDetailsControl>
       ) : null}
-      {expanded ? (
-        <ThreadLineageRowList
-          hiddenCount={hiddenCount}
-          onShowMore={() => setVisibleCount((count) => count + THREAD_LINEAGE_PAGE_COUNT)}
-        >
-          {props.children(visibleRows)}
-        </ThreadLineageRowList>
-      ) : null}
+      <Collapsible open={expanded}>
+        <CollapsiblePanel>
+          <ThreadLineageRowList
+            hiddenCount={hiddenCount}
+            onShowMore={() => setVisibleCount((count) => count + THREAD_LINEAGE_PAGE_COUNT)}
+          >
+            {props.children(visibleRows)}
+          </ThreadLineageRowList>
+        </CollapsiblePanel>
+      </Collapsible>
     </div>
   );
 }

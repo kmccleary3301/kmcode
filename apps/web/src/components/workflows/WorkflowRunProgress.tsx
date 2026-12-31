@@ -6,6 +6,7 @@ import {
 import { useGT, useMessages } from "gt-react";
 
 import { cn } from "../../lib/utils";
+import { AsciiLoader } from "../ui/ascii-loader";
 
 const SLOTS = 8;
 // Past this long without a change, a run that says it is working is worth a second look.
@@ -26,7 +27,7 @@ export const WORKFLOW_TONE_TEXT: Record<WorkflowRunTone, string> = {
   done: "text-muted-foreground",
 };
 
-/** A run's steps as a fixed-width track: done ones filled, the one it is on ringed. */
+/** A run's steps as a fixed-width track: done ones filled, the current one marked. */
 export function WorkflowRunTrack({
   node,
   className,
@@ -44,19 +45,23 @@ export function WorkflowRunTrack({
       className={cn("relative flex w-14 shrink-0 items-center justify-between", className)}
     >
       <span className="absolute inset-x-0.5 top-1/2 h-px -translate-y-1/2 bg-border" />
-      {Array.from({ length: SLOTS }, (_, index) => (
-        <span
-          key={index}
-          className={cn(
-            "relative rounded-full border",
-            !ended && index === filled
-              ? cn("size-2 bg-background bg-clip-content p-px ring-2", DOT_TONE[tone])
-              : index < filled
-                ? cn("size-1.5", ended ? DOT_TONE[tone] : "border-foreground/70 bg-foreground/70")
-                : "size-1.5 border-border bg-background",
-          )}
-        />
-      ))}
+      {Array.from({ length: SLOTS }, (_, index) =>
+        !ended && index === filled && tone === "working" ? (
+          <AsciiLoader key={index} tone="info" size="xs" />
+        ) : (
+          <span
+            key={index}
+            className={cn(
+              "relative rounded-full border",
+              !ended && index === filled
+                ? cn("size-2 bg-background bg-clip-content p-px ring-2", DOT_TONE[tone])
+                : index < filled
+                  ? cn("size-1.5", ended ? DOT_TONE[tone] : "border-foreground/70 bg-foreground/70")
+                  : "size-1.5 border-border bg-background",
+            )}
+          />
+        ),
+      )}
     </span>
   );
 }

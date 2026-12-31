@@ -53,7 +53,11 @@
   }
   ::selection {
     color: var(--kmt-foreground);
-    background: #f5e6a8;
+    background: color-mix(
+      in srgb,
+      var(--app-theme-accent, var(--kmt-foreground)) 18%,
+      var(--kmt-background)
+    );
   }
   .icon {
     width: 1rem;
@@ -87,10 +91,6 @@
     border-radius: 0;
     box-shadow: none;
     min-height: 1.75rem;
-  }
-  /* Only rows that mount while live animate; history and virtualized remounts stay still. */
-  .tool-io-pane.step-row-enter {
-    animation: motion-enter var(--motion-duration) var(--ease-disclosure);
   }
   .tool-io-pane.borderless-step-row .tool-header {
     min-height: 1.75rem;
@@ -303,9 +303,6 @@
   }
   /* Reduced motion keeps the fade and drops all travel; it outranks the blanket rule below. */
   @media (prefers-reduced-motion: reduce) {
-    .tool-io-pane.step-row-enter {
-      animation: motion-fade var(--motion-duration) ease-out !important;
-    }
     button.tool-header-disclosure:active {
       transform: none;
     }
@@ -787,9 +784,9 @@
     color: var(--foreground-faint);
     opacity: 0;
     transition:
-      opacity 120ms ease,
-      background-color 120ms ease,
-      color 120ms ease;
+      opacity 120ms var(--ease-disclosure),
+      background-color 120ms var(--ease-disclosure),
+      color 120ms var(--ease-disclosure);
   }
   .tool-io-pane.borderless-step-row .tool-pane-divider:hover .copy-button,
   .tool-io-pane.borderless-step-row .tool-pane-divider:focus-within .copy-button,
@@ -1444,7 +1441,7 @@
   .tool-card.highlight-target,
   .tool-result-standalone.highlight-target,
   .thinking-accordion.highlight-target {
-    animation: target-pulse 1.6s ease-out;
+    animation: target-pulse 1.6s var(--ease-move);
   }
   @keyframes target-pulse {
     0% {
@@ -1685,13 +1682,16 @@
 }
 
 /* Activity disclosure panel: an interruptible grid-track collapse that closes
-   exactly as it opens. */
+   on the curve it opens on, faster. */
 .activity-disclosure-panel {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows var(--motion-duration) var(--ease-disclosure);
+  transition: grid-template-rows var(--motion-open) var(--ease-disclosure);
 }
 
+.activity-disclosure-panel[data-ending-style] {
+  transition-duration: var(--motion-close);
+}
 .activity-disclosure-panel[data-open] {
   grid-template-rows: 1fr;
 }
@@ -1709,16 +1709,47 @@
 /* The measured box for content glides: flow-root keeps child margins inside it. */
 .activity-disclosure-content {
   display: flow-root;
+  transition: opacity 140ms var(--ease-disclosure) 40ms;
+}
+/* Text shows once there is room for it, and fades while the rows close over it. */
+.activity-disclosure-panel:is(:not([data-open]), [data-starting-style])
+  > .activity-disclosure-inner
+  > .activity-disclosure-content {
+  opacity: 0;
+  transition: opacity 180ms linear;
 }
 
-/* Keyboard toggles and instant overrides skip disclosure transition without affecting child animations */
-.activity-disclosure-panel[data-instant] {
+/* The transcript's rows travel over a panel at the foot of a row (rowGlide), so it takes its new
+   height at once. What it held stays drawn while they close over it. */
+[data-carries] {
+  /* The list sets paint containment inline. */
+  contain: layout style !important;
+  clip-path: inset(-200px -200px calc(100% - var(--row-room)));
+}
+[data-carries] .tool-io-pane {
+  overflow: clip;
+  overflow-clip-margin: 100vh;
+}
+[data-carries] .activity-disclosure-panel {
+  transition-timing-function: step-start;
+  transition-duration: calc(var(--motion-open) + var(--motion-close));
+}
+[data-carries] .activity-disclosure-panel:not([data-open]) > .activity-disclosure-inner {
+  overflow: visible;
+}
+
+/* With reduced motion the panel opens at once; what moves inside it keeps its own rules. */
+.activity-disclosure-panel[data-instant],
+.activity-disclosure-panel[data-instant]
+  > .activity-disclosure-inner
+  > .activity-disclosure-content {
   transition: none !important;
 }
 
 /* Reduced motion guard: instant state change with zero travel */
 @media (prefers-reduced-motion: reduce) {
-  .activity-disclosure-panel {
+  .activity-disclosure-panel,
+  .activity-disclosure-content {
     transition: none !important;
   }
 }

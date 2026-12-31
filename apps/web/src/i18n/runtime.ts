@@ -36,7 +36,12 @@ function applyLanguageSetting(): void {
   void whenLocaleReady();
 }
 
+let started = false;
+
+/** Once per page: a page that embeds the app may show one of its transcripts first. */
 export function startI18n(): void {
+  if (started) return;
+  started = true;
   initializeI18n();
   subscribeClientSettings(applyLanguageSetting);
   window.addEventListener("languagechange", applyLanguageSetting);

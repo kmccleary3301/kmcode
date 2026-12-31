@@ -370,7 +370,7 @@ function CollapsedComment({
               {label}
               <ChevronDownIcon
                 aria-hidden
-                className={cn("size-3.5 transition-transform", open && "rotate-180")}
+                className={cn("motion-chevron size-3.5", open && "rotate-180")}
               />
             </CollapsibleTrigger>
             {onAddToChat ? <AddToChatButton onClick={onAddToChat} /> : null}
@@ -494,10 +494,7 @@ export function PullRequestSection({
           <span>{title}</span>
           <ChevronRightIcon
             aria-hidden
-            className={cn(
-              "size-3.5 text-muted-foreground/60 transition-transform",
-              open && "rotate-90",
-            )}
+            className={cn("motion-chevron size-3.5 text-muted-foreground/60", open && "rotate-90")}
           />
         </CollapsibleTrigger>
         {actions}

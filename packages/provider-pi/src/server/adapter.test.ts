@@ -24,6 +24,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
+import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import { handoffBudget } from "@t3tools/provider-core/server/handoffBudget";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -84,6 +85,15 @@ const isProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
 
 const THREAD_ID = ThreadId.make("thread-pi-test");
 const SESSION_ID = ProviderSessionId.make("provider-session-pi-test");
+const OMP_MCP_SESSION = {
+  environmentId: EnvironmentId.make("environment-omp-mcp"),
+  threadId: THREAD_ID,
+  providerSessionId: "mcp-session-omp",
+  providerInstanceId: PI_INSTANCE_ID,
+  endpoint: "http://127.0.0.1:43123/mcp",
+  authorizationHeader: "Bearer secret-omp-token",
+  browserToolsAvailable: false,
+} satisfies McpProviderSessionConfig;
 const BASE_POLICY = { runtimeMode: "full-access", interactionMode: "default", cwd: null } as const;
 const CONTINUATION = { createdBy: "agent", creationSource: "provider" } as const;
 const IDLE_STATE_PATCH = { isStreaming: false, isCompacting: false, pendingMessageCount: 0 };
@@ -176,6 +186,8 @@ interface OpenPiOptions {
   readonly backgroundCompaction?: Effect.Effect<boolean>;
   readonly promptSuggestions?: Effect.Effect<boolean>;
   readonly dialect?: typeof OMP_DIALECT;
+  readonly launchArgs?: string;
+  readonly mcpSession?: McpProviderSessionConfig;
   readonly setup?: (fake: FakePi) => void;
 }
 
@@ -186,6 +198,9 @@ const openPiSession = Effect.fn("PiTest.openSession")(function* (options: OpenPi
   const offers = options.withOffers
     ? yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>()
     : undefined;
+  if (options.mcpSession !== undefined) {
+    yield* (yield* McpProviderSessions.McpProviderSessions).set(options.mcpSession);
+  }
   const adapter = yield* makeFakePiAdapter(fake, {
     ...(options.forkFake === undefined ? {} : { forkFake: options.forkFake }),
     ...(options.spawner === undefined ? {} : { spawner: options.spawner }),
@@ -193,6 +208,7 @@ const openPiSession = Effect.fn("PiTest.openSession")(function* (options: OpenPi
       ? {}
       : { continuationRequests: { offer: (req) => Queue.offer(offers, req).pipe(Effect.asVoid) } }),
     ...(options.dialect === undefined ? {} : { dialect: options.dialect }),
+    ...(options.launchArgs === undefined ? {} : { launchArgs: options.launchArgs }),
   });
   const harness = yield* AdapterHarness.open(adapter, {
     threadId: THREAD_ID,
@@ -340,6 +356,134 @@ describe("PiAdapter", () => {
       const terminal = yield* turn.awaitTerminal();
       assert.equal(terminal.status, "completed");
       assert.equal(harness.assistantText(turn), "Restart recovery is complete");
+    }),
+  );
+
+  piTest(
+    "uses OMP native auto compaction and scopes working memory to the Labs toggle",
+    Effect.gen(function* () {
+      const enabled = yield* openPi({
+        dialect: OMP_DIALECT,
+        backgroundCompaction: Effect.succeed(true),
+      });
+      assert.isUndefined(enabled.harness.session.prepareCompaction);
+      assert.isUndefined(enabled.harness.session.compactionThreshold);
+      assert.isUndefined(enabled.harness.session.prefersMessageReferences);
+      assert.isTrue(enabled.fake.lastSpawn().args.some((arg) => arg.endsWith("km-omp-memory.ts")));
+      assert.notInclude(enabled.fake.lastSpawn().args, "--no-tools");
+
+      const disabled = yield* openPi({
+        dialect: OMP_DIALECT,
+        backgroundCompaction: Effect.succeed(false),
+      });
+      assert.isUndefined(disabled.harness.session.prepareCompaction);
+      assert.isUndefined(disabled.harness.session.compactionThreshold);
+      assert.isUndefined(disabled.harness.session.prefersMessageReferences);
+      assert.isFalse(
+        disabled.fake.lastSpawn().args.some((arg) => arg.endsWith("km-omp-memory.ts")),
+      );
+
+      const turn = yield* beginTurn(disabled.thread, disabled.fake);
+      assert.isFalse(
+        disabled.fake
+          .requestsOf("prompt")
+          .some((request) => request["message"] === `/${PI_T3_COMPACTION_POINT_COMMAND}`),
+      );
+      yield* disabled.fake.emit({
+        type: "auto_compaction_start",
+        reason: "threshold",
+        action: "context-full",
+      });
+      assert.equal((yield* awaitItem(disabled.harness, "compaction")).status, "running");
+      yield* disabled.fake.emit({
+        type: "auto_compaction_end",
+        action: "context-full",
+        result: {
+          summary: "Native OMP summary",
+          tokensBefore: 120_000,
+          estimatedTokensAfter: 30_000,
+        },
+        aborted: false,
+        willRetry: false,
+      });
+      assert.deepInclude(
+        yield* awaitItem(disabled.harness, "compaction", (item) => item.status === "completed"),
+        {
+          status: "completed",
+          summary: "Native OMP summary",
+          beforeTokenCount: 120_000,
+          afterTokenCount: 30_000,
+        },
+      );
+      yield* disabled.fake.emitAll(pi.assistantEnd("Done"), {
+        type: "agent_end",
+        messages: [],
+        willRetry: false,
+        isTerminal: true,
+      });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }),
+  );
+
+  for (const [name, end, expected] of [
+    ["dropped old tool output", { skipped: false }, { status: "completed" }],
+    [
+      "found nothing to drop",
+      { skipped: true, errorMessage: "Auto-shake found nothing eligible to drop" },
+      { status: "cancelled" },
+    ],
+    [
+      "failed",
+      { skipped: false, errorMessage: "Shake could not write the session" },
+      { status: "failed", summary: "Shake could not write the session" },
+    ],
+  ] as const) {
+    piTest(
+      `reports an OMP compaction without a summary that ${name}`,
+      Effect.gen(function* () {
+        const { fake, harness, thread } = yield* openPi({ dialect: OMP_DIALECT });
+        const turn = yield* beginTurn(thread, fake);
+        yield* fake.emitAll(
+          { type: "auto_compaction_start", reason: "idle", action: "shake" },
+          {
+            type: "auto_compaction_end",
+            action: "shake",
+            result: undefined,
+            aborted: false,
+            willRetry: false,
+            ...end,
+          },
+        );
+        assert.deepInclude(
+          yield* awaitItem(harness, "compaction", (item) => item.status !== "running"),
+          expected,
+        );
+        yield* fake.emitAll(pi.assistantEnd("Done"), {
+          type: "agent_end",
+          messages: [],
+          willRetry: false,
+          isTerminal: true,
+        });
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      }),
+    );
+  }
+
+  piTest(
+    "enables OMP message references only when T3 reference tools are available",
+    Effect.gen(function* () {
+      const attached = yield* openPi({
+        dialect: OMP_DIALECT,
+        mcpSession: OMP_MCP_SESSION,
+      });
+      assert.isTrue(attached.harness.session.prefersMessageReferences);
+
+      const excluded = yield* openPi({
+        dialect: OMP_DIALECT,
+        launchArgs: "--exclude-tools task_status",
+        mcpSession: OMP_MCP_SESSION,
+      });
+      assert.isUndefined(excluded.harness.session.prefersMessageReferences);
     }),
   );
 
@@ -1395,6 +1539,116 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "projects a published html_render returned by eval as the native page",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const reference = {
+        attachmentId:
+          "native-omp-01a0f430-c949-7172-b056-c4bdb291397a-a81deb2a-8641-4ab2-97d1-51455c3b9a45-html",
+        title: "Agent runtime campaign progress",
+        height: 164,
+        heights: [
+          [320, 160],
+          [375, 160],
+        ],
+      } as const;
+      yield* mcpSessions.recordHtmlRender(
+        THREAD_ID,
+        {
+          html: "<html><body>chart21</body></html>",
+          title: reference.title,
+          height: reference.height,
+        },
+        reference,
+      );
+      yield* beginTurn(thread, fake);
+      const input = {
+        language: "py",
+        code: "print(await getattr(tool,'mcp__t3-code__html_render')({'html':chart21,'height':164,'title':'Agent runtime campaign progress'}))",
+      };
+      const nestedResult = JSON.stringify({
+        htmlRender: reference,
+        message:
+          "Shown to the reader above your reply. Don't mention or describe the page; reply with only what it doesn't already say.",
+      });
+      const output = `{'text': '${nestedResult.replaceAll("'", "\\'")}', 'details': {'server': 't3-code', 'tool': 'html_render'}}`;
+      const fresh = afterEvents(harness);
+      yield* fake.emit(pi.toolEnd("eval-chart", "eval", textResult(output), { args: input }));
+
+      const item = yield* awaitItem(
+        harness,
+        "dynamic_tool",
+        (candidate) => candidate.toolName === "eval",
+        fresh,
+      );
+      assert.deepInclude(item, {
+        status: "completed",
+        toolName: "eval",
+        input,
+        output: { htmlRender: reference },
+      });
+    }),
+  );
+
+  piTest(
+    "keeps unverified eval output and ordinary eval results intact",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const otherThread = ThreadId.make("thread-pi-other");
+      const reference = {
+        attachmentId: "native-omp-other-html",
+        title: "Agent runtime campaign progress",
+        height: 164,
+      } as const;
+      yield* mcpSessions.recordHtmlRender(
+        otherThread,
+        {
+          html: "<html><body>chart21</body></html>",
+          title: reference.title,
+          height: reference.height,
+        },
+        reference,
+      );
+      yield* beginTurn(thread, fake);
+      const nestedResult = JSON.stringify({
+        htmlRender: reference,
+        message: "Shown to the reader above your reply.",
+      });
+      const unverifiedOutput = `{'text': '${nestedResult}', 'details': {'server': 't3-code', 'tool': 'html_render'}}`;
+      const unverifiedFresh = afterEvents(harness);
+      yield* fake.emit(
+        pi.toolEnd("eval-unverified", "eval", textResult(unverifiedOutput), {
+          args: { language: "py", code: "print(render)" },
+        }),
+      );
+      const unverified = yield* awaitItem(
+        harness,
+        "dynamic_tool",
+        (candidate) => candidate.toolName === "eval",
+        unverifiedFresh,
+      );
+      assert.equal(unverified.output, unverifiedOutput);
+
+      const ordinaryOutput = "evaluation completed without an MCP render";
+      const ordinaryFresh = afterEvents(harness);
+      yield* fake.emit(
+        pi.toolEnd("eval-ordinary", "eval", textResult(ordinaryOutput), {
+          args: { language: "py", code: "print('done')" },
+        }),
+      );
+      const ordinary = yield* awaitItem(
+        harness,
+        "dynamic_tool",
+        (candidate) => candidate.toolName === "eval",
+        ordinaryFresh,
+      );
+      assert.equal(ordinary.output, ordinaryOutput);
+    }),
+  );
+
+  piTest(
     "nests tools called through another tool under their caller",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
@@ -1478,6 +1732,154 @@ describe("PiAdapter", () => {
       });
       assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
       assert.isFalse(yield* harness.session.hasPendingBackgroundWorkForThread!(providerThread));
+    }),
+  );
+
+  piTest(
+    "settles OMP jobs from their final updates even after another turn starts",
+    Effect.gen(function* () {
+      const { fake, thread, harness } = yield* openPi({ dialect: OMP_DIALECT });
+      const first = yield* beginTurn(thread, fake);
+      const frame = (jobId: string, state: string) =>
+        textResult(`${jobId} ${state}`, { details: { async: { jobId, state } } });
+      yield* fake.emitAll(
+        pi.toolStart("evaluate", "eval", { code: "calculate()" }),
+        pi.toolEnd("evaluate", "eval", frame("numbers", "running")),
+        pi.toolStart("research", "task", { agent: "scout" }),
+        pi.toolEnd("research", "task", frame("report", "running")),
+        pi.toolStart("watch", "bash", { command: "watch" }),
+        pi.toolEnd("watch", "bash", frame("watch", "running")),
+      );
+      const original = (yield* awaitToolEvents(harness, "evaluate")).item;
+      fake.queueState({ hasPendingAsyncWork: true });
+      yield* fake.emit(pi.settled());
+      yield* first.awaitTerminal();
+      assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+      const second = yield* beginTurn(thread, fake, "another question");
+      const fresh = afterEvents(harness);
+      yield* fake.emitAll(
+        pi.toolUpdate("evaluate", "eval", frame("numbers", "completed")),
+        pi.toolUpdate("research", "task", frame("report", "failed")),
+        pi.toolUpdate("watch", "bash", frame("watch", "cancelled")),
+      );
+      for (const [id, status] of [
+        ["evaluate", "completed"],
+        ["research", "failed"],
+        ["watch", "interrupted"],
+      ] as const) {
+        const { node, item } = yield* awaitToolEvents(harness, id, fresh);
+        assert.equal(node.status, status);
+        assert.equal(item.status, status);
+        assert.equal(item.providerTurnId, original.providerTurnId);
+        if (id === "evaluate") {
+          assert.deepInclude(item, { input: { code: "calculate()" }, output: "numbers completed" });
+        }
+      }
+      yield* fake.emit(pi.settled());
+      yield* second.awaitTerminal();
+      assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+    }),
+  );
+
+  piTest(
+    "keeps the to-do list and the waited jobs OMP reports beside their text",
+    Effect.gen(function* () {
+      const { fake, thread, harness } = yield* openPi({ dialect: OMP_DIALECT });
+      const turn = yield* beginTurn(thread, fake);
+      const phases = [
+        { name: "Fix", tasks: [{ content: "Find the cause", status: "in_progress" }] },
+      ];
+      const job = { id: "ps-1", type: "bash", status: "running", label: "run", durationMs: 170 };
+      yield* fake.emitAll(
+        pi.toolStart("plan", "todo", { op: "init" }),
+        pi.toolEnd("plan", "todo", textResult("1 left", { details: { op: "init", phases } })),
+        pi.toolStart("hold", "wait", {}),
+        pi.toolEnd(
+          "hold",
+          "wait",
+          textResult("1 running", {
+            details: { op: "wait", jobs: [{ ...job, resultText: "a long log" }] },
+          }),
+        ),
+        pi.toolStart("look", "read", { path: "a.ts" }),
+        pi.toolEnd("look", "read", textResult("text", { details: { phases, body: "text" } })),
+        pi.settled(),
+      );
+      yield* turn.awaitTerminal();
+      for (const [id, details] of [
+        ["plan", { op: "init", phases }],
+        ["hold", { op: "wait", jobs: [job] }],
+        ["look", undefined],
+      ] as const) {
+        const event = harness
+          .events()
+          .findLast(
+            (candidate) =>
+              candidate.type === "turn_item.updated" &&
+              candidate.turnItem.nativeItemRef?.nativeId === id,
+          );
+        const item = event?.type === "turn_item.updated" ? event.turnItem : undefined;
+        assert.deepEqual(item?.type === "dynamic_tool" ? item.details : null, details);
+      }
+    }),
+  );
+
+  piTest(
+    "ends a returned OMP job if its process dies before the last frame",
+    Effect.gen(function* () {
+      const { fake, thread, harness } = yield* openPi({ dialect: OMP_DIALECT });
+      const turn = yield* beginTurn(thread, fake);
+      fake.queueState({ hasPendingAsyncWork: true });
+      yield* fake.emitAll(
+        pi.toolStart("pending", "eval", { code: "calculate()" }),
+        pi.toolEnd(
+          "pending",
+          "eval",
+          textResult("Started", { details: { async: { state: "running", jobId: "job" } } }),
+        ),
+        pi.settled(),
+      );
+      yield* turn.awaitTerminal();
+      assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+      const fresh = afterEvents(harness);
+      yield* fake.closeStdout;
+      const { node, item } = yield* awaitToolEvents(harness, "pending", fresh);
+      assert.equal(node.status, "interrupted");
+      assert.equal(item.status, "interrupted");
+      assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+    }),
+  );
+
+  piTest(
+    "does not reopen a fast OMP job when the launch acknowledgement arrives last",
+    Effect.gen(function* () {
+      const { fake, thread, harness } = yield* openPi({ dialect: OMP_DIALECT });
+      const turn = yield* beginTurn(thread, fake);
+      yield* fake.emitAll(
+        pi.toolStart("fast", "eval", { code: "calculate()" }),
+        pi.toolUpdate(
+          "fast",
+          "eval",
+          textResult("42", { details: { async: { jobId: "answer", state: "completed" } } }),
+        ),
+        pi.toolEnd(
+          "fast",
+          "eval",
+          textResult("Started", { details: { async: { jobId: "answer", state: "running" } } }),
+        ),
+        pi.settled(),
+      );
+      yield* turn.awaitTerminal();
+      const last = harness
+        .events()
+        .findLast(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool",
+        );
+      assert.deepInclude(last?.type === "turn_item.updated" ? last.turnItem : {}, {
+        status: "completed",
+        output: "42",
+      });
+      assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
     }),
   );
 
@@ -1965,6 +2367,11 @@ describe("PiAdapter", () => {
             : [],
         );
       assert.equal(settledSubagents.at(-1)?.status, "interrupted");
+      yield* awaitItem(
+        harness,
+        "dynamic_tool",
+        (item) => item.nativeItemRef?.nativeId === "call_workpool" && item.status === "interrupted",
+      );
       const pendingAfterSettle = harness.session.hasPendingBackgroundWork;
       assert.isDefined(pendingAfterSettle);
       if (pendingAfterSettle !== undefined) assert.isFalse(yield* pendingAfterSettle);
@@ -2805,6 +3212,19 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "reports a prompt as accepted once Pi echoes it",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      yield* beginTurn(thread, fake);
+      assert.deepEqual(harness.eventsOf("prompt.accepted"), []);
+      yield* fake.emit({ type: "message_start", message: { role: "user" } });
+      yield* fake.emit({ type: "message_start", message: { role: "assistant" } });
+      yield* harness.awaitEventOf("prompt.accepted", () => true);
+      assert.lengthOf(harness.eventsOf("prompt.accepted"), 1);
+    }),
+  );
+
+  piTest(
     "does not report an unread steer as delivered when Pi exits",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
@@ -3046,6 +3466,13 @@ describe("PiAdapter", () => {
       yield* fake.emit(pi.confirm("ui-other", "Run project extensions?", "A different project."));
       const other = yield* harness.awaitRequest((r) => r.nativeRequestRef?.nativeId === "ui-other");
       assert.equal(other.nativeRequestRef?.nativeId, "ui-other");
+      yield* harness.session.respondToRuntimeRequest({ requestId: other.id, decision: "decline" });
+      const refused = yield* awaitItem(
+        harness,
+        "approval_request",
+        (item) => item.requestId === other.id && item.status !== "waiting",
+      );
+      assert.equal(refused.status, "cancelled");
     }),
   );
 
@@ -3276,6 +3703,8 @@ describe("PiAdapter", () => {
           (yield* awaitItem(harness, "approval_request", undefined, fresh)).requestKind,
           requestKind,
         );
+        const request = yield* harness.awaitRequest((r) => r.nativeRequestRef?.nativeId === id);
+        assert.equal(request.kind, requestKind);
       }
     }),
   );
@@ -4103,6 +4532,82 @@ describe("PiAdapter", () => {
     }),
   );
   piTest(
+    "retains the original OMP answer across widget clears, reminder tools and a second stop",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi({ dialect: OMP_DIALECT });
+      const turn = yield* beginTurn(thread, fake);
+      yield* fake.emitAll(
+        pi.assistantStart,
+        pi.textEnd("Campaign report"),
+        {
+          type: "message_end",
+          message: {
+            role: "assistant",
+            stopReason: "stop",
+            content: [
+              {
+                type: "text",
+                text: "Campaign report",
+                textSignature: JSON.stringify({ v: 1, id: "msg_a", phase: "final_answer" }),
+              },
+            ],
+          },
+        },
+        { type: "extension_ui_request", id: "clear", method: "setWidget", widgetKey: "todo" },
+        pi.assistantStart,
+        {
+          type: "message_end",
+          message: {
+            role: "assistant",
+            stopReason: "toolUse",
+            content: [
+              { type: "text", text: "Checking the ledger" },
+              { type: "toolCall", id: "ledger", name: "read", arguments: { path: "ledger" } },
+            ],
+          },
+        },
+        pi.toolStart("ledger", "read", { path: "ledger" }),
+        pi.toolEnd("ledger", "read", textResult("Three outstanding")),
+        pi.assistantStart,
+        {
+          type: "message_end",
+          message: {
+            role: "assistant",
+            stopReason: "stop",
+            content: [
+              {
+                type: "text",
+                text: "One caveat",
+                textSignature: JSON.stringify({ v: 1, id: "msg_b", phase: "commentary" }),
+              },
+              { type: "text", text: "Three tasks remain" },
+            ],
+          },
+        },
+        pi.agentEnd(),
+        pi.settled(),
+      );
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      const replies = new Map<string, [string, string | undefined]>();
+      for (const event of harness.events()) {
+        if (event.type !== "turn_item.updated") continue;
+        const item = event.turnItem;
+        if (item.type === "assistant_message") replies.set(item.id, [item.text, item.phase]);
+        if (item.type === "system_notice") assert.isUndefined(item.nativeTerminalFallback);
+      }
+      assert.deepEqual(
+        [...replies.values()],
+        [
+          ["Campaign report", "final_answer"],
+          ["Checking the ledger", undefined],
+          ["One caveat", "commentary"],
+          ["Three tasks remain", "final_answer"],
+        ],
+      );
+    }),
+  );
+
+  piTest(
     "uses OMP identity, steering, and narration without exposing private thinking",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi({ dialect: OMP_DIALECT });
@@ -4380,5 +4885,157 @@ describe("PiRpc teardown", () => {
         yield* Fiber.join(closing);
         assert.isTrue(closedBeforeGrace);
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("omp started without its logins", () => {
+  const MODEL = "openai-codex/gpt-test";
+  const withLogins = (fake: FakePi) =>
+    fake.queueModels([{ provider: "openai-codex", id: "gpt-test" }]);
+
+  // Every spawn before `loginsFrom` lists no models, as omp does while its login server is away.
+  const makeFleet = Effect.fn("PiTest.makeFleet")(function* (options: {
+    readonly loginsFrom: number;
+    readonly sessionFile: string;
+  }) {
+    const spawned: Array<FakePi> = [];
+    const makeOne = (hasLogins: boolean) =>
+      makeFakePi({
+        dialect: OMP_DIALECT,
+        initialSessionFile: options.sessionFile,
+        override: (req, res) =>
+          Effect.succeed(
+            req["type"] === "set_model" && (!hasLogins || req["provider"] !== "openai-codex")
+              ? { ...res, success: false, error: "Model not found" }
+              : res,
+          ),
+      });
+    const fleet = yield* Effect.forEach([0, 1, 2, 3, 4, 5], (index) =>
+      makeOne(index >= options.loginsFrom).pipe(
+        Effect.tap((fake) => Effect.sync(() => index >= options.loginsFrom && withLogins(fake))),
+      ),
+    );
+    const spawner = ChildProcessSpawner.make((command) => {
+      const fake = fleet[spawned.length]!;
+      spawned.push(fake);
+      return fake.spawner.spawn(command);
+    });
+    const { harness } = yield* openPiSession({
+      fake: fleet[0]!,
+      dialect: OMP_DIALECT,
+      spawner,
+      model: MODEL,
+    });
+    return { fleet, spawned, harness, thread: yield* harness.ensureThread() };
+  });
+
+  // Moves the test clock through the waits between relaunches. Nothing marks the moment such a wait
+  // begins, so the clock moves in small steps with a turn of the event loop between them.
+  const settle = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(effect);
+      // oxlint-disable-next-line t3code/no-polling-loop-in-tests -- fixed count; advances the test clock, never waits for real time
+      for (let step = 0; step < 400 && fiber.pollUnsafe() === undefined; step += 1) {
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a zero-delay macrotask boundary that delivers the fake's output, not a wait for time
+        yield* Effect.promise(() => new Promise((resolve) => setImmediate(resolve)));
+        yield* TestClock.adjust("250 millis");
+      }
+      return yield* Fiber.join(fiber);
+    });
+
+  const startErrorOf = (error: unknown) => {
+    assert.instanceOf(error, ProviderAdapter.ProviderAdapterTurnStartError);
+    return error;
+  };
+
+  piTest(
+    "relaunches on the same saved session until the logins are back",
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const sessionFile = `${yield* fs.makeTempDirectoryScoped()}/saved.jsonl`;
+      yield* fs.writeFileString(sessionFile, "{}\n");
+      const { spawned, harness, thread } = yield* makeFleet({ loginsFrom: 3, sessionFile });
+
+      const turn = yield* settle(thread.startTurn("Overnight check"));
+      assert.lengthOf(spawned, 4);
+      for (const relaunched of spawned.slice(1)) {
+        const { args } = relaunched.lastSpawn();
+        assert.equal(args[args.indexOf("--session") + 1], sessionFile);
+      }
+      const live = spawned[3]!;
+      yield* live.takeRequest("prompt");
+      yield* live.emitTurnEnd();
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.isEmpty(spawned.slice(0, 3).flatMap((fake) => fake.requestsOf("prompt")));
+      assert.equal(thread.currentProviderThread().nativeThreadRef?.nativeId, sessionFile);
+      assert.notInclude(["error", "stopped"], harness.session.providerSession.status);
+    }),
+  );
+
+  piTest(
+    "relaunches without a session file that omp has not written yet",
+    Effect.gen(function* () {
+      const { spawned, thread } = yield* makeFleet({
+        loginsFrom: 1,
+        sessionFile: "/fake/unwritten.jsonl",
+      });
+      const turn = yield* settle(thread.startTurn("First message"));
+      assert.lengthOf(spawned, 2);
+      assert.notInclude(spawned[1]!.lastSpawn().args, "--session");
+      yield* spawned[1]!.takeRequest("prompt");
+      yield* spawned[1]!.emitTurnEnd();
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }),
+  );
+
+  piTest(
+    "reports an unsent prompt when the logins stay away, then recovers on the next turn",
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const sessionFile = `${yield* fs.makeTempDirectoryScoped()}/saved.jsonl`;
+      yield* fs.writeFileString(sessionFile, "{}\n");
+      const { spawned, thread } = yield* makeFleet({ loginsFrom: 5, sessionFile });
+
+      const error = yield* settle(thread.startTurn("Overnight check").pipe(Effect.flip));
+      const startError = startErrorOf(error);
+      assert.isTrue(startError.refusedBeforePrompt);
+      assert.deepInclude(startError.cause, { reason: "model_login_unavailable" });
+      assert.lengthOf(spawned, 5);
+      assert.isEmpty(spawned.flatMap((fake) => fake.requestsOf("prompt")));
+
+      const turn = yield* settle(thread.startTurn("Try again"));
+      assert.lengthOf(spawned, 6);
+      yield* spawned[5]!.takeRequest("prompt");
+      yield* spawned[5]!.emitTurnEnd();
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.equal(thread.currentProviderThread().nativeThreadRef?.nativeId, sessionFile);
+    }),
+  );
+
+  piTest(
+    "never relaunches a process that has run a turn, or for a model its provider does not list",
+    Effect.gen(function* () {
+      const { fleet, spawned, thread } = yield* makeFleet({
+        loginsFrom: 0,
+        sessionFile: "/fake/live.jsonl",
+      });
+      yield* finishTurn(thread, fleet[0]!);
+      const missing = yield* thread
+        .startTurn("Other provider", { modelSelection: sel("anthropic/claude-test") })
+        .pipe(Effect.flip);
+      const missingLogin = startErrorOf(missing);
+      assert.deepInclude(missingLogin.cause, { reason: "model_login_unavailable" });
+      assert.isTrue(missingLogin.refusedBeforePrompt);
+      yield* finishTurn(thread, fleet[0]!);
+      assert.lengthOf(spawned, 1);
+
+      const mistyped = yield* makeFleet({ loginsFrom: 6, sessionFile: "/fake/typo.jsonl" });
+      withLogins(mistyped.fleet[0]!);
+      const error = yield* mistyped.thread.startTurn("Typo").pipe(Effect.flip);
+      const typo = startErrorOf(error);
+      assert.isTrue(typo.refusedBeforePrompt);
+      assert.isFalse(isProtocolError(typo.cause));
+      assert.lengthOf(mistyped.spawned, 1);
+    }),
   );
 });

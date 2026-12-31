@@ -1,4 +1,8 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import {
+  createEmptyAppearanceState,
+  resolveAppearanceState,
+} from "@t3tools/client-runtime/appearance";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
@@ -15,6 +19,8 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
+import { applyWebAppearance, compileWebAppearance } from "~/appearanceRuntime";
+import { applyThemeCss } from "~/themeCss";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
@@ -24,7 +30,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
-import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
+import { closeThreadPopout, openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
@@ -682,6 +688,44 @@ it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   expect(readComposerDraftPrompt(threadRef)).toBe(prompt);
 });
 
+it("keeps a thread pop-out on the main window's compiled appearance and theme", async () => {
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("appearance-popout"));
+  const apply = async (accent?: string) => {
+    const state = createEmptyAppearanceState();
+    const resolved = resolveAppearanceState(state, null, undefined);
+    const compiled = compileWebAppearance({
+      state: { ...state, resolved, preview: null, accessibility: accent ? { accent } : {} },
+      resolved,
+    });
+    try {
+      await applyWebAppearance(compiled);
+    } finally {
+      compiled.dispose?.();
+    }
+  };
+  const bodyColor = document.body.style.backgroundColor;
+  try {
+    await apply("#a94737");
+    expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
+    const child = threadPopoutWindow(threadRef)!;
+    const chat = child.document.body.querySelector<HTMLElement>("[data-t3-app]")!;
+    const style = child.getComputedStyle(chat);
+    expect(style.getPropertyValue("--app-theme-accent").trim()).toBe("#a94737");
+    const color = () => style.color;
+    applyThemeCss("[data-t3-app] { color: var(--app-theme-accent); }");
+    expect(color()).toBe("rgb(169, 71, 55)");
+    await apply("#208456");
+    expect(color()).toBe("rgb(32, 132, 86)");
+    await apply();
+    expect(color()).not.toBe("rgb(32, 132, 86)");
+  } finally {
+    closeThreadPopout(threadRef);
+    applyThemeCss(undefined);
+    await apply();
+    document.body.style.backgroundColor = bodyColor;
+  }
+});
+
 it("copies the Markdown selected in a thread pop-out", async () => {
   const thread = threadWithHistory("copy-popout", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
@@ -989,7 +1033,7 @@ it("a delegated thread names its source by the environment's current name in bot
   // The source was renamed after it delegated, and this client is connected to it.
   const delegated = {
     ...threadWithHistory("thread-delegated", 1),
-    linkOrigin: { sessionId: "session-source", label: "T3 Code · old-name", access: "full-access" },
+    linkOrigin: { sessionId: "session-source", label: "KM Code · old-name", access: "full-access" },
     delegatedFrom: {
       environmentId: ENVIRONMENT_ID,
       threadId: ThreadId.make("parent"),

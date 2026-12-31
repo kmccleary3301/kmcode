@@ -16,6 +16,9 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
+import { EmbeddedAppLayout } from "../embed/EmbeddedAppLayout";
+import { useIsSettingsRouter } from "../embed/settings";
+import { embedHost } from "../embed/host";
 import { MorphIcon } from "../components/MorphIcon";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
@@ -51,6 +54,7 @@ import { StandalonePage, StandalonePageHeader } from "../components/ui/standalon
 import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
 import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
 import { isElectron } from "../env";
+import { installInteractionMotion } from "../lib/motion";
 import { useClientSettings } from "../hooks/useSettings";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -156,6 +160,13 @@ function RootRouteNotFoundView() {
 }
 
 function RootRouteView() {
+  // Drawn inside the app, which has everything below already.
+  return useIsSettingsRouter() ? <Outlet /> : <RootRouteApp />;
+}
+
+function RootRouteApp() {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks pointer and keyboard input for controls and their portals
+  useEffect(() => installInteractionMotion(document), []);
   // Above every branch: app services raise toasts for the whole page, so the surface they write to
   // must not unmount when the root switches branches (for example /welcome to the app shell).
   return (
@@ -237,12 +248,19 @@ function RootRouteBranch() {
       {import.meta.env.DEV && primaryEnvironmentAuthenticated ? <DevReplayHost /> : null}
     </>
   );
+  const embed = embedHost();
   const appShell = (
     <CommandPalette>
       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
-      <AppSidebarLayout showSidebar={!isWelcome}>
-        <Outlet />
-      </AppSidebarLayout>
+      {embed ? (
+        <EmbeddedAppLayout host={embed}>
+          <Outlet />
+        </EmbeddedAppLayout>
+      ) : (
+        <AppSidebarLayout showSidebar={!isWelcome}>
+          <Outlet />
+        </AppSidebarLayout>
+      )}
       {/* Beside the layout, so a pop-out does not read the main window's sidebar state. */}
       <ThreadPopoutHost />
     </CommandPalette>
@@ -275,7 +293,7 @@ function RootRouteBranch() {
         </FirstRunGate>
       )}
       {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
-      <ThemeEditorHost />
+      {embed ? null : <ThemeEditorHost />}
     </div>
   );
 }

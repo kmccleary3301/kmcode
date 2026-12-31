@@ -2068,7 +2068,7 @@ function PullRequestCodeTab({
                 </span>
                 <ChevronRightIcon
                   aria-hidden
-                  className={cn("size-3.5 transition-transform", orphansOpen && "rotate-90")}
+                  className={cn("motion-chevron size-3.5", orphansOpen && "rotate-90")}
                 />
                 <span aria-hidden className="tabular-nums">
                   {orphanThreads.length}

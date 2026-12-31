@@ -10,8 +10,8 @@ import { MessageId, type TurnItemId } from "@t3tools/contracts";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
-import { useStreamingReveal } from "~/lib/useStreamingReveal";
-import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { useSurfaceChange } from "~/lib/motion";
+import { useTranscriptReveal } from "./timelineArrival";
 import { type ChatMessage } from "../../types";
 import ChatMarkdownStream from "../ChatMarkdownStream";
 import { GitForkIcon, ReplyIcon } from "lucide-react";
@@ -43,10 +43,18 @@ import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../times
 import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
+import { RecordedTranscriptCtx, WrittenText } from "./recordedTranscript";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+export function AssistantTimelineRow({
+  row,
+  atEnd,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  atEnd: boolean;
+}) {
   const ctx = use(TimelineRowCtx);
+  const recorded = use(RecordedTranscriptCtx) !== null;
   const gt = useGT();
   // The timeline holds a streaming message's row while only its text grows.
   const liveText = useAssistantMessageText(
@@ -60,41 +68,43 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
       ? gt`(empty response)`
       : text;
 
-  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const visibleText = useStreamingReveal(messageText, {
-    identity: row.message.id,
-    streaming: Boolean(row.message.streaming),
-    reducedMotion,
-  });
+  const reveal = useTranscriptReveal(messageText, Boolean(row.message.streaming));
   const [recapAtMount] = useState(row.turnRecap !== undefined);
-  return (
-    <>
-      <div className="relative min-w-0 px-1 py-0.5" data-t3-part="timeline-markdown">
-        <MessageAuthorHeading>{gt`KM Code`}</MessageAuthorHeading>
-        <div
-          data-thread-find-text="true"
-          ref={readAloudHighlightRoot(readAloudId)}
-          onMouseMove={(event) => hoverReadAloudWord(readAloudId, event.nativeEvent)}
-          onMouseLeave={() => clearReadAloudHover(readAloudId)}
-          onClick={(event) => {
-            const reading = jumpReadAloudOnClick(readAloudId, text, event.nativeEvent);
-            if (reading)
-              void reading.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
-          }}
+  const metaRef = useSurfaceChange<HTMLDivElement>(row.showAssistantMeta);
+  const content = (
+    <div className="relative min-w-0 px-1 py-0.5" data-t3-part="timeline-markdown">
+      <MessageAuthorHeading>{gt`KM Code`}</MessageAuthorHeading>
+      <div
+        data-thread-find-text="true"
+        ref={readAloudHighlightRoot(readAloudId)}
+        onMouseMove={(event) => hoverReadAloudWord(readAloudId, event.nativeEvent)}
+        onMouseLeave={() => clearReadAloudHover(readAloudId)}
+        onClick={(event) => {
+          const reading = jumpReadAloudOnClick(readAloudId, text, event.nativeEvent);
+          if (reading)
+            void reading.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
+        }}
+      >
+        <AssistantCitationSource
+          messageId={row.message.id}
+          {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+          itemKey={row.id}
+          request={ctx.citationRequest}
+          listRef={ctx.listRef}
         >
-          <AssistantCitationSource
-            messageId={row.message.id}
-            {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
-            itemKey={row.id}
-            request={ctx.citationRequest}
-            listRef={ctx.listRef}
-          >
+          {recorded ? (
+            <WrittenText
+              text={messageText}
+              cut={row.projectedItem?.item.status === "interrupted"}
+            />
+          ) : (
             <ChatMarkdownStream
-              text={visibleText}
+              {...reveal}
+              className={reveal.isStreaming ? "min-h-lh" : ""}
               previewMarkdownFences
               cwd={ctx.markdownCwd}
               threadRef={ctx.threadRef ?? undefined}
-              isStreaming={Boolean(row.message.streaming)}
+              onDrawn={() => ctx.onReplyDrawn(row.message.id)}
               lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
               skills={ctx.skills}
               headingLevelOffset={MESSAGE_HEADING_LEVEL}
@@ -102,30 +112,36 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               onRunShellCommand={ctx.onRunShellCommand}
               onImageExpand={ctx.onImageExpand}
             />
-          </AssistantCitationSource>
-          {row.turnRecap ? (
-            <AssistantTurnRecap recap={row.turnRecap} entering={!recapAtMount} />
-          ) : null}
-        </div>
-        {!row.showAssistantMeta &&
-        !row.assistantMetaBelow &&
-        row.projectedItem?.item.status === "interrupted" ? (
-          <div className="mt-1.5 flex">
-            <AssistantStatusBadge status="interrupted" />
-          </div>
-        ) : null}
-        {row.showAssistantMeta ? (
-          <AssistantMessageMeta
-            className="mt-1.5"
-            projectedItem={row.projectedItem}
-            message={row.message}
-            showCopyButton={row.showAssistantCopyButton}
-            copyStreaming={row.assistantCopyStreaming}
-          />
+          )}
+        </AssistantCitationSource>
+        {row.turnRecap ? (
+          <AssistantTurnRecap recap={row.turnRecap} entering={!recapAtMount} />
         ) : null}
       </div>
-    </>
+      {!row.showAssistantMeta &&
+      !row.assistantMetaBelow &&
+      row.projectedItem?.item.status === "interrupted" ? (
+        <div className="mt-1.5 flex">
+          <AssistantStatusBadge status="interrupted" />
+        </div>
+      ) : null}
+      {/* The copy controls arrive after the last token. Keep their slot while the
+          reply owns the live end, including the gap before the run settles. */}
+      {row.showAssistantMeta || (atEnd && row.assistantCopyStreaming) ? (
+        <div ref={metaRef} className="min-h-8 content-center pt-1">
+          {row.showAssistantMeta ? (
+            <AssistantMessageMeta
+              projectedItem={row.projectedItem}
+              message={row.message}
+              showCopyButton={row.showAssistantCopyButton}
+              copyStreaming={row.assistantCopyStreaming}
+            />
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
+  return content;
 }
 
 function AssistantTurnRecap({
@@ -181,7 +197,7 @@ export function SentMessageTimelineRow({
 }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
-
+  const reveal = useTranscriptReveal(row.text, false);
   return (
     <div className="min-w-0 px-1 py-0.5" data-t3-part="timeline-markdown">
       <MessageAuthorHeading>{gt`KM Code`}</MessageAuthorHeading>
@@ -194,7 +210,7 @@ export function SentMessageTimelineRow({
         listRef={ctx.listRef}
       >
         <ChatMarkdownStream
-          text={row.text}
+          {...reveal}
           previewMarkdownFences
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}
@@ -296,6 +312,7 @@ function AssistantMessageMeta({
 }) {
   const ctx = use(TimelineRowCtx);
   const m = useMessages();
+  const recorded = use(RecordedTranscriptCtx) !== null;
 
   return (
     <div
@@ -324,7 +341,7 @@ function AssistantMessageMeta({
       {!copyStreaming && message.text?.trim() && (
         <ReadAloudButton id={`${ctx.routeThreadKey}:${message.id}`} text={message.text} />
       )}
-      {!message.streaming && (
+      {!message.streaming && !recorded && (
         <SharedTooltipTrigger
           render={<p className="text-muted-foreground text-xs tabular-nums" />}
           label={formatChatTimestampTooltip(message.updatedAt, ctx.timestampFormat, m)}

@@ -21,6 +21,14 @@ describe("subagentDisplayName", () => {
     ).toBe("SeedReattach");
   });
 
+  it("drops the call that started an OMP agent, and keeps the title of a numbered one", () => {
+    const name = (nativeAgentId: string) =>
+      subagentDisplayName({ driver: "omp", nativeAgentId, title: "Row heights" });
+    expect(name("t45551-1-1-0:subagent:MapRows")).toBe("MapRows");
+    expect(name("toolu_01:subagent:5")).toBe("Row heights");
+    expect(name("toolu_01:subagent:bg_30")).toBe("Row heights");
+  });
+
   it("keeps other providers' titles and falls back to the title without an id", () => {
     expect(
       subagentDisplayName({

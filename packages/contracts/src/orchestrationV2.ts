@@ -50,7 +50,7 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
-import { ChatAttachment } from "./chatAttachment.ts";
+import { ChatAttachment, ChatAttachmentId } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
@@ -2231,6 +2231,20 @@ export const OrchestrationV2NativeTerminalFallback = Schema.Struct({
 export type OrchestrationV2NativeTerminalFallback =
   typeof OrchestrationV2NativeTerminalFallback.Type;
 
+// Only what the transcript draws survives decoding. A tool's own details can also hold whole
+// file bodies, diffs and logs.
+const NativeToolDetails = Schema.NullOr(
+  Schema.Struct({
+    op: Schema.optional(Schema.String),
+    phases: Schema.optional(Schema.Array(Schema.Unknown)),
+    jobs: Schema.optional(Schema.Array(Schema.Unknown)),
+    waited: Schema.optional(Schema.Array(Schema.Unknown)),
+    interrupted: Schema.optional(Schema.Boolean),
+    matchCount: Schema.optional(Schema.Number),
+    fileCount: Schema.optional(Schema.Number),
+  }),
+).pipe(Schema.catchDecoding(() => Effect.succeedSome(null)));
+
 // Cached previews need the same omission markers as live items to fetch the full body.
 function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromString>(timestamp: T) {
   const base = {
@@ -2258,6 +2272,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       workflowScript: OrchestrationV2ConversationMessage.fields.workflowScript,
       freshContext: OrchestrationV2Run.fields.freshContext,
       inputIntent: OrchestrationV2UserMessageInputIntent,
+      /** When the agent confirmed it has this message. Absent until then, and from providers that never say. */
+      agentAcceptedAt: Schema.optional(timestamp),
       text: Schema.String,
       /** Same as the text of message `messageId`. */
       textOmitted: DedupedBodyMarker,
@@ -2479,7 +2495,10 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...base,
       type: Schema.Literal("dynamic_tool"),
       toolName: Schema.NullOr(TrimmedNonEmptyString),
+      /** The harness's own record of a to-do list or a wait, kept when the output is withheld. */
+      details: Schema.optional(NativeToolDetails),
       viewedImagePath: Schema.optional(TrimmedNonEmptyString),
+      viewedImageAttachmentId: Schema.optionalKey(ChatAttachmentId),
       input: Schema.Unknown,
       output: Schema.optional(Schema.Unknown),
       /** Set on the wire when output was withheld; fetch it with getTurnItem. */

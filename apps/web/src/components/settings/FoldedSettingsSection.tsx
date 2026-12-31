@@ -48,10 +48,7 @@ export function FoldedSettingsSection({
                   {title}
                   <ChevronRightIcon
                     aria-hidden
-                    className={cn(
-                      "size-4 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-                      open && "rotate-90",
-                    )}
+                    className={cn("motion-chevron size-4 shrink-0", open && "rotate-90")}
                   />
                 </CollapsibleTrigger>
               </h2>
@@ -75,7 +72,7 @@ export function FoldedSettingsSection({
             <ChevronRightIcon
               aria-hidden
               className={cn(
-                "size-4 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none",
+                "motion-chevron size-4 shrink-0 text-muted-foreground",
                 open && "rotate-90",
               )}
             />

@@ -8,6 +8,7 @@ import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
+import { AsciiLoader } from "../ui/ascii-loader";
 import type { ExcerptCommenting } from "./guide/GuideExcerpt";
 import { GuideProseContext } from "./guide/GuideProse";
 import { GuideTour } from "./guide/GuideTour";
@@ -145,7 +146,7 @@ export function PullRequestGuideTab({
   const banner =
     stale || failure !== null || running ? (
       <Alert variant={running ? "info" : "warning"}>
-        {running ? <Spinner /> : <TriangleAlertIcon />}
+        {running ? <AsciiLoader tone="info" size="sm" /> : <TriangleAlertIcon />}
         <AlertDescription>
           {running ? (
             gt`Rewriting this guide. You will be told when the new one is ready.`

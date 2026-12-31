@@ -41,7 +41,7 @@ export function CollapsibleSectionHeader({
       {accessory}
       <ChevronDownIcon
         aria-hidden
-        className={cn("size-3 shrink-0 transition-transform", !expanded && "-rotate-90")}
+        className={cn("motion-chevron size-3 shrink-0", !expanded && "transform-[rotate(-90deg)]")}
       />
     </button>
   );

@@ -4,10 +4,12 @@ import {
   ProviderInstanceId,
   ThreadId,
   type OrchestrationV2ServerCommand,
+  type OrchestrationV2ThreadShell,
   type ThreadToolOverrides,
 } from "@t3tools/contracts";
 import { withApertureProject } from "@t3tools/shared/agentTools";
 import type { ApertureEmbedTokenIssueInput } from "@t3tools/shared/apertureEmbed";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
@@ -19,6 +21,7 @@ import { describe, expect, it } from "@effect/vitest";
 import type { ApertureObjectCard } from "@t3tools/contracts";
 import * as ApertureConnection from "../../../aperture/ApertureConnection.ts";
 import * as ApertureEmbedToken from "../../../aperture/ApertureEmbedToken.ts";
+import * as AperturePages from "../../../aperture/AperturePages.ts";
 import * as AperturePreview from "../../../aperture/AperturePreview.ts";
 import * as ApertureRuntime from "../../../aperture/ApertureRuntime.ts";
 import * as ApertureWidgetStore from "../../../aperture/ApertureWidgetStore.ts";
@@ -120,6 +123,7 @@ const makeHarness = (fixture: {
   readonly embedErrors?: AperturePreview.AperturePreviewResult["embedErrors"];
   readonly dataStatus?: AperturePreview.AperturePreviewResult["dataStatus"];
   readonly pushDiagnostics?: ReadonlyArray<ApertureWidgetStore.ApertureWidgetDiagnostic>;
+  readonly shell?: Partial<OrchestrationV2ThreadShell>;
 }) =>
   Effect.gen(function* () {
     const requests = yield* Ref.make<ReadonlyArray<ApertureConnection.ApertureRequestInput>>([]);
@@ -138,6 +142,7 @@ const makeHarness = (fixture: {
             Ref.get(overrides).pipe(
               Effect.map((toolOverrides) => ({
                 ...liveThreadShell(id),
+                ...fixture.shell,
                 ...(toolOverrides === undefined ? {} : { toolOverrides }),
               })),
             ),
@@ -201,6 +206,12 @@ const makeHarness = (fixture: {
             ),
           ),
       } satisfies ApertureConnection.ApertureConnection["Service"]),
+      Layer.succeed(AperturePages.AperturePages, {
+        serve: () => Stream.never,
+        answer: () => Effect.void,
+        wrote: () => Effect.void,
+        ask: () => Effect.succeed(encodeJson({ page: { title: "llm" }, commands: [] })),
+      }),
       Layer.succeed(ApertureRuntime.ApertureRuntime, {
         getLatest: Effect.succeed({ version: runtimeVersion, bytes: new Uint8Array() }),
         getCached: () => Effect.succeed(null),
@@ -262,6 +273,38 @@ const makeHarness = (fixture: {
   });
 
 describe("Aperture MCP tools", () => {
+  it.effect("reaches the user's page only while they were the last to write to the thread", () =>
+    Effect.gen(function* () {
+      const at = (iso: string) => DateTime.makeUnsafe(iso);
+      const theirs = at("2026-12-30T10:00:00.000Z");
+      const readWith = (shell: Partial<OrchestrationV2ThreadShell>) =>
+        makeHarness({ shell }).pipe(
+          Effect.flatMap(({ layer }) =>
+            Effect.gen(function* () {
+              const toolkit = yield* ApertureToolkit;
+              const results = yield* toolkit
+                .handle("aperture_page_read", {})
+                .pipe(Stream.unwrap, Stream.runCollect);
+              return encodeJson(results.at(-1)?.result);
+            }).pipe(Effect.provide(layer)),
+          ),
+        );
+      expect(
+        yield* readWith({ latestUserMessageAt: theirs, latestUserAuthoredMessageAt: theirs }),
+      ).toContain('"title":"llm"');
+      // A schedule, a wake or another agent wrote since, or nobody ever did.
+      for (const shell of [
+        {
+          latestUserMessageAt: at("2026-12-30T11:00:00.000Z"),
+          latestUserAuthoredMessageAt: theirs,
+        },
+        { latestUserMessageAt: theirs, latestUserAuthoredMessageAt: null },
+      ]) {
+        expect(yield* readWith(shell)).toContain("No Aperture page is open");
+      }
+    }),
+  );
+
   it.effect("pins history to the asOf it reports, and renders with that same asOf", () =>
     makeHarness({}).pipe(
       Effect.flatMap((harness) =>

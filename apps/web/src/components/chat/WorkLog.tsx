@@ -7,6 +7,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
+import { observeScrollFade } from "../../lib/scrollFade";
 import { cn } from "../../lib/utils";
 
 const GroupedRows = createContext(false);
@@ -155,6 +156,10 @@ export function WorkLogDetails({
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const atLiveEdgeRef = useRef(true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe both the capped viewport and asynchronously rendered Markdown.
+  useLayoutEffect(() => {
+    if (kind === "text") return observeScrollFade(scrollerRef.current);
+  }, [kind]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pins the scroller's scrollTop to the bottom after each commit while following live output
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
@@ -173,17 +178,17 @@ export function WorkLogDetails({
       className={cn(
         "cursor-auto",
         kind === "text"
-          ? "ms-7 flex max-h-96 flex-col gap-3 overflow-auto px-0.5 py-1 select-text"
+          ? "ms-5.5 max-h-96 overflow-auto px-0.5 pb-1 select-text"
           : kind === "panel"
-            ? "ms-7.5 mt-0.5 mb-1.5 pb-2"
+            ? "ms-6 mt-0.5 mb-1.5 pb-2"
             : kind === "compact-panel"
-              ? "ms-7.5 my-0.5"
-              : "ms-7.5 mt-1",
+              ? "ms-6 my-0.5"
+              : "ms-6 mt-1",
       )}
       onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
     >
-      {children}
+      {kind === "text" ? <div className="flex min-w-0 flex-col gap-3">{children}</div> : children}
     </div>
   );
 }

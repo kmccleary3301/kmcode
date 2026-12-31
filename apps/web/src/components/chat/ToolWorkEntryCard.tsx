@@ -15,7 +15,7 @@ import {
   type ParsedActivityDetail,
 } from "@t3tools/client-runtime/activity-details";
 import * as DateTime from "effect/DateTime";
-import { T, Var, useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import {
   BotIcon,
   BracesIcon,
@@ -25,6 +25,7 @@ import {
   CopyIcon,
   FileTextIcon,
   GlobeIcon,
+  ListTodoIcon,
   PencilIcon,
   SearchIcon,
   TerminalIcon,
@@ -36,18 +37,20 @@ import { use, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { workEntryDisplayIndicatesToolFailure, type WorkLogEntry } from "../../session-logic";
 
-import { formatWorkspaceRelativePath } from "../../filePathDisplay";
+import { formatStepPath, formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useServerConfigs, useThreadProjection, useThreadShell } from "../../state/entities";
 import { useTurnItemDetail } from "../../state/queries";
+import { useEnvironmentQuery } from "../../state/query";
 import { cn } from "~/lib/utils";
+import { useChangedSinceMount } from "~/lib/motion";
 import { observeResize } from "~/lib/observeResize";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ShimmerLayers } from "../ui/shimmer";
 import { OmpToolPane } from "./omp-pane/OmpToolPane";
-import { CommandOutputPanel } from "./CommandOutputPanel";
+import { CommandOutputPanel, commandOutputAtom } from "./CommandOutputPanel";
 import { GlyphSwap } from "./GlyphSwap";
 import { ompPaneModel, type OmpPaneModel } from "./omp-pane/ompPaneModel";
 import { ToolActivityPresenter } from "./ToolActivityPresenter";
@@ -91,20 +94,17 @@ const TOOL_STEP_ICON_BY_KIND: Record<string, LucideIcon> = {
   shell: TerminalIcon,
   subagent: BotIcon,
   task: BotIcon,
-  todo: FileTextIcon,
-  todo_list: FileTextIcon,
-  unknown: WrenchIcon,
+  todo: ListTodoIcon,
+  todo_list: ListTodoIcon,
   wait: ClockIcon,
   web_search: GlobeIcon,
   websearch: GlobeIcon,
   write: PencilIcon,
 };
 
-// Bound remount history so old work entries cannot accumulate for the session lifetime.
-const MAX_SHOWN_TOOL_WORK_ENTRY_IDS = 512;
+const OUTPUT_WAIT_MS = 100;
 const TOOL_INPUT_CLIPBOARD_TARGET = namedClipboardTarget("input");
 const TOOL_OUTPUT_CLIPBOARD_TARGET = namedClipboardTarget("output");
-const shownToolWorkEntryIds = new Set<string>();
 const parsedActivityDetailCache = new WeakMap<
   object,
   Partial<Record<ActivityDetailCacheKey, ParsedActivityDetail>>
@@ -489,9 +489,6 @@ export function ToolWorkEntryCard(props: {
   readonly autoExpanded?: boolean | undefined;
   readonly onToggleEntry?: ((collapsed: boolean) => void) | undefined;
   readonly threadReadTitle?: ReactNode;
-  /** Defined when the step just joined an open group (it may arrive already
-   * settled): it rolls in after this delay. */
-  readonly enterDelayMs?: number | undefined;
 }) {
   const { entry } = props;
   const gt = useGT();
@@ -565,6 +562,7 @@ export function ToolWorkEntryCard(props: {
     defaultOpen: defaultCardOpen,
   });
   const cardBodyOpen = isTerminal || cardDisclosure.open;
+  const [bodyShown, setBodyShown] = useState(cardBodyOpen);
 
   const [inputCopyRequestedId, setInputCopyRequestedId] = useState<string | null>(null);
   const [outputCopyRequestedId, setOutputCopyRequestedId] = useState<string | null>(null);
@@ -866,25 +864,6 @@ export function ToolWorkEntryCard(props: {
   const { failed, target: headerSummary, subagentLiveContent } = summaryData;
   const presentation = summaryData;
   const cardId = useId();
-  // Animate a live step once; the timeline's explicit delay also marks new group arrivals.
-  const [enteredLive] = useState(
-    () =>
-      props.enterDelayMs !== undefined ||
-      ((summaryData.isRunning || summaryData.isQueued) && !shownToolWorkEntryIds.has(entry.id)),
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the session-wide remount registry in sync with mounted work entries and bounds retained ids.
-  useEffect(() => {
-    shownToolWorkEntryIds.delete(entry.id);
-    shownToolWorkEntryIds.add(entry.id);
-    if (shownToolWorkEntryIds.size > MAX_SHOWN_TOOL_WORK_ENTRY_IDS) {
-      const oldest = shownToolWorkEntryIds.values().next().value;
-      if (oldest !== undefined) shownToolWorkEntryIds.delete(oldest);
-    }
-  }, [entry.id]);
-  const enterStyle =
-    enteredLive && props.enterDelayMs
-      ? { animationDelay: `${props.enterDelayMs}ms`, animationFillMode: "backwards" as const }
-      : undefined;
   const cardBodyId = `tool-${cardId}-body`;
   const detailItem = resolvedItem ?? nativeItem;
   // While a newer revision loads, keep drawing the last fetched body so a
@@ -939,6 +918,36 @@ export function ToolWorkEntryCard(props: {
     !hasCurrentFetchedItem &&
     lastFetchedItem === undefined &&
     detailQuery.error === null;
+  const { data: commandOutput, error: commandOutputError } = useEnvironmentQuery(
+    streamsCommandOutput && cardBodyOpen && !summaryData.isRunning && projectedSource !== null
+      ? commandOutputAtom(
+          projectedSource.environmentId,
+          {
+            threadId: projectedSource.projectedItem.sourceThreadId,
+            itemId: projectedSource.projectedItem.sourceItemId,
+          },
+          props.turnItemSource?.commandOutput,
+        )
+      : null,
+  );
+  const outputOnItsWay =
+    outputDetailLoading ||
+    (streamsCommandOutput &&
+      !summaryData.isRunning &&
+      projectedSource !== null &&
+      commandOutput === null &&
+      commandOutputError === null);
+  const awaitsOutput =
+    cardBodyOpen && paneModel.output === null && (isWorkActive || outputOnItsWay);
+  // Output on its way gets a moment to arrive, so the panel opens once, at its full height.
+  const bodyOpen = cardBodyOpen && (bodyShown || !outputOnItsWay);
+  if (bodyShown !== bodyOpen) setBodyShown(bodyOpen);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Bounds the wait for output in time.
+  useEffect(() => {
+    if (!cardBodyOpen || bodyOpen) return;
+    const timer = window.setTimeout(() => setBodyShown(true), OUTPUT_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [bodyOpen, cardBodyOpen]);
   const nativeTodoPlan =
     detailItem === undefined ||
     (detailItem.type !== "todo_list" && detailItem.type !== "dynamic_tool")
@@ -1075,12 +1084,15 @@ export function ToolWorkEntryCard(props: {
   );
   const outputOverride =
     streamsCommandOutput && cardBodyOpen && projectedSource !== null ? (
-      <CommandOutputPanel
-        environmentId={projectedSource.environmentId}
-        threadId={projectedSource.projectedItem.sourceThreadId}
-        itemId={projectedSource.projectedItem.sourceItemId}
-        source={props.turnItemSource?.commandOutput}
-      />
+      <div className="omp-pane-output-text empty:hidden">
+        <CommandOutputPanel
+          environmentId={projectedSource.environmentId}
+          threadId={projectedSource.projectedItem.sourceThreadId}
+          itemId={projectedSource.projectedItem.sourceItemId}
+          running={summaryData.isRunning}
+          source={props.turnItemSource?.commandOutput}
+        />
+      </div>
     ) : paneModel.outputHasImages && resolvedDetailSource ? (
       <ToolDetailBody
         source={resolvedDetailSource}
@@ -1090,7 +1102,7 @@ export function ToolWorkEntryCard(props: {
         onImageExpand={props.onImageExpand}
       />
     ) : paneModel.output !== null ? null : outputDetailLoading ? (
-      <p role="status" className="omp-pane-note">
+      <p role="status" className="omp-pane-note" data-waits>
         <T>Loading output…</T>
       </p>
     ) : detailQuery.error !== null && fetchesOutputDetails ? (
@@ -1137,17 +1149,13 @@ export function ToolWorkEntryCard(props: {
   const visibleLiveLines =
     liveOmittedCount > 0 ? liveOutputLines.slice(-maxLiveLines) : liveOutputLines;
 
-  const objectPath =
-    compactReadPath === null
-      ? summaryData.object
-      : formatWorkspaceRelativePath(compactReadPath, props.workspaceRoot);
   const objectIsPath = compactReadPath !== null || summaryData.objectIsPath;
-  const objectSlash =
-    compactReadPath !== null
-      ? Math.max(objectPath.lastIndexOf("/"), objectPath.lastIndexOf("\\"))
-      : summaryData.objectIsPath
-        ? summaryData.object.lastIndexOf("/")
-        : -1;
+  const objectPath = objectIsPath
+    ? formatStepPath(compactReadPath ?? summaryData.object, props.workspaceRoot)
+    : summaryData.object;
+  const objectSlash = objectIsPath
+    ? Math.max(objectPath.lastIndexOf("/"), objectPath.lastIndexOf("\\"))
+    : -1;
   // The directory has no flex basis, so it yields space first; the basename
   // ellipsizes only once it alone does not fit. Line counts never truncate.
   const objectText = summaryData.isWebSearch
@@ -1203,13 +1211,25 @@ export function ToolWorkEntryCard(props: {
     </>
   );
   const headerObjectView = props.threadReadTitle === undefined ? objectView : null;
+  const toolIconKey = summaryData.toolName
+    .trim()
+    .toLowerCase()
+    .replaceAll(/[\s-]+/g, "_");
+  const StepIcon =
+    TOOL_STEP_ICON_BY_KIND[
+      summaryData.isWebSearch || (toolIconKey === "read" && /^https?:/iu.test(summaryData.object))
+        ? "web_search"
+        : toolIconKey
+    ] ?? TOOL_STEP_ICON_BY_KIND[summaryData.family];
+  // A tool with its own mark shows it as the step's glyph; only a step that has both keeps two.
+  const identityIsGlyph = !isTerminal && StepIcon === undefined && Boolean(props.icon);
   // KM and Minimal shine the whole live line (verb and object); Terminal's
   // legend shines the verb alone.
   const lineShine = !isTerminal && summaryData.isRunning;
   const verbShine = summaryData.isRunning && !lineShine;
   const verbView = (
     <>
-      {props.icon ? (
+      {props.icon && !identityIsGlyph ? (
         <span className="flex shrink-0 self-center" aria-hidden="true">
           {props.icon}
         </span>
@@ -1233,14 +1253,6 @@ export function ToolWorkEntryCard(props: {
         .map((line) => line.trim())
         .findLast((line) => line.length > 0) ?? null)
     : null;
-  const toolIconKey = summaryData.toolName
-    .trim()
-    .toLowerCase()
-    .replaceAll(/[\s-]+/g, "_");
-  const StepIcon =
-    TOOL_STEP_ICON_BY_KIND[summaryData.isWebSearch ? "web_search" : toolIconKey] ??
-    TOOL_STEP_ICON_BY_KIND[summaryData.family] ??
-    WrenchIcon;
   const isWaitingStep = StepIcon === ClockIcon;
   const statusGlyph = (
     <GlyphSwap
@@ -1250,7 +1262,11 @@ export function ToolWorkEntryCard(props: {
         state === "failed" ? (
           <XIcon className="size-3.5 status-failed-mark" />
         ) : state === "settled" || (state === "queued" && !summaryData.isRunning) ? (
-          <StepIcon className="size-3.5" />
+          StepIcon ? (
+            <StepIcon className="size-3.5" />
+          ) : (
+            (props.icon ?? <WrenchIcon className="size-3.5" />)
+          )
         ) : isWaitingStep ? (
           <WaitClockGlyph className="size-3.5" />
         ) : summaryData.isWebSearch ? (
@@ -1267,22 +1283,32 @@ export function ToolWorkEntryCard(props: {
   // An outcome reads as part of the line it describes: same size and baseline
   // as the object, after a quiet separator, never a separate column.
   const outcome =
-    summaryData.failed && summaryData.exitCode !== undefined ? (
-      <T>
-        Failed (exit <Var>{summaryData.exitCode}</Var>)
-      </T>
-    ) : summaryData.failed ? (
-      <T>Failed</T>
-    ) : summaryData.isNoMatch ? (
-      <T>No matches</T>
-    ) : null;
-  const rowMeta =
-    outcome !== null ? (
-      <span className="tool-row-meta">
-        <span aria-hidden="true">·</span>
-        {outcome}
-      </span>
-    ) : null;
+    summaryData.failed && summaryData.exitCode !== undefined
+      ? gt`Failed (exit ${{ code: summaryData.exitCode }})`
+      : summaryData.failed
+        ? gt`Failed`
+        : summaryData.stopped
+          ? gt`Stopped`
+          : summaryData.isNoMatch
+            ? gt`No matches`
+            : null;
+  const newOutcome = useChangedSinceMount(outcome);
+  const rowMeta = (
+    <>
+      {summaryData.folder ? (
+        <span data-tool-object className="tool-row-meta">
+          <span aria-hidden="true">·</span>
+          {summaryData.folder}
+        </span>
+      ) : null}
+      {outcome ? (
+        <span className={cn("tool-row-meta", newOutcome && "minimal-word-in")}>
+          <span aria-hidden="true">·</span>
+          {outcome}
+        </span>
+      ) : null}
+    </>
+  );
   // Minimal and Minimal+ keep every step on one line, so the intent trails it as a tag;
   // KM heads the step with it.
   const minimalLook = transcriptStyle === "minimal" || transcriptStyle === "minimal-plus";
@@ -1291,8 +1317,8 @@ export function ToolWorkEntryCard(props: {
     <>
       <div className="tool-header-left flex min-w-0 items-start gap-2">
         {statusGlyph}
-        {/* The glyph is decorative; failures and empty searches say so in the line. */}
-        {summaryData.failed || summaryData.isNoMatch ? null : (
+        {/* The glyph is decorative; an outcome says so in the line. */}
+        {outcome !== null ? null : (
           <span className="tool-state sr-only">
             {summaryData.isQueued ? (
               <T>Queued</T>
@@ -1318,7 +1344,7 @@ export function ToolWorkEntryCard(props: {
             )}
           >
             <ShimmerLayers active={lineShine} underlay>
-              <span className="flex min-w-0 items-baseline gap-1.5">
+              <span data-roll-line className="flex min-w-0 items-baseline gap-1.5">
                 {verbView}
                 {headerObjectView}
                 {rowMeta}
@@ -1356,6 +1382,8 @@ export function ToolWorkEntryCard(props: {
       <div data-t3-part="native-todo-tool">
         <NativeTodoPane
           plan={nativeTodoPlan}
+          runId={detailItem?.runId ?? null}
+          bare={!isTerminal}
           {...(props.disclosureCache === undefined
             ? {}
             : { disclosureCache: props.disclosureCache })}
@@ -1430,11 +1458,9 @@ export function ToolWorkEntryCard(props: {
     <div
       className={cn(
         "tool-io-pane assistant-trace borderless-step-row",
-        enteredLive && readForm.reformedFrom === null && "step-row-enter",
         failed && "tool-output-error",
       )}
       id={`tool-${cardId}`}
-      style={enterStyle}
       data-t3-part="tool-output"
       data-v2-item-type={entry.projectedItem?.item.type}
       data-v2-item-visibility={entry.projectedItem?.visibility}
@@ -1454,16 +1480,18 @@ export function ToolWorkEntryCard(props: {
             aria-expanded={cardDisclosure.open}
             aria-controls={cardBodyId}
             data-instant={cardDisclosure.instant || undefined}
-            aria-label={
-              summaryData.family === "read"
-                ? gt`Read ${{ path: objectText || summaryData.toolName }}`
-                : summaryData.intent
-                  ? `${summaryData.toolName}: ${summaryData.intent}`
-                  : `${summaryData.toolName} details`
-            }
-            onClick={(event) => {
+            data-awaits-output={awaitsOutput || undefined}
+            aria-label={[
+              [summaryData.verb, objectText].filter(Boolean).join(" "),
+              summaryData.folder,
+              outcome ?? (summaryData.isQueued ? gt`Queued` : null),
+              summaryData.intent,
+            ]
+              .filter(Boolean)
+              .join(", ")}
+            onClick={() => {
               props.onToggleEntry?.(cardDisclosure.open);
-              cardDisclosure.toggle(event);
+              cardDisclosure.toggle();
               syncLayout();
             }}
           >
@@ -1490,7 +1518,7 @@ export function ToolWorkEntryCard(props: {
         </div>
       ) : null}
       <ActivityDisclosurePanel
-        open={cardBodyOpen}
+        open={bodyOpen}
         instant={cardDisclosure.instant}
         id={cardBodyId}
         role="region"

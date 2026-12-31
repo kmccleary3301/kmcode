@@ -562,6 +562,8 @@ export const makeSessionTreeFake = Effect.fn("FakePi.makeSessionTreeFake")(funct
   readonly leafIdFor?: (file: string, entries: ReadonlyArray<FakePiSessionEntry>) => string | null;
   readonly hangSwitch?: Deferred.Deferred<void>;
   readonly persistFork?: boolean;
+  /** Fails `get_entries` for these files, as Pi's connection does past its message size limit. */
+  readonly oversizedFiles?: ReadonlyArray<string>;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const sessions = new Map<string, ReadonlyArray<FakePiSessionEntry>>();
@@ -588,6 +590,9 @@ export const makeSessionTreeFake = Effect.fn("FakePi.makeSessionTreeFake")(funct
       const entries = sessions.get(liveFile) ?? [];
       if (req.type === "get_state") return { ...res, data: recordedIdleState(liveFile) };
       if (req.type === "get_entries") {
+        if (options.oversizedFiles?.includes(liveFile)) {
+          return { ...res, success: false, error: "RPC message exceeds the transport limit" };
+        }
         const leafId = options.leafIdFor
           ? options.leafIdFor(liveFile, entries)
           : (entries.at(-1)?.id ?? null);
@@ -641,13 +646,14 @@ export const makeFakePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
     readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
     readonly continuationRequests?: PiAdapterOptions["continuationRequests"];
     readonly dialect?: PiDialect;
+    readonly launchArgs?: string;
   } = {},
 ) {
   const instanceId = options.instanceId ?? PI_INSTANCE_ID;
   const config = {
     enabled: true,
     binaryPath: options.dialect?.binary ?? "pi",
-    launchArgs: "",
+    launchArgs: options.launchArgs ?? "",
     customModels: [],
   };
   const forkFake = options.forkFake;

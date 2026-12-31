@@ -113,6 +113,8 @@ catalog:
   unified: 11.0.5
 
 overrides:
+  # Keep the inline engine on the same widget/table implementation as the web worker.
+  "@stream-mdx/react>@stream-mdx/worker": "file:apps/web/deps/stream-mdx-worker-1.2.3.tgz"
   # Pin every patched package, including transitive dependencies, so lockfile-free
   # release installs cannot drift past the patch. Update these with patchedDependencies.
   react-native-image-viewing: 0.2.2
@@ -334,6 +336,9 @@ patchedDependencies:
   # knip --cache reuses a config file's result while the config is unchanged, even after a file it
   # imports changes, so warm runs report stale setup files. Config files are loaded on every run.
   knip@6.53.0: patches/knip@6.53.0.patch
+  # Appended text cleared a code line's tokens until the next highlight, so streamed code flashed to
+  # plain text on every update. The patch keeps the known colors and adds the new text plain.
+  "@stream-mdx/react@1.3.2": patches/@stream-mdx__react@1.3.2.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
@@ -450,9 +455,9 @@ minimumReleaseAgeExclude:
   - nitro-ui-runtime@0.4.0
   - knip@6.53.0
   - agent-device@0.22.0
-  - "@stream-mdx/core@1.2.1"
+  - "@stream-mdx/core@1.2.2"
   - "@stream-mdx/mermaid@1.0.1"
-  - "@stream-mdx/plugins@1.1.2"
-  - "@stream-mdx/protocol@1.0.3"
-  - "@stream-mdx/react@1.3.1"
-  - "@stream-mdx/worker@1.2.2"
+  - "@stream-mdx/plugins@1.1.3"
+  - "@stream-mdx/protocol@1.0.4"
+  - "@stream-mdx/react@1.3.2"
+  - "@stream-mdx/worker@1.2.3"

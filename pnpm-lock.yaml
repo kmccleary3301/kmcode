@@ -314,6 +314,7 @@ catalogs:
       version: 11.0.5
 
 overrides:
+  '@stream-mdx/react>@stream-mdx/worker': file:apps/web/deps/stream-mdx-worker-1.2.3.tgz
   react-native-image-viewing: 0.2.2
   '@react-native/normalize-colors': 0.88.1
   '@exodus/bytes': 1.15.1
@@ -427,6 +428,7 @@ patchedDependencies:
   '@react-native-menu/menu@2.0.0': 931b0e1b5b2ec7329f194d1fa4f4096ac4a92576b5b2f9e6b69d86ac6a8d69e3
   '@react-native/normalize-colors@0.88.1': 0c038b393348a4a113ca2e152d982c76f09f0cf5e46b19383c6232032b1e0928
   '@react-navigation/native-stack@7.21.0': 990d575444c4af2ce8218b3b7a8280fe244c03abbdb32b822a2e862f791dbf42
+  '@stream-mdx/react@1.3.2': 8a3e9a6ef5e9441d8d316df71c01166ac2d6fdf9173612b998415bf1f06f3317
   '@vitest/browser@5.1.2': 92f36cbf5b1f90691fa696db358eaaf7be96c34fb051b218348437998005cf36
   '@zip.js/zip.js@2.25.0': 62b608aaa02ac3c9e1307c4980f1544b74574da22b26fbca9c29ef8724a6911d
   alchemy@2.0.0-beta.85: 07cc8c7e14b3b9af143ddd40a059f117c27e55139fbf20bd5dde2eb30509cedd
@@ -1390,20 +1392,23 @@ importers:
         specifier: file:deps/pierre-words-0.2.2-t3.4-7c04b7f1.tgz
         version: file:apps/web/deps/pierre-words-0.2.2-t3.4-7c04b7f1.tgz(@pierre/highlights@0.5.1)(react@19.3.0)
       '@stream-mdx/core':
-        specifier: 1.2.1
-        version: 1.2.1(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)
+        specifier: 1.2.2
+        version: 1.2.2(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)
       '@stream-mdx/mermaid':
         specifier: 1.0.1
         version: 1.0.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@stream-mdx/plugins':
-        specifier: 1.1.2
-        version: 1.1.2(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react@19.3.0)
+        specifier: 1.1.3
+        version: 1.1.3(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react@19.3.0)
       '@stream-mdx/react':
-        specifier: 1.3.1
-        version: 1.3.1(@lezer/common@1.5.7)(@lezer/lr@1.4.13)(@lezer/markdown@1.8.3)(katex@0.16.47)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@8.1.1)
+        specifier: 1.3.2
+        version: 1.3.2(patch_hash=8a3e9a6ef5e9441d8d316df71c01166ac2d6fdf9173612b998415bf1f06f3317)(@lezer/common@1.5.7)(@lezer/lr@1.4.13)(@lezer/markdown@1.8.3)(katex@0.16.47)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@8.1.1)
+      '@stream-mdx/widget-theme':
+        specifier: file:../../packages/shared/deps/stream-mdx-widget-theme-0.1.0.tgz
+        version: file:packages/shared/deps/stream-mdx-widget-theme-0.1.0.tgz(react@19.3.0)
       '@stream-mdx/worker':
-        specifier: 1.2.2
-        version: 1.2.2(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react@19.3.0)(supports-color@8.1.1)
+        specifier: file:deps/stream-mdx-worker-1.2.3.tgz
+        version: file:apps/web/deps/stream-mdx-worker-1.2.3.tgz(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react@19.3.0)(supports-color@8.1.1)
       '@t3tools/client-runtime':
         specifier: workspace:*
         version: link:../../packages/client-runtime
@@ -1639,6 +1644,12 @@ importers:
       playwright:
         specifier: 1.64.1
         version: 1.64.1
+      postcss:
+        specifier: 8.5.33
+        version: 8.5.33
+      postcss-selector-parser:
+        specifier: 6.0.10
+        version: 6.0.10
       react-test-renderer:
         specifier: 19.3.0
         version: 19.3.0(react@19.3.0)
@@ -2444,6 +2455,9 @@ importers:
       '@noble/hashes':
         specifier: 'catalog:'
         version: 1.8.0
+      '@stream-mdx/widget-theme':
+        specifier: file:deps/stream-mdx-widget-theme-0.1.0.tgz
+        version: file:packages/shared/deps/stream-mdx-widget-theme-0.1.0.tgz(react@19.3.0)
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -7759,8 +7773,8 @@ packages:
   '@statsig/js-client@3.31.0':
     resolution: {integrity: sha512-LFa5E0LjT6sTfZv3sNGoyRLSZ1078+agdgOA+Vm1ecjG+KbSOfBLTW7hMwimrJ29slRwbYDzbtKaPJo/R37N2g==}
 
-  '@stream-mdx/core@1.2.1':
-    resolution: {integrity: sha512-IHC+p3M1zdLA0SeZapvwd1dtOSubeobbNBtGM8i1GFlDhNKP3YGVSUgASZiPYgDvmG41KjZ5KqdTeJSqdpdIeA==}
+  '@stream-mdx/core@1.2.2':
+    resolution: {integrity: sha512-ueBDfuj2PQdMCdSKV5TbUE9wKgIgixobkhiwjxx1biv6Bml8+yrY5VcHIzjXlRisiDSbGKT/aWO6hVgegCbujQ==}
     peerDependencies:
       '@lezer/common': ^1.2.3
       '@lezer/markdown': ^1.6.1
@@ -7771,19 +7785,19 @@ packages:
       react: '>=18.2.0'
       react-dom: '>=18.2.0'
 
-  '@stream-mdx/plugins@1.1.2':
-    resolution: {integrity: sha512-519k3z+0CkNND75uhZTJ7Cxjj/9sXUMn5kx/vKA1fVkdUevVMSZaIxwczVfJPp+yDpIK0rctSEDcWGqZc3SjVw==}
+  '@stream-mdx/plugins@1.1.3':
+    resolution: {integrity: sha512-LEe1vP7ML7Ti+zBXXVTFpyWEsZMtuclmu6EPm1FxcrEP1UOkRPOpyD1kanwKuZ0zb47cQsi3kvpoSrAfSBk7eg==}
     peerDependencies:
       react: '>=18.2.0'
     peerDependenciesMeta:
       react:
         optional: true
 
-  '@stream-mdx/protocol@1.0.3':
-    resolution: {integrity: sha512-QxzjNDorVfjvLhbidjtTwYoZqxKJUmeLCtoWoxEbV6f+n5OJA+PmPcqS+0VBxTT5qwGslKiMxd1sA3NuyT+/dQ==}
+  '@stream-mdx/protocol@1.0.4':
+    resolution: {integrity: sha512-VY1Nsghs7zleP0dwzfTt5aEkhv6QuR0PQOAw3mYFpPLwc/hlydnRLRWb7cC4VJivQxVEtROXTGZWzt14oxJ8fg==}
 
-  '@stream-mdx/react@1.3.1':
-    resolution: {integrity: sha512-GgFYEGuLD6/taIZ6Jp2w1LLOziLZfz3vttv/yl/nPNZbo49sOqA3LlweePFWIlDeyprO7QhM02hyKu2Y2WSrkw==}
+  '@stream-mdx/react@1.3.2':
+    resolution: {integrity: sha512-rGDhAIrHxiVMWbckdXkn3KQX5J8kE5Y6BgWUnwHK/VS5j+Kl1HR9uxJKN8wyQDq4tCrRYttjnCRKCiugyPSD0w==}
     peerDependencies:
       '@lezer/lr': ^1.4.2
       katex: ^0.16.0
@@ -7793,8 +7807,18 @@ packages:
       katex:
         optional: true
 
-  '@stream-mdx/worker@1.2.2':
-    resolution: {integrity: sha512-9p/Xn/otsMyZi7gZIi98SNsHcd+iInT0rQ9lCCjkCBeDT0F6jZtXs3UdryNGVgbqMhe91iutP0NaD3D/JAz8PQ==}
+  '@stream-mdx/widget-theme@file:packages/shared/deps/stream-mdx-widget-theme-0.1.0.tgz':
+    resolution: {integrity: sha512-xyWU1KNb0m4rr93ZlxSiDKRQK7anB3CfCtVesNI0V8jllMQ3Exqh5jA5JQG897L3LIGGLczfVlVaKiM8IlYg3Q==, tarball: file:packages/shared/deps/stream-mdx-widget-theme-0.1.0.tgz}
+    version: 0.1.0
+    peerDependencies:
+      react: '>=18.2.0'
+    peerDependenciesMeta:
+      react:
+        optional: true
+
+  '@stream-mdx/worker@file:apps/web/deps/stream-mdx-worker-1.2.3.tgz':
+    resolution: {integrity: sha512-oTsS8dVZG/wtRc+YVg2XvHe2b7yaUAe0G4/9Wjvaol8T42HQfCPe4TeC2dZH4zwyugGlnY+f4DpXqW18bYCBCQ==, tarball: file:apps/web/deps/stream-mdx-worker-1.2.3.tgz}
+    version: 1.2.3
     peerDependencies:
       '@lezer/common': ^1.2.3
       '@lezer/markdown': ^1.6.1
@@ -19653,7 +19677,7 @@ snapshots:
     dependencies:
       '@statsig/client-core': 3.31.0
 
-  '@stream-mdx/core@1.2.1(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)':
+  '@stream-mdx/core@1.2.2(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)':
     dependencies:
       '@lezer/common': 1.5.7
       '@lezer/markdown': 1.8.3
@@ -19670,28 +19694,28 @@ snapshots:
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
 
-  '@stream-mdx/plugins@1.1.2(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react@19.3.0)':
+  '@stream-mdx/plugins@1.1.3(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react@19.3.0)':
     dependencies:
-      '@stream-mdx/core': 1.2.1(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)
+      '@stream-mdx/core': 1.2.2(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)
     optionalDependencies:
       react: 19.3.0
     transitivePeerDependencies:
       - '@lezer/common'
       - '@lezer/markdown'
 
-  '@stream-mdx/protocol@1.0.3(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)':
+  '@stream-mdx/protocol@1.0.4(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)':
     dependencies:
-      '@stream-mdx/core': 1.2.1(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)
+      '@stream-mdx/core': 1.2.2(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)
     transitivePeerDependencies:
       - '@lezer/common'
       - '@lezer/markdown'
 
-  '@stream-mdx/react@1.3.1(@lezer/common@1.5.7)(@lezer/lr@1.4.13)(@lezer/markdown@1.8.3)(katex@0.16.47)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@8.1.1)':
+  '@stream-mdx/react@1.3.2(patch_hash=8a3e9a6ef5e9441d8d316df71c01166ac2d6fdf9173612b998415bf1f06f3317)(@lezer/common@1.5.7)(@lezer/lr@1.4.13)(@lezer/markdown@1.8.3)(katex@0.16.47)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@8.1.1)':
     dependencies:
       '@lezer/lr': 1.4.13
-      '@stream-mdx/core': 1.2.1(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)
-      '@stream-mdx/protocol': 1.0.3(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)
-      '@stream-mdx/worker': 1.2.2(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react@19.3.0)(supports-color@8.1.1)
+      '@stream-mdx/core': 1.2.2(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)
+      '@stream-mdx/protocol': 1.0.4(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)
+      '@stream-mdx/worker': file:apps/web/deps/stream-mdx-worker-1.2.3.tgz(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react@19.3.0)(supports-color@8.1.1)
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
     optionalDependencies:
@@ -19701,15 +19725,19 @@ snapshots:
       - '@lezer/markdown'
       - supports-color
 
-  '@stream-mdx/worker@1.2.2(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react@19.3.0)(supports-color@8.1.1)':
+  '@stream-mdx/widget-theme@file:packages/shared/deps/stream-mdx-widget-theme-0.1.0.tgz(react@19.3.0)':
+    optionalDependencies:
+      react: 19.3.0
+
+  '@stream-mdx/worker@file:apps/web/deps/stream-mdx-worker-1.2.3.tgz(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react@19.3.0)(supports-color@8.1.1)':
     dependencies:
       '@lezer/common': 1.5.7
       '@lezer/markdown': 1.8.3
       '@mdx-js/mdx': 3.1.1(supports-color@8.1.1)
       '@shikijs/engine-javascript': 1.29.2
       '@shikijs/engine-oniguruma': 1.29.2
-      '@stream-mdx/core': 1.2.1(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)
-      '@stream-mdx/plugins': 1.1.2(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react@19.3.0)
+      '@stream-mdx/core': 1.2.2(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)
+      '@stream-mdx/plugins': 1.1.3(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react@19.3.0)
       character-entities: 2.0.2
       rehype-katex: 7.0.1
       rehype-slug: 6.0.0

@@ -12,10 +12,12 @@ import { TimelineRowCtx, type TimelineRow } from "./timelineRowContext";
 import { NativeTodoPane } from "./NativeTodoPane";
 import { TimelineNativeWorkflowToolRow } from "./TimelineWorkEntryRow";
 import { readNativeTodoPlan } from "./todoPlan";
+import { TranscriptStyleCtx } from "./transcriptStyle";
 
 export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
+  const terminal = use(TranscriptStyleCtx) === "terminal";
   const { item, visibility } = row.projectedItem;
   const retryRunId =
     visibility === "local" &&
@@ -24,11 +26,18 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     ctx.retryableWorkspacePreparationRunIds.has(item.runId)
       ? item.runId
       : null;
+  // A harness's own to-do tool says what it changed, so it stays a step like any other.
   const todoPlan =
-    item.type === "todo_list" || item.type === "dynamic_tool" ? readNativeTodoPlan(item) : null;
+    item.type === "todo_list" || (terminal && item.type === "dynamic_tool")
+      ? readNativeTodoPlan(item)
+      : null;
   if (todoPlan !== null) {
     return (
-      <NativeTodoPane plan={todoPlan} disclosureCache={ctx.workGroupViewState.expandedEntries} />
+      <NativeTodoPane
+        plan={todoPlan}
+        runId={item.runId}
+        disclosureCache={ctx.workGroupViewState.expandedEntries}
+      />
     );
   }
   if (
@@ -50,7 +59,7 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     const Chevron = disclosure?.expanded ? ChevronUpIcon : ChevronDownIcon;
     return (
       <WorkLogBlock continues={row.continuesWorkLog}>
-        <SubagentTaskTracker members={members}>
+        <SubagentTaskTracker members={members} names={row.agentNames}>
           {members.map((child) => (
             <V2LifecycleRow
               key={child.id}

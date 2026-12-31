@@ -1,5 +1,5 @@
 import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 
 import { useClientSettings } from "../hooks/useSettings";
 import { cn, isMacPlatform } from "../lib/utils";
@@ -199,7 +199,7 @@ function HistorySwipeNavigationListener() {
 function SwipeIndicator({ direction, progress, y, bounds, tracking }: SwipeIndicatorState) {
   const armed = progress >= 1;
   const Icon = direction === "back" ? ArrowLeftIcon : ArrowRightIcon;
-  const hidden = 100 - progress * 50;
+  const outward = direction === "back" ? -1 : 1;
   return (
     <div
       aria-hidden="true"
@@ -208,15 +208,21 @@ function SwipeIndicator({ direction, progress, y, bounds, tracking }: SwipeIndic
     >
       <div
         className={cn(
-          "absolute flex size-14 items-center rounded-full bg-muted text-foreground dark:bg-black dark:text-white",
+          "absolute flex size-14 translate-x-(--swipe-x) items-center rounded-full bg-muted text-foreground opacity-(--swipe-shown) dark:bg-black dark:text-white",
+          // Under reduced motion it stays at the edge and only fades in with the swipe.
+          "motion-reduce:translate-x-(--swipe-rest) motion-reduce:opacity-(--swipe-progress)",
           direction === "back" ? "left-0 justify-end pr-2" : "right-0 justify-start pl-2",
-          !tracking && "transition-[opacity,transform] duration-200 ease-out",
+          !tracking && "transition-[opacity,translate] duration-(--motion-adjust) ease-disclosure",
         )}
-        style={{
-          top: `clamp(0px, calc(${y - bounds.top}px - 1.75rem), calc(100% - 3.5rem))`,
-          opacity: tracking ? 1 : 0,
-          transform: `translateX(${direction === "back" ? -hidden : hidden}%)`,
-        }}
+        style={
+          {
+            top: `clamp(0px, calc(${y - bounds.top}px - 1.75rem), calc(100% - 3.5rem))`,
+            "--swipe-x": `${outward * (100 - progress * 50)}%`,
+            "--swipe-rest": `${outward * 50}%`,
+            "--swipe-shown": tracking ? 1 : 0,
+            "--swipe-progress": tracking ? progress : 0,
+          } as CSSProperties
+        }
       >
         <Icon
           className={cn(

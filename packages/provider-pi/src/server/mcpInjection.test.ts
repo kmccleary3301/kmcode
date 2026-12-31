@@ -8,6 +8,7 @@ import {
   T3_PI_RUNTIME_INSTRUCTIONS_ENV,
   T3_PI_RUNTIME_MODE_ENV,
   T3_PI_MCP_EXTENSION_PATH_ENV,
+  T3_OMP_RUNTIME_ENV,
 } from "./mcpExtensionSource.ts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -114,6 +115,61 @@ describe("pi T3 MCP injection", () => {
       permissionOnly.env[T3_PI_MCP_EXTENSION_PATH_ENV],
       "/tmp/cache/pi-t3-mcp-extension.ts",
     );
+  });
+
+  it("keeps OMP tool extensions available without helper-only restrictions", () => {
+    const launch = buildPiRpcLaunch({
+      dialect: "omp",
+      launchArgs: ["--extension", "/home/user/.omp/agent/extensions/Refuseless.ts"],
+      environment: { [T3_OMP_RUNTIME_ENV]: "stale" },
+      mcpSession,
+      extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
+      ompMemoryExtensionPath: "/tmp/cache/km-omp-memory.ts",
+    });
+    assert.deepEqual(launch.args, [
+      "--mode",
+      "rpc",
+      "--extension",
+      "/home/user/.omp/agent/extensions/Refuseless.ts",
+      "--extension",
+      "/tmp/cache/pi-t3-mcp-extension.ts",
+      "--extension",
+      "/tmp/cache/km-omp-memory.ts",
+    ]);
+    assert.notInclude(launch.args, "--no-tools");
+    assert.equal(launch.env[T3_OMP_RUNTIME_ENV], "1");
+
+    const noTools = buildPiRpcLaunch({
+      dialect: "omp",
+      launchArgs: ["--no-tools"],
+      environment: {},
+      mcpSession,
+      extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
+      ompMemoryExtensionPath: "/tmp/cache/km-omp-memory.ts",
+    });
+    assert.deepEqual(noTools.args, ["--mode", "rpc", "--no-tools"]);
+    assert.isUndefined(noTools.env[T3_MCP_URL_ENV]);
+
+    const helper = buildPiRpcLaunch({
+      dialect: "omp",
+      launchArgs: [],
+      environment: {},
+      mcpSession: undefined,
+      extensionPath: undefined,
+      ompMemoryExtensionPath: "/tmp/cache/km-omp-memory.ts",
+      shortLived: true,
+    });
+    assert.notInclude(helper.args, "/tmp/cache/km-omp-memory.ts");
+
+    const pi = buildPiRpcLaunch({
+      dialect: "pi",
+      launchArgs: [],
+      environment: {},
+      mcpSession: undefined,
+      extensionPath: undefined,
+      ompMemoryExtensionPath: "/tmp/cache/km-omp-memory.ts",
+    });
+    assert.notInclude(pi.args, "/tmp/cache/km-omp-memory.ts");
   });
 
   it("pins the session model beside --session unless launch args choose one", () => {

@@ -469,6 +469,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("latex tex katex equations formulas markdown")],
   },
   {
+    id: "page-transitions",
+    title: msg("Page transitions"),
+    to: "/settings/appearance",
+    searchTerms: [msg("page transition animation fade speed smooth instant motion threads sheets")],
+  },
+  {
     id: "panel-animations",
     title: msg("Panel animations"),
     to: "/settings/appearance",

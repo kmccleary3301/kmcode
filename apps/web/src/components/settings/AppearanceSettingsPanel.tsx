@@ -1,5 +1,6 @@
+import { SegmentIndicator } from "../ui/toggle-group";
 import type { CSSProperties } from "react";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useId, useRef, useState } from "react";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { InfoIcon } from "lucide-react";
 import {
@@ -12,10 +13,12 @@ import {
   MAX_LIVE_STEPS_KEPT_OPEN,
   MAX_APPEARANCE_CONTRAST,
   MAX_GLASS_OPACITY,
+  MAX_PAGE_SPEED,
   MAX_PANEL_ANIMATION_DURATION_MS,
   MIN_LIVE_STEPS_KEPT_OPEN,
   MIN_APPEARANCE_CONTRAST,
   MIN_GLASS_OPACITY,
+  MIN_PAGE_SPEED,
   MIN_PANEL_ANIMATION_DURATION_MS,
   SHIMMER_FRAME_RATES,
 } from "@t3tools/contracts/settings";
@@ -26,6 +29,10 @@ import {
 } from "../SidebarStageBackdrop";
 import { useCustomThemes } from "../../hooks/useCustomThemes";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { motionPreference } from "../../lib/motion";
+import { cn } from "../../lib/utils";
+import { swapPages } from "../../lib/pageTransitions";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -49,6 +56,8 @@ import { AppearanceCustomizationManager } from "./AppearanceCustomizationManager
 
 import { DiffColorsSettingsRow } from "./SettingsPanels";
 import { LoaderGallery } from "../chat/LoaderGallery";
+import { WidgetThemeGallery } from "./WidgetThemeGallery";
+import { embedHost } from "../../embed/host";
 import { TRANSCRIPT_STYLE_OPTIONS } from "../chat/transcriptStyle";
 
 // The preview renders a real transcript; load it with the Appearance page only when shown.
@@ -99,6 +108,12 @@ type SliderStyle = CSSProperties & {
   "--settings-slider-fill-offset": string;
 };
 
+/** `part` of the way from the lowest value to the highest. */
+const sliderStyle = (part: number): SliderStyle => ({
+  "--settings-slider-progress": `${part * 100}%`,
+  "--settings-slider-fill-offset": `${0.5 - part}rem`,
+});
+
 const CHAT_WIDTH_LABELS: Record<ChatWidth, string | Msg> = {
   comfortable: msg("Comfortable"),
   wide: msg("Wide"),
@@ -115,6 +130,164 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string | Msg> = {
   label: msg({ context: "show effort as a word" })`Word`,
   bars: msg({ context: "show effort as bars" })`Bars`,
 };
+
+/** One preview for a run of arrow keys. Each would start the one before it over. */
+const KEYS_REST_MS = 250;
+
+function PageTransitionsRow() {
+  const gt = useGT();
+  const id = useId();
+  const searchableSetting = useSearchableSetting();
+  const { pageTransitions, pageSpeed } = useScopedSettings();
+  const update = useUpdateScopedSettings();
+  const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const [second, setSecond] = useState(false);
+  const preview = useRef<HTMLDivElement>(null);
+  const later = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const smooth = pageTransitions === "smooth";
+  const pages = [gt`General`, gt`Appearance`];
+  const show = () => {
+    setSecond(!second);
+    const panes = preview.current?.children;
+    if (!smooth || !preview.current || motionPreference(preview.current) !== "full") return;
+    const [from, to] = [panes![Number(second)], panes![Number(!second)]] as HTMLElement[];
+    swapPages(from!, to!);
+  };
+  const showSoon = () => {
+    clearTimeout(later.current);
+    later.current = setTimeout(show, KEYS_REST_MS);
+  };
+  return (
+    <SettingsRow
+      {...searchableSetting("page-transitions")}
+      devicePreference
+      description={
+        reduced
+          ? gt`Reduced motion is on. Pages switch instantly.`
+          : pageTransitions === "instant"
+            ? gt`Pages and sheets switch at once.`
+            : gt`Smooth softens page changes and slides sheets into place.`
+      }
+      resetAction={
+        pageTransitions !== DEFAULT_UNIFIED_SETTINGS.pageTransitions ||
+        pageSpeed !== DEFAULT_UNIFIED_SETTINGS.pageSpeed ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset page transitions to default`}
+            onClick={() =>
+              update({
+                pageTransitions: DEFAULT_UNIFIED_SETTINGS.pageTransitions,
+                pageSpeed: DEFAULT_UNIFIED_SETTINGS.pageSpeed,
+              })
+            }
+          />
+        ) : null
+      }
+      control={
+        <div className="flex w-60 max-w-full flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <div
+              role="radiogroup"
+              aria-label={gt`Page transitions`}
+              className="relative isolate flex gap-0.5 rounded-lg bg-input/40 p-0.5"
+            >
+              <SegmentIndicator />
+              {(["smooth", "instant"] as const).map((choice) => (
+                <label
+                  key={choice}
+                  data-segment-selected={choice === pageTransitions || undefined}
+                  className="cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground hover:text-foreground has-checked:text-foreground has-focus-visible:ring-2 has-focus-visible:ring-inset has-focus-visible:ring-ring"
+                >
+                  <input
+                    className="sr-only"
+                    type="radio"
+                    name={id}
+                    value={choice}
+                    checked={pageTransitions === choice}
+                    onChange={() => update({ pageTransitions: choice })}
+                  />
+                  {choice === "smooth" ? gt`Smooth` : gt`Instant`}
+                </label>
+              ))}
+            </div>
+            <Button size="xs" variant="outline" onClick={show}>
+              <T>Preview</T>
+            </Button>
+          </div>
+          <label
+            className={cn(
+              "flex items-center gap-3 text-xs text-muted-foreground transition-opacity",
+              !smooth && "opacity-40",
+            )}
+          >
+            <T>Speed</T>
+            <input
+              className="settings-slider min-w-0 flex-1"
+              disabled={!smooth}
+              max={MAX_PAGE_SPEED}
+              min={MIN_PAGE_SPEED}
+              onChange={(event) => update({ pageSpeed: Number(event.currentTarget.value) })}
+              onKeyUp={(event) => {
+                if (event.key.startsWith("Arrow")) showSoon();
+              }}
+              onPointerUp={show}
+              step={10}
+              style={sliderStyle((pageSpeed - MIN_PAGE_SPEED) / (MAX_PAGE_SPEED - MIN_PAGE_SPEED))}
+              type="range"
+              value={pageSpeed}
+              aria-valuetext={`${(pageSpeed / 100).toFixed(1)}×`}
+            />
+            <output className="w-7 text-end tabular-nums text-foreground">
+              {(pageSpeed / 100).toFixed(1)}×
+            </output>
+          </label>
+          <div
+            aria-hidden
+            className="grid h-26 grid-cols-[42%_1fr] overflow-hidden rounded-lg border bg-background text-3xs"
+          >
+            <div className="border-e bg-sidebar p-2 text-sidebar-foreground">
+              <div className="relative isolate">
+                <div
+                  className={cn(
+                    "absolute inset-x-0 top-0 -z-1 h-1/2 rounded bg-sidebar-row-active",
+                    smooth && "transition-[translate] duration-480 ease-disclosure",
+                    second && "translate-y-full",
+                  )}
+                />
+                {pages.map((page) => (
+                  <div key={page} className="truncate px-1.5 py-1">
+                    {page}
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div ref={preview} className="grid min-w-0">
+              {pages.map((page, index) => (
+                <div
+                  key={page}
+                  className={cn(
+                    "col-start-1 row-start-1 min-w-0",
+                    index !== Number(second) && "opacity-0",
+                  )}
+                >
+                  <div className="truncate border-b px-3 py-2 font-medium">{page}</div>
+                  <div className="space-y-2 p-3">
+                    <div
+                      className={cn("h-1.5 rounded bg-foreground/40", index ? "w-2/3" : "w-4/5")}
+                    />
+                    <div className="h-1.5 rounded bg-foreground/15" />
+                    <div
+                      className={cn("h-1.5 rounded bg-foreground/15", index ? "w-4/5" : "w-1/2")}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      }
+    />
+  );
+}
 
 export function AppearanceSettingsPanel() {
   const searchableSetting = useSearchableSetting();
@@ -159,45 +332,39 @@ export function AppearanceSettingsPanel() {
       : gt`Show Dev or Nightly artwork in the sidebar header.`;
   const glassOpacityRatio =
     (settings.glassOpacity - MIN_GLASS_OPACITY) / (MAX_GLASS_OPACITY - MIN_GLASS_OPACITY);
-  const glassOpacitySliderStyle: SliderStyle = {
-    "--settings-slider-progress": `${glassOpacityRatio * 100}%`,
-    "--settings-slider-fill-offset": `${0.5 - glassOpacityRatio}rem`,
-  };
+  const glassOpacitySliderStyle = sliderStyle(glassOpacityRatio);
   const appearanceContrastRatio =
     (settings.appearanceContrast - MIN_APPEARANCE_CONTRAST) /
     (MAX_APPEARANCE_CONTRAST - MIN_APPEARANCE_CONTRAST);
-  const appearanceContrastSliderStyle: SliderStyle = {
-    "--settings-slider-progress": `${appearanceContrastRatio * 100}%`,
-    "--settings-slider-fill-offset": `${0.5 - appearanceContrastRatio}rem`,
-  };
+  const appearanceContrastSliderStyle = sliderStyle(appearanceContrastRatio);
   const panelAnimationDurationRatio =
-    (settings.panelAnimationDurationMs - MIN_PANEL_ANIMATION_DURATION_MS) /
+    (settings.panelGlideMs - MIN_PANEL_ANIMATION_DURATION_MS) /
     (MAX_PANEL_ANIMATION_DURATION_MS - MIN_PANEL_ANIMATION_DURATION_MS);
-  const panelAnimationDurationSliderStyle: SliderStyle = {
-    "--settings-slider-progress": `${panelAnimationDurationRatio * 100}%`,
-    "--settings-slider-fill-offset": `${0.5 - panelAnimationDurationRatio}rem`,
-  };
+  const panelAnimationDurationSliderStyle = sliderStyle(panelAnimationDurationRatio);
 
   return (
     <SettingsPageContainer>
-      <SettingsSection id="appearance" title={gt`Colors & themes`} variant="plain" hideTitle>
-        <div id={searchableSetting("theme").id}>
-          <ThemeLibrary
-            appearanceMode={appearanceMode}
-            customThemes={customThemes}
-            initialAppearance={resolvedTheme}
-            refreshTheme={refreshTheme}
-            isImportOpen={isImportThemeOpen}
-            setAppearanceMode={setAppearanceMode}
-            setTheme={setTheme}
-            setThemeHalf={setThemeHalf}
-            theme={theme}
-            themeHalves={themeHalves}
-            onImportOpenChange={setIsImportThemeOpen}
-          />
-        </div>
-        <AppearanceCustomizationManager />
-      </SettingsSection>
+      {/* A page around the app has themes of its own, and the app wears them. */}
+      {embedHost() === undefined ? (
+        <SettingsSection id="appearance" title={gt`Colors & themes`} variant="plain" hideTitle>
+          <div id={searchableSetting("theme").id}>
+            <ThemeLibrary
+              appearanceMode={appearanceMode}
+              customThemes={customThemes}
+              initialAppearance={resolvedTheme}
+              refreshTheme={refreshTheme}
+              isImportOpen={isImportThemeOpen}
+              setAppearanceMode={setAppearanceMode}
+              setTheme={setTheme}
+              setThemeHalf={setThemeHalf}
+              theme={theme}
+              themeHalves={themeHalves}
+              onImportOpenChange={setIsImportThemeOpen}
+            />
+          </div>
+          <AppearanceCustomizationManager />
+        </SettingsSection>
+      ) : null}
 
       <SettingsSection id="appearance-interface" title={gt`Interface`}>
         <SettingsRow
@@ -454,6 +621,7 @@ export function AppearanceSettingsPanel() {
             />
           </Suspense>
         </SettingsRow>
+        {embedHost() === undefined ? <WidgetThemeGallery /> : null}
         <SettingsRow
           {...searchableSetting("live-steps-kept-open")}
           description={gt`Minimal+ keeps this many of a running turn's latest edits, commands and subagents open; older ones fold as work continues, and all fold when the turn ends.`}
@@ -707,18 +875,19 @@ export function AppearanceSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection id="motion" title={gt`Motion`}>
+        <PageTransitionsRow />
         <SettingsRow
           {...searchableSetting("panel-animations")}
           description={gt`Set how fast panels open and close.`}
           control={
             <div className="grid w-full grid-cols-[5rem_minmax(0,1fr)] items-center gap-3 sm:w-auto sm:grid-cols-[7rem_13rem] sm:gap-4">
-              <PanelAnimationsPreview durationMs={settings.panelAnimationDurationMs} />
+              <PanelAnimationsPreview durationMs={settings.panelGlideMs} />
               <div className="flex w-full items-center gap-3">
                 <output
                   className="min-w-16 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
                   htmlFor="panel-animation-duration"
                 >
-                  {settings.panelAnimationDurationMs} ms
+                  {settings.panelGlideMs} ms
                 </output>
                 <input
                   aria-label={gt`Panel animation duration`}
@@ -733,25 +902,24 @@ export function AppearanceSettingsPanel() {
                       panelAnimationDurationMs >= MIN_PANEL_ANIMATION_DURATION_MS &&
                       panelAnimationDurationMs <= MAX_PANEL_ANIMATION_DURATION_MS
                     ) {
-                      updateSettings({ panelAnimationDurationMs });
+                      updateSettings({ panelGlideMs: panelAnimationDurationMs });
                     }
                   }}
                   step={25}
                   style={panelAnimationDurationSliderStyle}
                   type="range"
-                  value={settings.panelAnimationDurationMs}
+                  value={settings.panelGlideMs}
                 />
               </div>
             </div>
           }
           resetAction={
-            settings.panelAnimationDurationMs !==
-            DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs ? (
+            settings.panelGlideMs !== DEFAULT_UNIFIED_SETTINGS.panelGlideMs ? (
               <SettingResetButton
                 ariaLabel={gt`Reset panel animations to default`}
                 onClick={() =>
                   updateSettings({
-                    panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
+                    panelGlideMs: DEFAULT_UNIFIED_SETTINGS.panelGlideMs,
                   })
                 }
               />

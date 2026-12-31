@@ -1,3 +1,4 @@
+import { useSurfaceChange } from "~/lib/motion";
 import { heldPullRequestListEntriesAtom } from "@t3tools/client-runtime/state/pull-requests";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -1358,14 +1359,23 @@ export function PullRequestsPage() {
     shownCount === 0 &&
     typedQuery.length === 0 &&
     (!querySettled || (showingCarried && listQuery.isPending));
+  const listRef = useSurfaceChange<HTMLDivElement>(
+    !capabilityKnown || firstLoad || carriedToNothing
+      ? "loading"
+      : shownCount > 0
+        ? "results"
+        : listError
+          ? "error"
+          : "empty",
+  );
   const listBody = (
-    <>
+    <div ref={listRef} className="min-w-0">
       {!capabilityKnown ? (
         <PullRequestListGhost rows={7} caption={gt`Loading pull requests…`} />
       ) : !pullRequestsSupported ? (
         <PullRequestsUnavailableState
           title={gt`Pull requests unavailable`}
-          error={gt`Update your T3 Code servers to browse pull requests.`}
+          error={gt`Update your KM Code servers to browse pull requests.`}
         />
       ) : firstLoad ? (
         <PullRequestListGhost rows={7} caption={gt`Loading pull requests…`} />
@@ -1445,7 +1455,7 @@ export function PullRequestsPage() {
           )}
         </div>
       ) : null}
-    </>
+    </div>
   );
   const hostMenuOptions: ReadonlyArray<PullRequestFilterOption<string>> = [
     { value: "", label: gt({ context: "all hosts" })`All`, Icon: Plug2Icon },

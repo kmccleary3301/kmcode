@@ -1,0 +1,157 @@
+/* The row a press or a key chose is the selected one from that moment, whatever the page still
+   shows. On its way there the highlight is drawn on its own (rowHighlight.ts). */
+[data-page-chosen] {
+  background-color: var(--color-sidebar-row-active) !important;
+  color: var(--sidebar-foreground) !important;
+  &[data-settings-section] {
+    background-color: var(--color-sidebar-row-selected) !important;
+  }
+}
+:root[data-page-choosing="threads"]
+  :is(
+    [data-thread-item] [data-sidebar-row][aria-current="page"],
+    [data-thread-key] [data-active="true"]
+  ):not([data-page-chosen]),
+:root[data-page-choosing="settings"]
+  [data-settings-section][aria-current="page"]:not([data-page-chosen]),
+:root[data-row-gliding="threads"]
+  :is(
+    [data-thread-item] [data-sidebar-row][aria-current="page"],
+    [data-thread-key] [data-active="true"]
+  ),
+:root[data-row-gliding="settings"] [data-settings-section][aria-current="page"],
+:root[data-row-gliding] [data-page-chosen] {
+  background-color: transparent !important;
+  box-shadow: none !important;
+  &:not([data-row-awaits]) {
+    transition: none !important;
+  }
+}
+/* The pointer rests on the chosen row, and its fill goes as the highlight comes. */
+:root[data-row-gliding] [data-row-awaits] {
+  transition: background-color var(--motion-adjust) var(--ease-disclosure) !important;
+}
+:root[data-row-landing] :is([data-sidebar-row], [data-active="true"], [data-settings-section]) {
+  transition: none !important;
+}
+[data-row-highlight] {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--color-sidebar-row-active);
+}
+[data-slot="scroll-area-viewport"]:has(> [data-row-highlight]) {
+  position: relative;
+  isolation: isolate;
+}
+
+/* The page before, over the one that is not ready yet (pageGhost.ts). */
+[data-page-ghost] {
+  position: absolute;
+  z-index: 10;
+  overflow: clip;
+  pointer-events: none;
+  &[data-covers] {
+    background: var(--background);
+  }
+  /* The composer, the details card and the panel buttons stand above the conversation. */
+  &[data-covers="page"] {
+    z-index: 50;
+  }
+  &,
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Base UI leaves the starting style in place until the next frame. For a cut
+   the first paint must already have the final values, even in a portal. */
+:root:not([data-page-motion])
+  :is(
+    [data-slot="dialog-backdrop"],
+    [data-slot="dialog-popup"],
+    [data-slot="alert-dialog-popup"],
+    [data-slot="alert-dialog-backdrop"],
+    [data-slot="sheet-backdrop"],
+    [data-page-sheet]
+  ) {
+  transition: none !important;
+  &:is([data-starting-style], [data-ending-style]) {
+    opacity: 1 !important;
+    scale: none !important;
+    translate: none !important;
+  }
+}
+
+/* Route dialogs and media previews mount already open. */
+@starting-style {
+  :root[data-page-motion] [data-slot="dialog-backdrop"],
+  :root[data-page-motion] [data-app-modal-backdrop],
+  :root[data-page-motion] :is([data-app-modal], [data-slot="dialog-popup"]) {
+    opacity: 0;
+  }
+  :root[data-page-motion] :is([data-app-modal], [data-slot="dialog-popup"]) {
+    scale: 0.95;
+  }
+}
+
+/* A page over the app takes the time of one that replaces another. */
+:root[data-page-motion] :is([data-app-modal], [data-app-modal-backdrop]) {
+  transition-duration: calc(440ms * var(--page-length, 1));
+  &[data-ending-style] {
+    transition-duration: calc(300ms * var(--page-length, 1));
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  }
+}
+/* It is read only once its own ground covers the text behind it. */
+:root[data-page-motion] [data-app-modal] > * {
+  transition: opacity calc(320ms * var(--page-length, 1)) var(--ease-arrive)
+    calc(90ms * var(--page-length, 1));
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+/* The viewport stays measurable while the list positions a restored anchor.
+   A fresh LegendList also hides its own row plane through first measurement. */
+:is(
+    [data-thread-page="server"] [data-chat-column],
+    [data-slot="sidebar-inset"] > [data-chat-canvas]
+  )
+  :is(
+    [data-timeline-loading],
+    [data-assistant-citation-viewport]:has(> .messages-timeline-scroll.invisible),
+    [data-assistant-citation-viewport]:has(
+      > .messages-timeline-scroll > div > [style*="opacity: 0"]
+    )
+  )::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset-block-start: 12%;
+  inset-inline-start: max(10%, calc(50% - 20rem));
+  height: 0.5rem;
+  width: min(40%, 18rem);
+  border-radius: 0.25rem;
+  color: color-mix(in srgb, var(--foreground) 9%, transparent);
+  background: currentColor;
+  box-shadow:
+    0 1.25rem currentColor,
+    0 2.5rem currentColor;
+  /* The thread before this one was held while this one had time to load. */
+  animation: page-stand-in 120ms linear;
+}
+
+/* Most pages are ready sooner than this. A stand-in that shows for a frame reads as a flash. */
+[data-page-stand-in] {
+  animation: page-stand-in 120ms linear 160ms backwards;
+}
+
+@keyframes page-stand-in {
+  from {
+    opacity: 0;
+  }
+}

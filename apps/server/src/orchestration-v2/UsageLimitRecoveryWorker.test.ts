@@ -14,6 +14,7 @@ import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as HostReadiness from "../background/HostReadiness.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as EventSink from "./EventSink.ts";
@@ -66,6 +67,7 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
       baseRuntime,
       observedProjectionStore,
       Scheduler.layer,
+      HostReadiness.layerTest(),
       ServerSettings.layerTest(settings),
     );
 

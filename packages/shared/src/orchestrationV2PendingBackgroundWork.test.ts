@@ -18,6 +18,30 @@ describe("backgroundWorkHoldsCompletion", () => {
 });
 
 describe("derivePendingBackgroundWork", () => {
+  it("counts an agent once while the call that started it stays open", () => {
+    const tasks = derivePendingBackgroundWork({
+      latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+      providerThreads: [],
+      turnItems: [
+        {
+          id: "item-call" as never,
+          type: "dynamic_tool",
+          status: "running",
+          title: "task",
+          nativeItemRef: { nativeId: "call-1" },
+        },
+        {
+          id: "item-agent" as never,
+          type: "subagent",
+          status: "running",
+          title: "WatchDeploy",
+          nativeItemRef: { nativeId: "call-1:subagent:WatchDeploy" },
+        },
+      ],
+    });
+    expect(tasks.map((task) => task.description)).toEqual(["WatchDeploy"]);
+  });
+
   it("takes each subagent item's instance from its joined owner", () => {
     const owner = ProviderInstanceId.make("claude-owner");
     const tasks = derivePendingBackgroundWork({

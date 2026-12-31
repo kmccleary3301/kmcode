@@ -125,7 +125,7 @@ export function ContextWindowMeter(props: {
               aria-label={gt`Context window usage`}
             >
               <div
-                className="h-full rounded-full transition-[width,background-color] duration-500 ease-out motion-reduce:transition-none"
+                className="h-full rounded-full transition-[width,background-color] duration-(--motion-move) ease-move motion-reduce:transition-none"
                 style={{ width: `${normalizedPercentage}%`, backgroundColor: usageColor }}
               />
             </div>

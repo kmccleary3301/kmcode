@@ -12,7 +12,8 @@ import { Image as ImageGlyph, Text as TextGlyph } from "lucide";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { MorphIcon } from "../MorphIcon";
-import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+import { useOwnerWindow } from "~/lib/ownerWindow";
+import { Dialog, DialogPopup, DialogTitle, usePreviewDialog } from "../ui/dialog";
 import type { ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
@@ -147,18 +148,23 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   // A saved edit replaces the draft's bytes; show them here without reopening the preview.
   const [editedImages, setEditedImages] = useState<Readonly<Record<number, EditedImage>>>({});
   const editButtonRef = useRef<HTMLButtonElement>(null);
+  const view = useOwnerWindow();
   const [returnFocus] = useState(() => {
-    const target = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    return { target, focusVisible: target?.matches(":focus-visible") ?? false };
+    const target = view.document.activeElement;
+    return {
+      target:
+        target instanceof (view.document.defaultView?.HTMLElement ?? HTMLElement) ? target : null,
+      focusVisible: target?.matches(":focus-visible") ?? false,
+    };
   });
-  // The host unmounts the dialog outright, so Base UI never runs finalFocus. Without
-  // this, focus stays on the removed dialog, and the composer that owned the opener
-  // reads that as a blur and rests. Preserve mouse focus when Escape closes it.
-  const close = () => {
-    flushSync(onClose);
+  const { open, close, onOpenChangeComplete } = usePreviewDialog(() => {
+    onClose();
+    // This dialog has no Base UI trigger. Keep the composer's mouse focus on Escape.
     const { target, focusVisible } = returnFocus;
-    if (target?.isConnected) target.focus({ preventScroll: true, focusVisible });
-  };
+    if (target?.isConnected && view.document.activeElement === view.document.body) {
+      target.focus({ preventScroll: true, focusVisible });
+    }
+  });
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   // Only a press that starts and ends on the empty area closes; a drag across it does not.
   const emptyAreaPressRef = useRef(false);
@@ -262,7 +268,8 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
 
   return (
     <Dialog
-      open
+      open={open}
+      onOpenChangeComplete={onOpenChangeComplete}
       onOpenChange={(open, eventDetails) => {
         if (open) return;
         // Escape belongs to an open context menu first.

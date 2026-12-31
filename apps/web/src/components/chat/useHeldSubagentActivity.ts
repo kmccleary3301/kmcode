@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
 import type {
   OrchestrationV2Subagent,
@@ -11,12 +11,17 @@ const ACTIVITY_MIN_DWELL_MS = 1_500;
 /** Past this, a streaming sentence shows its newest words instead. */
 const PREVIEW_MAX_LENGTH = 120;
 
-type DisplayedActivity = {
-  readonly text: string | null;
-  readonly shownAt: number;
-};
+interface DisplayedActivity {
+  text: string | null;
+  shownAt: number;
+  readonly readers: Set<() => void>;
+}
+
+/** What each agent is shown doing. Its row and the hover card over the composer say the same. */
+const displayed = new Map<string, DisplayedActivity>();
 
 type SubagentActivityInput = {
+  readonly subagentId: string;
   readonly status: OrchestrationV2Subagent["status"];
   readonly liveContent: OrchestrationV2SubagentLiveContent | null | undefined;
   readonly progress: string | null | undefined;
@@ -63,6 +68,7 @@ export function liveContentPreview(
 }
 
 export function useHeldSubagentActivity({
+  subagentId,
   status,
   liveContent,
   progress,
@@ -74,24 +80,32 @@ export function useHeldSubagentActivity({
     liveContent?.kind === "tool" ? liveContent.text.trim() : liveContentPreview(liveContent);
   const step = text || progress?.trim() || null;
   const fallback = taskPreview(task) ?? (status === "pending" ? gt`Starting up` : gt`Thinking`);
-  const [displayed, setDisplayed] = useState<DisplayedActivity>(() => ({
-    text: step,
-    shownAt: Date.now(),
-  }));
+  const subscribe = (reader: () => void) => {
+    const shown = displayed.get(subagentId) ?? { text: null, shownAt: 0, readers: new Set() };
+    displayed.set(subagentId, shown);
+    shown.readers.add(reader);
+    return () => {
+      shown.readers.delete(reader);
+      if (shown.readers.size === 0) displayed.delete(subagentId);
+    };
+  };
+  const held = useSyncExternalStore(subscribe, () => displayed.get(subagentId)?.text ?? null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the dwell timer holds each live step long enough to read before showing the newest one.
   useEffect(() => {
-    if (!active || step === null || step === displayed.text) return;
-    const remaining =
-      displayed.text !== null ? ACTIVITY_MIN_DWELL_MS - (Date.now() - displayed.shownAt) : 0;
-    const timer = setTimeout(
-      () => {
-        setDisplayed({ text: step, shownAt: Date.now() });
-      },
-      Math.max(0, remaining),
-    );
+    if (!active || step === null || step === held) return;
+    const show = () => {
+      const shown = displayed.get(subagentId);
+      if (!shown || shown.text === step) return;
+      shown.text = step;
+      shown.shownAt = Date.now();
+      for (const reader of shown.readers) reader();
+    };
+    if (held === null) return show();
+    const shownFor = Date.now() - (displayed.get(subagentId)?.shownAt ?? 0);
+    const timer = setTimeout(show, Math.max(0, ACTIVITY_MIN_DWELL_MS - shownFor));
     return () => clearTimeout(timer);
-  }, [active, displayed, step]);
+  }, [active, subagentId, held, step]);
 
-  return displayed.text ?? step ?? fallback;
+  return held ?? step ?? fallback;
 }

@@ -1,7 +1,9 @@
 import {
   CommandId,
   OrchestratorMcpFailure,
+  type AperturePageCall,
   type ApertureProjectRef,
+  type OrchestrationV2ThreadShell,
   type ThreadId,
 } from "@t3tools/contracts";
 import { parseApertureProjectRef } from "@t3tools/shared/agentTools";
@@ -22,6 +24,7 @@ import * as Schema from "effect/Schema";
 import * as ApertureConnection from "../../../aperture/ApertureConnection.ts";
 import * as ApertureEmbedPolicy from "../../../aperture/ApertureEmbedPolicy.ts";
 import * as ApertureEmbedToken from "../../../aperture/ApertureEmbedToken.ts";
+import * as AperturePages from "../../../aperture/AperturePages.ts";
 import * as AperturePreview from "../../../aperture/AperturePreview.ts";
 import * as ApertureRuntime from "../../../aperture/ApertureRuntime.ts";
 import { APERTURE_GUIDE_TOPICS, apertureGuideText } from "../../../aperture/ApertureGuide.ts";
@@ -136,6 +139,52 @@ const callerThreadId = Effect.fn("ApertureHandlers.callerThreadId")((toolName: s
     const { thread } = yield* McpInvocationContext.requireThreadScope(invocation, toolName);
     return thread.threadId;
   }),
+);
+
+const PageReadAnswer = Schema.Struct({ page: Schema.Unknown, commands: Schema.Unknown });
+const PageChangeAnswer = Schema.Union([
+  Schema.Struct({ ok: Schema.Literal(true), did: Schema.String, page: Schema.Unknown }),
+  Schema.Struct({ ok: Schema.Literal(false), message: Schema.String }),
+]);
+/** A page's state is small. Anything larger is not one, and would fill the agent's context. */
+const PAGE_ANSWER_MAX_CHARS = 100_000;
+
+/** A schedule, a wake or another agent may write to a thread too. None of them moves the user's page. */
+const userWroteLast = (
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    "latestUserMessageAt" | "latestUserAuthoredMessageAt"
+  > | null,
+) => {
+  const authored = thread?.latestUserAuthoredMessageAt;
+  const latest = thread?.latestUserMessageAt;
+  return !!authored && !!latest && DateTime.isGreaterThanOrEqualTo(authored, latest);
+};
+
+const askPage = Effect.fn("ApertureHandlers.askPage")(
+  <A, I>(toolName: string, call: AperturePageCall, schema: Schema.Codec<A, I>) =>
+    Effect.gen(function* () {
+      yield* readEnabledApertureSettings;
+      const threadId = yield* callerThreadId(toolName);
+      const pages = yield* AperturePages.AperturePages;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const thread = yield* threads
+        .getThreadShell(threadId)
+        .pipe(Effect.mapError(() => failure("The calling thread could not be read.")));
+      if (!userWroteLast(thread)) return yield* failure(AperturePages.NO_PAGE.message);
+      const result = yield* pages
+        .ask(threadId, call)
+        .pipe(Effect.mapError((error) => failure(error.message)));
+      if (result === "null") return yield* failure("The Aperture page could not do that.");
+      const answer =
+        result.length > PAGE_ANSWER_MAX_CHARS
+          ? Option.none()
+          : Schema.decodeOption(Schema.fromJsonString(schema))(result);
+      if (Option.isNone(answer)) {
+        return yield* failure("The Aperture page gave an answer KM Code cannot read.");
+      }
+      return answer.value;
+    }),
 );
 
 /** A caller-supplied asOf must be a real instant no later than now; absent means now. */
@@ -673,6 +722,20 @@ const handlers = {
       return { scope: threadScope(apertureSettings, wanted ?? undefined) };
     }),
   ),
+  aperture_page_read: McpToolAccess.readsAsCaller(() =>
+    askPage("aperture_page_read", { type: "read" }, PageReadAnswer),
+  ),
+  aperture_page_change: McpToolAccess.actsAsCaller(({ command, input }) =>
+    Effect.gen(function* () {
+      const answer = yield* askPage(
+        "aperture_page_change",
+        { type: "run", command, input: input ?? {} },
+        PageChangeAnswer,
+      );
+      if (!answer.ok) return yield* failure(answer.message, "invalid_request");
+      return { did: answer.did, page: answer.page };
+    }),
+  ),
   aperture_figure_preview: McpToolAccess.readsAsCaller(({ spec, ...options }) =>
     preview("aperture_figure_preview", { kind: "figure", spec }, options),
   ),
@@ -744,6 +807,8 @@ export const layerStandard = McpToolAccess.toLayer(ApertureStandardToolkit, {
   aperture_query: handlers.aperture_query,
   aperture_find: handlers.aperture_find,
   aperture_attach: handlers.aperture_attach,
+  aperture_page_read: handlers.aperture_page_read,
+  aperture_page_change: handlers.aperture_page_change,
   aperture_figure_render: handlers.aperture_figure_render,
   aperture_widget_push: handlers.aperture_widget_push,
   aperture_widget_list: handlers.aperture_widget_list,

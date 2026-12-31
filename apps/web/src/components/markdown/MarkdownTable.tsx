@@ -15,11 +15,17 @@ import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ScrollArea } from "../ui/scroll-area";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { ARRIVE_EASING, MOTION_MS, motionPreference } from "~/lib/motion";
+import { observeResize } from "~/lib/observeResize";
+import { cn } from "~/lib/utils";
 import { reportMarkdownActionFailure } from "./markdownContext";
 
 export function MarkdownTablePresentation({ children, metadata }: NodeViewProps) {
   return (
-    <MarkdownTable {...(metadata.align === undefined ? {} : { alignments: metadata.align })}>
+    <MarkdownTable
+      finalized={metadata.isFinalized}
+      {...(metadata.align === undefined ? {} : { alignments: metadata.align })}
+    >
       {children}
     </MarkdownTable>
   );
@@ -28,7 +34,9 @@ export function MarkdownTablePresentation({ children, metadata }: NodeViewProps)
 function MarkdownTable({
   children,
   alignments,
+  finalized,
 }: {
+  readonly finalized: boolean;
   readonly children: ReactNode;
   readonly alignments?: ReadonlyArray<"left" | "center" | "right" | null>;
 }) {
@@ -54,6 +62,58 @@ function MarkdownTable({
       }
     }
   }, [alignments]);
+
+  // Preserve the text edge, including when the last row and finalization arrive together.
+  const previousColumns = useRef<{
+    table: HTMLTableElement;
+    anchors: number[];
+    rows: number;
+    width: number;
+  } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Carry measured column offsets before paint, only while the table grows.
+  useLayoutEffect(() => {
+    const table = containerRef.current?.querySelector("table");
+    if (
+      !table ||
+      (!previousColumns.current && (finalized || !table.closest("[data-revealing]"))) ||
+      motionPreference(table) !== "full"
+    )
+      return;
+    const measure = () => {
+      const previous = previousColumns.current;
+      // offsetLeft and offsetWidth round independently. Sum fractional widths
+      // so a fixed right edge doesn't move by a pixel when columns redistribute.
+      const rtl = getComputedStyle(table).direction === "rtl";
+      let width = 0;
+      const anchors = Array.from(table.rows[0]?.cells ?? [], (cell) => {
+        const alignment = cell.style.textAlign;
+        const cellWidth = cell.getBoundingClientRect().width;
+        const start = width;
+        width += cellWidth;
+        if (alignment === "center") return (start + width) / 2;
+        return alignment === (rtl ? "left" : "right") ? width : start;
+      });
+      previousColumns.current = { table, anchors, rows: table.rows.length, width };
+      if (previous?.table !== table || previous.width !== width) return;
+      anchors.forEach((x, column) => {
+        const by = ((previous.anchors[column] ?? x) - x) * (rtl ? -1 : 1);
+        if (Math.abs(by) < 1) return;
+        for (let i = 0; i < Math.min(previous.rows, table.rows.length); i++) {
+          table.rows[i]?.cells[column]?.animate([{ translate: `${by}px` }, { translate: "0px" }], {
+            duration: MOTION_MS,
+            easing: ARRIVE_EASING,
+            composite: "add",
+          });
+        }
+      });
+    };
+    measure();
+    if (finalized) {
+      previousColumns.current = null;
+      return;
+    }
+    return observeResize([table, ...Array.from(table.rows[0]?.cells ?? [])], measure);
+  }, [finalized]);
 
   const markCopied = () => {
     clearTimeout(copiedTimerRef.current ?? undefined);
@@ -121,11 +181,27 @@ function MarkdownTable({
   );
 
   return (
-    <div ref={containerRef} className="chat-markdown-table-container">
-      <ScrollArea radius="none" chainVerticalScroll scrollFade className="w-full max-w-full">
+    <div
+      ref={containerRef}
+      data-growing={!finalized || undefined}
+      className="chat-markdown-table-container group/table relative"
+    >
+      {/* A column that slides to its new place reads as overflow. The edge waits for the last row. */}
+      <ScrollArea
+        radius="none"
+        chainVerticalScroll
+        scrollFade={finalized}
+        className="w-full max-w-full"
+      >
         {children}
       </ScrollArea>
-      <div className="mt-0.5 flex items-center justify-end select-none">
+      {/* Over the heading row, like a code block's actions, so the table takes only its own room. */}
+      <div
+        className={cn(
+          "absolute end-1.5 top-1.5 rounded-md bg-background transition-opacity duration-150 select-none has-focus-visible:opacity-100 group-hover/table:opacity-100 has-data-popup-open:opacity-100 [@media(hover:hover)]:opacity-0",
+          !finalized && "invisible",
+        )}
+      >
         <Menu>
           <Tooltip>
             <TooltipTrigger

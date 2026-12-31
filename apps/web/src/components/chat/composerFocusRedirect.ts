@@ -1,3 +1,4 @@
+import { embedHost } from "~/embed/host";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { eventDocument } from "~/lib/ownerWindow";
 
@@ -99,6 +100,8 @@ function isKeyClaimedInPath(event: KeyboardEvent): boolean {
 
 export function shouldRedirectInputToComposer(event: Event): boolean {
   if (event.defaultPrevented) return false;
+  // Inside another page the settings stand beside a live thread, not in its place.
+  if (event.target instanceof Node && embedHost()?.settings.contains(event.target)) return false;
   if (eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR)) return false;
   // Never persist or send secret-request typing through the composer.
   if (eventPathContainsSelector(event, SECRET_REQUEST_SELECTOR)) return false;

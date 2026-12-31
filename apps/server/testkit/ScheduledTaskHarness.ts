@@ -34,6 +34,7 @@ import * as ThreadManagementService from "../src/orchestration-v2/ThreadManageme
 import * as ThreadViewers from "../src/orchestration-v2/ThreadViewers.ts";
 import * as TurnItemPositionStore from "../src/orchestration-v2/TurnItemPositionStore.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
+import * as HostReadiness from "../src/background/HostReadiness.ts";
 import * as ProcessRunner from "../src/processRunner.ts";
 import * as ManagedProjectFolders from "../src/project/ManagedProjectFolders.ts";
 import * as ProjectCloneTracker from "../src/project/ProjectCloneTracker.ts";
@@ -74,6 +75,7 @@ export interface ScheduledTaskDepsOptions {
   readonly policy?: Parameters<typeof ManagedPolicy.layerTest>[0];
   readonly adapters?: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>;
   readonly scheduler?: Scheduler.Scheduler["Service"];
+  readonly hostIsReady?: HostReadiness.HostReadiness["Service"]["isReady"];
   readonly processRunner?: ProcessRunner.ProcessRunner["Service"];
   readonly decorateLaunch?: (
     real: ThreadLaunchService.ThreadLaunchService["Service"],
@@ -364,6 +366,7 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
   const base = Layer.mergeAll(
     layerDatabase,
     layerScheduler,
+    HostReadiness.layerTest(options.hostIsReady),
     layerThreadLaunch,
     layerThreadManagement,
     layerManagedFolders,

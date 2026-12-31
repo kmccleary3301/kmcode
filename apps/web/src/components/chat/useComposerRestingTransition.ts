@@ -1,460 +1,230 @@
+import { useLayoutEffect, useRef } from "react";
+
+import { DISCLOSURE_EASING, MOTION_MS, motionPreference } from "~/lib/motion";
 import { observeResize } from "~/lib/observeResize";
-import { shouldAnimateComposerRestingTransition } from "../composerFooterLayout";
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { glideTimeline, type TimelineGlide } from "./dockMotion";
+import { FOLLOW_PROMPT, scrollEnd } from "./rowGlide";
 
-const COMPOSER_RESTING_TRANSITION_CLEANUP_BUFFER_MS = 50;
-const COMPOSER_RESTING_TRANSITION_EASING = "cubic-bezier(0.32, 0.72, 0, 1)";
-const COMPOSER_RESTING_CONTROLS_ARRIVAL_DRIFT_PX = 4;
+export function composerCollapsedAtDistance(distance: number, collapsed: boolean) {
+  return distance > (collapsed ? 16 : 32);
+}
 
+const dockTiming = { duration: MOTION_MS, easing: DISCLOSURE_EASING };
+const timing = { ...dockTiming, fill: "both" } as const;
+
+/**
+ * Layout always has the destination size. Only the top of the glass, the draft and the dock
+ * travel. The bottom corners and the entire footer stay where the browser put them.
+ */
 export function useComposerRestingTransition(
-  isCollapsed: boolean,
-  restingControlsRef: React.RefObject<HTMLDivElement | null>,
+  draftKey: string,
   onOverlayHeightChange: (height: number) => void,
   animationsActive: boolean,
-  animationDurationMs: number,
+  getTimelineScrollableNode: (() => HTMLElement | null) | null,
 ) {
   const elementRef = useRef<HTMLDivElement>(null);
-  const isCollapsedRef = useRef(isCollapsed);
-  const previousCollapsedRef = useRef(isCollapsed);
-  const previousHeightRef = useRef<number | null>(null);
-  const previousContentOffsetsRef = useRef<{
-    promptFromTop: number | null;
-    promptHeight: number | null;
-    actionFromBottom: number | null;
-    controlsFromBottom: number | null;
-    controlsFromLeft: number | null;
-    surfaceBottomInset: number | null;
-  }>({
-    promptFromTop: null,
-    promptHeight: null,
-    actionFromBottom: null,
-    controlsFromBottom: null,
-    controlsFromLeft: null,
-    surfaceBottomInset: null,
-  });
-  const animationRef = useRef<Animation | null>(null);
-  const animationTargetHeightRef = useRef<number | null>(null);
-  const contentAnimationsRef = useRef<Animation[]>([]);
-  const stateChangeAnimationsRef = useRef<Animation[]>([]);
-  const pinnedOverlayRef = useRef<HTMLElement | null>(null);
-  const transitionCleanupTimeoutRef = useRef<number | null>(null);
-  const transitionLayoutRequestRef = useRef(0);
-  const hasCompletedInitialLayoutRef = useRef(false);
 
-  const clearOverlayPin = () => {
-    // The overlay belongs to the chat view and outlives this composer, so it
-    // is remembered from pin time rather than re-resolved through a ref that
-    // React may already have detached during unmount.
-    const overlay = pinnedOverlayRef.current;
-    pinnedOverlayRef.current = null;
-    overlay?.style.removeProperty("height");
-    overlay?.style.removeProperty("display");
-    overlay?.style.removeProperty("flex-direction");
-    overlay?.style.removeProperty("justify-content");
-  };
+  const returning = useRef<{ node: HTMLElement; top: number } | null>(null);
 
-  const clearTransitionStyles = () => {
-    const element = elementRef.current;
-    const footer = element?.querySelector<HTMLElement>('[data-chat-composer-footer="true"]');
-    element?.style.removeProperty("overflow");
-    element
-      ?.querySelector<HTMLElement>('[data-chat-composer-surface="true"]')
-      ?.style.removeProperty("height");
-    footer?.style.removeProperty("position");
-    footer?.style.removeProperty("top");
-    footer?.style.removeProperty("bottom");
-    footer?.style.removeProperty("left");
-    footer?.style.removeProperty("right");
-    footer?.style.removeProperty("height");
-    clearOverlayPin();
-  };
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors the collapsed flag into a ref read by ResizeObserver callbacks and running animations
+  // The list can mount after the composer and replace its viewport. Capture only its own
+  // scroll events so nested panes, horizontal gestures and unconsumed wheel deltas do nothing.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A collapsed editor belongs to this thread only while the draft fits one line.
   useLayoutEffect(() => {
-    isCollapsedRef.current = isCollapsed;
-  });
+    const surface = elementRef.current?.querySelector<HTMLElement>("[data-chat-composer-surface]");
+    if (!surface) return;
+    surface.removeAttribute("data-scroll-collapsed");
+    returning.current = null;
+    if (!getTimelineScrollableNode) return;
+    const onScroll = (event: Event) => {
+      const node = getTimelineScrollableNode();
+      if (!node || event.target !== node) return;
+      // A fold moves the list while the reader stays put. Resizing the composer would move the pressed control.
+      if (node.hasAttribute("data-fold-anchored")) return;
+      const gap = scrollEnd(node) - node.scrollTop;
+      const collapsed = surface.hasAttribute("data-scroll-collapsed");
+      // It opens as a ride to the end sets off, or the page would come to rest twice.
+      const riding = node.hasAttribute("data-scrolling-to-end");
+      const next = !riding && composerCollapsedAtDistance(gap, collapsed);
+      if (next === collapsed) return;
+      // Hiding the scroll-to-end pill can commit the new inset before ResizeObserver runs.
+      // Save the reader's offset before touching the editor, so we can undo just that step.
+      returning.current = next || riding ? null : { node, top: node.scrollTop };
+      surface.toggleAttribute("data-scroll-collapsed", next);
+    };
+    const doc = surface.ownerDocument;
+    doc.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    return () => doc.removeEventListener("scroll", onScroll, true);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The same viewport can serve the next thread.
+  }, [draftKey, getTimelineScrollableNode]);
 
-  const transitionToCurrentGeometry = (stateChanged: boolean) => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure committed editor sizes, including wraps and attachments outside React renders.
+  useLayoutEffect(() => {
     const element = elementRef.current;
-    const surface = element?.querySelector<HTMLElement>('[data-chat-composer-surface="true"]');
-    if (!element || !surface) return;
+    const overlay = element?.closest<HTMLElement>("[data-chat-composer-overlay]");
+    const surface = element?.querySelector<HTMLElement>("[data-chat-composer-surface]");
+    const frame = element?.querySelector<HTMLElement>("[data-composer-edge]");
+    if (!element || !overlay || !surface || !frame || overlay.hasAttribute("data-chat-draft-hero"))
+      return;
 
-    const nextIsCollapsed = isCollapsedRef.current;
+    const edge = frame.firstElementChild;
+    if (!edge) return;
+    const input = surface.querySelector<HTMLElement>("[data-chat-composer-body]");
+    const prompt = surface.querySelector<HTMLElement>('[data-t3-part="prompt-editor"]');
+    const doc = element.ownerDocument;
+    let following: TimelineGlide | null = null;
+    let collapsed = false;
+    let promptInset = 0;
+    let travel = 0;
+    let draftTravel = 0;
+    let previous: ResizeObserverSize | undefined;
+    let running: Animation[] = [];
+    let instantUntil = 0;
 
-    const visibleTransitionElement = (selector: string) =>
-      Array.from(element.querySelectorAll<HTMLElement>(selector)).find(
-        (candidate) => candidate.getClientRects().length > 0,
-      ) ?? null;
-    const prompt = visibleTransitionElement(
-      '[data-composer-prompt-surface="true"], [data-chat-composer-transition-prompt="true"]',
+    const stopFollowing = () => {
+      following?.stop();
+      following = null;
+    };
+    const settle = () => {
+      stopFollowing();
+      for (const animation of running) animation.cancel();
+      running = [];
+      delete element.dataset.composerGliding;
+      delete element.dataset.composerResizing;
+      frame.style.removeProperty("top");
+    };
+
+    // Typing must never chase the caret. A new pointer gesture gets its own response.
+    const land = () => {
+      instantUntil = performance.now() + 500;
+      if (running.length) settle();
+    };
+    const keyboard = (event: KeyboardEvent) => {
+      if (!["Shift", "Control", "Alt", "Meta"].includes(event.key)) land();
+    };
+    const pointer = () => {
+      stopFollowing();
+      instantUntil = 0;
+    };
+    const events = new AbortController();
+    const options = { capture: true, passive: true, signal: events.signal };
+    doc.addEventListener("keydown", keyboard, options);
+    surface.addEventListener(
+      "beforeinput",
+      (event) => {
+        if (event.inputType === "insertText" || event.isComposing) land();
+      },
+      options,
     );
-    const action = visibleTransitionElement('[data-chat-composer-transition-actions="true"]');
-    const footer = element.querySelector<HTMLElement>('[data-chat-composer-footer="true"]');
-    const continuousControls = element.dataset.inlineRestingControls === "true";
-    const controls = nextIsCollapsed
-      ? restingControlsRef.current
-      : element.querySelector<HTMLElement>('[data-chat-composer-controls="footer"]');
+    // A message sent without a flight puts the reader at the end, where the field stands open. It
+    // opens before the list goes there, or the rows would come up a second time.
+    doc.addEventListener(
+      FOLLOW_PROMPT,
+      (event) => {
+        if (!(event as CustomEvent<{ instant: boolean }>).detail.instant) return;
+        surface.removeAttribute("data-scroll-collapsed");
+        land();
+      },
+      options,
+    );
+    doc.addEventListener("pointerdown", pointer, options);
+    doc.addEventListener("wheel", pointer, options);
 
-    const interruptedAnimation = animationRef.current;
-    const interruptedPromptTop = interruptedAnimation
-      ? (prompt?.getBoundingClientRect().top ?? null)
-      : null;
-    const interruptedActionTop = interruptedAnimation
-      ? (action?.getBoundingClientRect().top ?? null)
-      : null;
-    const interruptedControlsLeft = interruptedAnimation
-      ? (controls?.getBoundingClientRect().left ?? null)
-      : null;
-    const interruptedControlsTop = interruptedAnimation
-      ? (controls?.getBoundingClientRect().top ?? null)
-      : null;
-    const interruptedHeight = interruptedAnimation ? element.getBoundingClientRect().height : null;
-    const interruptedTargetHeight = animationTargetHeightRef.current;
-    const interruptedCurrentTime =
-      typeof interruptedAnimation?.currentTime === "number"
-        ? interruptedAnimation.currentTime
-        : null;
-    const interruptedDuration = interruptedAnimation?.effect?.getComputedTiming().duration;
-    if (transitionCleanupTimeoutRef.current !== null) {
-      window.clearTimeout(transitionCleanupTimeoutRef.current);
-      transitionCleanupTimeoutRef.current = null;
-    }
-    interruptedAnimation?.cancel();
-    animationRef.current = null;
-    for (const animation of contentAnimationsRef.current) animation.cancel();
-    contentAnimationsRef.current = [];
-    if (stateChanged) {
-      for (const animation of stateChangeAnimationsRef.current) animation.cancel();
-      stateChangeAnimationsRef.current = [];
-    }
-    clearTransitionStyles();
-
-    const nextRect = element.getBoundingClientRect();
-    const nextHeight = nextRect.height;
-    // The chat view resize-observes the overlay to place the timeline
-    // inset, the scroll-to-end pill, and the mini player. Publishing the
-    // destination height here turns that feedback into one update instead
-    // of a ChatView re-render on every animation frame.
-    const overlay = element.closest<HTMLElement>('[data-chat-composer-overlay="true"]');
-    const overlayRect = overlay?.getBoundingClientRect();
-    const overlayHeight = overlayRect?.height ?? null;
-    if (overlayHeight !== null) {
-      onOverlayHeightChange(overlayHeight);
-    }
-    const nextPromptRect = prompt?.getBoundingClientRect() ?? null;
-    const nextPromptTop = nextPromptRect?.top ?? null;
-    const nextActionTop = action?.getBoundingClientRect().top ?? null;
-    const nextControlsRect = controls?.getBoundingClientRect() ?? null;
-    const nextControlsTop = nextControlsRect?.top ?? null;
-    const footerBottom = footer ? nextRect.bottom - footer.getBoundingClientRect().bottom : 1;
-    const previousHeight = interruptedHeight ?? previousHeightRef.current;
-    const targetChanged =
-      interruptedTargetHeight === null || Math.abs(interruptedTargetHeight - nextHeight) >= 0.5;
-    const shouldAnimate = shouldAnimateComposerRestingTransition({
-      hasCompletedInitialLayout: hasCompletedInitialLayoutRef.current,
-      stateChanged,
-      hasInterruptedAnimation: interruptedHeight !== null,
-    });
-
-    if (
-      shouldAnimate &&
-      animationsActive &&
-      previousHeight !== null &&
-      Math.abs(previousHeight - nextHeight) >= 0.5
-    ) {
-      const remainingDuration =
-        typeof interruptedDuration === "number" && interruptedCurrentTime !== null
-          ? Math.max(1, interruptedDuration - interruptedCurrentTime)
-          : animationDurationMs;
-      const duration =
-        interruptedHeight !== null && !targetChanged ? remainingDuration : animationDurationMs;
-      element.style.overflow = "clip";
-      surface.style.height = "100%";
-
-      if (overlay && overlayHeight !== null) {
-        overlay.style.height = `${String(overlayHeight)}px`;
-        overlay.style.display = "flex";
-        overlay.style.flexDirection = "column";
-        overlay.style.justifyContent = "flex-end";
-        pinnedOverlayRef.current = overlay;
-      }
-
-      if (footer) {
-        footer.style.position = "absolute";
-        footer.style.top = "auto";
-        footer.style.bottom = `${String(footerBottom)}px`;
-        footer.style.height = "3rem";
-        if (nextIsCollapsed) {
-          footer.style.left = "auto";
-          footer.style.right = "1px";
-        } else {
-          footer.style.left = "1px";
-          footer.style.right = "1px";
-        }
-      }
-
-      const animation = element.animate(
-        [{ height: `${previousHeight}px` }, { height: `${nextHeight}px` }],
-        {
-          duration,
-          easing: COMPOSER_RESTING_TRANSITION_EASING,
-          fill: "both",
-        },
-      );
-      animationRef.current = animation;
-      animationTargetHeightRef.current = nextHeight;
-
-      const animatedRect = element.getBoundingClientRect();
-      const previousBottom =
-        overlayRect && previousContentOffsetsRef.current.surfaceBottomInset !== null
-          ? overlayRect.bottom - previousContentOffsetsRef.current.surfaceBottomInset
-          : animatedRect.bottom;
-      const bottomShift = previousBottom - animatedRect.bottom;
-      const previousPromptTop =
-        interruptedPromptTop ??
-        (previousContentOffsetsRef.current.promptFromTop === null
-          ? null
-          : animatedRect.top + bottomShift + previousContentOffsetsRef.current.promptFromTop);
-      const previousActionTop =
-        interruptedActionTop ??
-        (previousContentOffsetsRef.current.actionFromBottom === null
-          ? null
-          : previousBottom - previousContentOffsetsRef.current.actionFromBottom);
-      const contentAnimations: Animation[] = [];
-      const animateContentPosition = (
-        content: HTMLElement | null,
-        previousTop: number | null,
-        previousLeft: number | null = null,
-      ) => {
-        if (!content || previousTop === null) return;
-        const rect = content.getBoundingClientRect();
-        const offset = previousTop - rect.top;
-        const offsetX = previousLeft === null ? 0 : previousLeft - rect.left;
-        if (Math.abs(offset) < 0.5 && Math.abs(offsetX) < 0.5) return;
-        contentAnimations.push(
-          content.animate(
-            [{ transform: `translate(${offsetX}px, ${offset}px)` }, { transform: "none" }],
-            {
-              duration,
-              easing: COMPOSER_RESTING_TRANSITION_EASING,
-            },
-          ),
-        );
-      };
-      animateContentPosition(prompt, previousPromptTop);
-      animateContentPosition(action, previousActionTop);
-      if (continuousControls) {
-        const previousControlsTop =
-          interruptedControlsTop ??
-          (previousContentOffsetsRef.current.controlsFromBottom === null
-            ? null
-            : previousBottom - previousContentOffsetsRef.current.controlsFromBottom);
-        const previousControlsLeft =
-          interruptedControlsLeft ??
-          (previousContentOffsetsRef.current.controlsFromLeft === null
-            ? null
-            : animatedRect.left + previousContentOffsetsRef.current.controlsFromLeft);
-        animateContentPosition(controls, previousControlsTop, previousControlsLeft);
-      }
-      contentAnimationsRef.current = contentAnimations;
-
-      if (stateChanged) {
-        const stateChangeAnimations: Animation[] = [];
-
-        const previousPromptHeight = previousContentOffsetsRef.current.promptHeight;
-        if (
-          !nextIsCollapsed &&
-          prompt &&
-          nextPromptRect &&
-          previousPromptHeight !== null &&
-          nextPromptRect.height - previousPromptHeight >= 0.5
-        ) {
-          const hiddenHeight = nextPromptRect.height - previousPromptHeight;
-          stateChangeAnimations.push(
-            prompt.animate(
-              [
-                { clipPath: `inset(0 0 ${String(hiddenHeight)}px 0)` },
-                { clipPath: "inset(0 0 0 0)" },
-              ],
-              {
-                duration,
-                easing: COMPOSER_RESTING_TRANSITION_EASING,
-              },
-            ),
-          );
-        }
-
-        const arrivingControls = nextIsCollapsed
-          ? restingControlsRef.current
-          : element.querySelector<HTMLElement>('[data-chat-composer-controls="footer"]');
-        if (arrivingControls && !continuousControls) {
-          const drift = nextIsCollapsed
-            ? -COMPOSER_RESTING_CONTROLS_ARRIVAL_DRIFT_PX
-            : COMPOSER_RESTING_CONTROLS_ARRIVAL_DRIFT_PX;
-          stateChangeAnimations.push(
-            arrivingControls.animate(
-              [
-                { opacity: 0, transform: `translateY(${String(drift)}px)` },
-                { opacity: 1, transform: "none" },
-              ],
-              {
-                duration: nextIsCollapsed ? duration : duration / 2,
-                delay: nextIsCollapsed ? 0 : duration / 2,
-                fill: "backwards",
-                easing: COMPOSER_RESTING_TRANSITION_EASING,
-              },
-            ),
-          );
-        }
-
-        const arrivingImagePreviews = nextIsCollapsed
-          ? Array.from(
-              element.querySelectorAll<HTMLElement>('[data-chat-composer-resting-images="true"]'),
-            )
-          : Array.from(
-              element.querySelectorAll<HTMLElement>('[data-chat-composer-expanded-image="true"]'),
-            );
-        for (const imagePreview of arrivingImagePreviews) {
-          stateChangeAnimations.push(
-            imagePreview.animate([{ opacity: 0 }, { opacity: 1 }], {
-              duration: nextIsCollapsed ? duration : duration / 2,
-              delay: nextIsCollapsed ? 0 : duration / 2,
-              fill: "backwards",
-              easing: COMPOSER_RESTING_TRANSITION_EASING,
-            }),
-          );
-        }
-        stateChangeAnimationsRef.current = stateChangeAnimations;
-      }
-
-      const finishTransition = (cancelAnimations: boolean) => {
-        if (animationRef.current !== animation) return;
-        if (transitionCleanupTimeoutRef.current !== null) {
-          window.clearTimeout(transitionCleanupTimeoutRef.current);
-          transitionCleanupTimeoutRef.current = null;
-        }
-        if (cancelAnimations) {
-          animation.cancel();
-          for (const contentAnimation of contentAnimationsRef.current) {
-            contentAnimation.cancel();
-          }
-          for (const stateChangeAnimation of stateChangeAnimationsRef.current) {
-            stateChangeAnimation.cancel();
-          }
-        }
-        animationRef.current = null;
-        animationTargetHeightRef.current = null;
-        contentAnimationsRef.current = [];
-        stateChangeAnimationsRef.current = [];
-        animation.cancel();
-        clearTransitionStyles();
-      };
-      void animation.finished.catch(() => undefined).then(() => finishTransition(false));
-      // A suspended document timeline can leave `finished` pending while
-      // these measurement styles remain active. Wall-clock cleanup makes
-      // the natural layout the eventual source of truth in that case.
-      transitionCleanupTimeoutRef.current = window.setTimeout(
-        () => finishTransition(true),
-        duration + COMPOSER_RESTING_TRANSITION_CLEANUP_BUFFER_MS,
-      );
-    } else {
-      animationTargetHeightRef.current = null;
-    }
-
-    previousCollapsedRef.current = nextIsCollapsed;
-    previousHeightRef.current = nextHeight;
-    previousContentOffsetsRef.current = {
-      promptFromTop: nextPromptTop === null ? null : nextPromptTop - nextRect.top,
-      promptHeight: nextPromptRect?.height ?? null,
-      actionFromBottom: nextActionTop === null ? null : nextRect.bottom - nextActionTop,
-      controlsFromBottom: nextControlsTop === null ? null : nextRect.bottom - nextControlsTop,
-      controlsFromLeft: nextControlsRect === null ? null : nextControlsRect.left - nextRect.left,
-      surfaceBottomInset: overlayRect ? overlayRect.bottom - nextRect.bottom : null,
-    };
-  };
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs the FLIP animation against committed DOM geometry before paint when the collapsed state changes
-  useLayoutEffect(() => {
-    const requestId = transitionLayoutRequestRef.current + 1;
-    transitionLayoutRequestRef.current = requestId;
-    const stateChanged = previousCollapsedRef.current !== isCollapsed;
-    // A non-Git context strip enters or leaves flow through ChatView state in
-    // an earlier layout effect. Let React flush that parent update before the
-    // FLIP reads its destination geometry, while still running before paint.
-    queueMicrotask(() => {
-      if (transitionLayoutRequestRef.current !== requestId) return;
-      transitionToCurrentGeometry(stateChanged);
-    });
-    return () => {
-      if (transitionLayoutRequestRef.current === requestId) {
-        transitionLayoutRequestRef.current += 1;
-      }
-    };
-  }, [isCollapsed, transitionToCurrentGeometry]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes composer and body resize to record geometry and retarget a running animation
-  useLayoutEffect(() => {
-    const element = elementRef.current;
-    if (!element) return;
-
-    const body = element.querySelector<HTMLElement>('[data-chat-composer-body="true"]');
-    return observeResize(body ? [element, body] : element, (entries) => {
-      if (animationRef.current) {
-        if (body && entries.some((entry) => entry.target === body)) {
-          transitionToCurrentGeometry(false);
-        }
+    const detach = observeResize(element, ([entry]) => {
+      const last = previous;
+      const next = entry?.borderBoxSize[0];
+      previous = next;
+      const anchor = returning.current;
+      returning.current = null;
+      const wasCollapsed = collapsed;
+      collapsed = surface.hasAttribute("data-scroll-collapsed");
+      const oldInset = promptInset;
+      promptInset = prompt?.offsetTop ?? 0;
+      if (!next || !last) return;
+      if (
+        !last.blockSize ||
+        !next.blockSize ||
+        last.inlineSize !== next.inlineSize ||
+        !animationsActive ||
+        performance.now() < instantUntil ||
+        surface.hasAttribute("data-prompt-lift") ||
+        motionPreference(element) !== "full"
+      ) {
+        settle();
         return;
       }
-      const elementRect = element.getBoundingClientRect();
-      const visibleTransitionElement = (selector: string) =>
-        Array.from(element.querySelectorAll<HTMLElement>(selector)).find(
-          (candidate) => candidate.getClientRects().length > 0,
-        ) ?? null;
-      const promptRect = visibleTransitionElement(
-        '[data-composer-prompt-surface="true"], [data-chat-composer-transition-prompt="true"]',
-      )?.getBoundingClientRect();
-      const actionTop = visibleTransitionElement(
-        '[data-chat-composer-transition-actions="true"]',
-      )?.getBoundingClientRect().top;
-      const controlsRect = (
-        isCollapsedRef.current
-          ? restingControlsRef.current
-          : visibleTransitionElement('[data-chat-composer-controls="footer"]')
-      )?.getBoundingClientRect();
-      previousHeightRef.current = elementRect.height;
-      previousContentOffsetsRef.current = {
-        promptFromTop: promptRect === undefined ? null : promptRect.top - elementRect.top,
-        promptHeight: promptRect?.height ?? null,
-        actionFromBottom: actionTop === undefined ? null : elementRect.bottom - actionTop,
-        controlsFromBottom:
-          controlsRect === undefined ? null : elementRect.bottom - controlsRect.top,
-        controlsFromLeft: controlsRect === undefined ? null : controlsRect.left - elementRect.left,
-        surfaceBottomInset:
-          (element
-            .closest<HTMLElement>('[data-chat-composer-overlay="true"]')
-            ?.getBoundingClientRect().bottom ?? elementRect.bottom) - elementRect.bottom,
+      if (next.blockSize === last.blockSize) return;
+
+      // Like rowGlide, add only the unfinished portion of the last move. WAAPI supplies
+      // the eased progress so reversing never requires a layout read of a moving element.
+      const remaining = 1 - (running[0]?.effect?.getComputedTiming().progress ?? 1);
+      const delta = next.blockSize - last.blockSize;
+      const shift = delta + travel * remaining;
+      travel = shift;
+      draftTravel = delta - (promptInset - oldInset) + draftTravel * remaining;
+      settle();
+      if (Math.abs(shift) < 0.5) return;
+
+      const dock = element
+        .closest("form")
+        ?.querySelectorAll(
+          ":scope > [data-composer-status-bumps], :scope > [data-slot=composer-banner-attachment]",
+        );
+      const pill = overlay.parentElement?.querySelector("[data-scroll-to-end]");
+      // Scroll is direct. On return only the extra room for the field travels with it.
+      // Other resizes use the ordinary dock anchor, including a card arriving with the draft.
+      if (anchor) {
+        const { node, top } = anchor;
+        following = glideTimeline(node, top, dockTiming, () => node.scrollTop >= top);
+        following?.follow();
+      } else if (wasCollapsed === collapsed) {
+        element.dataset.composerGliding = "";
+        onOverlayHeightChange(overlay.getBoundingClientRect().height);
+      }
+      element.dataset.composerResizing = "";
+      // Give the upper pane room for the larger endpoint. The lower pane clips its excess.
+      const extra = Math.max(0, -shift);
+      frame.style.top = `${-extra}px`;
+      const glide = (node: Element, by: number, to = 0) => {
+        const animation = node.animate(
+          [{ transform: `translateY(${by}px)` }, { transform: `translateY(${to}px)` }],
+          timing,
+        );
+        running.push(animation);
+        return animation;
+      };
+      const glass = glide(edge, shift + extra, extra);
+      // Attachments open above the first line. Reveal them behind the moving edge without
+      // pulling the caret off that line. A growing draft instead uncovers lines at the foot.
+      if (input) {
+        const top = Math.max(0, shift - draftTravel);
+        const bottom = Math.max(0, draftTravel);
+        running.push(
+          input.animate(
+            [
+              {
+                transform: `translateY(${draftTravel}px)`,
+                clipPath: `inset(${top}px 0 ${bottom}px)`,
+              },
+              { transform: "translateY(0)", clipPath: "inset(0px 0 0px)" },
+            ],
+            timing,
+          ),
+        );
+      }
+      for (const node of dock ?? []) glide(node, shift);
+      if (pill) glide(pill, shift);
+      glass.onfinish = () => {
+        if (running[0] === glass) settle();
       };
     });
-  }, [restingControlsRef, transitionToCurrentGeometry]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the cleanup timer, cancels Web Animations and strips inline transition styles on unmount
-  useEffect(() => {
-    hasCompletedInitialLayoutRef.current = true;
     return () => {
-      if (transitionCleanupTimeoutRef.current !== null) {
-        window.clearTimeout(transitionCleanupTimeoutRef.current);
-        transitionCleanupTimeoutRef.current = null;
-      }
-      animationRef.current?.cancel();
-      animationRef.current = null;
-      animationTargetHeightRef.current = null;
-      for (const animation of contentAnimationsRef.current) animation.cancel();
-      contentAnimationsRef.current = [];
-      for (const animation of stateChangeAnimationsRef.current) animation.cancel();
-      stateChangeAnimationsRef.current = [];
-      clearTransitionStyles();
+      events.abort();
+      detach();
+      settle();
     };
-  }, [clearTransitionStyles]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A restored draft starts at its own height.
+  }, [draftKey, animationsActive, onOverlayHeightChange]);
 
   return elementRef;
 }

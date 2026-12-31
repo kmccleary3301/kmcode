@@ -97,11 +97,12 @@ function TooltipTrigger(props: TooltipPrimitive.Trigger.Props) {
   const tracker = useTooltipScrollTracker();
   const actionsRef = use(TooltipHoverContext);
   if (!tracker || !actionsRef) {
-    return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />;
+    return <TooltipPrimitive.Trigger delay={300} data-slot="tooltip-trigger" {...props} />;
   }
   return (
     <TooltipPrimitive.Trigger
       data-slot="tooltip-trigger"
+      delay={300}
       {...props}
       onMouseEnter={(event) => {
         props.onMouseEnter?.(event);
@@ -121,7 +122,7 @@ function TooltipPositioner({
   return (
     <TooltipPrimitive.Positioner
       className={cn(
-        "pointer-events-none z-[140] max-w-(--available-width) transition-[top,left,right,bottom,transform] data-instant:transition-none motion-reduce:transition-none",
+        "pointer-events-none z-[140] max-w-(--available-width) transition-transform data-instant:transition-none motion-reduce:transition-none",
         // Defer repositioning until the popup's fade finishes when its trigger scrolls away.
         holdPositionOnExit && "data-closed:delay-(--default-transition-duration)",
         instantPosition && "transition-none",

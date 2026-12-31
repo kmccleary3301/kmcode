@@ -852,10 +852,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                 className="flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
               >
                 <ChevronDownIcon
-                  className={cn(
-                    "size-3.5 transition-transform",
-                    publishAdvancedOpen ? "" : "-rotate-90",
-                  )}
+                  className={cn("motion-chevron size-3.5", publishAdvancedOpen ? "" : "-rotate-90")}
                 />
                 <T context="publish dialog section of advanced options">Advanced</T>
               </button>

@@ -6,6 +6,7 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 
 | Eval                                      | Measures                                                                                             |
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| [compaction](compaction/)                 | Whether a coding agent still meets the corrected requirements after two context cuts.                |
 | [mcp-tool-use](mcp-tool-use/)             | Whether agents use T3's MCP tools correctly, including device routing and recovery, in fake threads. |
 | [thread-titles](thread-titles/)           | Whether generated thread titles name the right subject.                                              |
 | [pr-content](pr-content/)                 | Whether PR generation describes the diff when project instructions try to redirect it.               |
@@ -22,6 +23,20 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 Each eval's README lists its models, flags, and cost. Start with one case and one sample to check the setup.
 
 Evals call paid models, so CI does not run them. CI typechecks this package and runs the graders' unit tests.
+
+### Compaction
+
+Run `pnpm compaction --out runs/cuts --model provider/model --case case-id --arm A --samples 1`.
+Use `--extension /path/to/provider.ts` for an explicitly trusted custom provider. Omit the case and
+arm to compare both checkpoints across full history (A), blocking OMP soft compaction (B),
+preparing the prefix on a copy while replay continues (C), recoverable pruning alone (D),
+structured memory (E), a separate `--summarizer provider/model` (F), and adaptive retention (G).
+Summary latency is measured. Wait time is modeled by subtracting the overlapping recorded
+test duration and preview text playback time, not by timing a live scheduler. `--list` shows available cases.
+All arms use the same effort, tool access and wall-clock limit. Only the sanitized fixtures go to
+the models. A complete sample uses seven continuations and up to eight summary calls per case;
+reports include metered tokens, reported costs when available, and waits. Shared summaries count
+toward each arm's standalone cost. Never count an infrastructure error as an incorrect answer.
 
 ## The shape of an eval
 

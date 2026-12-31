@@ -26,7 +26,7 @@ import { Button } from "../ui/button";
 import { Tooltip, TooltipTrigger } from "../ui/tooltip";
 import { WorkflowMemberElapsed } from "./AgentElapsed";
 import { findRevealRef } from "./markdownFindContext";
-import { useTallEnoughToFold } from "./useTallEnoughToFold";
+import { usePressedFold, useTallEnoughToFold } from "./useTallEnoughToFold";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { EnvironmentSubagentAvatar } from "./V2LifecycleRow";
 
@@ -214,13 +214,17 @@ function WorkflowScript(props: { readonly script: string }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
   const revealRef = findRevealRef(() => setExpanded(true));
-  const { ref: contentRef, tallEnough: canFold } = useTallEnoughToFold();
+  const { ref: contentRef, tallEnough: canFold, mayFold } = useTallEnoughToFold(props.script);
   const folded = canFold && !expanded;
+  const pressFold = usePressedFold(contentRef);
   return (
-    <div>
+    <div data-fold data-tall={canFold || undefined}>
       <div
         ref={revealRef}
-        className={cn("relative", folded && "max-h-44 overflow-hidden")}
+        className={cn(
+          "relative",
+          !expanded && "in-data-tall:max-h-44 in-data-tall:overflow-hidden",
+        )}
         data-thread-find-text="true"
         data-thread-find-fold={folded ? "" : undefined}
         style={
@@ -233,15 +237,17 @@ function WorkflowScript(props: { readonly script: string }) {
           <ChatMarkdown text={scriptMarkdown(props.script)} cwd={undefined} />
         </div>
       </div>
-      {canFold ? (
-        <div className="-ms-1">
+      {mayFold ? (
+        <div className="-ms-1 hidden in-data-tall:block">
           <Button
             type="button"
             size="xs"
             variant="ghost-muted"
             aria-expanded={expanded}
-            data-scroll-anchor-ignore
-            onClick={() => setExpanded((value) => !value)}
+            onClick={() => {
+              pressFold();
+              setExpanded((value) => !value);
+            }}
           >
             {expanded ? gt`Show less` : gt`Show full script`}
           </Button>

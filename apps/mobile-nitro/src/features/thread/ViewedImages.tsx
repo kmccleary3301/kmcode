@@ -77,8 +77,10 @@ export function ViewedImage(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const state = useAssetUrlState(props.environmentId, props.asset.resource);
-  const cacheKey = `${props.environmentId}:${props.asset.resource.path}`;
+  const { resource } = props.asset;
+  const state = useAssetUrlState(props.environmentId, resource);
+  const imageKey = resource._tag === "attachment" ? resource.attachmentId : resource.path;
+  const cacheKey = `${props.environmentId}:${resource._tag}:${imageKey}`;
   if (state._tag === "Success" && state.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, state.imageDimensions);
   }
@@ -105,7 +107,7 @@ export function ViewedImage(props: {
   return (
     <Image
       image={
-        /\.svg$/i.test(props.asset.resource.path)
+        resource._tag === "media-file" && /\.svg$/i.test(resource.path)
           ? svgImageLoaderFor(url, SVG_THUMBNAIL_PIXEL_SIZE)
           : imageLoaderFor(url)
       }
@@ -136,7 +138,8 @@ export function ViewedImages(props: {
     asset: entry.pending ? null : resolveViewedImageAsset(entry.path, { threadId, workspaceRoot }),
   }));
   const galleryItems: ReadonlyArray<ImageGalleryItem> = resolved.flatMap((entry) =>
-    entry.asset !== null && !/\.svg$/i.test(entry.path)
+    entry.asset !== null &&
+    (entry.asset.resource._tag === "attachment" || !/\.svg$/i.test(entry.path))
       ? [{ title: fileBasename(entry.path), resource: entry.asset.resource }]
       : [],
   );
@@ -156,18 +159,14 @@ export function ViewedImages(props: {
           asset === null
             ? -1
             : galleryItems.findIndex(
-                (item) =>
-                  "resource" in item &&
-                  item.resource._tag === asset.resource._tag &&
-                  "path" in item.resource &&
-                  item.resource.path === asset.resource.path,
+                (item) => "resource" in item && item.resource === asset.resource,
               );
         return (
           <View key={path} layout={{ width }}>
             {asset !== null ? (
               <Pressable
                 onPress={() => {
-                  if (/\.svg$/i.test(path)) {
+                  if (asset.resource._tag === "media-file" && /\.svg$/i.test(path)) {
                     navigation.push("ThreadFile", { environmentId, threadId, path });
                   } else if (galleryItems.length > 1 && galleryIndex >= 0) {
                     openImagePreview(navigation, {

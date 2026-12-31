@@ -550,12 +550,25 @@ export function deriveThreadStructureRuntime(
     activityStartedAt:
       liveActivityRun === null
         ? null
-        : DateTime.formatIso(orchestrationV2RunWorkStartedAt(liveActivityRun)),
+        : DateTime.formatIso(liveRunWorkStartedAt(projection, liveActivityRun)),
     providerInstanceId: projection.thread.providerInstanceId,
     providerName: providerSession?.driver ?? null,
     ...threadErrorSummary(failureItem?.failure ?? null, sessionError),
     lastErrorSource: threadErrorSource(failureItem, sessionError, projection),
   };
+}
+
+/** A run that waited in line has not worked since it was asked for, but since the last one ended. */
+function liveRunWorkStartedAt(
+  projection: Pick<ThreadStructure, "runs">,
+  run: ThreadStructure["runs"][number],
+): DateTime.Utc {
+  let startedAt = orchestrationV2RunWorkStartedAt(run);
+  if (run.startedAt !== null || run.workStartedAt !== undefined) return startedAt;
+  for (const { ordinal, completedAt } of projection.runs)
+    if (ordinal < run.ordinal && completedAt !== null)
+      startedAt = DateTime.max(startedAt, completedAt);
+  return startedAt;
 }
 
 const isoOrEmpty = (at: DateTime.Utc | null) => (at === null ? "" : DateTime.formatIso(at));

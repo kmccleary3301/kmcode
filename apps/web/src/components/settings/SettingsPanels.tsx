@@ -147,6 +147,7 @@ import { environmentIdsKey } from "~/state/environmentAtomList";
 import { environmentSessionStatesAtom } from "~/state/session";
 import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
 import { canUpdateServer } from "../ServerUpdateAction";
+import { embedHost } from "../../embed/host";
 import { downloadLocalUpdate } from "../sidebar/SidebarUpdatePill";
 import { useUpdateEverythingRun } from "../sidebar/updateEverythingRun";
 import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
@@ -564,7 +565,11 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.mathRenderingEnabled !== DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled
       ? [gt`Render math`]
       : []),
-    ...(settings.panelAnimationDurationMs !== DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs
+    ...(settings.pageTransitions !== DEFAULT_UNIFIED_SETTINGS.pageTransitions ||
+    settings.pageSpeed !== DEFAULT_UNIFIED_SETTINGS.pageSpeed
+      ? [gt`Page transitions`]
+      : []),
+    ...(settings.panelGlideMs !== DEFAULT_UNIFIED_SETTINGS.panelGlideMs
       ? [gt`Panel animations`]
       : []),
     ...(settings.shimmerFrameRate !== DEFAULT_UNIFIED_SETTINGS.shimmerFrameRate
@@ -805,7 +810,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
       glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
-      panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
+      pageTransitions: DEFAULT_UNIFIED_SETTINGS.pageTransitions,
+      pageSpeed: DEFAULT_UNIFIED_SETTINGS.pageSpeed,
+      panelGlideMs: DEFAULT_UNIFIED_SETTINGS.panelGlideMs,
       shimmerFrameRate: DEFAULT_UNIFIED_SETTINGS.shimmerFrameRate,
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
@@ -2852,7 +2859,8 @@ export function AboutSettingsPanel() {
             }
           />
         ) : null}
-        {isElectron || HOSTED_APP_CHANNEL ? (
+        {/* A page around the app updates it with its own releases. */}
+        {isElectron || (HOSTED_APP_CHANNEL && embedHost() === undefined) ? (
           <AboutVersionSection />
         ) : (
           <>

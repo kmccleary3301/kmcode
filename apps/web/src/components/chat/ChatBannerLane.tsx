@@ -5,6 +5,7 @@ import type {
   ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
+import { useSurfaceChange } from "~/lib/motion";
 import type { Dispatch, SetStateAction } from "react";
 import {
   dismissProviderStatusBannerForSession,
@@ -41,8 +42,12 @@ export function ChatBannerLane(props: {
     setThreadError,
     setThreadErrorBannerDismissTick,
   } = props;
+  const bannerRef = useSurfaceChange<HTMLDivElement>(threadError ?? providerStatusDismissalKey);
   return (
-    <div className="chat-banner-lane pointer-events-none absolute top-0 z-30 flex flex-col">
+    <div
+      ref={bannerRef}
+      className="chat-banner-lane pointer-events-none absolute top-0 z-30 flex flex-col"
+    >
       <ProviderStatusBanner
         environmentId={props.environmentId}
         status={providerStatus}

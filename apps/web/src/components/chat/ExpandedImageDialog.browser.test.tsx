@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -12,6 +12,38 @@ import { ExpandedImageDialog } from "./ExpandedImageDialog";
 import { ZoomableImage } from "./ZoomableImage";
 
 describe("ExpandedImageDialog", () => {
+  it("releases a dismissed preview once and returns focus to its opener", async () => {
+    const onClose = vi.fn();
+    function Gallery() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Preview screenshot
+          </button>
+          {open && (
+            <ExpandedImageDialog
+              preview={{
+                images: [{ src: "data:image/png;base64,AAAA", name: "shot.png" }],
+                index: 0,
+              }}
+              onClose={() => {
+                setOpen(false);
+                onClose();
+              }}
+            />
+          )}
+        </>
+      );
+    }
+    await using screen = await render(<Gallery />, { router: false });
+    const button = screen.getByRole("button", { name: "Preview screenshot" });
+    await userEvent.click(button);
+    await userEvent.click(page.getByRole("button", { name: "Close image preview" }));
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    await expect.element(button).toHaveFocus();
+  });
+
   it("cancels unfinished images when advancing and closing the gallery", async () => {
     const session = cdp();
     // Await the CDP events themselves: on a busy runner they arrive later than waitFor's 1s.

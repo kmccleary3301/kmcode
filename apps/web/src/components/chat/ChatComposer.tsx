@@ -1,3 +1,4 @@
+import { startPromptFlight, useComposerMotion } from "./promptMotion";
 import { copySnapshot } from "./copySnapshot";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
@@ -6,8 +7,7 @@ import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
-import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
-import { isTimelineScrollTarget } from "./timelineScrollTarget";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import {
   draftRuntimeModeLimitsInstance,
@@ -282,7 +282,8 @@ import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerP
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
-import { ComposerPendingApprovalPanel } from "./ComposerPendingApprovalPanel";
+import { ApprovalRequest } from "./ApprovalRequest";
+import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { ContextWindowMeter, ContextWindowMeterPlaceholder } from "./ContextWindowMeter";
 import {
   hasAvailableCompactionProvider,
@@ -314,14 +315,7 @@ import { observeResize } from "~/lib/observeResize";
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
-import {
-  ArrowRightIcon,
-  BuildingIcon,
-  PlayIcon,
-  ReplyIcon,
-  ShieldIcon,
-  TargetIcon,
-} from "lucide-react";
+import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon, TargetIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { openAssistantCitation } from "../../lib/assistantCitationNavigation";
@@ -402,44 +396,9 @@ function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
   deadline.current = 0;
   return armed;
 }
-const COMPOSER_SCROLL_COLLAPSE_THRESHOLD_PX = 24;
-const COMPOSER_SCROLL_GESTURE_RESET_MS = 120;
-
-type ComposerScrollGestureState = { accumulatedDeltaPx: number };
-
-function createComposerScrollGestureState(): ComposerScrollGestureState {
-  return { accumulatedDeltaPx: 0 };
-}
-
-function resetComposerScrollGesture(state: ComposerScrollGestureState): void {
-  state.accumulatedDeltaPx = 0;
-}
-
-function recordComposerScrollGestureEvent(
-  state: ComposerScrollGestureState,
-  input: {
-    readonly deltaPx: number;
-    readonly collapseEligible: boolean;
-    readonly canScrollInGestureDirection: boolean;
-    readonly scrollsTowardLogicalEnd: boolean;
-  },
-): boolean {
-  if (
-    !input.collapseEligible ||
-    !input.canScrollInGestureDirection ||
-    input.scrollsTowardLogicalEnd
-  ) {
-    state.accumulatedDeltaPx = 0;
-    return false;
-  }
-
-  state.accumulatedDeltaPx += input.deltaPx;
-  if (state.accumulatedDeltaPx < COMPOSER_SCROLL_COLLAPSE_THRESHOLD_PX) return false;
-  state.accumulatedDeltaPx = 0;
-  return true;
-}
 
 export interface ChatComposerHandle {
+  animateSend?: (messageId: string) => void;
   focusAtEnd: () => void;
   focusAt: (cursor: number) => void;
   addDroppedFiles: (files: File[]) => void;
@@ -562,6 +521,8 @@ export interface ChatComposerProps {
   isRevertingCheckpoint?: boolean;
   sendDisabledReason: string | null;
   threadSyncPhase: ThreadSyncPhase | null;
+  /** The phase once it has lasted long enough to say so. */
+  shownThreadSyncPhase: ThreadSyncPhase | null;
   isPreparingWorktree: boolean;
   canSteer: boolean;
   bannerItems: readonly ComposerBannerStackItem[];
@@ -617,6 +578,8 @@ export interface ChatComposerProps {
   pullRequestRepository: string | null;
   threadPullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
   pullRequestChecksDock?: ReactNode;
+  /** Set once the thread exists on the server, which is when its agents can ask for approval. */
+  activeThreadRef: ScopedThreadRef | null;
   onComposerOverlayHeightChange: (height: number) => void;
   getTimelineScrollableNode: () => HTMLElement | null;
   isTimelineAtLogicalEnd: () => boolean;
@@ -1435,7 +1398,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isMobileViewport = useMediaQuery("max-sm");
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const [isComposerFocused, setIsComposerFocused] = useState(false);
-  const [isComposerScrollCollapsed, setIsComposerScrollCollapsed] = useState(false);
   const [composerSubmissionError, setComposerSubmissionError] = useState<string | null>(null);
   const [composerMenuAnchor, setComposerMenuAnchor] = useState<HTMLDivElement | null>(null);
   const [hasWrappedPrompt, observeWrappedPrompt] = useComposerMultilinePrompt();
@@ -1454,6 +1416,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerFormRef = useRef<HTMLFormElement>(null);
   const composerAttachInputRef = useRef<HTMLInputElement>(null);
   const composerSurfaceRef = useRef<HTMLDivElement>(null);
+  useComposerMotion(composerSurfaceRef, composerDraftTargetKey);
+  const expandScrolledComposer = () =>
+    composerSurfaceRef.current?.removeAttribute("data-scroll-collapsed");
   const providerInputRejectedRef = useRef(false);
   const composerSelectLockRef = useRef(false);
   const composerMenuItemsRef = useRef<ComposerCommandItem[]>([]);
@@ -1462,8 +1427,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const mobileComposerExpandFrameRef = useRef<number | null>(null);
   const mobileComposerExpandReleaseFrameRef = useRef<number | null>(null);
   const mobileComposerExpandInFlightRef = useRef(false);
-  const composerScrollCollapseTimeoutRef = useRef<number | null>(null);
-  const composerScrollGestureRef = useRef(createComposerScrollGestureState());
   const pendingThreadImportsRef = useRef<Map<string, number>>(new Map());
   const isRevertingCheckpointRef = useRef(isRevertingCheckpoint);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed checkpoint revert flag to a ref read by async handlers
@@ -1649,7 +1612,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     null,
   );
   const {
-    controlsRef: restingComposerControlsRef,
     attachControls: attachRestingComposerControls,
     hiddenBlockCount: restingControlsHiddenBlockCount,
     iconOnlyBlockCount: restingControlsIconOnlyBlockCount,
@@ -2074,6 +2036,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     textChanged: boolean,
     fromHistory = false,
   ) => {
+    if (textChanged) expandScrolledComposer();
     refreshWorkspaceSnapshotOnTyping();
     const trigger = cursorAdjacentToMention
       ? null
@@ -3204,7 +3167,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         prompt: promptRef.current,
       });
       if (submissionIntent === null && interactionModeEnabled) {
-        setIsComposerScrollCollapsed(false);
+        expandScrolledComposer();
         props.onInteractionModeChange(interactionMode === "plan" ? "default" : "plan");
         return true;
       }
@@ -3319,92 +3282,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentUnavailable !== null ||
     composerSubmissionError !== null ||
     composerSendHeld;
-  const canTrackComposerScrollGesture =
-    routeKind === "server" && activeThreadId !== null && !isMobileViewport;
   const canScrollCollapseComposer =
-    canTrackComposerScrollGesture &&
+    routeKind === "server" &&
+    activeThreadId !== null &&
+    !isMobileViewport &&
     settings.composerCollapseOnScroll &&
     !hasMultilinePrompt &&
     !composerHasExpandedChrome;
-  const isComposerScrollCollapseEligible = useEffectEvent(
-    () => canScrollCollapseComposer && !isComposerScrollCollapsed,
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets scroll collapse when it is no longer eligible
-  useEffect(() => {
-    if (!canScrollCollapseComposer) setIsComposerScrollCollapsed(false);
-  }, [canScrollCollapseComposer]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a composer collapse belongs to one thread target
-  useEffect(() => {
-    setIsComposerScrollCollapsed(false);
-    resetComposerScrollGesture(composerScrollGestureRef.current);
-  }, [composerDraftTargetKey]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the timeline wheel listener and timeout cleanup in sync
-  useEffect(() => {
-    if (!canTrackComposerScrollGesture || view === null) return;
-
-    const ownerDocument = view.document;
-    const finishScrollGesture = () => {
-      if (composerScrollCollapseTimeoutRef.current !== null) {
-        view.clearTimeout(composerScrollCollapseTimeoutRef.current);
-      }
-      composerScrollCollapseTimeoutRef.current = null;
-      resetComposerScrollGesture(composerScrollGestureRef.current);
-    };
-    const handleTimelineWheel = (event: WheelEvent) => {
-      if (event.ctrlKey || !isElementOfAnyWindow(event.target)) return;
-
-      const scrollNode = props.getTimelineScrollableNode();
-      if (!scrollNode || !scrollNode.contains(event.target)) return;
-      const targetsTimeline = isTimelineScrollTarget(event.target, scrollNode, event.deltaY, event);
-      if (composerScrollCollapseTimeoutRef.current !== null) {
-        view.clearTimeout(composerScrollCollapseTimeoutRef.current);
-      }
-      composerScrollCollapseTimeoutRef.current = view.setTimeout(
-        finishScrollGesture,
-        COMPOSER_SCROLL_GESTURE_RESET_MS,
-      );
-
-      const canScrollInGestureDirection =
-        targetsTimeline &&
-        (event.deltaY < 0
-          ? scrollNode.scrollTop > 0
-          : scrollNode.scrollTop < scrollNode.scrollHeight - scrollNode.clientHeight);
-      const deltaPx =
-        Math.abs(event.deltaY) *
-        (event.deltaMode === WheelEvent.DOM_DELTA_LINE
-          ? 16
-          : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-            ? scrollNode.clientHeight
-            : 1);
-      if (
-        recordComposerScrollGestureEvent(composerScrollGestureRef.current, {
-          deltaPx,
-          collapseEligible: targetsTimeline && isComposerScrollCollapseEligible(),
-          canScrollInGestureDirection,
-          scrollsTowardLogicalEnd: event.deltaY > 0 && props.isTimelineAtLogicalEnd(),
-        })
-      ) {
-        setIsComposerScrollCollapsed(true);
-      }
-    };
-
-    ownerDocument.addEventListener("wheel", handleTimelineWheel, {
-      capture: true,
-      passive: true,
-    });
-    return () => {
-      ownerDocument.removeEventListener("wheel", handleTimelineWheel, true);
-      finishScrollGesture();
-    };
-  }, [
-    canTrackComposerScrollGesture,
-    composerDraftTargetKey,
-    props.getTimelineScrollableNode,
-    props.isTimelineAtLogicalEnd,
-    view,
-  ]);
-  const composerControlsCollapsed = isComposerCollapsedMobile || isComposerScrollCollapsed;
-  // The collapsed mobile web composer keeps a second controls row inside the card.
+  // Desktop keeps its full footer. Changing to the phone's control sizes would move targets
+  // underneath the pointer and change which buttons fit at narrow widths.
   const showInlineRestingControls = isComposerCollapsedMobile;
   const composerControlsHidden = showInlineRestingControls && !restingControlsVisible;
   // Popovers and menus stack above app modals, so one left open would cover Settings or Usage.
@@ -3424,25 +3310,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onShowMore={expandMobileComposer}
       />
     ) : null;
-  const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
-    usePanelAnimationSettings();
+  const { active: panelAnimationsActive } = usePanelAnimationSettings();
   const composerMainSurfaceRef = useComposerRestingTransition(
-    composerControlsCollapsed,
-    restingComposerControlsRef,
+    composerDraftTargetKey,
     onComposerOverlayHeightChange,
     panelAnimationsActive,
-    panelAnimationDurationMs,
+    canScrollCollapseComposer ? props.getTimelineScrollableNode : null,
   );
   const restingHiddenBlockCount = showInlineRestingControls
     ? restingControlsHiddenBlockCount
-    : composerControlsCollapsed
-      ? 0
-      : expandedControlsHiddenBlockCount;
+    : expandedControlsHiddenBlockCount;
   const iconOnlyBlockCount = showInlineRestingControls
     ? restingControlsIconOnlyBlockCount
-    : composerControlsCollapsed
-      ? 0
-      : expandedControlsIconOnlyBlockCount;
+    : expandedControlsIconOnlyBlockCount;
   const composerControls = (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       <ComposerControlsBar
@@ -3466,10 +3346,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         interactionMode={interactionMode}
         showInteractionModeToggle={interactionModeEnabled}
         onToggleInteractionMode={() => {
-          setIsComposerScrollCollapsed(false);
+          expandScrolledComposer();
           props.onInteractionModeChange(interactionMode === "plan" ? "default" : "plan");
         }}
-        composerControlsCollapsed={composerControlsCollapsed}
+        composerControlsCollapsed={isComposerCollapsedMobile}
         effortDisplay={settings.effortDisplay}
         permissionsShownInStrip={props.permissionsShownInStrip}
         composerControlsHidden={composerMenusClosed}
@@ -4553,6 +4433,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           composerEditorRef.current?.focusAt(nextCollapsedCursor);
         });
       },
+      animateSend: (messageId) => startPromptFlight(composerSurfaceRef.current, messageId),
       getSendContext: () => ({
         answeringPendingUserInput: activePendingProgress !== null,
         shownPendingApprovalIds: pendingApprovals
@@ -4744,7 +4625,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerForm = (
     <form
       ref={composerFormRef}
-      onPointerDownCapture={() => setIsComposerScrollCollapsed(false)}
+      onPointerDownCapture={expandScrolledComposer}
       onSubmit={submitComposerStable}
       onKeyDown={(event) => {
         if (
@@ -4771,8 +4652,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ) {
           return;
         }
-        setIsComposerScrollCollapsed(false);
-        if (composerControlsCollapsed && isInsideRestingComposerControlScope(activeElement)) {
+        expandScrolledComposer();
+        if (isComposerCollapsedMobile && isInsideRestingComposerControlScope(activeElement)) {
           return;
         }
         if (isInsideCollapsedComposerControls(activeElement)) {
@@ -4824,7 +4705,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerStatusDock
         bumps={
           <ComposerStatusBumps
-            key={`composer-status:${environmentId}:${activeThreadId ?? ""}`}
             canStartGoal={canOperateThread}
             environmentId={props.environmentId}
             forceStopBump={props.forceStopBump}
@@ -4843,40 +4723,33 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           <ComposerBannerStack items={shelfItems} />
           {props.pullRequestChecksDock}
           <ReadAloudBar />
+          <ChildThreadApprovals threadRef={props.activeThreadRef} />
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
               <ComposerBanner.Root
                 data-chat-composer-top-drawer="true"
-                variant={activePendingApproval ? "warning" : "info"}
+                variant="info"
                 density={activePendingApproval ? "spacious" : "default"}
               >
                 {activePendingApproval ? (
-                  <ComposerBanner.Row
-                    layout="approval"
-                    data-chat-composer-collapsed-controls="true"
-                  >
-                    <ComposerBanner.Icon>
-                      <ShieldIcon />
-                    </ComposerBanner.Icon>
-                    <ComposerBanner.Content>
-                      <ComposerPendingApprovalPanel
-                        approval={activePendingApproval}
-                        pendingCount={pendingApprovals.length}
-                      />
-                    </ComposerBanner.Content>
-                    <ComposerBanner.Actions>
-                      <ComposerPendingApprovalActions
-                        requestId={activePendingApproval.requestId}
-                        disabled={!canOperateThread}
-                        isResponding={respondingRequestIds.includes(
-                          activePendingApproval.requestId,
-                        )}
-                        options={activePendingApproval.options}
-                        canRespond={activePendingApproval.responseCapability === "live"}
-                        onRespondToApproval={onRespondToApproval}
-                      />
-                    </ComposerBanner.Actions>
-                  </ComposerBanner.Row>
+                  <div data-chat-composer-collapsed-controls="true">
+                    <ApprovalRequest
+                      approval={activePendingApproval}
+                      position={pendingApprovals.length > 1 ? `1/${pendingApprovals.length}` : null}
+                      actions={
+                        <ComposerPendingApprovalActions
+                          requestId={activePendingApproval.requestId}
+                          disabled={!canOperateThread}
+                          isResponding={respondingRequestIds.includes(
+                            activePendingApproval.requestId,
+                          )}
+                          options={activePendingApproval.options}
+                          canRespond={activePendingApproval.responseCapability === "live"}
+                          onRespondToApproval={onRespondToApproval}
+                        />
+                      }
+                    />
+                  </div>
                 ) : null}
                 {pendingUserInputs.length > 0 ? (
                   <ComposerPendingUserInputPanel
@@ -4918,11 +4791,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           data-chat-composer-main-surface="true"
           className={composerMainSurfaceClassName(composerProviderState.composerFrameClassName)}
           ref={composerMainSurfaceRef}
-          data-inline-resting-controls="true"
         >
+          <div data-composer-edge="" aria-hidden="true">
+            <div />
+          </div>
           <div
             ref={composerSurfaceRef}
             data-chat-composer-surface="true"
+            data-composer-resting-motion=""
             data-t3-surface="composer-body"
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
             className={cn(
@@ -5167,11 +5043,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       buildContextClipboardFragment={buildContextClipboardFragmentStable}
                       importContextFragment={importContextFragmentStable}
                       skills={selectedProviderSkills}
-                      className={cn(
-                        showMobilePendingAnswerActions && "max-sm:pb-12",
-                        isComposerScrollCollapsed &&
-                          "my-0 max-h-8 min-h-8 overflow-hidden py-0 whitespace-pre! leading-8",
-                      )}
+                      className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
                       onChange={onPromptChangeStable}
                       onCommandKeyDown={onComposerCommandKeyStable}
                       onPageScrollKeyDown={onPageScrollKeyDown}
@@ -5182,8 +5054,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       citationVoiceDraft={citationVoiceDraft}
                       onPaste={onComposerPasteStable}
                       placeholder={
-                        props.threadSyncPhase !== null
-                          ? threadSyncLabel(props.threadSyncPhase)
+                        props.shownThreadSyncPhase !== null
+                          ? threadSyncLabel(props.shownThreadSyncPhase)
                           : isComposerApprovalState
                             ? activePendingApproval?.supportsFeedback
                               ? gt`Send feedback to decline this request`

@@ -25,10 +25,18 @@ export interface DeriveTimelineActivityDecisionsInput {
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
   readonly liveSubagentEntryIds?: ReadonlySet<string> | undefined;
   readonly autoOpen?: TimelineAutoOpen | undefined;
+  /** A recorded step may already show its result while the playhead is still on it. */
+  readonly replaying?: boolean;
   /** Excerpts that settled a moment ago: they stay open until the fold delay passes. */
   readonly settlingExcerptIds?: ReadonlySet<string> | undefined;
   /** Latest excerpts in the current turn to keep open after they settle. */
   readonly excerptsKeptOpen?: number | undefined;
+  /**
+   * Steps of the working turn that stay in place after the agent moved on. Folding them while
+   * the next text streams pulls the page from under the reader, so only steps this far back,
+   * which are off screen, fold before the turn ends.
+   */
+  readonly stepsKeptInPlace?: number | undefined;
 }
 
 const EXCERPT_ITEM_TYPES: Partial<Record<OrchestrationV2TurnItem["type"], true>> = {
@@ -309,6 +317,7 @@ export function deriveTimelineActivityDecisions(
   let currentForegroundEntryId: string | null = null;
   let workflowHasAdvanced = false;
   let recentExcerptCount = 0;
+  let recentStepCount = 0;
   let pastCurrentTurn = false;
 
   for (let index = input.timelineEntries.length - 1; index >= 0; index -= 1) {
@@ -328,7 +337,10 @@ export function deriveTimelineActivityDecisions(
     const isExcerpt =
       autoOpen === "live-excerpts" &&
       ((isSubagent && nativeItemId !== null) || (isForeground && showsLiveExcerpt(entry)));
-    const keptOpen = isExcerpt && !pastCurrentTurn && recentExcerptCount < excerptsKeptOpen;
+    const keptOpen =
+      isExcerpt &&
+      !pastCurrentTurn &&
+      (recentExcerptCount < excerptsKeptOpen || (input.replaying && !workflowHasAdvanced));
     if (isExcerpt) recentExcerptCount += 1;
 
     if (isExcerpt && (isLive || isSettling || keptOpen)) {
@@ -345,9 +357,12 @@ export function deriveTimelineActivityDecisions(
       isForeground &&
       (isLive || isSettling || keptOpen) &&
       showsLiveExcerpt(entry);
+    const keptInPlace =
+      isForeground && !pastCurrentTurn && recentStepCount < (input.stepsKeptInPlace ?? 0);
+    if (isForeground) recentStepCount += 1;
     if (
       autoOpen !== "upstream" &&
-      (opensAsExcerpt || (isForeground && (isLive || !workflowHasAdvanced)))
+      (opensAsExcerpt || keptInPlace || (isForeground && (isLive || !workflowHasAdvanced)))
     ) {
       addEntryIds(heldOpenEntryIds, entry, nativeItemId);
       if (autoOpen === "foreground" || opensAsExcerpt) {

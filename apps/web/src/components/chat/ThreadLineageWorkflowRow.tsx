@@ -18,6 +18,7 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
 import { cn } from "../../lib/utils";
 import { textDirection } from "~/textDirection";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { Collapsible, CollapsiblePanel } from "../ui/collapsible";
 import { CollapsibleSectionHeader, SectionHeaderStatus } from "../ui/collapsible-section-header";
 import { Tooltip, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -210,91 +211,97 @@ export function ThreadLineageWorkflowRow({
           <ChevronDownIcon
             aria-hidden
             className={cn(
-              "size-3.5 text-muted-foreground transition-transform",
+              "motion-chevron size-3.5 text-muted-foreground",
               expanded && "rotate-180",
             )}
           />
         </ThreadDetailsControl>
       </div>
-      {expanded ? (
-        <ul className="m-0 list-none p-0 ps-6.5">
-          {phases.map((phase) => {
-            const open = phaseOpen.get(phase.index) ?? phase.state === "running";
-            const status = phaseStatusLabel(phase);
-            return (
-              <li key={phase.index}>
-                <CollapsibleSectionHeader
-                  variant="panel"
-                  tone={phase.state === "running" ? "emphasized" : "muted"}
-                  expanded={open}
-                  aria-label={
-                    open
-                      ? gt`Collapse ${{ title: phase.title }} phase, ${{ status: m(PHASE_STATUS_LABEL[status]) }}`
-                      : gt`Expand ${{ title: phase.title }} phase, ${{ status: m(PHASE_STATUS_LABEL[status]) }}`
-                  }
-                  onClick={() => setPhaseOpen((phases) => new Map(phases).set(phase.index, !open))}
-                  accessory={
-                    <>
-                      {status === "failed" ? (
-                        <SectionHeaderStatus>
-                          <T context="workflow phase status">Failed</T>
-                        </SectionHeaderStatus>
-                      ) : null}
-                      <span className="shrink-0 text-2xs font-normal tabular-nums">
-                        {gt`${plural(
-                          { count: phase.members.length },
-                          {
-                            one: part`${{ settled: phase.settledCount }}/${{ count: phase.members.length }} agent`,
-                            other: part`${{ settled: phase.settledCount }}/${{ count: phase.members.length }} agents`,
-                          },
-                        )}`}
-                      </span>
-                      <span className="shrink-0 text-2xs font-normal tabular-nums empty:hidden">
-                        <AgentElapsed agent={phaseElapsed(phase)} />
-                      </span>
-                    </>
-                  }
-                >
-                  {phase.title}
-                </CollapsibleSectionHeader>
-                {open ? (
-                  <ul className="m-0 list-none p-0">
-                    {phase.members.map((member) => (
-                      <WorkflowMemberRow
-                        key={member.id}
-                        member={member}
-                        providerInstanceId={providerInstanceId}
-                        provider={provider}
-                        providers={providers}
-                        providerEntries={providerEntries}
-                        driver={driver}
-                        onOpen={onOpenThread}
-                      />
-                    ))}
-                  </ul>
-                ) : null}
+      <Collapsible open={expanded}>
+        <CollapsiblePanel>
+          <ul className="m-0 list-none p-0 ps-6.5">
+            {phases.map((phase) => {
+              const open = phaseOpen.get(phase.index) ?? phase.state === "running";
+              const status = phaseStatusLabel(phase);
+              return (
+                <li key={phase.index}>
+                  <CollapsibleSectionHeader
+                    variant="panel"
+                    tone={phase.state === "running" ? "emphasized" : "muted"}
+                    expanded={open}
+                    aria-label={
+                      open
+                        ? gt`Collapse ${{ title: phase.title }} phase, ${{ status: m(PHASE_STATUS_LABEL[status]) }}`
+                        : gt`Expand ${{ title: phase.title }} phase, ${{ status: m(PHASE_STATUS_LABEL[status]) }}`
+                    }
+                    onClick={() =>
+                      setPhaseOpen((phases) => new Map(phases).set(phase.index, !open))
+                    }
+                    accessory={
+                      <>
+                        {status === "failed" ? (
+                          <SectionHeaderStatus>
+                            <T context="workflow phase status">Failed</T>
+                          </SectionHeaderStatus>
+                        ) : null}
+                        <span className="shrink-0 text-2xs font-normal tabular-nums">
+                          {gt`${plural(
+                            { count: phase.members.length },
+                            {
+                              one: part`${{ settled: phase.settledCount }}/${{ count: phase.members.length }} agent`,
+                              other: part`${{ settled: phase.settledCount }}/${{ count: phase.members.length }} agents`,
+                            },
+                          )}`}
+                        </span>
+                        <span className="shrink-0 text-2xs font-normal tabular-nums empty:hidden">
+                          <AgentElapsed agent={phaseElapsed(phase)} />
+                        </span>
+                      </>
+                    }
+                  >
+                    {phase.title}
+                  </CollapsibleSectionHeader>
+                  <Collapsible open={open}>
+                    <CollapsiblePanel>
+                      <ul className="m-0 list-none p-0">
+                        {phase.members.map((member) => (
+                          <WorkflowMemberRow
+                            key={member.id}
+                            member={member}
+                            providerInstanceId={providerInstanceId}
+                            provider={provider}
+                            providers={providers}
+                            providerEntries={providerEntries}
+                            driver={driver}
+                            onOpen={onOpenThread}
+                          />
+                        ))}
+                      </ul>
+                    </CollapsiblePanel>
+                  </Collapsible>
+                </li>
+              );
+            })}
+            {group.unphasedMembers.map((member) => (
+              <WorkflowMemberRow
+                key={member.id}
+                member={member}
+                providerInstanceId={providerInstanceId}
+                provider={provider}
+                providers={providers}
+                providerEntries={providerEntries}
+                driver={driver}
+                onOpen={onOpenThread}
+              />
+            ))}
+            {phases.length === 0 && group.unphasedMembers.length === 0 ? (
+              <li className="px-2.5 py-1.5 text-2xs text-muted-foreground/70">
+                <T>No agents yet</T>
               </li>
-            );
-          })}
-          {group.unphasedMembers.map((member) => (
-            <WorkflowMemberRow
-              key={member.id}
-              member={member}
-              providerInstanceId={providerInstanceId}
-              provider={provider}
-              providers={providers}
-              providerEntries={providerEntries}
-              driver={driver}
-              onOpen={onOpenThread}
-            />
-          ))}
-          {phases.length === 0 && group.unphasedMembers.length === 0 ? (
-            <li className="px-2.5 py-1.5 text-2xs text-muted-foreground/70">
-              <T>No agents yet</T>
-            </li>
-          ) : null}
-        </ul>
-      ) : null}
+            ) : null}
+          </ul>
+        </CollapsiblePanel>
+      </Collapsible>
     </li>
   );
 }

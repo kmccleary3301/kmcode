@@ -1,5 +1,6 @@
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
+import { Collapsible, CollapsiblePanel } from "../ui/collapsible";
 import {
   ChevronRightIcon,
   ChevronsLeftRightEllipsisIcon,
@@ -325,10 +326,7 @@ export function SavedBackendListRow({
                 )}`}
             <ChevronRightIcon
               aria-hidden
-              className={cn(
-                "size-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-                routesOpen && "rotate-90",
-              )}
+              className={cn("motion-chevron size-3 shrink-0", routesOpen && "rotate-90")}
             />
           </button>
           <span aria-hidden className="shrink-0">
@@ -344,10 +342,7 @@ export function SavedBackendListRow({
             <T>Permissions</T>
             <ChevronRightIcon
               aria-hidden
-              className={cn(
-                "size-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-                permissionsOpen && "rotate-90",
-              )}
+              className={cn("motion-chevron size-3 shrink-0", permissionsOpen && "rotate-90")}
             />
           </button>
         </span>
@@ -372,33 +367,41 @@ export function SavedBackendListRow({
       }
       detail={
         <>
-          {diagnosis && diagnosisOpen ? (
-            <ConnectionDiagnosisPanel
-              hostLabel={environment.label}
-              environmentId={environmentId}
-              diagnosis={diagnosis}
-              onRetry={() => void retryNow(environmentId)}
-              onAddRoute={relayOnly ? () => onAddRoute(environment) : null}
-            />
+          {diagnosis ? (
+            <Collapsible open={diagnosisOpen}>
+              <CollapsiblePanel>
+                <ConnectionDiagnosisPanel
+                  hostLabel={environment.label}
+                  environmentId={environmentId}
+                  diagnosis={diagnosis}
+                  onRetry={() => void retryNow(environmentId)}
+                  onAddRoute={relayOnly ? () => onAddRoute(environment) : null}
+                />
+              </CollapsiblePanel>
+            </Collapsible>
           ) : null}
-          {routesOpen && (
-            <EnvironmentRoutesList
-              environment={environment}
-              onAddRoute={() => onAddRoute(environment)}
-            />
-          )}
-          {permissionsOpen && (
-            <div
-              id={`remote-permissions-${environmentId}`}
-              className="mt-2 border-t border-border/50"
-            >
-              <SessionPermissions
-                environmentId={environmentId}
-                connected={isConnected}
-                routeContext
+          <Collapsible open={routesOpen}>
+            <CollapsiblePanel>
+              <EnvironmentRoutesList
+                environment={environment}
+                onAddRoute={() => onAddRoute(environment)}
               />
-            </div>
-          )}
+            </CollapsiblePanel>
+          </Collapsible>
+          <Collapsible open={permissionsOpen}>
+            <CollapsiblePanel>
+              <div
+                id={`remote-permissions-${environmentId}`}
+                className="mt-2 border-t border-border/50"
+              >
+                <SessionPermissions
+                  environmentId={environmentId}
+                  connected={isConnected}
+                  routeContext
+                />
+              </div>
+            </CollapsiblePanel>
+          </Collapsible>
         </>
       }
     >
@@ -408,7 +411,7 @@ export function SavedBackendListRow({
         <OutdatedServerUpdateAction
           environmentId={environmentId}
           serverLabel={gt({
-            context: "names a T3 server inside sentences such as {serverLabel} updated",
+            context: "names a KM Code server inside sentences such as {serverLabel} updated",
           })`${{ label: environment.label }} server`}
           fromVersion={lastDescriptor?.serverVersion}
           targetVersion={APP_VERSION}
@@ -420,7 +423,7 @@ export function SavedBackendListRow({
         <ServerUpdateAction
           environmentId={environmentId}
           serverLabel={gt({
-            context: "names a T3 server inside sentences such as {serverLabel} updated",
+            context: "names a KM Code server inside sentences such as {serverLabel} updated",
           })`${{ label: environment.label }} server`}
           selfUpdate={resolveServerSelfUpdateCapability(environment.serverConfig)}
           installation={environment.serverConfig?.environment.capabilities.serverInstallation}
@@ -877,7 +880,7 @@ function ConfiguredCloudLinkRow({
       ) : (
         <SettingsRow
           title={setting("t3-connect").title}
-          description={gt`Run \`t3 connect link\` on the host, then restart T3 Code there.`}
+          description={gt`Run \`t3 connect link\` on the host, then restart KM Code there.`}
         />
       )}
       {signedOut && showSwitch ? null : (

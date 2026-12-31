@@ -4,7 +4,7 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { create } from "zustand";
 
 import { isElectron } from "./env";
-import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
+import { subscribeThemeCss } from "./themeCss";
 
 export interface ThreadPopout {
   readonly key: string;
@@ -170,14 +170,25 @@ function mirrorDocumentStyles(child: Document): () => void {
       child.documentElement.setAttribute(name, source.getAttribute(name) ?? "");
     }
     child.documentElement.classList.toggle("wco", overlay?.visible === true);
+    child.body.style.backgroundColor = document.body.style.backgroundColor;
   };
   syncHead();
   syncRoot();
-  // A theme's own CSS is a constructed sheet, which only the document that made it can use.
+  // Constructed sheets are document-bound. Preserve the main window's cascade
+  // order even when a profile replaces its sheet or updates a rule in place.
   const view = child.defaultView;
-  const themeCopy = view ? new view.CSSStyleSheet() : null;
-  const syncThemeCss = () => themeCopy?.replaceSync(readAppliedThemeCss());
-  if (themeCopy) child.adoptedStyleSheets = [themeCopy];
+  const syncThemeCss = () => {
+    if (!view) return;
+    const copies = child.adoptedStyleSheets;
+    const sources = document.adoptedStyleSheets;
+    while (copies.length > sources.length) copies.pop();
+    for (const [index, source] of sources.entries()) {
+      const copy = copies[index] ?? new view.CSSStyleSheet();
+      copy.replaceSync(Array.from(source.cssRules, (rule) => rule.cssText).join("\n"));
+      if (index === copies.length) copies.push(copy);
+    }
+    child.body.style.backgroundColor = document.body.style.backgroundColor;
+  };
   syncThemeCss();
   const stopThemeCss = subscribeThemeCss(syncThemeCss);
   const headObserver = new MutationObserver(syncHead);
@@ -227,6 +238,7 @@ function makeNodesWithThisDocument(child: Document): void {
 
 function createPopoutContainer(child: Document): HTMLElement {
   const container = document.createElement("div");
+  container.dataset.t3App = "";
   child.body.appendChild(container);
   return container;
 }

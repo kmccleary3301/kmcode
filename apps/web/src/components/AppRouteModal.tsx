@@ -12,12 +12,14 @@ import {
 } from "react";
 
 import { getCommandPaletteOpener } from "../commandPaletteStore";
+import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../lib/workspaceFocus";
 import { useCloseAppModal } from "./sidebar/mainAppLocation";
 import { GlobalVoiceInputIndicator } from "./chat/GlobalVoiceInputIndicator";
 import { Button } from "./ui/button";
 import { DialogBackdrop } from "./ui/dialog";
+import { usePortalContainer } from "./ui/portal-container";
 import { closeOpenPopups } from "./ui/open-popups";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -37,6 +39,7 @@ export function AppRouteModal({
 }) {
   const closeAppModal = useCloseAppModal();
   const [open, setOpen] = useState(true);
+  const closing = useRef<"no" | "exiting" | "leaving">("no");
   // Text selection that ends on the backdrop is not a dismissal.
   const backdropPressRef = useRef(false);
   const closeReasonRef = useRef<DialogPrimitive.Root.ChangeEventReason | null>(null);
@@ -56,6 +59,17 @@ export function AppRouteModal({
   const router = useRouter();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- popups opened before a keyboard shortcut opened the modal would stay drawn above it
   useEffect(closeOpenPopups, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A cancelled dismissal must leave the dialog usable.
+  useEffect(() => {
+    const unsubscribe = onNavigationBlocked(router.history, () => {
+      closing.current = "no";
+      closeReasonRef.current = null;
+      setOpen(true);
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, [router]);
   // Leaving the page without closing (Navigation: Back) unmounts a focused field during a
   // commit, when React no longer delivers its blur, so commit-on-blur rows would drop what was
   // typed. Blur text fields before the navigation renders; other controls keep their focus.
@@ -71,6 +85,19 @@ export function AppRouteModal({
       }),
     [router],
   );
+
+  const leave = () => {
+    if (closing.current === "leaving") return;
+    closing.current = "leaving";
+    void closeAppModal();
+  };
+  const dismiss = (reason: DialogPrimitive.Root.ChangeEventReason) => {
+    if (closing.current !== "no") return;
+    closing.current = "exiting";
+    blurFocusedWithin(popupRef.current);
+    closeReasonRef.current = reason;
+    setOpen(false);
+  };
 
   return (
     <DialogPrimitive.Root
@@ -94,18 +121,14 @@ export function AppRouteModal({
         ) {
           return eventDetails.cancel();
         }
-        // Closing unmounts a focused field without a blur, so commit-on-blur rows would
-        // drop what was typed. Blur first so they commit.
-        blurFocusedWithin(popupRef.current);
-        closeReasonRef.current = eventDetails.reason;
-        setOpen(false);
+        dismiss(eventDetails.reason);
       }}
       onOpenChangeComplete={(nextOpen) => {
-        if (!nextOpen) void closeAppModal();
+        if (!nextOpen) leave();
       }}
     >
-      <DialogPrimitive.Portal>
-        <DialogBackdrop />
+      <DialogPrimitive.Portal container={usePortalContainer()}>
+        <DialogBackdrop data-app-modal-backdrop="" />
         <DialogPrimitive.Viewport
           style={
             {
@@ -125,7 +148,8 @@ export function AppRouteModal({
             if (event.target !== event.currentTarget) backdropPressRef.current = false;
           }}
           onClick={(event) => {
-            if (backdropPressRef.current && event.target === event.currentTarget) setOpen(false);
+            if (backdropPressRef.current && event.target === event.currentTarget)
+              dismiss("outside-press");
             backdropPressRef.current = false;
           }}
         >
@@ -134,7 +158,9 @@ export function AppRouteModal({
             initialFocus={popupRef}
             finalFocus={(closeType) => {
               const keyboardClose =
-                closeType === "keyboard" || closeReasonRef.current === "imperative-action";
+                closeType === "keyboard" ||
+                closeReasonRef.current === "escape-key" ||
+                closeReasonRef.current === "imperative-action";
               if (!keyboardClose) return false;
               if (!opener?.isConnected || opener === document.body) {
                 // Dismissing a popup on open can remove its focused control.
@@ -152,7 +178,7 @@ export function AppRouteModal({
             aria-label={label}
             data-slot="dialog-popup"
             data-app-modal=""
-            className="relative flex size-full min-h-0 min-w-0 flex-col overflow-hidden bg-background max-sm:pt-(--app-modal-top-inset) max-sm:pb-safe text-foreground outline-none transition-[opacity,scale] duration-150 ease-out [-webkit-app-region:no-drag] data-ending-style:scale-[0.985] data-ending-style:opacity-0 data-starting-style:scale-[0.985] data-starting-style:opacity-0 sm:max-h-[60rem] sm:max-w-[80rem] sm:rounded-2xl sm:border sm:shadow-2xl/40"
+            className="relative flex size-full min-h-0 min-w-0 flex-col overflow-hidden bg-background max-sm:pt-(--app-modal-top-inset) max-sm:pb-safe text-foreground outline-none transition-[opacity,scale] duration-360 ease-disclosure data-ending-style:duration-200 [-webkit-app-region:no-drag] data-ending-style:scale-[0.97] data-ending-style:opacity-0 data-starting-style:scale-[0.95] data-starting-style:opacity-0 sm:max-h-[60rem] sm:max-w-[80rem] sm:rounded-2xl sm:border sm:shadow-2xl/40"
           >
             {/* The emptied strip still moves the window, as the titlebar it replaces does. */}
             <div

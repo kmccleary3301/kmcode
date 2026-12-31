@@ -156,6 +156,9 @@ import {
   ApertureFetchStreamEvent,
   ApertureListProjectsInput,
   ApertureListProjectsResult,
+  AperturePageAnswerInput,
+  AperturePageAsk,
+  AperturePageServeInput,
   ApertureResolveObjectsInput,
   ApertureResolveObjectsResult,
   ApertureTestConnectionInput,
@@ -293,6 +296,7 @@ import {
   PullRequestPreview,
   PullRequestChecks,
   PullRequestTrace,
+  PullRequestTraceInput,
   PullRequestDiffFileContentsInput,
   PullRequestDiffFileContentsResult,
   PullRequestFilesViewedResult,
@@ -592,6 +596,8 @@ export const WS_METHODS = {
   apertureFetch: "aperture.fetch",
   apertureResolveObjects: "aperture.resolveObjects",
   apertureListProjects: "aperture.listProjects",
+  aperturePageServe: "aperture.page.serve",
+  aperturePageAnswer: "aperture.page.answer",
 
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
@@ -1510,7 +1516,7 @@ const WsPullRequestsChecksRpc = Rpc.make(WS_METHODS.pullRequestsChecks, {
 });
 
 const WsPullRequestsTraceRpc = Rpc.make(WS_METHODS.pullRequestsTrace, {
-  payload: PullRequestRef,
+  payload: PullRequestTraceInput,
   success: PullRequestTrace,
   error: PullRequestRpcError,
 });
@@ -2081,6 +2087,18 @@ const WsApertureListProjectsRpc = Rpc.make(WS_METHODS.apertureListProjects, {
   payload: ApertureListProjectsInput,
   success: ApertureListProjectsResult,
   error: Schema.Union([ApertureConnectionError, EnvironmentAuthorizationError]),
+});
+
+const WsAperturePageServeRpc = Rpc.make(WS_METHODS.aperturePageServe, {
+  payload: AperturePageServeInput,
+  success: AperturePageAsk,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsAperturePageAnswerRpc = Rpc.make(WS_METHODS.aperturePageAnswer, {
+  payload: AperturePageAnswerInput,
+  error: EnvironmentAuthorizationError,
 });
 
 const WsApertureResolveObjectsRpc = Rpc.make(WS_METHODS.apertureResolveObjects, {
@@ -3065,6 +3083,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsApertureFetchRpc,
   WsApertureResolveObjectsRpc,
   WsApertureListProjectsRpc,
+  WsAperturePageServeRpc,
+  WsAperturePageAnswerRpc,
   WsProviderUploadFeedbackRpc,
   WsProviderMcpSignInStartRpc,
   WsProviderMcpSignInCompleteRpc,

@@ -35,6 +35,7 @@ import {
 import { useViewportSize } from "../../hooks/useViewportSize";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel } from "../ui/collapsible";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -1319,7 +1320,7 @@ export function ThemeEditorPanel({
               {renderColorsHeader()}
               {renderColorFields()}
             </div>
-            <div className="space-y-2">
+            <div>
               <Button
                 aria-expanded={cssOpen}
                 size="xs"
@@ -1329,17 +1330,19 @@ export function ThemeEditorPanel({
                 {cssOpen ? <ChevronDownIcon /> : <ChevronRightIcon />}
                 <T>Custom CSS</T>
               </Button>
-              {cssOpen ? (
-                <>
-                  <p className="text-xs text-muted-foreground">
-                    <T>
-                      Saved with this theme and included when you export it. Web and desktop only.
-                      Rules that load remote files are ignored.
-                    </T>
-                  </p>
-                  <ThemeCssEditor value={css} onChange={setCss} />
-                </>
-              ) : null}
+              <Collapsible open={cssOpen}>
+                <CollapsiblePanel>
+                  <div className="mt-2 space-y-2">
+                    <p className="text-xs text-muted-foreground">
+                      <T>
+                        Saved with this theme and included when you export it. Web and desktop only.
+                        Rules that load remote files are ignored.
+                      </T>
+                    </p>
+                    <ThemeCssEditor value={css} onChange={setCss} />
+                  </div>
+                </CollapsiblePanel>
+              </Collapsible>
             </div>
           </div>
           <div className="flex items-center justify-end gap-2 border-t border-border/70 px-3 py-2">

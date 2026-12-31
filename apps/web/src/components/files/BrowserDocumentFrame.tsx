@@ -343,6 +343,7 @@ export function HtmlRenderDocument(props: {
   readonly className?: string;
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly onContentHeight?: (height: number) => void;
+  readonly enhancedAppearance?: boolean;
   readonly onUnhandledEscape?: () => void;
   /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
   readonly containScroll?: boolean | undefined;
@@ -361,8 +362,20 @@ export function HtmlRenderDocument(props: {
   const postTheme = () => {
     frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
   };
+  const postAppearance = () => {
+    frameRef.current?.contentWindow?.postMessage(
+      {
+        jsonrpc: "2.0",
+        method: "t3/notifications/widget-appearance",
+        params: { enhanced: props.enhancedAppearance ?? false },
+      },
+      "*",
+    );
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts the current theme to the sandboxed iframe's window
   useEffect(postTheme, [theme]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends appearance to the loaded HTML widget without reloading its document
+  useEffect(postAppearance, [props.enhancedAppearance]);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const environmentKeybindings = useAtomValue(
     serverEnvironment.configValueAtom(props.threadRef?.environmentId ?? null),
@@ -522,6 +535,7 @@ export function HtmlRenderDocument(props: {
           }
           // Covers a theme change that landed while the page was loading.
           postTheme();
+          postAppearance();
           postShortcuts();
         }}
         // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.

@@ -5,6 +5,7 @@ import {
   use,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -15,6 +16,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 
+import { motionPreference } from "~/lib/motion";
 import { cn } from "~/lib/utils";
 import {
   trackSafePolygon,
@@ -31,11 +33,16 @@ import {
   useTooltipScrollTracker,
 } from "./tooltip";
 
-// Base UI's tooltip timing: open after a rest, reopen at once right after another closed.
-const OPEN_DELAY_MS = 600;
+// Wait for a rest on the first trigger only.
+const OPEN_DELAY_MS = 300;
 const REOPEN_WINDOW_MS = 400;
-// Time to travel from the trigger into a hoverable popup.
+// Time to travel from the trigger into a hoverable popup, or across the gap to the next trigger.
 const CLOSE_GRACE_MS = 100;
+// A closed popup is still on screen, fading, for this long.
+const EXIT_MS = 150;
+// The positioner's own transition from one trigger to the next.
+const GLIDE_BETWEEN_MS = 150;
+const GLIDE_BETWEEN_EASING = "cubic-bezier(0.4, 0, 0.2, 1)";
 
 interface SharedTooltipContent {
   readonly render: () => ReactNode;
@@ -54,8 +61,10 @@ interface SharedTooltipState extends SharedTooltipContent {
   readonly anchor: HTMLElement;
   readonly positionAnchor: ReturnType<typeof createPositionAnchor> | undefined;
   readonly open: boolean;
-  /** Jump to the new anchor instead of sliding there from the previous one. */
+  /** Jump to the new anchor instead of gliding there from the previous one. */
   readonly instant: boolean;
+  /** Keyboard focus shows and moves it without any motion. */
+  readonly immediate: boolean;
 }
 
 interface HoveredTrigger {
@@ -102,10 +111,40 @@ function setAriaDescribedBy(element: HTMLElement, id: string, present: boolean) 
   else element.removeAttribute("aria-describedby");
 }
 
-// Sliding between unlike tooltips (a row's side card and its button's label) sweeps the popup across
-// the row under the pointer, stealing its hover; only like tooltips, as in a toolbar, glide.
+// Gliding between unlike tooltips (a row's side card and its button's label) sweeps the popup across
+// the row under the pointer, stealing its hover; only like tooltips, as down a list, glide.
 function isLikePlacement(a: SharedTooltipContent, b: SharedTooltipContent) {
   return a.side === b.side && a.align === b.align && a.variant === b.variant;
+}
+
+interface PopupSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+/** Takes the popup to the size of its next content while it glides to the next trigger. */
+function resizePopup(popup: HTMLElement, left: PopupSize) {
+  if (motionPreference(popup) !== "full") return;
+  const content = popup.firstElementChild as HTMLElement;
+  // Whole pixels, as `offsetWidth` gives them, would cut the end of a title in the last frame.
+  const { width, height } = getComputedStyle(popup);
+  // Laid out at its final width from the start, or its lines would wrap anew on the way.
+  const minWidth = getComputedStyle(content).width;
+  const timing = { duration: GLIDE_BETWEEN_MS, easing: GLIDE_BETWEEN_EASING };
+  popup.animate(
+    [
+      { width: `${left.width}px`, height: `${left.height}px`, overflow: "clip" },
+      { width, height, overflow: "clip" },
+    ],
+    timing,
+  );
+  content.animate(
+    [
+      { minWidth, opacity: 0.35 },
+      { minWidth, opacity: 1 },
+    ],
+    timing,
+  );
 }
 
 function createPositionAnchor(anchor: HTMLElement) {
@@ -137,10 +176,11 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SharedTooltipState | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<SharedTooltipState | null>(null);
-  const lastClosedAt = useRef(0);
+  const lastClosedAt = useRef(-Infinity);
   const current = useRef<SharedTooltipState | null>(null);
   const hovered = useRef<WeakMap<HTMLElement, HoveredTrigger>>(new WeakMap());
   const popupRef = useRef<HTMLDivElement | null>(null);
+  const leftSize = useRef<PopupSize | null>(null);
   const safePolygon = useRef<SafePolygonGuard | null>(null);
 
   const commit = (next: SharedTooltipState | null) => {
@@ -157,13 +197,6 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     if (!active) return;
     safePolygon.current = null;
     active.stop();
-  };
-  const closeNow = (anchor: HTMLElement) => {
-    clearTimer();
-    if (current.current?.anchor !== anchor || !current.current.open) return;
-    lastClosedAt.current = performance.now();
-    current.current.positionAnchor?.freeze();
-    commit({ ...current.current, open: false });
   };
   const findHoveredAncestor = (
     relatedTarget: EventTarget | null,
@@ -182,19 +215,26 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     const show: SharedTooltipApi["show"] = (anchor, content, immediate) => {
       stopSafePolygon();
       clearTimer();
-      const active = current.current?.open ? current.current : null;
+      const last = current.current;
+      const closedFor = performance.now() - lastClosedAt.current;
+      const onScreen = last !== null && (last.open || closedFor < EXIT_MS);
       const next = {
         ...content,
         anchor,
         positionAnchor: content.holdPositionOnExit ? createPositionAnchor(anchor) : undefined,
         open: true,
-        instant: active !== null && active.anchor !== anchor && !isLikePlacement(active, content),
+        instant:
+          immediate || (onScreen && last.anchor !== anchor && !isLikePlacement(last, content)),
+        immediate,
       };
       // A Root that mounts open skips Base UI's mount transition, so the popup would slide in from (0,0).
-      if (!current.current) flushSync(() => commit({ ...next, open: false }));
-      const open = current.current?.open === true;
-      const reopen = performance.now() - lastClosedAt.current < REOPEN_WINDOW_MS;
-      if (immediate || open || reopen) {
+      if (!last) flushSync(() => commit({ ...next, open: false }));
+      if (immediate || last?.open || closedFor < REOPEN_WINDOW_MS) {
+        const popup = popupRef.current;
+        leftSize.current =
+          popup && last?.open && last.anchor !== anchor && !next.instant
+            ? { width: popup.offsetWidth, height: popup.offsetHeight }
+            : null;
         commit(next);
         return;
       }
@@ -284,7 +324,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
                   return;
                 }
               }
-              closeNow(anchor);
+              hide(anchor);
             },
           });
           if (tracker.active) {
@@ -333,14 +373,14 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         if (safePolygon.current) {
           stopSafePolygon();
           if (current.current?.open) {
-            lastClosedAt.current = 0;
+            lastClosedAt.current = -Infinity;
             current.current.positionAnchor?.freeze();
             commit({ ...current.current, open: false });
           }
           return;
         }
         if (current.current?.anchor !== anchor) return;
-        if (current.current.open) lastClosedAt.current = 0;
+        if (current.current.open) lastClosedAt.current = -Infinity;
         current.current.positionAnchor?.freeze();
         commit({ ...current.current, open: false });
       },
@@ -360,6 +400,13 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       },
       stopSafePolygon,
     };
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the popup's next size is only known once its next content is laid out
+  useLayoutEffect(() => {
+    const left = leftSize.current;
+    leftSize.current = null;
+    if (left && popupRef.current) resizePopup(popupRef.current, left);
   });
 
   const activeAnchor = state?.open ? state.anchor : null;
@@ -393,6 +440,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
             collisionAvoidance={state.collisionAvoidance}
             variant={state.variant ?? "default"}
             instantPosition={state.instant}
+            data-instant={state.immediate || undefined}
             className={cn("pointer-events-auto", state.className)}
             onMouseEnter={() => api.holdOpen()}
             onMouseLeave={(event) => {

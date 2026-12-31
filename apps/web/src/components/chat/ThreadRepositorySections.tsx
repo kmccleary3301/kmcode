@@ -43,6 +43,7 @@ import { useThreadRepositoryPins, useThreadRepositoryPinsStore } from "~/threadR
 
 import { GitActionsControl } from "../GitActionsControl";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Collapsible, CollapsiblePanel } from "../ui/collapsible";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
@@ -158,32 +159,34 @@ const RepositorySection = memo(function RepositorySection(props: {
           ) : null}
         </span>
       </ThreadDetailsControl>
-      {expanded ? (
-        <div id={bodyId} className="flex flex-col ps-4">
-          {props.showActions ? (
-            <GitActionsControl
-              target={{ key: props.sectionKey, cwd: props.cwd, name: props.name }}
-              threadRef={props.threadRef}
-              owner={props.owner}
-              showChanges={false}
-            />
-          ) : null}
-          {props.removable ? (
-            <ThreadDetailsControl
-              size="sm"
-              variant="ghost"
-              part="row"
-              tone="muted"
-              onClick={() => props.onRemove(props.sectionKey)}
-            >
-              <PinOffIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
-              <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>
-                <T>Remove from this thread</T>
-              </span>
-            </ThreadDetailsControl>
-          ) : null}
-        </div>
-      ) : null}
+      <Collapsible open={expanded}>
+        <CollapsiblePanel id={bodyId}>
+          <div className="flex flex-col ps-4">
+            {props.showActions ? (
+              <GitActionsControl
+                target={{ key: props.sectionKey, cwd: props.cwd, name: props.name }}
+                threadRef={props.threadRef}
+                owner={props.owner}
+                showChanges={false}
+              />
+            ) : null}
+            {props.removable ? (
+              <ThreadDetailsControl
+                size="sm"
+                variant="ghost"
+                part="row"
+                tone="muted"
+                onClick={() => props.onRemove(props.sectionKey)}
+              >
+                <PinOffIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+                <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>
+                  <T>Remove from this thread</T>
+                </span>
+              </ThreadDetailsControl>
+            ) : null}
+          </div>
+        </CollapsiblePanel>
+      </Collapsible>
     </div>
   );
 });

@@ -23,7 +23,7 @@ import { ComposerBanner } from "./ComposerBanner";
 import { ComposerStatusBumps, ComposerStatusDock } from "./ComposerStatusBumps";
 import { ComposerSurface, composerMainSurfaceClassName } from "./ComposerSurface";
 import { PullRequestChecksDockContent } from "./PullRequestChecksDock";
-import { ThreadNow, type ThreadNowItem } from "./ThreadNow";
+import { ThreadNowTabs, type ThreadNowItem } from "./ThreadNow";
 import type { NativeTodoPlan } from "./todoPlan";
 
 it("shows the active todo list and exposes the current goal action", async () => {
@@ -32,7 +32,7 @@ it("shows the active todo list and exposes the current goal action", async () =>
     kind: "flat",
     tasks: [
       { content: "Run the checks", status: "current" },
-      { content: "Merge the result", status: "blocked", blocker: "Waiting for access" },
+      { content: "Merge the result", status: "blocked", blocker: "Waiting for $x^2$" },
     ],
     phases: [],
   };
@@ -79,6 +79,7 @@ it("shows the active todo list and exposes the current goal action", async () =>
   const todoDialog = page.getByRole("dialog", { name: "Active to-dos" });
   await expect.element(todoDialog.getByText("Run the checks", { exact: true })).toBeVisible();
   await expect.element(todoDialog.getByText("Merge the result", { exact: true })).toBeVisible();
+  expect(todoDialog.element().querySelector("msup")?.textContent).toBe("x2");
 
   await page.getByRole("button", { name: /To-dos:/ }).click();
   await page.getByRole("button", { name: /Goal status:/ }).click();
@@ -206,9 +207,7 @@ it("scrolls eight bumps above the checks dock and fades only edges with hidden t
   await page.viewport(800, 600);
   const bumps = (
     <>
-      <ThreadNow
-        variant="composer"
-        attention={null}
+      <ThreadNowTabs
         goal={null}
         work={{ id: "agents", title: "Waiting on AR-501", icon: <UsersIcon /> }}
       />
@@ -237,9 +236,11 @@ it("scrolls eight bumps above the checks dock and fades only edges with hidden t
         onStartGoal={vi.fn()}
         work={monitoring}
       />
-      <ThreadNow
-        variant="composer"
-        attention={{ id: "review", title: "Waiting for review", icon: <ClockIcon /> }}
+      <ThreadNowTabs
+        work={{ id: "review", title: "Waiting for review", icon: <ClockIcon /> }}
+        goal={null}
+      />
+      <ThreadNowTabs
         work={{ id: "command", title: "Testing desktop", icon: <TerminalIcon /> }}
         goal={{ id: "branch", title: "Preparing release branch", icon: <GitBranchIcon /> }}
       />
@@ -352,9 +353,7 @@ it("keeps a fitting tab against the topmost banner or the bare input without fad
       <ComposerSurface.Host>
         <ComposerStatusDock
           bumps={
-            <ThreadNow
-              variant="composer"
-              attention={null}
+            <ThreadNowTabs
               work={null}
               goal={{ id: "goal", title: "Goal paused", icon: <TargetIcon /> }}
             />
@@ -398,4 +397,63 @@ it("keeps a fitting tab against the topmost banner or the bare input without fad
       expect(parseFloat(style.getPropertyValue("--scroll-area-overflow-x-end"))).toBe(0);
     });
   }
+});
+
+it("opens a tab from nothing where it stands, follows its text and closes it before it goes", async () => {
+  const view = (work: ThreadNowItem | null) => (
+    <ComposerSurface.Shell className="mt-16 w-160">
+      <ComposerSurface.Host>
+        <ComposerStatusDock
+          bumps={
+            <ThreadNowTabs
+              work={work}
+              goal={{ id: "goal", title: "Goal paused", icon: <TargetIcon /> }}
+            />
+          }
+        >
+          {null}
+        </ComposerStatusDock>
+        <textarea aria-label="Message" />
+      </ComposerSurface.Host>
+    </ComposerSurface.Shell>
+  );
+  await using screen = await render(view(null));
+  const tab = () =>
+    screen.container.querySelector<HTMLElement>('[data-composer-status-bump="review"]');
+  const goal = screen.container.querySelector<HTMLElement>('[data-composer-status-bump="goal"]')!;
+  const settle = () =>
+    vi.waitFor(async () => {
+      await Promise.all(
+        [tab(), goal].flatMap((element) =>
+          (element?.getAnimations() ?? []).map((animation) => animation.finished),
+        ),
+      );
+    });
+  const start = goal.getBoundingClientRect().left;
+
+  await screen.rerender(view({ id: "review", title: "Waiting", icon: <ClockIcon /> }));
+  // Its first frame holds no room, so the tab beside it has not moved yet.
+  expect(tab()?.dataset.composerStatusBumpVisible).toBe("false");
+  expect(goal.getBoundingClientRect().left - start).toBeLessThan(3);
+  await vi.waitFor(() => expect(tab()?.dataset.composerStatusBumpVisible).toBe("true"));
+  expect(
+    tab()!
+      .getAnimations()
+      .map((animation) => (animation as CSSTransition).transitionProperty),
+  ).toEqual(expect.arrayContaining(["width", "opacity"]));
+  await settle();
+  const short = tab()!.offsetWidth;
+  expect(goal.getBoundingClientRect().left - start).toBeCloseTo(short + 4, 0);
+
+  await screen.rerender(
+    view({ id: "review", title: "Waiting for the release build", icon: <ClockIcon /> }),
+  );
+  await vi.waitFor(() => expect(tab()!.getAnimations().length).toBeGreaterThan(0));
+  await settle();
+  expect(tab()!.offsetWidth).toBeGreaterThan(short);
+
+  await screen.rerender(view(null));
+  expect(tab()?.textContent).toBe("Waiting for the release build");
+  await vi.waitFor(() => expect(tab()).toBeNull());
+  expect(goal.getBoundingClientRect().left).toBeCloseTo(start, 0);
 });

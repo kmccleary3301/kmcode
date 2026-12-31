@@ -1,5 +1,6 @@
 package expo.modules.t3composereditor
 
+import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.view.SurfaceView
@@ -89,6 +90,9 @@ internal class Row {
   var top = 0
   var height = 0
   var previousHeight = 0
+  var paintedTop = 0
+  var paintedHeight = 0
+  var paintedChild = View.NO_ID
 
   /** How far it went up in the content since the frame before, or null when it was not on screen. */
   var move: Int? = null
@@ -327,6 +331,23 @@ internal class Rows {
     return abs(layer.height - last.bottom) <= AT_END_PX
   }
 
+  // A cell can be recycled at the very same coordinates. Its keyed child cannot.
+  fun notePage(content: View, shared: Path?) {
+    val offset = content.translationY.roundToInt() - scroll
+    for (view in views) {
+      val row = this[view]
+      val top = row.top + view.translationY.roundToInt() + offset
+      val child = (view as? ViewGroup)?.getChildAt(0)?.id ?: View.NO_ID
+      if (shared != null && child != View.NO_ID && child == row.paintedChild &&
+          top == row.paintedTop && view.height == row.paintedHeight) {
+        shared.addRect(0f, top.toFloat(), content.width.toFloat(), (top + view.height).toFloat(), Path.Direction.CW)
+      }
+      row.paintedTop = top
+      row.paintedHeight = view.height
+      row.paintedChild = child
+    }
+  }
+
   // Position from the footer back, independent of the estimates for unseen
   // history. Do not feed these paint offsets back into the virtualizer.
   fun placeOpening(content: ViewGroup, end: Int, offset: Int): Boolean {
@@ -339,6 +360,8 @@ internal class Rows {
     for (index in views.lastIndex downTo 0) {
       val view = views[index]
       next -= view.height
+      // Yoga rounds both ends of a row. Use its own top once the seam is closed.
+      if (abs(next - this[view].top) <= 1) next = this[view].top
       place(view, (next - this[view].top).toFloat())
       if (view.rowKind() == "thread-open-target") {
         val top = if (offset >= 0) offset else ((end - view.height) * 0.2f).roundToInt()

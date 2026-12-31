@@ -71,7 +71,7 @@ type FloatingWorkingControlProps = {
   readonly browserPreview: { readonly count: number; readonly onPress: () => void } | null;
   readonly showScrollToEnd: boolean;
   readonly onScrollToEnd: () => void;
-  readonly agents: SubagentPillSegment | null;
+  readonly agents: (SubagentPillSegment & { readonly alerts?: string }) | null;
   readonly onOpenAgents: () => void;
   readonly queuedCount: number;
   /** A message on its way into the queue. Its text travels from the composer into the button. */
@@ -85,6 +85,26 @@ export function FloatingWorkingControl(props: FloatingWorkingControlProps) {
     <LayoutAnimationConfig skipEntering>
       <WorkingControl {...props} />
     </LayoutAnimationConfig>
+  );
+}
+
+function AgentLabel({ agents }: { agents: NonNullable<FloatingWorkingControlProps["agents"]> }) {
+  const prefix = agents.alerts || agents.label;
+  const suffix = agents.label.slice(prefix.length);
+  const text = (label: string) => (
+    <Text className="font-t3-medium text-xs tabular-nums" numberOfLines={1}>
+      {label}
+    </Text>
+  );
+  return (
+    <View className="min-w-0 shrink flex-row items-center">
+      <MotionSwap value={prefix} className="shrink">
+        {text}
+      </MotionSwap>
+      <MotionSwap value={suffix} className="shrink">
+        {text}
+      </MotionSwap>
+    </View>
   );
 }
 
@@ -337,17 +357,7 @@ function WorkingControl(props: FloatingWorkingControlProps) {
             size={minimal ? 15 : 13}
             tintColorClassName="accent-foreground"
           />
-          <MotionSwap blend value={agents.label} style={{ flexShrink: minimal ? 1 : 0 }}>
-            {(label) => (
-              <Text
-                className="font-t3-medium text-xs tabular-nums"
-                numberOfLines={1}
-                ellipsizeMode="clip"
-              >
-                {label}
-              </Text>
-            )}
-          </MotionSwap>
+          <AgentLabel agents={agents} />
         </Pressable>
       ) : null}
       {hasQueue ? (

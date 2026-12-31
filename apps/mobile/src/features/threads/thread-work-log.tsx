@@ -2402,7 +2402,6 @@ export function ThreadDeliveryRow(props: {
   const messages = useMessages();
   const { messageFontFamily } = useAppearancePreferences();
   const { minimal } = props.rowSizing;
-  const { reduced } = useMobileMotion();
   const [driver = "", label = ""] = useDebouncedValue(
     `${props.driver ?? ""}\n${props.label}`,
     props.driver !== undefined && !props.starting ? STARTED_STEP_MS : PASSING_STEP_MS,
@@ -2441,22 +2440,26 @@ export function ThreadDeliveryRow(props: {
           </WorkLogIconSlot>
         )}
       </MotionSwap>
-      <View className="min-w-0 flex-1 flex-row items-center gap-[5px]">
-        <MotionSwap className="min-w-0 shrink" value={label}>
-          {(fixed) => (
-            <Text numberOfLines={1} className="text-sm leading-[21px] text-step" style={textStyle}>
+      <MotionSwap className="min-w-0 shrink" value={label}>
+        {(fixed) => (
+          <View className="min-w-0 flex-row items-center gap-[5px]">
+            <Text
+              numberOfLines={1}
+              className="shrink text-sm leading-[21px] text-step"
+              style={textStyle}
+            >
               {fixed}
             </Text>
-          )}
-        </MotionSwap>
-        {counted ? (
-          <Animated.View entering={FADE_IN} layout={reduced ? undefined : STEP_SLIDE}>
-            <Text className="text-sm leading-[21px] tabular-nums text-step" style={textStyle}>
-              {formatDuration(seconds * 1_000, messages)}
-            </Text>
-          </Animated.View>
-        ) : null}
-      </View>
+            {counted ? (
+              <Animated.View entering={FADE_IN}>
+                <Text className="text-sm leading-[21px] tabular-nums text-step" style={textStyle}>
+                  {formatDuration(seconds * 1_000, messages)}
+                </Text>
+              </Animated.View>
+            ) : null}
+          </View>
+        )}
+      </MotionSwap>
     </View>
   );
 }

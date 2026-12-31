@@ -1,15 +1,13 @@
 import Animated, {
-  cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
   withDelay,
-  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useMobileMotion } from "../../components/ui/Motion";
-import { MOBILE_EASING, MOBILE_SPRING, MOBILE_TRANSITION } from "../../lib/easing";
+import { MOBILE_EASING, MOBILE_TRANSITION } from "../../lib/easing";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { MOBILE_MOTION } from "../../lib/designTokens";
@@ -169,12 +167,8 @@ const styles = StyleSheet.create({
   body: { flexShrink: 0 },
 });
 
-export const FOLD_OPEN_MS = 480;
-export const FOLD_CLOSE_MS = 360;
-// The clip has cut a line off at its edge until about then, which only shows if the line does.
-const INK_WAIT_MS = 80;
-const INK_IN_MS = 240;
-const INK_OUT_MS = 130;
+export const FOLD_OPEN_MS = MOBILE_MOTION.enter;
+export const FOLD_CLOSE_MS = 220;
 
 export function TranscriptCaret({
   expanded,
@@ -192,7 +186,7 @@ export function TranscriptCaret({
         transform: [{ rotate: expanded ? (right ? "90deg" : "180deg") : "0deg" }],
         transitionProperty: "transform",
         transitionDuration: reduced ? 0 : expanded ? FOLD_OPEN_MS : FOLD_CLOSE_MS,
-        transitionTimingFunction: MOBILE_TRANSITION.settle,
+        transitionTimingFunction: MOBILE_TRANSITION.arrive,
       }}
     >
       <SymbolView
@@ -260,7 +254,6 @@ function BodyClip({
 }) {
   const body = useRef<ViewInstance>(null);
   const progress = useSharedValue(restored ? 1 : 0);
-  const ink = useSharedValue(restored ? 1 : 0);
   const height = useSharedValue(0);
   const wait = useRef(delay);
   const finish = useStableCallback(() => {
@@ -272,27 +265,18 @@ function BodyClip({
     if (measured) height.set(measured);
     const first = wait.current;
     wait.current = 0;
-    const move = withSpring(
+    const move = withTiming(
       open ? 1 : 0,
-      open ? MOBILE_SPRING.open : MOBILE_SPRING.close,
+      { duration: open ? FOLD_OPEN_MS : FOLD_CLOSE_MS, easing: MOBILE_EASING.arrive },
       (done) => {
         if (done && !open) scheduleOnRN(finish);
       },
     );
     progress.set(first > 0 ? withDelay(first, move) : move);
-    cancelAnimation(ink);
-    ink.set(
-      open
-        ? withDelay(
-            first + INK_WAIT_MS,
-            withTiming(1, { duration: INK_IN_MS, easing: MOBILE_EASING.appear }),
-          )
-        : withTiming(0, { duration: INK_OUT_MS, easing: MOBILE_EASING.arrive }),
-    );
-  }, [open, progress, ink, height, finish]);
+  }, [open, progress, height, finish]);
   const clip = useAnimatedStyle(() => ({
     height: progress.get() === 1 ? "auto" : progress.get() * height.get(),
-    opacity: ink.get(),
+    opacity: progress.get(),
   }));
   return (
     <Animated.View

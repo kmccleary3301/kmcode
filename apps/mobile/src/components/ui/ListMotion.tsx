@@ -58,7 +58,15 @@ export function useListMotion({
     "worklet";
     if (resizes) {
       const from = !reduced && settled.get() && values.currentWidth > 0;
-      const timing = { duration: enter, easing: MOBILE_EASING.move };
+      // Clear the old label before either edge can cross it. Grow before the new ink arrives.
+      const shrink = from && values.targetWidth < values.currentWidth;
+      const resize = (target: number) => {
+        const move = withTiming(target, {
+          duration: shrink ? MOBILE_MOTION.swap : MOBILE_MOTION.exit / 2,
+          easing: MOBILE_EASING.move,
+        });
+        return shrink ? withDelay(MOBILE_MOTION.exit / 2, move) : move;
+      };
       return {
         initialValues: {
           originX: from ? values.currentOriginX : values.targetOriginX,
@@ -67,9 +75,9 @@ export function useListMotion({
           height: values.targetHeight,
         },
         animations: {
-          originX: withTiming(values.targetOriginX, timing),
+          originX: resize(values.targetOriginX),
           originY: values.targetOriginY,
-          width: withTiming(values.targetWidth, timing),
+          width: resize(values.targetWidth),
           height: values.targetHeight,
         },
       };

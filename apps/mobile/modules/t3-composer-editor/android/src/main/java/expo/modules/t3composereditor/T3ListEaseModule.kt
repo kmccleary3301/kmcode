@@ -18,6 +18,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.animation.AnimationUtils
+import android.view.animation.PathInterpolator
 import android.webkit.WebView
 import android.widget.ScrollView
 import android.widget.TextView
@@ -162,6 +163,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   private val origin = IntArray(2)
   private var copying = false
   private var lastPage: Bitmap? = null
+  private var hasTranscript = false
   private val gap = Rect()
   private val bars = Paint(Paint.ANTI_ALIAS_FLAG)
   var barColor = 0
@@ -200,14 +202,15 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   private var barsEnd = 0
   private var barsSide = BARS_SIDE_DP * resources.displayMetrics.density
 
-  /** The page live rows took the place of. It goes out over them, so what both hold stands still. */
+  /** Exclude cells that kept their place from both halves of the page turn. */
+  private val shared = Path()
   private var before: Bitmap? = null
   private var beforeGone = 0L
   private val beforePaint = Paint()
   private var turning = false
   var replacements = 0
     set(value) {
-      if (value > field) {
+      if (value > field && before == null) {
         turning = true
         invalidate()
       }
@@ -265,15 +268,23 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   private fun drawBefore(canvas: Canvas) {
     val page = before ?: return
     beforeGone += sinceDrawn()
-    val gone = settle(beforeGone * SETTLE_MS / REPLACE_MS)
-    if (gone >= 1f) {
+    if (beforeGone >= PAGE_OUT_MS + PAGE_IN_MS || dragging || flights.isNotEmpty() ||
+        !ValueAnimator.areAnimatorsEnabled()) {
       before = null
       return
     }
-    beforePaint.alpha = 255 - (255 * gone).roundToInt()
     val save = canvas.save()
     canvas.clipRect(0f, (topInset * resources.displayMetrics.density).toFloat(), width.toFloat(), height.toFloat())
-    canvas.drawBitmap(page, 0f, 0f, beforePaint)
+    if (!shared.isEmpty) canvas.clipOutPath(shared)
+    // The ground is opaque until the old ink is gone.
+    val entering = (beforeGone - PAGE_OUT_MS).coerceAtLeast(0f)
+    beforePaint.color = pageColor
+    beforePaint.alpha = (255 * (1f - APPEAR.getInterpolation(entering / PAGE_IN_MS))).roundToInt()
+    canvas.drawPaint(beforePaint)
+    if (beforeGone < PAGE_OUT_MS) {
+      beforePaint.alpha = (255 * (1f - APPEAR.getInterpolation(beforeGone / PAGE_OUT_MS))).roundToInt()
+      canvas.drawBitmap(page, 0f, 0f, beforePaint)
+    }
     canvas.restoreToCount(save)
     postInvalidateOnAnimation()
   }
@@ -392,7 +403,17 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     }
     // Scale placement shares the first incomplete frame’s deadline.
     val now = SystemClock.uptimeMillis()
-    val expired = heldSince != 0L && now - heldSince >= HOLD_LIMIT_MS
+    // A late measurement can put the whole window outside the held glide.
+    // Finish placement under the copy rather than exposing empty cells.
+    val overdue = heldSince != 0L && now - heldSince >= HOLD_LIMIT_MS
+    val recovering = overdue && lastPage != null && before == null && !changingScale && !jumping &&
+      following && !dragging && disclosure == null && flights.isEmpty() && leaving == null &&
+      ValueAnimator.areAnimatorsEnabled()
+    if (recovering && !turning) {
+      turning = true
+      postInvalidateOnAnimation()
+    }
+    val expired = overdue && (!recovering || now - heldSince >= 2 * HOLD_LIMIT_MS)
     // Zero means JS has an actual scroll to place. Its first laid-out
     // row can still be screens away from the requested one. Expire the
     // picture on time, then keep feedback until that scroll completes.
@@ -409,6 +430,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     } else if (heldSince == 0L && (!pageBounds.isEmpty || changingScale)) {
       heldSince = now
       postDelayed(letGo, HOLD_LIMIT_MS)
+      postDelayed(letGo, 2 * HOLD_LIMIT_MS)
     }
     val cover = getChildAt(childCount - 1)?.takeIf {
       it.getTag(com.facebook.react.R.id.view_tag_native_id) == "thread-opening-bars"
@@ -444,7 +466,8 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     // A send can already be painting above an initially empty list. Once
     // there was a page to retain, its deadline still applies during sends.
     val replacing = heldSince != 0L || flights.isEmpty()
-    if ((ready && folding) || (!ready && !waiting && replacing && barColor != 0 && cover?.alpha != 1f)) {
+    val needsBars = !hasTranscript || changingScale || jumping
+    if ((ready && folding) || (!ready && !waiting && needsBars && replacing && barColor != 0 && cover?.alpha != 1f)) {
       if (changingScale || content == null || content.width == 0) gap.set(0, inset, width, end)
       else rows.exposed(content, inset, end, gap)
     }
@@ -455,12 +478,17 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     rows.waiting = waiting
     if (oldTop != gap.top || oldBottom != gap.bottom) invalidate()
     if (holdPage) return retainPage()
-    if (turning && lastPage != null) {
+    if (expired) removeCallbacks(letGo)
+    if (turning && lastPage != null && ready) {
+      shared.rewind()
+      rows.notePage(checkNotNull(content), shared)
       before = lastPage
       beforeGone = 0L
       arriving = NOT_ARRIVING
       drawnAt = 0L
       invalidate()
+    } else if (ready) {
+      rows.notePage(checkNotNull(content), null)
     }
     turning = false
     lastPage = null
@@ -468,6 +496,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       pageBounds.setEmpty()
       return true
     }
+    hasTranscript = true
     getLocationInWindow(origin)
     pageBounds.set(origin[0], origin[1], origin[0] + width, origin[1] + minOf(height, end))
     return true
@@ -486,6 +515,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     placing = false
     openingAtMessage = false
     list = next
+    hasTranscript = false
     rows.rest()
     spaceEase.reset()
     reading = false
@@ -778,8 +808,8 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
         val estimate = if (openingInset >= 0) list.height - (openingInset * density).toInt() else physical
         val marker = edge()?.positionIn(list)?.get(1)?.roundToInt() ?: estimate
         val end = when {
-          kotlin.math.abs(marker - estimate) <= AT_END_PX -> estimate
           kotlin.math.abs(marker - physical) <= AT_END_PX -> physical
+          kotlin.math.abs(marker - estimate) <= AT_END_PX -> estimate
           else -> marker
         }
         openingAtMessage = !following
@@ -798,6 +828,15 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     }
     if (leavingForEnd) {
       stepLeaving(list, content, now)
+      return
+    }
+    // A page turn already covers the change in position. Starting a second
+    // glide under it can send the new cells out of the measured window.
+    if (turning && following && !reading && !dragging && disclosure == null && !keyboard.running) {
+      list.toEnd()
+      rows.note(content, list.scrollY)
+      spaceEase.reset(content)
+      rowEase.step(list.height, resources.displayMetrics.density, now, false, resting = true)
       return
     }
     // A jump or a read-aloud scroll is also a request to leave the end.
@@ -968,7 +1007,9 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     const val BARS_WAIT_MS = 50L
     const val BARS_SIDE_DP = 16f
     const val NOT_ARRIVING = -1L
-    const val REPLACE_MS = 320L
+    const val PAGE_OUT_MS = 90f
+    const val PAGE_IN_MS = 150f
+    val APPEAR = PathInterpolator(.3f, .3f, .4f, 1f)
     const val LONGEST_FRAME_MS = 34L
     /** The rows at the end mount within a few frames. The message must not seem stuck. */
     const val LEAVE_WAIT_MS = 250L

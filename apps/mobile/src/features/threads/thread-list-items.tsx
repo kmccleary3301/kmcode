@@ -1652,7 +1652,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       : rowAppearance.swipeContainerStyle;
 
   const rawStatus = resolveThreadListStatus(thread);
-  const status = resolveThreadListRowStatus(thread);
+  const phase = resolveThreadListRowStatus(thread);
+  // A retry opens a fresh socket. It is still the same outage.
+  const [retrying, setRetrying] = useState<EnvironmentId | null>(null);
+  const status =
+    phase === "connecting" && retrying === thread.environmentId ? "reconnecting" : phase;
+  const retry = status === "reconnecting" ? thread.environmentId : null;
+  if (retrying !== retry) setRetrying(retry);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
   const liveSyncing = useAtomValue(staleThreadRowEnvironmentIdsAtom, (ids) =>
@@ -2529,7 +2535,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const isCard = variant === "card" || props.outline !== undefined;
   const showsStatus = isCard || (inFolder && statusShown !== null);
   // The end of the row: its status, or for a row on one line without one its time.
-  const rowEnd = useRowEndSwap(
+  const swappedEnd = useRowEndSwap(
     showsStatus ? statusKey : "time",
     showsStatus ? (
       !isCard && fadeCard ? (
@@ -2569,6 +2575,14 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       </Text>
     ),
   );
+  const rowEnd =
+    pinnedRow &&
+    showsStatus &&
+    (statusKey === "working" || rowItemContent.activity?.kind === "connection") ? (
+      <View className="min-w-16 items-end">{swappedEnd}</View>
+    ) : (
+      swappedEnd
+    );
   const replacesProjectIcon =
     selectionMode &&
     !grouped &&
@@ -3525,6 +3539,11 @@ export function ThreadRowLines(props: {
           line !== detailLine &&
           placed.slice(0, spacerIndex).every((token) => itemNode(token) === null);
         const shown = leftIsEmpty ? placed.slice(spacerIndex + 1) : placed;
+        // A saved layout can put the machine name before the spacer. Keep
+        // the trailing badges outside the swap even when no preview is shown.
+        const split = line === activityLine && !leftIsEmpty && spacerIndex >= 0;
+        const words = split ? placed.slice(0, spacerIndex) : shown;
+        const badges = split ? placed.slice(spacerIndex + 1) : [];
         return (
           <View key={line}>
             <View
@@ -3540,20 +3559,20 @@ export function ThreadRowLines(props: {
               }}
             >
               {line === activityLine ? (
-                <ConnectionLine state={connection}>
-                  {line === detailLine && content.activity ? (
-                    <>
+                <>
+                  <ConnectionLine state={connection}>
+                    {line === detailLine && content.activity ? (
                       <ThreadRowActivityLine
                         environmentLabel={content.environmentLabel}
                         activity={content.activity}
                         className={cn("flex-1 text-xs", content.tone.activity)}
                       />
-                      {renderItems(detailLineBadges(shown), isTitleLine)}
-                    </>
-                  ) : (
-                    renderItems(shown, isTitleLine)
-                  )}
-                </ConnectionLine>
+                    ) : (
+                      renderItems(words, isTitleLine)
+                    )}
+                  </ConnectionLine>
+                  {renderItems(line === detailLine ? detailLineBadges(shown) : badges, isTitleLine)}
+                </>
               ) : line === detailLine ? (
                 <>
                   {props.error ? (

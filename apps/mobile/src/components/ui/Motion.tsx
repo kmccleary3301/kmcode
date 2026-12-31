@@ -327,9 +327,9 @@ function usePageFade(active: boolean, initial: boolean, preview = false) {
 }
 
 type ContentKey = string | number;
-const SWAP_OUT = MOBILE_MOTION.adjust;
+const SWAP_OUT = MOBILE_MOTION.exit / 2;
 /** What follows a swap sets off once its new text does. */
-export const SWAP_LEAD = SWAP_OUT / 2;
+export const SWAP_LEAD = MOBILE_MOTION.adjust / 2;
 
 /** What stands after a word that swaps. It closes up once the longer of the two is mostly gone. */
 export const STEP_SLIDE = LinearTransition.duration(MOBILE_MOTION.swap)
@@ -533,11 +533,11 @@ function SwapLayer({
     if (initial || !ready) return;
     // Two different labels in one place read as a smear, so the old one is mostly
     // gone before the new one shows. An icon keeps its place and can cross over.
-    const crosses = icon || blend || reduced;
+    const crosses = icon || blend;
     const fade = withTiming(
       current ? 1 : 0,
       {
-        duration: crosses || current ? MOBILE_MOTION.swap : SWAP_OUT,
+        duration: reduced ? 0 : crosses || current ? MOBILE_MOTION.swap : SWAP_OUT,
         easing: crosses || fullWidth ? MOBILE_EASING.move : MOBILE_EASING.appear,
         reduceMotion: ReduceMotion.Never,
       },
@@ -545,7 +545,7 @@ function SwapLayer({
         if (done && !current) scheduleOnRN(finish, id);
       },
     );
-    progress.set(current && !crosses ? withDelay(SWAP_LEAD, fade) : fade);
+    progress.set(current && !crosses && !reduced ? withDelay(SWAP_OUT, fade) : fade);
   }, [blend, current, finish, fullWidth, icon, id, initial, progress, ready, reduced]);
   const style = useAnimatedStyle(() => ({
     opacity: progress.get(),

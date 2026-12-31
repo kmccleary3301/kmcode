@@ -1253,12 +1253,15 @@ function ThreadDetailBody(
   const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
   const showWorkingControl = floatingStatus !== null;
   const hasStatusContent =
-    showWorkingControl ||
+    (showWorkingControl && floatingStatus.kind !== "connection") ||
     queuedCount > 0 ||
-    agentsSegment !== null ||
     devicePreviewCount > 0 ||
     browserTabCount > 0;
-  const showFloatingStatus = hasStatusContent || (minimalStrip && showScrollToEndButton);
+  const showFloatingStatus =
+    hasStatusContent ||
+    showWorkingControl ||
+    agentsSegment !== null ||
+    (minimalStrip && showScrollToEndButton);
   const selectedThreadFeed = props.selectedThreadFeed;
   const rowsRef = props.selectedThreadFeed === undefined ? props.selectedThreadDetailRef : null;
   const jump = useSyncExternalStore(subscribeThreadMessageJump, () =>
@@ -1572,10 +1575,10 @@ function ThreadDetailBody(
   const userInputCardTop = useSharedValue(0);
   const composerPopoverHeight = useSharedValue(0);
   const { freeze, scrollMessageToEnd } = useKeyboardScrollToEnd({ listRef });
-  // The Android jump button floats over history. Reserving space for the
-  // button itself would move the end as soon as a reader leaves it.
+  // Connection and agent updates can land with an answer. They float over
+  // the reading space, not in the list's measured height.
   const reservesStatusSpace =
-    Platform.OS === "android" && !questionInFlow ? hasStatusContent : showFloatingStatus;
+    minimalStrip && !questionInFlow ? hasStatusContent : showFloatingStatus;
   const floatingCoverageTarget = reservesStatusSpace ? stripCoverage : 0;
   const movingQueue = presentation.joining.size > 0 || presentation.flying;
   const floatingControlCoverage = useDerivedValue(

@@ -271,8 +271,12 @@ import Animated, {
   ReduceMotion,
   LayoutAnimationConfig,
   LinearTransition,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
   type SharedValue,
 } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
@@ -4213,6 +4217,14 @@ const FEED_HIDDEN = { opacity: 0, transitionDuration: 0 } as const;
 
 const LiveReply = createContext(false);
 
+// The first sentence may be followed by tools before a heading finishes
+// fading. Restore that same cell's opacity when its exit is interrupted.
+function StatusInk(props: { opacity: SharedValue<number> | undefined; children: ReactNode }) {
+  const { opacity } = props;
+  const style = useAnimatedStyle(() => ({ opacity: opacity?.get() ?? 1 }));
+  return <Animated.View style={style}>{props.children}</Animated.View>;
+}
+
 function DisclosureRow(props: {
   sends: SendPresentation;
   arrivals: TranscriptArrivals;
@@ -4228,6 +4240,7 @@ function DisclosureRow(props: {
   replacesViewport: boolean;
   openingTarget: boolean;
   dimmed: boolean;
+  exitOpacity: SharedValue<number> | undefined;
   children: ReactNode;
 }) {
   const { row, layout, arrivals } = props;
@@ -4298,6 +4311,9 @@ function DisclosureRow(props: {
   const body =
     props.kind === "reply" && !props.reduced && (insertion !== null || wait) ? (
       <LiveReply value={true}>{props.children}</LiveReply>
+    ) : EASES_ROWS &&
+      (row.type === "run-fold" || row.type === "pending-fold" || row.type === "thinking") ? (
+      <StatusInk opacity={props.exitOpacity}>{props.children}</StatusInk>
     ) : (
       props.children
     );
@@ -4393,8 +4409,10 @@ function DisclosureRow(props: {
           </MotionSwap>
         ) : launch && !props.reduced ? (
           <LaunchedFrom value={launch}>{body}</LaunchedFrom>
-        ) : insertion === null || (props.kind === "reply" && !props.reduced) ? (
+        ) : insertion === null || props.reduced || props.kind === "reply" ? (
           body
+        ) : EASES_ROWS && row.type === "run-fold" && row.workingSince ? (
+          <Animated.View entering={FADE_IN}>{body}</Animated.View>
         ) : (
           <Arrive index={insertion} wait={behind ? SWAP_LEAD : 0}>
             {body}
@@ -4403,6 +4421,91 @@ function DisclosureRow(props: {
       </Animated.View>
     </LayoutAnimationConfig>
   );
+}
+
+const STATUS_EXIT_MS = MOBILE_MOTION.exit / 2;
+
+// A recycled cell cannot run an exit after its key changes. Keep only the
+// opening status under this prompt until the next row can take its place.
+function useStatusHandoff(rows: readonly ThreadFeedRow[], enabled: boolean, reduced: boolean) {
+  const tail = rows.at(-1);
+  const thinking = tail?.type === "thinking" ? tail : undefined;
+  const index = rows.length - (thinking ? 2 : 1);
+  const last = rows[index];
+  const prior = rows[index - 1];
+  const user = rows[index - 2];
+  // A single reply needs no work heading. Don't mount it below a clock
+  // and then move it up when the end of the turn arrives.
+  const direct =
+    enabled &&
+    isReply(last) &&
+    prior?.type === "run-fold" &&
+    prior.workingSince !== undefined &&
+    !prior.agents &&
+    user?.type === "message" &&
+    user.message.role === "user";
+  const [held, setHeld] = useState<{
+    prompt: string;
+    thinking: typeof thinking;
+    row: Extract<ThreadFeedRow, { type: "pending-fold" | "run-fold" }>;
+  } | null>(null);
+  const status =
+    enabled &&
+    !reduced &&
+    prior?.type === "message" &&
+    prior.message.role === "user" &&
+    ((last?.type === "pending-fold" && last.label) ||
+      (last?.type === "run-fold" && last.workingSince !== undefined && !last.agents))
+      ? last
+      : null;
+  const previous = held && enabled && !reduced && held.row.id !== status?.id ? held : null;
+  const at = previous ? rows.findLastIndex((entry) => entry.id === previous.prompt) : -1;
+  const next = rows[at + 1];
+  const leaving =
+    previous &&
+    at >= 0 &&
+    ((direct && at === index - 2) ||
+      !next ||
+      isReply(next) ||
+      next.type === "thinking" ||
+      (previous.row.type === "pending-fold" && next.type === "run-fold"))
+      ? previous
+      : null;
+  const changed = held?.row.id !== status?.id;
+  const relabeled = status?.type === "pending-fold" && held?.row.label !== status.label;
+  const waitChanged = status !== null && held?.thinking?.id !== thinking?.id;
+  if (!leaving && (changed || relabeled || waitChanged)) {
+    setHeld(status && prior ? { prompt: prior.id, row: status, thinking } : null);
+  }
+  const opacity = useSharedValue(1);
+  const finish = useCallback(() => {
+    setHeld((current) => (current === leaving ? null : current));
+  }, [leaving]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A busy list may mount the next cell later than a JS timer fires.
+  useLayoutEffect(() => {
+    if (!leaving) {
+      opacity.set(1);
+      return;
+    }
+    opacity.set(
+      withTiming(0, { duration: STATUS_EXIT_MS, easing: MOBILE_EASING.appear }, (done) => {
+        if (done) scheduleOnRN(finish);
+      }),
+    );
+  }, [finish, leaving, opacity]);
+  let shown = rows;
+  if (leaving) {
+    const heldRows = rows.slice(0, at + 1);
+    heldRows.push(leaving.row);
+    if (leaving.thinking) heldRows.push(leaving.thinking);
+    shown = heldRows;
+  } else if (direct) {
+    const answer = rows.slice(0, index - 1);
+    answer.push(last);
+    if (thinking) answer.push(thinking);
+    shown = answer;
+  }
+  return { rows: shown, exiting: leaving ? { id: leaving.row.id, opacity } : undefined };
 }
 
 function OpeningBars() {
@@ -5379,7 +5482,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // header status, but don't dim and brighten the very first page.
   const [startedEmpty] = useState(EASES_ROWS && !props.draft && props.feed.length === 0);
   const [openingSync, setOpeningSync] = useState(EASES_ROWS && !props.draft);
-  const dimCachedRows = !openingSync && props.syncing === true;
+  const dimCachedRows = !EASES_ROWS && props.syncing === true;
   const listAppearanceData = {
     presentSends,
     plans,
@@ -5508,9 +5611,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     !!jumpToMessageId && (loadedListKey === feedThreadKey || (EASES_ROWS && settling));
   // Keep the first live snapshot and its measurements out of the streaming animation.
   const paused = !focused || !appActive || props.catchingUp === true;
-  const [resuming, setResuming] = useState(paused);
-  if (paused && !resuming) setResuming(true);
-  const live = !settling && !resuming;
+  // The native list keeps the reader's position. A JS scroll here can overtake a drag.
+  const [resuming, setResuming] = useState(paused && !EASES_ROWS);
+  if (paused && !resuming && !EASES_ROWS) setResuming(true);
+  const live = !settling && !paused && !resuming;
   if (openingSync && live && !props.catchingUp && !props.syncing && props.feed.length > 0) {
     setOpeningSync(false);
   }
@@ -5556,7 +5660,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     agentName === undefined
       ? null
       : { label: m(msg`Waiting for ${{ agent: agentName }}`), driver: agentDriver };
-  const presentedFeed = presentSends.present(
+  const incoming = presentSends.present(
     // A checkout that is still being set up rides on the row with the clock.
     props.worktreeSetup
       ? ungatedFeed
@@ -5567,6 +5671,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     props.latestRun?.status === "running" ? latestId : null,
     activeRunId === null ? latestId : null,
     agentWait,
+  );
+  const { rows: presentedFeed, exiting } = useStatusHandoff(
+    incoming,
+    EASES_ROWS && live && !presentSends.flying && !props.awaitingAnswer,
+    reduceMotion,
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Capture the visible boundary before a later submission can change the feed.
   useLayoutEffect(() => props.sends.committed(presentedFeed), [props.sends, presentedFeed]);
@@ -5579,6 +5688,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // From the send on, so the list's end does not move again when the run starts. The list also
   // hides its rows for a moment to take in a footer that appears later.
   const runShown =
+    exiting !== undefined ||
     unsettledTurnId !== null ||
     draining ||
     presentedFeed.at(-1)?.type === "thinking" ||
@@ -5586,9 +5696,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // Rows come and go under a prompt. With this they always fill the height of a one-line
   // answer, so the page moves only once the answer needs more.
   const { estimatedRowHeight: waitHeight, foldRowHeight } = workRowSizing;
+  // The actions add mt-1 and replace the reply's bottom margin (12 → 20 in Minimal).
+  const actionSpace = replyActionSize.button + (minimal ? 11.5 : 17.5);
   const answerSpace =
     waiting === null
-      ? replyActionSize.button + 17.5
+      ? actionSpace
       : Math.max(
           0,
           markdownStyles.assistant.nativeTextStyle.lineHeight * fontScale +
@@ -5662,14 +5774,23 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       failedRunIds,
     ],
   );
-  // Rows from the cache can be a long run behind. The live ones all come at once, so they fade in
-  // over the page instead of each finding its place.
-  const cached = EASES_ROWS && !reduceMotion && (openingSync || resuming || props.syncing === true);
-  const [replaced, setReplaced] = useState({ rows: cached ? props.feed : null, count: 0 });
-  if (replaced.rows !== (cached ? props.feed : null)) {
-    const fades = replaced.rows !== null && replaced.rows !== props.feed;
+  // One catch-up can deliver many live updates. Only the first replaces the saved page.
+  const cached = EASES_ROWS && !reduceMotion && (openingSync || paused || props.syncing === true);
+  const [replaced, setReplaced] = useState({ cached, rows: cached ? props.feed : null, count: 0 });
+  if (replaced.cached !== cached || (replaced.rows && replaced.rows !== props.feed)) {
+    const saved = replaced.rows?.at(-1);
+    const current = props.feed.at(-1);
+    const fades =
+      saved &&
+      current &&
+      (replaced.rows?.length !== props.feed.length ||
+        saved.id !== current.id ||
+        (saved.type === "message" &&
+          current.type === "message" &&
+          saved.message.text !== current.message.text));
     setReplaced({
-      rows: cached ? props.feed : null,
+      cached,
+      rows: cached && !fades ? props.feed : null,
       count: fades ? replaced.count + 1 : replaced.count,
     });
   }
@@ -5755,10 +5876,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const openingCache =
     startedEmpty &&
     openingSync &&
+    replaced.rows !== null &&
     !opensOnSentMessage &&
     props.followingEnd &&
     !presentSends.flying;
-  const pinOpeningRows = EASES_ROWS && (settling || openingCache) && !jumpToMessageId;
+  // The live page can beat the virtual list's onLoad. Once it replaces
+  // the saved one, subsequent tool rows belong to the live follow.
+  const placingInitialPage = settling && replaced.count === 0;
+  const pinOpeningRows = EASES_ROWS && (placingInitialPage || openingCache) && !jumpToMessageId;
   // A short answer clamps the target to the end. Keep the preceding rows
   // on that page too, even as the list corrects its initial index estimate.
   const openingWindow =
@@ -6380,6 +6505,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const listExtraData = {
     appearance: listAppearanceData,
+    exiting,
     openingIndex,
     expandedWorkRows,
     pendingFoldMessageId,
@@ -6848,6 +6974,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       index={info.index}
       layout={disclosureLayout}
       replacesViewport={replacesViewport}
+      exitOpacity={
+        exiting &&
+        (info.item.id === exiting.id ||
+          (info.item.type === "thinking" && info.data[info.index - 1]?.id === exiting.id))
+          ? exiting.opacity
+          : undefined
+      }
       // Messages waiting to send are this device's own, so they stay clear.
       dimmed={
         dimCachedRows &&
@@ -7035,7 +7168,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           ) : null}
           <ListEase
             cue={
-              !live || reduceMotion
+              placingInitialPage || reduceMotion || !appActive || !focused
                 ? null
                 : `${props.overlayCard ?? "none"}:${disclosureMoves}:${toggles}`
             }

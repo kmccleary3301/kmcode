@@ -2149,7 +2149,7 @@ export function commandHeadline(command: string): CommandHeadline {
 }
 
 export interface ScriptProgram {
-  /** The program, with the subcommand or host that says what it does: "git push", "ssh km-dev". */
+  /** The program, with the subcommand or host that says what it does: "git push", "ssh build-host". */
   readonly name: string;
   /** Deletes, stops, publishes or raises rights: worth a second look before it runs. */
   readonly careful: boolean;

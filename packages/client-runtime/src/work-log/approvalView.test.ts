@@ -16,7 +16,7 @@ describe("scriptPrograms", () => {
     expect(
       names(
         [
-          "H=km-dev-kyle; export GIT_OPTIONAL_LOCKS=0",
+          "H=build-host; export GIT_OPTIONAL_LOCKS=0",
           "cd ~/projects",
           "for w in one two; do",
           "  # uncommitted + every differing file",

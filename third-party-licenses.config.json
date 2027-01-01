@@ -832,6 +832,229 @@
           "copyrights": ["Copyright (c) Microsoft Corporation"]
         }
       ]
+    },
+    {
+      "name": "@trycua/cua-driver",
+      "license": "MIT",
+      "sourceUrl": "https://github.com/trycua/cua",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) Cua Contributors"]
+        }
+      ]
+    },
+    {
+      "name": "@trycua/cua-driver-darwin-arm64",
+      "license": "MIT AND MPL-2.0",
+      "sourceUrl": "https://github.com/trycua/cua",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) Cua Contributors"]
+        },
+        {
+          "licenseId": "MPL-2.0",
+          "preamble": [
+            "Includes cua_driver_node_runtime.node derived from uniffi-bindgen-react-native (MPL-2.0)."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "@trycua/cua-driver-darwin-x64",
+      "license": "MIT AND MPL-2.0",
+      "sourceUrl": "https://github.com/trycua/cua",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) Cua Contributors"]
+        },
+        {
+          "licenseId": "MPL-2.0",
+          "preamble": [
+            "Includes cua_driver_node_runtime.node derived from uniffi-bindgen-react-native (MPL-2.0)."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "@trycua/cua-driver-linux-arm64-gnu",
+      "license": "MIT AND MPL-2.0",
+      "sourceUrl": "https://github.com/trycua/cua",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) Cua Contributors"]
+        },
+        {
+          "licenseId": "MPL-2.0",
+          "preamble": [
+            "Includes cua_driver_node_runtime.node derived from uniffi-bindgen-react-native (MPL-2.0)."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "@trycua/cua-driver-linux-x64-gnu",
+      "license": "MIT AND MPL-2.0",
+      "sourceUrl": "https://github.com/trycua/cua",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) Cua Contributors"]
+        },
+        {
+          "licenseId": "MPL-2.0",
+          "preamble": [
+            "Includes cua_driver_node_runtime.node derived from uniffi-bindgen-react-native (MPL-2.0)."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "@trycua/cua-driver-win32-arm64-msvc",
+      "license": "MIT AND MPL-2.0",
+      "sourceUrl": "https://github.com/trycua/cua",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) Cua Contributors"]
+        },
+        {
+          "licenseId": "MPL-2.0",
+          "preamble": [
+            "Includes cua_driver_node_runtime.node derived from uniffi-bindgen-react-native (MPL-2.0)."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "@trycua/cua-driver-win32-x64-msvc",
+      "license": "MIT AND MPL-2.0",
+      "sourceUrl": "https://github.com/trycua/cua",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) Cua Contributors"]
+        },
+        {
+          "licenseId": "MPL-2.0",
+          "preamble": [
+            "Includes cua_driver_node_runtime.node derived from uniffi-bindgen-react-native (MPL-2.0)."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "@ubjs/core",
+      "license": "MPL-2.0",
+      "sourceUrl": "https://github.com/jhugman/uniffi-bindgen-react-native",
+      "generatedNotices": [
+        {
+          "licenseId": "MPL-2.0",
+          "copyrights": ["Copyright (c) James Hugman and uniffi-bindgen-react-native contributors"]
+        }
+      ]
+    },
+    {
+      "name": "@ubjs/node",
+      "license": "MPL-2.0",
+      "sourceUrl": "https://github.com/jhugman/uniffi-bindgen-react-native",
+      "generatedNotices": [
+        {
+          "licenseId": "MPL-2.0",
+          "copyrights": ["Copyright (c) James Hugman and uniffi-bindgen-react-native contributors"]
+        }
+      ]
+    },
+    {
+      "name": "@ubjs/node-darwin-arm64",
+      "license": "MPL-2.0",
+      "sourceUrl": "https://github.com/jhugman/uniffi-bindgen-react-native",
+      "generatedNotices": [
+        {
+          "licenseId": "MPL-2.0",
+          "copyrights": ["Copyright (c) James Hugman and uniffi-bindgen-react-native contributors"]
+        }
+      ]
+    },
+    {
+      "name": "@ubjs/node-darwin-x64",
+      "license": "MPL-2.0",
+      "sourceUrl": "https://github.com/jhugman/uniffi-bindgen-react-native",
+      "generatedNotices": [
+        {
+          "licenseId": "MPL-2.0",
+          "copyrights": ["Copyright (c) James Hugman and uniffi-bindgen-react-native contributors"]
+        }
+      ]
+    },
+    {
+      "name": "@ubjs/node-linux-arm64-gnu",
+      "license": "MPL-2.0",
+      "sourceUrl": "https://github.com/jhugman/uniffi-bindgen-react-native",
+      "generatedNotices": [
+        {
+          "licenseId": "MPL-2.0",
+          "copyrights": ["Copyright (c) James Hugman and uniffi-bindgen-react-native contributors"]
+        }
+      ]
+    },
+    {
+      "name": "@ubjs/node-linux-arm64-musl",
+      "license": "MPL-2.0",
+      "sourceUrl": "https://github.com/jhugman/uniffi-bindgen-react-native",
+      "generatedNotices": [
+        {
+          "licenseId": "MPL-2.0",
+          "copyrights": ["Copyright (c) James Hugman and uniffi-bindgen-react-native contributors"]
+        }
+      ]
+    },
+    {
+      "name": "@ubjs/node-linux-x64-gnu",
+      "license": "MPL-2.0",
+      "sourceUrl": "https://github.com/jhugman/uniffi-bindgen-react-native",
+      "generatedNotices": [
+        {
+          "licenseId": "MPL-2.0",
+          "copyrights": ["Copyright (c) James Hugman and uniffi-bindgen-react-native contributors"]
+        }
+      ]
+    },
+    {
+      "name": "@ubjs/node-linux-x64-musl",
+      "license": "MPL-2.0",
+      "sourceUrl": "https://github.com/jhugman/uniffi-bindgen-react-native",
+      "generatedNotices": [
+        {
+          "licenseId": "MPL-2.0",
+          "copyrights": ["Copyright (c) James Hugman and uniffi-bindgen-react-native contributors"]
+        }
+      ]
+    },
+    {
+      "name": "@ubjs/node-win32-arm64-msvc",
+      "license": "MPL-2.0",
+      "sourceUrl": "https://github.com/jhugman/uniffi-bindgen-react-native",
+      "generatedNotices": [
+        {
+          "licenseId": "MPL-2.0",
+          "copyrights": ["Copyright (c) James Hugman and uniffi-bindgen-react-native contributors"]
+        }
+      ]
+    },
+    {
+      "name": "@ubjs/node-win32-x64-msvc",
+      "license": "MPL-2.0",
+      "sourceUrl": "https://github.com/jhugman/uniffi-bindgen-react-native",
+      "generatedNotices": [
+        {
+          "licenseId": "MPL-2.0",
+          "copyrights": ["Copyright (c) James Hugman and uniffi-bindgen-react-native contributors"]
+        }
+      ]
     }
   ]
 }

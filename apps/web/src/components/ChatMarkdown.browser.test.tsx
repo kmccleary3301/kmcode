@@ -1714,6 +1714,67 @@ describe("ChatMarkdown copy of line breaks", () => {
   );
 });
 
+describe("ChatMarkdown spacing of a sent message", () => {
+  const sent = {
+    className: "user-message-markdown",
+    lineBreaks: true,
+    parseRawHtml: false,
+    extensions: { userMessage: true, leadingWhitespace: true },
+  } as const;
+  const draw = (text: string, props: Partial<Parameters<typeof ChatMarkdown>[0]>) =>
+    renderBase(
+      <div className="km-transcript" data-transcript-style="minimal" style={{ width: 560 }}>
+        <ChatMarkdown cwd="/tmp/project" text={text} {...props} />
+      </div>,
+    );
+  const places = (container: HTMLElement) => {
+    const root = container.querySelector(".chat-markdown")!.getBoundingClientRect();
+    return [
+      root.height,
+      ...[...container.querySelectorAll("p, li, blockquote")].flatMap((block) => {
+        const { left, top } = block.getBoundingClientRect();
+        return [left - root.left, top - root.top];
+      }),
+    ].map(Math.round);
+  };
+  const drawn = (container: HTMLElement) =>
+    vi.waitFor(() => expect(container.querySelector("[data-markdown-pending]")).toBeNull());
+
+  it.each([
+    ["paragraphs", "One.\n\nTwo."],
+    ["typed lines", "First typed line.\nSecond typed line.\nThird."],
+    ["a list", "Intro:\n\n- one\n- two\n  - nested\n- three\n\nAfter."],
+    ["a loose list", "Intro:\n\n1. one\n\n2. two\n\n3. three\n\nAfter."],
+    ["long numbers", "98. one\n99. two\n100. three\n\nAfter."],
+    ["tasks", "Intro:\n\n- [ ] one\n- [x] two\n\nAfter."],
+    ["a quote", "Intro:\n\n> quoted\n> twice\n\nAfter."],
+  ])("spaces %s like a reply, from the first draw on", async (name, text) => {
+    setup();
+    // Each side's own text, or the second would be drawn from the first's snapshot.
+    await using reply = await draw(`${text}\n\nReply ${name}.`, { lineBreaks: true });
+    await drawn(reply.container);
+    await using message = await draw(`${text}\n\nSent ${name}.`, sent);
+    expect(message.container.querySelector("[data-markdown-pending]")).not.toBeNull();
+    expect(places(message.container)).toEqual(places(reply.container));
+    await drawn(message.container);
+    expect(places(message.container)).toEqual(places(reply.container));
+  });
+
+  it.each(["- [ ] ", "2. [ ] "])("lines up the wrapped lines of a task: %s", async (marker) => {
+    setup();
+    await using message = await draw(`${marker}${"word ".repeat(60)}`, sent);
+    for (const settled of [false, true]) {
+      if (settled) await drawn(message.container);
+      const item = message.container.querySelector("li")!;
+      const range = document.createRange();
+      range.selectNodeContents([...item.childNodes].findLast((node) => node instanceof Text)!);
+      const lines = [...range.getClientRects()].filter((line) => line.width > 20);
+      expect(lines.length).toBeGreaterThan(1);
+      for (const line of lines) expect(line.left).toBeCloseTo(lines[0]!.left, 0);
+    }
+  });
+});
+
 it("reads a list item's word from its text, not from a formula's TeX beside it", async () => {
   settingsOverrides.mathRenderingEnabled = true;
   const markdown = "- alpha $x$ x";

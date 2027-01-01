@@ -131,10 +131,11 @@ type OrderedListGutterStyle = CSSProperties & {
   readonly "--list-gutter": string;
 };
 
-function orderedListGutterStyle(metadata: NodeViewMetadata): OrderedListGutterStyle | undefined {
-  const itemCount = metadata.itemCount ?? 0;
-  if (!metadata.ordered || itemCount < 1) return undefined;
-  const firstNumber = metadata.start ?? 1;
+/** Widens the gutter for numbers of two digits and up. */
+export function orderedListGutterStyle(
+  firstNumber: number,
+  itemCount: number,
+): OrderedListGutterStyle | undefined {
   const lastNumber = firstNumber + Math.max(itemCount - 1, 0);
   const markerWidth = Math.max(String(firstNumber).length, String(lastNumber).length);
   if (markerWidth <= 1) return undefined;
@@ -142,7 +143,9 @@ function orderedListGutterStyle(metadata: NodeViewMetadata): OrderedListGutterSt
 }
 
 export function orderedListPresentationProps(metadata: NodeViewMetadata): PresentationProps {
-  const style = orderedListGutterStyle(metadata);
+  const style = metadata.ordered
+    ? orderedListGutterStyle(metadata.start ?? 1, metadata.itemCount ?? 0)
+    : undefined;
   return style === undefined ? {} : { style };
 }
 

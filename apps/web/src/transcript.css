@@ -1033,6 +1033,12 @@
     margin-bottom: 1.25em;
     padding-left: 1.625em;
   }
+  /* Room for numbers of two digits and up, beside the item's own padding. */
+  .markdown-renderer ol,
+  .markdown-v2-output ol,
+  .prose ol {
+    padding-left: max(1.625em, calc(var(--list-gutter, 0px) - 0.375em));
+  }
   .markdown-renderer li,
   .markdown-v2-output li,
   .prose li {

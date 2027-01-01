@@ -19,6 +19,7 @@ import { createMarkdownRenderer } from "./chat/markdownRenderer";
 import { MarkdownCodeBlockFrame, MarkdownInlineCode } from "./markdown/MarkdownCode";
 import { MarkdownAnchor, nodeToPlainText } from "./markdown/MarkdownLinks";
 import { MarkdownImage } from "./markdown/MarkdownMedia";
+import { orderedListGutterStyle } from "./markdown/MarkdownSemantics";
 import { cn } from "../lib/utils";
 import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
 import {
@@ -71,6 +72,12 @@ const documentComponents: Partial<Components> = {
         isStandalone={node?.properties.dataStandalone === true}
       />
     );
+  },
+  ol: function DocumentOrderedList({ node, ...props }) {
+    const items = (node?.children ?? []).filter(
+      (child: RootContent) => child.type === "element" && child.tagName === "li",
+    );
+    return <ol {...props} style={orderedListGutterStyle(props.start ?? 1, items.length)} />;
   },
   table: function DocumentTable({ node: _node, ...props }) {
     return (

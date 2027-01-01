@@ -7,7 +7,12 @@ import * as NodeURL from "node:url";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { createDesktopCuaHost, type DesktopCuaHost } from "./DesktopCuaHost.ts";
+import {
+  createDesktopCuaHost,
+  type DesktopCuaDisclosureState,
+  type DesktopCuaGlobalShortcutAdapter,
+  type DesktopCuaHost,
+} from "./DesktopCuaHost.ts";
 import { startDesktopCuaProcess, type DesktopCuaProcess } from "./DesktopCuaProcess.ts";
 
 function isProcessAlive(pid: number): boolean {
@@ -29,14 +34,19 @@ import * as NodeFS from "node:fs";
 import {
   attachDesktopCuaWorkerIpc,
   createDesktopCuaWorkerRuntime,
+  parseCaptureFilterFromEnv,
 } from ${JSON.stringify(workerModuleUrl)};
 
 const shiftFlagPath = process.env.TEST_SHIFT_FLAG_PATH;
 const slowStartedPath = process.env.TEST_SLOW_STARTED_PATH;
 const slowAbortedPath = process.env.TEST_SLOW_ABORTED_PATH;
+const escStartedPath = process.env.TEST_ESC_STARTED_PATH;
+const escReleasePath = process.env.TEST_ESC_RELEASE_PATH;
 const permissionsMode = process.env.TEST_PERMISSIONS_MODE ?? "granted";
 const clickLog = [];
 const abortLog = [];
+const filteredWindowCalls = [];
+const pressedKeys = [];
 
 const makePermissionsPayload = () => {
   if (permissionsMode === "missing_mac") {
@@ -89,6 +99,10 @@ const fakeDriver = {
         structuredJson: JSON.stringify({
           pid: process.pid,
           electronRunAsNode: process.env.ELECTRON_RUN_AS_NODE ?? "",
+          excludePidsEnv: process.env.T3_CUA_EXCLUDE_PIDS ?? "",
+          excludeBundleIdsEnv: process.env.T3_CUA_EXCLUDE_BUNDLE_IDS ?? "",
+          filteredWindowCalls,
+          pressedKeys,
           clickLog,
           abortLog,
         }),
@@ -221,10 +235,10 @@ const fakeDriver = {
       appName: "Calculator",
       bundleId: "com.apple.calculator",
       windowTitle: "Calculator",
-      windowBounds: { x: 0, y: 0, width: 1280, height: 720 },
+      windowBounds: { x: 100, y: 50, width: 640, height: 360 },
       screenshotWidth: 1280,
       screenshotHeight: 720,
-      screenshotScale: 1,
+      screenshotScale: 2,
       treeMarkdown: shifted ? "button Digit 1" : "button Digit 2",
       elements: [
         {
@@ -235,6 +249,7 @@ const fakeDriver = {
           automationId: shifted ? "calc-digit-1" : "calc-digit-2",
           label: shifted ? "\\u200EDigit 1" : "\\u200EDigit 2",
           enabled: true,
+          frame: { x: 200, y: 150, width: 40, height: 30 },
         },
         {
           elementIndex: 19n,
@@ -244,9 +259,22 @@ const fakeDriver = {
           automationId: "calc-equals",
           label: "Equals",
           enabled: true,
+          frame: { x: 300, y: 200, width: 50, height: 30 },
         },
       ],
     };
+  },
+
+  async getWindowStateFiltered(input, filter) {
+    filteredWindowCalls.push({
+      pid: input.pid,
+      windowId: input.windowId.toString(),
+      includeScreenshot: input.includeScreenshot === true,
+      excludePids: filter.excludePids,
+      excludeBundleIds: filter.excludeBundleIds,
+      includeMenuBar: filter.includeMenuBar,
+    });
+    return this.getWindowState(input);
   },
 
   async getDesktopState() {
@@ -297,6 +325,22 @@ const fakeDriver = {
   },
 
   async pressKey(input) {
+    pressedKeys.push(String(input.key ?? ""));
+    if (
+      String(input.key ?? "").toLowerCase() === "escape" &&
+      escStartedPath &&
+      escReleasePath
+    ) {
+      NodeFS.writeFileSync(escStartedPath, "started");
+      await new Promise((resolve) => {
+        const timer = setInterval(() => {
+          if (NodeFS.existsSync(escReleasePath)) {
+            clearInterval(timer);
+            resolve();
+          }
+        }, 10);
+      });
+    }
     return { text: "pressed " + String(input.key ?? ""), action: { effect: "confirmed" } };
   },
 
@@ -308,7 +352,12 @@ const fakeDriver = {
   },
 };
 
-attachDesktopCuaWorkerIpc(createDesktopCuaWorkerRuntime({ driver: fakeDriver }));
+attachDesktopCuaWorkerIpc(
+  createDesktopCuaWorkerRuntime({
+    driver: fakeDriver,
+    captureFilter: parseCaptureFilterFromEnv(process.env),
+  }),
+);
 `;
 }
 
@@ -894,5 +943,224 @@ describe("DesktopCuaHost & DesktopCuaProcess", () => {
     expect(missingPreflight.status).toBe("unavailable");
     expect(missingPreflight.available).toBe(false);
     expect(missingPreflight.workerAlive).toBe(false);
+  });
+
+  it("propagates host PID + explicit excludePids/excludeBundleIds into worker env and uses getWindowStateFiltered on screenshots", async () => {
+    const host = trackHost(
+      createDesktopCuaHost({
+        workerPath: testWorkerPath,
+        platform: "darwin",
+        excludePids: [91234],
+        excludeBundleIds: ["com.kmcode.desktop", "com.kmcode.overlay"],
+      }),
+    );
+
+    const obs = await host.observeWindow(4001, 101n, { includeScreenshot: true });
+    expect(obs.status).toBe("delivered");
+
+    const health = await host.health();
+    expect(health.status).toBe("ready");
+    const envPids = String(health.structured?.["excludePidsEnv"] ?? "")
+      .split(",")
+      .filter((part) => part.length > 0)
+      .map((part) => Number(part));
+    expect(envPids).toContain(process.pid);
+    expect(envPids).toContain(91234);
+    expect(health.structured?.["excludeBundleIdsEnv"]).toBe(
+      "com.kmcode.desktop,com.kmcode.overlay",
+    );
+
+    const filteredCalls = health.structured?.["filteredWindowCalls"] as Array<{
+      readonly excludePids: ReadonlyArray<number>;
+      readonly excludeBundleIds: ReadonlyArray<string>;
+      readonly includeScreenshot: boolean;
+    }>;
+    expect(filteredCalls).toHaveLength(1);
+    expect(filteredCalls[0]?.includeScreenshot).toBe(true);
+    expect(filteredCalls[0]?.excludePids).toContain(process.pid);
+    expect(filteredCalls[0]?.excludePids).toContain(91234);
+    expect(filteredCalls[0]?.excludeBundleIds).toEqual([
+      "com.kmcode.desktop",
+      "com.kmcode.overlay",
+    ]);
+  });
+
+  it("emits lease-driven disclosure states, transforms pixel->logical cursor coords, registers Esc only during active leases, and suppresses agent-injected Esc self-trip", async () => {
+    const escStartedPath = NodePath.join(tempDir, "esc-started.flag");
+    const escReleasePath = NodePath.join(tempDir, "esc-release.flag");
+    NodeFS.rmSync(escStartedPath, { force: true });
+    NodeFS.rmSync(escReleasePath, { force: true });
+
+    let registeredCallback: (() => void) | undefined;
+    const shortcutEvents: Array<string> = [];
+    const globalShortcut: DesktopCuaGlobalShortcutAdapter = {
+      register: (accelerator, callback) => {
+        shortcutEvents.push(`register:${accelerator}`);
+        registeredCallback = callback;
+        return true;
+      },
+      unregister: (accelerator) => {
+        shortcutEvents.push(`unregister:${accelerator}`);
+        registeredCallback = undefined;
+      },
+    };
+
+    const host = trackHost(
+      createDesktopCuaHost({
+        workerPath: testWorkerPath,
+        platform: "darwin",
+        globalShortcut,
+        workerEnv: {
+          TEST_ESC_STARTED_PATH: escStartedPath,
+          TEST_ESC_RELEASE_PATH: escReleasePath,
+        },
+      }),
+    );
+
+    const observedStates: Array<DesktopCuaDisclosureState> = [];
+    const unsub = host.subscribeDisclosure((state) => observedStates.push(state));
+
+    // Idle before any lease: Esc MUST NOT be registered.
+    expect(host.getDisclosureState().phase).toBe("idle");
+    expect(host.getDisclosureState().active).toBe(false);
+    expect(shortcutEvents).toEqual([]);
+
+    // 1. observeWindow without screenshot -> reading_controls, registers Escape, caches target bounds & element frames.
+    const readingObs = await host.observeWindow(4001, 101n, { includeScreenshot: false });
+    expect(readingObs.status).toBe("delivered");
+    if (readingObs.status !== "delivered" || readingObs.data === undefined) {
+      throw new Error("Expected observation");
+    }
+    expect(host.getDisclosureState()).toMatchObject({
+      phase: "reading_controls",
+      active: true,
+      target: {
+        pid: 4001,
+        windowId: "101",
+        appName: "Calculator",
+        windowTitle: "Calculator",
+        bounds: { x: 100, y: 50, width: 640, height: 360 },
+      },
+    });
+    expect(shortcutEvents).toEqual(["register:Escape"]);
+
+    // 2. observeWindow with screenshot -> seeing.
+    const seeingObs = await host.observeWindow(4001, 101n, { includeScreenshot: true });
+    expect(seeingObs.status).toBe("delivered");
+    if (seeingObs.status !== "delivered" || seeingObs.data === undefined) {
+      throw new Error("Expected seeing observation");
+    }
+    expect(host.getDisclosureState().phase).toBe("seeing");
+
+    // 3. Coordinate click on 2x retina frame (origin 100,50; pixel 200,100 -> logical 200,100).
+    const coordClick = await host.click({
+      targetRef: seeingObs.data.targetRef,
+      point: { x: 200, y: 100 },
+    });
+    expect(coordClick.status).toBe("delivered");
+    expect(host.getDisclosureState().phase).toBe("acting");
+    expect(host.getDisclosureState().cursor).toMatchObject({
+      x: 200,
+      y: 100,
+      kind: "click",
+    });
+
+    // 4. Element click uses cached element frame center (x:200, y:150, w:40, h:30 -> 220, 165).
+    const digit2 = seeingObs.data.elements.find((el) => el.opaqueRef === "slot-18")!;
+    const elClick = await host.click({
+      targetRef: {
+        ...seeingObs.data.targetRef,
+        opaqueRef: digit2.opaqueRef,
+        fingerprint: digit2.fingerprint,
+      },
+    });
+    expect(elClick.status).toBe("delivered");
+    expect(host.getDisclosureState().cursor).toMatchObject({
+      x: 220,
+      y: 165,
+      kind: "click",
+    });
+
+    // 5. Agent-injected Escape temporarily unregisters global Escape and MUST NOT self-trip human takeover!
+    const genBeforeAgentEsc = host.getControlGeneration();
+    const staleEscCallback = registeredCallback;
+    const escCall = host.pressKey(seeingObs.data.targetRef, "Escape");
+    await expect.poll(() => NodeFS.existsSync(escStartedPath)).toBe(true);
+
+    // While agent Escape is in flight, global Escape MUST be unregistered, and even a late queued callback MUST be ignored.
+    expect(registeredCallback).toBeUndefined();
+    expect(shortcutEvents).toEqual(["register:Escape", "unregister:Escape"]);
+    staleEscCallback?.();
+    expect(host.pausedForHumanTakeover).toBe(false);
+    expect(host.getControlGeneration()).toBe(genBeforeAgentEsc);
+
+    NodeFS.writeFileSync(escReleasePath, "go", "utf8");
+    const escOutcome = await escCall;
+    expect(escOutcome.status).toBe("delivered");
+    expect(host.pausedForHumanTakeover).toBe(false);
+    expect(host.getControlGeneration()).toBe(genBeforeAgentEsc);
+    // Global Escape is re-registered cleanly after agent Escape completes!
+    expect(registeredCallback).toBeTypeOf("function");
+    expect(shortcutEvents).toEqual(["register:Escape", "unregister:Escape", "register:Escape"]);
+
+    // Also verify lowercase "esc" alias suppresses self-trip cleanly.
+    const shortEscOutcome = await host.pressKey(seeingObs.data.targetRef, "esc");
+    expect(shortEscOutcome.status).toBe("delivered");
+    expect(host.pausedForHumanTakeover).toBe(false);
+    expect(host.getControlGeneration()).toBe(genBeforeAgentEsc);
+    expect(registeredCallback).toBeTypeOf("function");
+
+    // 6. Physical human Escape triggers operator_escape takeover and immediately unregisters Escape!
+    registeredCallback?.();
+    expect(host.pausedForHumanTakeover).toBe(true);
+    expect(host.getControlGeneration()).toBe(genBeforeAgentEsc + 1);
+    expect(host.getDisclosureState()).toMatchObject({
+      phase: "paused_human",
+      active: false,
+      lastReason: "operator_escape",
+    });
+    expect(host.getDisclosureState().cursor).toBeUndefined();
+    expect(registeredCallback).toBeUndefined();
+    expect(shortcutEvents).toEqual([
+      "register:Escape",
+      "unregister:Escape",
+      "register:Escape",
+      "unregister:Escape",
+      "register:Escape",
+      "unregister:Escape",
+    ]);
+
+    // 7. Resume -> idle, new lease -> active (re-registers Esc), setSensitiveLock -> paused_sensitive (unregisters Esc), clear -> idle.
+    await host.resumeAfterHumanTakeover();
+    expect(host.getDisclosureState().phase).toBe("idle");
+    expect(registeredCallback).toBeUndefined();
+
+    await host.observeWindow(4001, 101n);
+    expect(registeredCallback).toBeTypeOf("function");
+
+    await host.setSensitiveLock("secret_input");
+    expect(host.getDisclosureState().phase).toBe("paused_sensitive");
+    expect(host.getDisclosureState().sensitiveReasons).toEqual(["secret_input"]);
+    expect(registeredCallback).toBeUndefined();
+
+    await host.clearSensitiveLock("secret_input");
+    expect(host.getDisclosureState().phase).toBe("idle");
+
+    // 8. endLease transitions to stopped, clears target & cursor, and unregisters Esc.
+    await host.observeWindow(4001, 101n);
+    expect(registeredCallback).toBeTypeOf("function");
+
+    const ended = host.endLease("turn_finished");
+    expect(ended).toMatchObject({
+      phase: "stopped",
+      active: false,
+      lastReason: "turn_finished",
+    });
+    expect(ended.target).toBeUndefined();
+    expect(ended.cursor).toBeUndefined();
+    expect(registeredCallback).toBeUndefined();
+    expect(observedStates.length).toBeGreaterThan(0);
+
+    unsub();
   });
 });

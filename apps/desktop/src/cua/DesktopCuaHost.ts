@@ -6,8 +6,10 @@ import * as NodePath from "node:path";
 
 import {
   refusedOutcome,
+  transformCoordinatePoint,
   unknownOutcome,
   type CuaActionOutcome,
+  type CuaCoordinateSpace,
   type CuaCoordinateUnit,
   type CuaPoint,
   type CuaTargetRef,
@@ -17,6 +19,7 @@ import type {
   CuaDriverActionResult,
   CuaDriverAppInfo,
   CuaDriverToolResult,
+  CuaDriverWindowBounds,
 } from "@kmcode/cua-core/desktop";
 
 import {
@@ -119,6 +122,53 @@ export interface HumanTakeoverResumeReceipt {
   readonly paused: false;
 }
 
+export type DesktopCuaDisclosurePhase =
+  | "idle"
+  | "reading_controls"
+  | "seeing"
+  | "acting"
+  | "paused_human"
+  | "paused_sensitive"
+  | "stopped";
+
+export interface DesktopCuaDisclosureTarget {
+  readonly pid: number;
+  readonly windowId: string;
+  readonly appName?: string | undefined;
+  readonly windowTitle?: string | undefined;
+  readonly bounds?:
+    | {
+        readonly x: number;
+        readonly y: number;
+        readonly width: number;
+        readonly height: number;
+      }
+    | undefined;
+}
+
+export interface DesktopCuaCursorEvent {
+  readonly x: number;
+  readonly y: number;
+  readonly kind: "move" | "click" | "type" | "key" | "menu";
+  readonly timestampMs: number;
+}
+
+export interface DesktopCuaDisclosureState {
+  readonly phase: DesktopCuaDisclosurePhase;
+  readonly active: boolean;
+  readonly target?: DesktopCuaDisclosureTarget | undefined;
+  readonly cursor?: DesktopCuaCursorEvent | undefined;
+  readonly controlGeneration: number;
+  readonly sensitiveReasons: ReadonlyArray<string>;
+  readonly lastReason?: string | undefined;
+  readonly updatedAtMs: number;
+}
+
+export interface DesktopCuaGlobalShortcutAdapter {
+  readonly register: (accelerator: string, callback: () => void) => boolean;
+  readonly unregister: (accelerator: string) => void;
+}
+
 export interface DesktopCuaHostOptions {
   readonly workerPath?: string | undefined;
   readonly platform?: NodeJS.Platform | undefined;
@@ -127,6 +177,10 @@ export interface DesktopCuaHostOptions {
   readonly disposeGraceMs?: number | undefined;
   readonly killTimeoutMs?: number | undefined;
   readonly workerEnv?: Readonly<Record<string, string | undefined>> | undefined;
+  readonly excludePids?: ReadonlyArray<number> | undefined;
+  readonly excludeBundleIds?: ReadonlyArray<string> | undefined;
+  readonly globalShortcut?: DesktopCuaGlobalShortcutAdapter | undefined;
+  readonly now?: (() => number) | undefined;
   readonly probeHostPermissions?: (() => Partial<DesktopCuaPermissionsSnapshot>) | undefined;
   readonly registerQuitHook?: ((cleanup: () => void) => (() => void) | void) | undefined;
 }
@@ -137,6 +191,11 @@ export interface DesktopCuaHost {
   readonly disposed: boolean;
   readonly pausedForHumanTakeover: boolean;
   readonly getControlGeneration: () => number;
+  readonly getDisclosureState: () => DesktopCuaDisclosureState;
+  readonly subscribeDisclosure: (
+    listener: (state: DesktopCuaDisclosureState) => void,
+  ) => () => void;
+  readonly endLease: (reason?: string) => DesktopCuaDisclosureState;
   readonly preflight: (options?: DesktopCuaCallOptions) => Promise<DesktopCuaPreflightResult>;
   readonly health: (options?: DesktopCuaCallOptions) => Promise<DesktopCuaHealthResult>;
   readonly listApps: (
@@ -238,9 +297,100 @@ function computeMissingPermissions(
   return missing;
 }
 
+const CUA_EXCLUDE_PIDS_ENV = "T3_CUA_EXCLUDE_PIDS";
+const CUA_EXCLUDE_BUNDLE_IDS_ENV = "T3_CUA_EXCLUDE_BUNDLE_IDS";
+const ESCAPE_ACCELERATOR = "Escape";
+
+function isActiveControlPhase(phase: DesktopCuaDisclosurePhase): boolean {
+  return phase === "reading_controls" || phase === "seeing" || phase === "acting";
+}
+
+function isEscapeKey(key: string): boolean {
+  const normalized = key.trim().toLowerCase();
+  return normalized === "escape" || normalized === "esc";
+}
+
+function parsePositivePidsCsv(raw: string | undefined): Array<number> {
+  if (typeof raw !== "string" || raw.trim().length === 0) return [];
+  const parsed: Array<number> = [];
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+    if (!/^\d+$/u.test(trimmed)) continue;
+    const pid = Number.parseInt(trimmed, 10);
+    if (Number.isSafeInteger(pid) && pid > 0) parsed.push(pid);
+  }
+  return parsed;
+}
+
+function parseNonEmptyStringsCsv(raw: string | undefined): Array<string> {
+  if (typeof raw !== "string" || raw.trim().length === 0) return [];
+  return raw
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+}
+
+function buildWorkerEnvWithCaptureFilter(
+  options: DesktopCuaHostOptions | undefined,
+): Record<string, string | undefined> {
+  const baseEnv: Record<string, string | undefined> = { ...options?.workerEnv };
+
+  const excludePids = new Set<number>([
+    ...parsePositivePidsCsv(baseEnv[CUA_EXCLUDE_PIDS_ENV]),
+    ...(Number.isSafeInteger(process.pid) && process.pid > 0 ? [process.pid] : []),
+    ...(options?.excludePids ?? []).filter(
+      (pid) => typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0,
+    ),
+  ]);
+  if (excludePids.size > 0) {
+    baseEnv[CUA_EXCLUDE_PIDS_ENV] = [...excludePids].join(",");
+  }
+
+  const excludeBundleIds = new Set<string>([
+    ...parseNonEmptyStringsCsv(baseEnv[CUA_EXCLUDE_BUNDLE_IDS_ENV]),
+    ...(options?.excludeBundleIds ?? []).map((id) => id.trim()).filter((id) => id.length > 0),
+  ]);
+  if (excludeBundleIds.size > 0) {
+    baseEnv[CUA_EXCLUDE_BUNDLE_IDS_ENV] = [...excludeBundleIds].join(",");
+  }
+
+  return baseEnv;
+}
+
+interface TrackedTargetDisclosureMeta {
+  readonly target: DesktopCuaDisclosureTarget;
+  readonly coordinateSpace?: CuaCoordinateSpace | undefined;
+  readonly elementFrames: ReadonlyMap<string, CuaDriverWindowBounds>;
+}
+
+function extractTargetBounds(
+  coordinateSpace: CuaCoordinateSpace | undefined,
+): DesktopCuaDisclosureTarget["bounds"] {
+  if (
+    coordinateSpace === undefined ||
+    !Number.isFinite(coordinateSpace.logicalOriginX) ||
+    !Number.isFinite(coordinateSpace.logicalOriginY) ||
+    !Number.isFinite(coordinateSpace.logicalWidth) ||
+    !Number.isFinite(coordinateSpace.logicalHeight) ||
+    coordinateSpace.logicalWidth <= 0 ||
+    coordinateSpace.logicalHeight <= 0
+  ) {
+    return undefined;
+  }
+  return {
+    x: coordinateSpace.logicalOriginX,
+    y: coordinateSpace.logicalOriginY,
+    width: coordinateSpace.logicalWidth,
+    height: coordinateSpace.logicalHeight,
+  };
+}
+
 export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCuaHost {
   const workerPath = options?.workerPath ?? resolveDefaultWorkerPath();
   const platform = options?.platform ?? resolveDefaultPlatform();
+  // oxlint-disable-next-line effecttsgo/global-date -- Runs outside Effect; callers can inject options.now.
+  const now = options?.now ?? (() => Date.now());
+  const globalShortcut = options?.globalShortcut;
 
   let activeProcess: DesktopCuaProcess | undefined;
   let unsubscribeExit: (() => void) | undefined;
@@ -251,11 +401,193 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
   const sensitiveReasons = new Set<string>();
   const inFlightOps = new Set<TrackedInFlightOp>();
 
+  let disclosurePhase: DesktopCuaDisclosurePhase = "idle";
+  let disclosureTarget: DesktopCuaDisclosureTarget | undefined;
+  let disclosureCursor: DesktopCuaCursorEvent | undefined;
+  let disclosureLastReason: string | undefined;
+  let disclosureUpdatedAtMs = now();
+  const disclosureListeners = new Set<(state: DesktopCuaDisclosureState) => void>();
+  const trackedTargets = new Map<string, TrackedTargetDisclosureMeta>();
+
+  let escapeShortcutRegistered = false;
+  let agentEscapeInFlight = 0;
+
+  const buildDisclosureState = (): DesktopCuaDisclosureState => ({
+    phase: disclosurePhase,
+    active: isActiveControlPhase(disclosurePhase),
+    ...(disclosureTarget !== undefined ? { target: disclosureTarget } : {}),
+    ...(disclosureCursor !== undefined ? { cursor: disclosureCursor } : {}),
+    controlGeneration,
+    sensitiveReasons: [...sensitiveReasons],
+    ...(disclosureLastReason !== undefined ? { lastReason: disclosureLastReason } : {}),
+    updatedAtMs: disclosureUpdatedAtMs,
+  });
+
+  const shouldRegisterEscapeShortcut = (): boolean =>
+    !disposed &&
+    !pausedForHumanTakeover &&
+    sensitiveReasons.size === 0 &&
+    agentEscapeInFlight === 0 &&
+    isActiveControlPhase(disclosurePhase);
+
+  const syncEscapeShortcut = () => {
+    if (globalShortcut === undefined) return;
+    const wantRegistered = shouldRegisterEscapeShortcut();
+    if (wantRegistered && !escapeShortcutRegistered) {
+      try {
+        escapeShortcutRegistered = globalShortcut.register(ESCAPE_ACCELERATOR, onGlobalEscape);
+      } catch {
+        escapeShortcutRegistered = false;
+      }
+    } else if (!wantRegistered && escapeShortcutRegistered) {
+      escapeShortcutRegistered = false;
+      try {
+        globalShortcut.unregister(ESCAPE_ACCELERATOR);
+      } catch {
+        // Best-effort unregister during teardown/pause.
+      }
+    }
+  };
+
+  const emitDisclosure = (): DesktopCuaDisclosureState => {
+    syncEscapeShortcut();
+    const snapshot = buildDisclosureState();
+    for (const listener of Array.from(disclosureListeners)) {
+      try {
+        listener(snapshot);
+      } catch {
+        // Isolate subscriber errors so disclosure teardown & shortcut sync never break.
+      }
+    }
+    return snapshot;
+  };
+
+  const updateDisclosure = (patch: {
+    readonly phase?: DesktopCuaDisclosurePhase | undefined;
+    readonly target?: DesktopCuaDisclosureTarget | undefined;
+    readonly setTarget?: boolean | undefined;
+    readonly cursor?: DesktopCuaCursorEvent | undefined;
+    readonly setCursor?: boolean | undefined;
+    readonly lastReason?: string | undefined;
+    readonly setLastReason?: boolean | undefined;
+  }): DesktopCuaDisclosureState => {
+    if (patch.phase !== undefined) disclosurePhase = patch.phase;
+    if (patch.setTarget === true) disclosureTarget = patch.target;
+    if (patch.setCursor === true) disclosureCursor = patch.cursor;
+    if (patch.setLastReason === true) disclosureLastReason = patch.lastReason;
+    disclosureUpdatedAtMs = now();
+    return emitDisclosure();
+  };
+
+  const resolveCursorForTarget = (
+    targetRef: CuaTargetRef,
+    kind: DesktopCuaCursorEvent["kind"],
+    pointOptions?: {
+      readonly point?: CuaPoint | undefined;
+      readonly unit?: CuaCoordinateUnit | undefined;
+    },
+  ): DesktopCuaCursorEvent | undefined => {
+    const tracked = trackedTargets.get(targetRef.targetId);
+    if (pointOptions?.point !== undefined) {
+      const point = pointOptions.point;
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return undefined;
+      const space = tracked?.coordinateSpace;
+      const unit = pointOptions.unit ?? space?.unit ?? "pixel";
+      if (unit === "logical") {
+        return { x: point.x, y: point.y, kind, timestampMs: now() };
+      }
+      if (space !== undefined) {
+        const transformed = transformCoordinatePoint(space, point, "pixel", "logical");
+        if (!transformed.ok) return undefined;
+        return {
+          x: transformed.point.x,
+          y: transformed.point.y,
+          kind,
+          timestampMs: now(),
+        };
+      }
+      return { x: point.x, y: point.y, kind, timestampMs: now() };
+    }
+
+    if (targetRef.opaqueRef !== undefined && tracked !== undefined) {
+      const frame = tracked.elementFrames.get(targetRef.opaqueRef);
+      if (
+        frame !== undefined &&
+        Number.isFinite(frame.x) &&
+        Number.isFinite(frame.y) &&
+        Number.isFinite(frame.width) &&
+        Number.isFinite(frame.height)
+      ) {
+        return {
+          x: frame.x + frame.width / 2,
+          y: frame.y + frame.height / 2,
+          kind,
+          timestampMs: now(),
+        };
+      }
+    }
+
+    return undefined;
+  };
+
   const localEgressState = (): EgressStateSnapshot => ({
     sensitiveReasons: [...sensitiveReasons],
     secretTainted: false,
     recordingSuppressed: sensitiveReasons.size > 0,
   });
+
+  const interruptForHumanTakeover: DesktopCuaHost["interruptForHumanTakeover"] = (
+    interruptOptions,
+  ) => {
+    const reason = interruptOptions?.reason ?? "human_takeover";
+    controlGeneration += 1;
+    pausedForHumanTakeover = true;
+    if (interruptOptions?.sensitive === true) {
+      sensitiveReasons.add("human_takeover");
+    }
+
+    let cancelledRequests = 0;
+    for (const op of Array.from(inFlightOps)) {
+      op.interruptedByTakeover = true;
+      op.takeoverReason = reason;
+      op.process.cancel(op.requestId, reason);
+      cancelledRequests += 1;
+    }
+
+    updateDisclosure({
+      phase: sensitiveReasons.size > 0 ? "paused_sensitive" : "paused_human",
+      cursor: undefined,
+      setCursor: true,
+      lastReason: reason,
+      setLastReason: true,
+    });
+
+    if (
+      interruptOptions?.sensitive === true &&
+      activeProcess !== undefined &&
+      activeProcess.alive
+    ) {
+      void activeProcess.request(
+        "setSensitiveLock",
+        { reason: "human_takeover", bumpControlGeneration: false },
+        { controlGeneration },
+      );
+    }
+
+    return {
+      controlGeneration,
+      paused: true,
+      cancelledRequests,
+      reason,
+    };
+  };
+
+  const onGlobalEscape = () => {
+    if (agentEscapeInFlight > 0) return;
+    if (disposed || pausedForHumanTakeover) return;
+    if (!isActiveControlPhase(disclosurePhase)) return;
+    interruptForHumanTakeover({ reason: "operator_escape" });
+  };
 
   const detachActiveProcess = (proc: DesktopCuaProcess) => {
     if (activeProcess !== proc) return;
@@ -278,7 +610,7 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
       requestTimeoutMs: options?.requestTimeoutMs,
       disposeGraceMs: options?.disposeGraceMs,
       killTimeoutMs: options?.killTimeoutMs,
-      env: options?.workerEnv,
+      env: buildWorkerEnvWithCaptureFilter(options),
     });
 
     if (!spawned.alive) {
@@ -337,6 +669,11 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
     targetRef: CuaTargetRef,
     params: DesktopCuaParamsMap[M],
     callOptions?: DesktopCuaCallOptions,
+    disclosureMeta?: {
+      readonly cursorKind: DesktopCuaCursorEvent["kind"];
+      readonly point?: CuaPoint | undefined;
+      readonly unit?: CuaCoordinateUnit | undefined;
+    },
   ): Promise<DesktopCuaResultMap[M]> => {
     if (disposed) {
       return refusedOutcome("disconnected", "Desktop CUA host has been disposed");
@@ -367,6 +704,21 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
     const proc = ensureProcess();
     if (proc === undefined) {
       return refusedOutcome("disconnected", "Desktop CUA worker is unavailable");
+    }
+
+    if (disclosureMeta !== undefined && sensitiveReasons.size === 0) {
+      const trackedTarget = trackedTargets.get(targetRef.targetId)?.target;
+      const resolvedCursor = resolveCursorForTarget(targetRef, disclosureMeta.cursorKind, {
+        point: disclosureMeta.point,
+        unit: disclosureMeta.unit,
+      });
+      updateDisclosure({
+        phase: "acting",
+        ...(trackedTarget !== undefined ? { target: trackedTarget, setTarget: true } : {}),
+        ...(resolvedCursor !== undefined ? { cursor: resolvedCursor, setCursor: true } : {}),
+        lastReason: undefined,
+        setLastReason: true,
+      });
     }
 
     const { op, response } = await runWorkerCall(proc, method, params, {
@@ -507,6 +859,16 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
     unregisterQuitHook?.();
     unregisterQuitHook = undefined;
 
+    updateDisclosure({
+      phase: "stopped",
+      target: undefined,
+      setTarget: true,
+      cursor: undefined,
+      setCursor: true,
+      lastReason: "disposed",
+      setLastReason: true,
+    });
+
     const proc = activeProcess;
     if (proc !== undefined) {
       detachActiveProcess(proc);
@@ -539,6 +901,23 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
       return pausedForHumanTakeover;
     },
     getControlGeneration: () => controlGeneration,
+    getDisclosureState: () => buildDisclosureState(),
+    subscribeDisclosure: (listener) => {
+      disclosureListeners.add(listener);
+      return () => {
+        disclosureListeners.delete(listener);
+      };
+    },
+    endLease: (reason) =>
+      updateDisclosure({
+        phase: "stopped",
+        target: undefined,
+        setTarget: true,
+        cursor: undefined,
+        setCursor: true,
+        lastReason: reason ?? "lease_ended",
+        setLastReason: true,
+      }),
 
     preflight: async (callOptions) => {
       const hostProbe = options?.probeHostPermissions?.();
@@ -717,12 +1096,39 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
         callOptions,
       ),
 
-    observeWindow: (pid, windowId, callOptions) =>
-      runRead(
+    observeWindow: async (pid, windowId, callOptions) => {
+      const normalizedWindowId = normalizeWindowId(windowId);
+      const targetKey = `window:${pid}:${normalizedWindowId}`;
+      const canDisclose = !disposed && sensitiveReasons.size === 0 && !callOptions?.signal?.aborted;
+      const startGeneration = controlGeneration;
+      const prevPhase = disclosurePhase;
+      const prevTarget = disclosureTarget;
+      const nextPhase: DesktopCuaDisclosurePhase =
+        callOptions?.includeScreenshot === true ? "seeing" : "reading_controls";
+
+      if (canDisclose && !pausedForHumanTakeover) {
+        const cachedTarget = trackedTargets.get(targetKey)?.target;
+        const sameTarget =
+          prevTarget !== undefined &&
+          prevTarget.pid === pid &&
+          prevTarget.windowId === normalizedWindowId;
+        const provisionalTarget: DesktopCuaDisclosureTarget =
+          cachedTarget ?? (sameTarget ? prevTarget : { pid, windowId: normalizedWindowId });
+        updateDisclosure({
+          phase: nextPhase,
+          target: provisionalTarget,
+          setTarget: true,
+          ...(sameTarget ? {} : { cursor: undefined, setCursor: true }),
+          lastReason: undefined,
+          setLastReason: true,
+        });
+      }
+
+      const outcome = await runRead(
         "observeWindow",
         {
           pid,
-          windowId: normalizeWindowId(windowId),
+          windowId: normalizedWindowId,
           ...(callOptions?.includeAccessibilityTree !== undefined
             ? { includeAccessibilityTree: callOptions.includeAccessibilityTree }
             : {}),
@@ -731,7 +1137,63 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
             : {}),
         },
         callOptions,
-      ),
+      );
+
+      if (
+        disposed ||
+        pausedForHumanTakeover ||
+        sensitiveReasons.size > 0 ||
+        controlGeneration !== startGeneration
+      ) {
+        return outcome;
+      }
+
+      if (outcome.status === "delivered" && outcome.data !== undefined) {
+        const obs = outcome.data;
+        const bounds = extractTargetBounds(obs.coordinateSpace);
+        const elementFrames = new Map<string, CuaDriverWindowBounds>();
+        for (const el of obs.elements) {
+          if (el.frame !== undefined) {
+            elementFrames.set(el.opaqueRef, el.frame);
+          }
+        }
+        const enrichedTarget: DesktopCuaDisclosureTarget = {
+          pid: obs.pid,
+          windowId: obs.windowId,
+          ...(obs.appName !== undefined ? { appName: obs.appName } : {}),
+          ...(obs.windowTitle !== undefined ? { windowTitle: obs.windowTitle } : {}),
+          ...(bounds !== undefined ? { bounds } : {}),
+        };
+        trackedTargets.set(obs.targetRef.targetId, {
+          target: enrichedTarget,
+          coordinateSpace: obs.coordinateSpace,
+          elementFrames,
+        });
+        updateDisclosure({
+          phase: nextPhase,
+          target: enrichedTarget,
+          setTarget: true,
+        });
+      } else if (canDisclose) {
+        if (prevTarget !== undefined && isActiveControlPhase(prevPhase)) {
+          updateDisclosure({
+            phase: prevPhase,
+            target: prevTarget,
+            setTarget: true,
+          });
+        } else {
+          updateDisclosure({
+            phase: "idle",
+            target: undefined,
+            setTarget: true,
+            cursor: undefined,
+            setCursor: true,
+          });
+        }
+      }
+
+      return outcome;
+    },
 
     click: (input, callOptions) => {
       const params: DesktopCuaClickParams =
@@ -755,7 +1217,10 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
                 ? { verifyLiveState: input.verifyLiveState }
                 : {}),
             };
-      return runMutation("click", input.targetRef, params, callOptions);
+      return runMutation("click", input.targetRef, params, callOptions, {
+        cursorKind: "click",
+        ...(input.point !== undefined ? { point: input.point, unit: input.unit } : {}),
+      });
     },
 
     typeText: (targetRef, text, callOptions) =>
@@ -770,21 +1235,31 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
           ...(callOptions?.isSecret !== undefined ? { isSecret: callOptions.isSecret } : {}),
         },
         callOptions,
+        { cursorKind: "type" },
       ),
 
-    pressKey: (targetRef, key, callOptions) =>
-      runMutation(
-        "pressKey",
+    pressKey: async (targetRef, key, callOptions) => {
+      const params: DesktopCuaParamsMap["pressKey"] = {
         targetRef,
-        {
-          targetRef,
-          key,
-          ...(callOptions?.modifiers !== undefined ? { modifiers: callOptions.modifiers } : {}),
-          expectedControlGeneration: targetRef.controlGeneration,
-          expectedObservationRevision: targetRef.observationRevision,
-        },
-        callOptions,
-      ),
+        key,
+        ...(callOptions?.modifiers !== undefined ? { modifiers: callOptions.modifiers } : {}),
+        expectedControlGeneration: targetRef.controlGeneration,
+        expectedObservationRevision: targetRef.observationRevision,
+      };
+      const dispatch = () =>
+        runMutation("pressKey", targetRef, params, callOptions, { cursorKind: "key" });
+      if (!isEscapeKey(key)) {
+        return dispatch();
+      }
+      agentEscapeInFlight += 1;
+      syncEscapeShortcut();
+      try {
+        return await dispatch();
+      } finally {
+        agentEscapeInFlight = Math.max(0, agentEscapeInFlight - 1);
+        syncEscapeShortcut();
+      }
+    },
 
     invokeMenu: (targetRef, path, callOptions) =>
       runMutation(
@@ -800,11 +1275,19 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
             : {}),
         },
         callOptions,
+        { cursorKind: "menu" },
       ),
 
     setSensitiveLock: async (reason = "sensitive_interval") => {
       const normalized = reason.trim() || "sensitive_interval";
       sensitiveReasons.add(normalized);
+      updateDisclosure({
+        phase: "paused_sensitive",
+        cursor: undefined,
+        setCursor: true,
+        lastReason: normalized,
+        setLastReason: true,
+      });
       if (activeProcess !== undefined && activeProcess.alive) {
         const res = await activeProcess.request(
           "setSensitiveLock",
@@ -826,56 +1309,48 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
       } else {
         sensitiveReasons.delete(reason.trim() || "sensitive_interval");
       }
+      let result: DesktopCuaSensitiveLockResult = {
+        locked: sensitiveReasons.size > 0,
+        controlGeneration,
+        egressState: localEgressState(),
+      };
       if (activeProcess !== undefined && activeProcess.alive) {
         const res = await activeProcess.request(
           "clearSensitiveLock",
           reason !== undefined ? { reason } : {},
           { controlGeneration },
         );
-        if (res.ok) return res.result;
+        if (res.ok) result = res.result;
       }
-      return {
-        locked: sensitiveReasons.size > 0,
-        controlGeneration,
-        egressState: localEgressState(),
-      };
+      if (!disposed) {
+        if (sensitiveReasons.size > 0) {
+          updateDisclosure({
+            phase: "paused_sensitive",
+            cursor: undefined,
+            setCursor: true,
+          });
+        } else if (pausedForHumanTakeover) {
+          updateDisclosure({
+            phase: "paused_human",
+            cursor: undefined,
+            setCursor: true,
+          });
+        } else {
+          updateDisclosure({
+            phase: "idle",
+            target: undefined,
+            setTarget: true,
+            cursor: undefined,
+            setCursor: true,
+            lastReason: undefined,
+            setLastReason: true,
+          });
+        }
+      }
+      return result;
     },
 
-    interruptForHumanTakeover: (interruptOptions) => {
-      const reason = interruptOptions?.reason ?? "human_takeover";
-      controlGeneration += 1;
-      pausedForHumanTakeover = true;
-      if (interruptOptions?.sensitive === true) {
-        sensitiveReasons.add("human_takeover");
-      }
-
-      let cancelledRequests = 0;
-      for (const op of Array.from(inFlightOps)) {
-        op.interruptedByTakeover = true;
-        op.takeoverReason = reason;
-        op.process.cancel(op.requestId, reason);
-        cancelledRequests += 1;
-      }
-
-      if (
-        interruptOptions?.sensitive === true &&
-        activeProcess !== undefined &&
-        activeProcess.alive
-      ) {
-        void activeProcess.request(
-          "setSensitiveLock",
-          { reason: "human_takeover", bumpControlGeneration: false },
-          { controlGeneration },
-        );
-      }
-
-      return {
-        controlGeneration,
-        paused: true,
-        cancelledRequests,
-        reason,
-      };
-    },
+    interruptForHumanTakeover,
 
     resumeAfterHumanTakeover: async () => {
       pausedForHumanTakeover = false;
@@ -887,6 +1362,25 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
           { reason: "human_takeover", bumpControlGeneration: false },
           { controlGeneration },
         );
+      }
+      if (!disposed) {
+        if (sensitiveReasons.size > 0) {
+          updateDisclosure({
+            phase: "paused_sensitive",
+            cursor: undefined,
+            setCursor: true,
+          });
+        } else {
+          updateDisclosure({
+            phase: "idle",
+            target: undefined,
+            setTarget: true,
+            cursor: undefined,
+            setCursor: true,
+            lastReason: undefined,
+            setLastReason: true,
+          });
+        }
       }
       return {
         controlGeneration,

@@ -2,6 +2,7 @@
 
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
+import * as NodePath from "node:path";
 
 import type { CuaCoordinateUnit, CuaPoint, CuaTargetRef } from "@kmcode/cua-core/contract";
 import * as Context from "effect/Context";
@@ -10,12 +11,20 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Electron from "electron";
 
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import {
+  createDesktopCuaDisclosureController,
+  createElectronDisclosurePlatform,
+  type DesktopCuaDisclosurePlatform,
+} from "./DesktopCuaDisclosure.ts";
+import {
   createDesktopCuaHost,
   type DesktopCuaCallOptions,
+  type DesktopCuaGlobalShortcutAdapter,
   type DesktopCuaHost,
   type DesktopCuaHostClickInput,
   type DesktopCuaHostOptions,
@@ -43,6 +52,8 @@ export type DesktopCuaBridgeMethod =
   | "clearSensitiveLock"
   | "interruptForHumanTakeover"
   | "resumeAfterHumanTakeover"
+  | "endDesktopLease"
+  | "getDisclosureState"
   | "vaultEncrypt"
   | "vaultDecrypt";
 
@@ -56,6 +67,8 @@ export interface DesktopCuaBridgeServerOptions {
   readonly host?: DesktopCuaHost | undefined;
   readonly hostOptions?: DesktopCuaHostOptions | undefined;
   readonly safeStorage?: DesktopCuaBridgeSafeStorage | undefined;
+  readonly disclosurePlatform?: DesktopCuaDisclosurePlatform | undefined;
+  readonly disableDisclosure?: boolean | undefined;
   readonly token?: string | undefined;
   readonly maxBodyBytes?: number | undefined;
   readonly hostAddress?: string | undefined;
@@ -380,6 +393,12 @@ async function dispatchRpcMethod(
     case "resumeAfterHumanTakeover":
       return host.resumeAfterHumanTakeover();
 
+    case "endDesktopLease":
+      return host.endLease(typeof params.reason === "string" ? params.reason : undefined);
+
+    case "getDisclosureState":
+      return host.getDisclosureState();
+
     case "vaultEncrypt": {
       const plaintextBase64 = params.plaintextBase64;
       if (typeof plaintextBase64 !== "string" || plaintextBase64.length === 0) {
@@ -650,6 +669,48 @@ export class DesktopCuaBridge extends Context.Service<
   DesktopCuaBridgeServiceShape
 >()("@t3tools/desktop/cua/DesktopCuaBridgeServer/DesktopCuaBridge") {}
 
+function resolveElectronGlobalShortcut(): DesktopCuaGlobalShortcutAdapter | undefined {
+  const runtime = Electron as unknown as {
+    readonly globalShortcut?: {
+      readonly register?: (accelerator: string, callback: () => void) => boolean;
+      readonly unregister?: (accelerator: string) => void;
+    };
+  };
+  if (
+    typeof runtime.globalShortcut?.register !== "function" ||
+    typeof runtime.globalShortcut?.unregister !== "function"
+  ) {
+    return undefined;
+  }
+  const shortcut = runtime.globalShortcut;
+  return {
+    register: (accelerator, callback) => shortcut.register!(accelerator, callback),
+    unregister: (accelerator) => shortcut.unregister!(accelerator),
+  };
+}
+
+function isElectronGuiRuntimeAvailable(): boolean {
+  const runtime = Electron as unknown as {
+    readonly app?: { readonly isReady?: () => boolean };
+    readonly BrowserWindow?: unknown;
+    readonly Tray?: unknown;
+    readonly ipcMain?: unknown;
+    readonly nativeImage?: unknown;
+    readonly screen?: unknown;
+  };
+  return (
+    typeof runtime.BrowserWindow === "function" &&
+    typeof runtime.Tray === "function" &&
+    typeof runtime.ipcMain === "object" &&
+    runtime.ipcMain !== null &&
+    typeof runtime.nativeImage === "object" &&
+    runtime.nativeImage !== null &&
+    typeof runtime.screen === "object" &&
+    runtime.screen !== null &&
+    typeof runtime.app?.isReady === "function"
+  );
+}
+
 export const make = Effect.fn("DesktopCuaBridge.make")(function* (
   options?: DesktopCuaBridgeServerOptions,
 ): Effect.fn.Return<DesktopCuaBridgeServiceShape, DesktopCuaBridgeStartError, Scope.Scope> {
@@ -660,6 +721,24 @@ export const make = Effect.fn("DesktopCuaBridge.make")(function* (
   const resolvedSafeStorage =
     options?.safeStorage ??
     (Option.isSome(contextSafeStorage) ? contextSafeStorage.value : undefined);
+  const contextEnvironment = yield* Effect.serviceOption(DesktopEnvironment.DesktopEnvironment);
+  const resolvedHudPreloadPath = Option.isSome(contextEnvironment)
+    ? NodePath.join(contextEnvironment.value.dirname, "cua-hud-preload.cjs")
+    : undefined;
+
+  const resolvedHostOptions: DesktopCuaHostOptions | undefined =
+    options?.host !== undefined
+      ? undefined
+      : {
+          ...options?.hostOptions,
+          excludePids: [...(options?.hostOptions?.excludePids ?? []), process.pid],
+          ...(options?.hostOptions?.globalShortcut !== undefined
+            ? { globalShortcut: options.hostOptions.globalShortcut }
+            : (() => {
+                const electronShortcut = resolveElectronGlobalShortcut();
+                return electronShortcut !== undefined ? { globalShortcut: electronShortcut } : {};
+              })()),
+        };
 
   const handle = yield* Effect.acquireRelease(
     Effect.tryPromise({
@@ -667,6 +746,7 @@ export const make = Effect.fn("DesktopCuaBridge.make")(function* (
         startDesktopCuaBridgeServerInternal(
           {
             ...options,
+            ...(resolvedHostOptions !== undefined ? { hostOptions: resolvedHostOptions } : {}),
             ...(resolvedSafeStorage !== undefined ? { safeStorage: resolvedSafeStorage } : {}),
           },
           runPromise,
@@ -675,6 +755,25 @@ export const make = Effect.fn("DesktopCuaBridge.make")(function* (
     }),
     (bridge) => Effect.promise(() => bridge.dispose()),
   );
+
+  const disclosurePlatform =
+    options?.disclosurePlatform ??
+    (options?.disableDisclosure !== true && isElectronGuiRuntimeAvailable()
+      ? createElectronDisclosurePlatform({
+          hudPreloadPath: resolvedHudPreloadPath,
+        })
+      : undefined);
+
+  if (disclosurePlatform !== undefined) {
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        createDesktopCuaDisclosureController(handle.host, {
+          platform: disclosurePlatform,
+        }),
+      ),
+      (controller) => Effect.sync(() => controller.dispose()),
+    );
+  }
 
   const powerMonitor = yield* Effect.serviceOption(ElectronPowerMonitor.ElectronPowerMonitor);
   if (Option.isSome(powerMonitor)) {

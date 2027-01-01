@@ -177,3 +177,109 @@ it("loads the emitted packaged boot entry and backend cache preload", async () =
     await NodeFSP.rm(directory, { recursive: true, force: true });
   }
 });
+
+it("bundles cua-hud-preload as a self-contained sandboxed preload wiring HUD state and actions", async () => {
+  const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-desktop-cua-hud-"));
+  try {
+    assert.ok(Array.isArray(desktopConfig.pack));
+    const packConfig = desktopConfig.pack.find(
+      (config) => Array.isArray(config.entry) && config.entry.includes("src/cua-hud-preload.ts"),
+    );
+    assert.ok(packConfig, "Missing vite pack entry for src/cua-hud-preload.ts");
+    await build({
+      ...packConfig,
+      config: false,
+      cwd: NodePath.join(import.meta.dirname, ".."),
+      outDir: directory,
+      sourcemap: false,
+      onSuccess: undefined,
+      logLevel: "silent",
+    });
+
+    const emittedFiles = (await NodeFSP.readdir(directory)).filter((name) => name.endsWith(".cjs"));
+    assert.deepEqual(emittedFiles, ["cua-hud-preload.cjs"]);
+    const source = await NodeFSP.readFile(NodePath.join(directory, "cua-hud-preload.cjs"), "utf8");
+
+    const requiredModules = [];
+    const sent = [];
+    const ipcListeners = new Map();
+    const createElement = () => {
+      const listeners = new Map();
+      return {
+        dataset: {},
+        style: {},
+        textContent: "",
+        hidden: false,
+        disabled: false,
+        addEventListener: (event, fn) => listeners.set(event, fn),
+        trigger: (event, payload = {}) => listeners.get(event)?.(payload),
+      };
+    };
+    const elements = new Map([
+      ["dot", createElement()],
+      ["status", createElement()],
+      ["target", createElement()],
+      ["takeover", createElement()],
+      ["stop", createElement()],
+    ]);
+    const docListeners = new Map();
+    const winListeners = new Map();
+    const documentStub = {
+      readyState: "loading",
+      documentElement: { dataset: {} },
+      getElementById: (id) => elements.get(id) ?? null,
+      addEventListener: (event, fn) => docListeners.set(event, fn),
+    };
+    const windowStub = {
+      addEventListener: (event, fn) => winListeners.set(event, fn),
+    };
+
+    NodeVM.runInNewContext(source, {
+      document: documentStub,
+      window: windowStub,
+      require: (specifier) => {
+        requiredModules.push(specifier);
+        assert.equal(specifier, "electron");
+        return {
+          ipcRenderer: {
+            on: (channel, listener) => ipcListeners.set(channel, listener),
+            send: (channel, payload) => sent.push({ channel, payload }),
+          },
+        };
+      },
+    });
+
+    assert.deepEqual(requiredModules, ["electron"]);
+    const onState = ipcListeners.get("cua-hud:state");
+    assert.equal(typeof onState, "function");
+
+    onState(
+      {},
+      { phase: "seeing", label: "Seeing", target: "Calculator", color: "#3b82f6", pulsing: true },
+    );
+    documentStub.readyState = "interactive";
+    winListeners.get("DOMContentLoaded")?.();
+
+    assert.equal(documentStub.documentElement.dataset.phase, "seeing");
+    assert.equal(elements.get("dot").dataset.phase, "seeing");
+    assert.equal(elements.get("dot").dataset.pulsing, "true");
+    assert.equal(elements.get("dot").style.backgroundColor, "#3b82f6");
+    assert.equal(elements.get("status").textContent, "Seeing");
+    assert.equal(elements.get("target").textContent, "Calculator");
+    assert.equal(elements.get("target").hidden, false);
+
+    elements.get("takeover").trigger("click");
+    elements.get("stop").trigger("click");
+    let prevented = false;
+    docListeners.get("keydown")?.({ key: "Escape", preventDefault: () => (prevented = true) });
+
+    assert.equal(prevented, true);
+    assert.deepEqual(sent, [
+      { channel: "cua-hud:action", payload: "takeover" },
+      { channel: "cua-hud:action", payload: "stop" },
+      { channel: "cua-hud:action", payload: "takeover" },
+    ]);
+  } finally {
+    await NodeFSP.rm(directory, { recursive: true, force: true });
+  }
+});

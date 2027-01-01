@@ -11,6 +11,9 @@ import {
 import {
   NativeDesktopAdapter,
   loadCuaDriverModule,
+  normalizeCaptureFilter,
+  type CuaDriverCaptureFilter,
+  type CuaDriverCaptureFilterInput,
   type CuaDriverLike,
   type CuaDriverModuleFactories,
   type CuaDriverWindowInfo,
@@ -35,12 +38,48 @@ import type {
 } from "./DesktopCuaProcess.ts";
 
 const DEFAULT_DRIVER_SPECIFIER = "@trycua/cua-driver";
+export const CUA_EXCLUDE_PIDS_ENV = "T3_CUA_EXCLUDE_PIDS";
+export const CUA_EXCLUDE_BUNDLE_IDS_ENV = "T3_CUA_EXCLUDE_BUNDLE_IDS";
+
+export function parseCaptureFilterFromEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): CuaDriverCaptureFilter | undefined {
+  const rawPids = env[CUA_EXCLUDE_PIDS_ENV];
+  const excludePids: Array<number> = [];
+  if (typeof rawPids === "string" && rawPids.trim().length > 0) {
+    for (const part of rawPids.split(",")) {
+      const trimmed = part.trim();
+      if (!/^\d+$/u.test(trimmed)) continue;
+      const parsed = Number.parseInt(trimmed, 10);
+      if (Number.isSafeInteger(parsed) && parsed > 0) {
+        excludePids.push(parsed);
+      }
+    }
+  }
+
+  const rawBundleIds = env[CUA_EXCLUDE_BUNDLE_IDS_ENV];
+  const excludeBundleIds: Array<string> = [];
+  if (typeof rawBundleIds === "string" && rawBundleIds.trim().length > 0) {
+    for (const part of rawBundleIds.split(",")) {
+      const trimmed = part.trim();
+      if (trimmed.length > 0) {
+        excludeBundleIds.push(trimmed);
+      }
+    }
+  }
+
+  return normalizeCaptureFilter({
+    excludePids,
+    excludeBundleIds,
+  });
+}
 
 export interface DesktopCuaWorkerRuntimeOptions {
   readonly driverSpecifier?: string | undefined;
   readonly hostId?: string | undefined;
   readonly session?: string | undefined;
   readonly embedded?: boolean | undefined;
+  readonly captureFilter?: CuaDriverCaptureFilterInput | undefined;
   readonly driver?: CuaDriverLike | undefined;
   readonly moduleFactories?: CuaDriverModuleFactories | undefined;
   readonly loadDriver?: ((specifier: string) => Promise<LoadedCuaDriverModule>) | undefined;
@@ -206,6 +245,9 @@ export function createDesktopCuaWorkerRuntime(
             session: options.session,
             egressGate,
             moduleFactories: options.moduleFactories,
+            ...(options.captureFilter !== undefined
+              ? { captureFilter: options.captureFilter }
+              : {}),
           }),
         }
       : { state: "unloaded" };
@@ -241,6 +283,7 @@ export function createDesktopCuaWorkerRuntime(
           session: options?.session,
           egressGate,
           moduleFactories: loaded,
+          ...(options?.captureFilter !== undefined ? { captureFilter: options.captureFilter } : {}),
         });
         syncAdapterGeneration(adapter, controlGeneration);
         const nextState: LoadedDriverState = { state: "ready", adapter };
@@ -757,7 +800,11 @@ function isDirectWorkerEntry(): boolean {
 
 if (process.argv[2] === "serve" && isDirectWorkerEntry()) {
   const driverSpecifier = process.env.T3_CUA_DRIVER_SPECIFIER?.trim();
+  const captureFilter = parseCaptureFilterFromEnv(process.env);
   attachDesktopCuaWorkerIpc(
-    createDesktopCuaWorkerRuntime(driverSpecifier ? { driverSpecifier } : undefined),
+    createDesktopCuaWorkerRuntime({
+      ...(driverSpecifier ? { driverSpecifier } : {}),
+      ...(captureFilter !== undefined ? { captureFilter } : {}),
+    }),
   );
 }

@@ -13,7 +13,8 @@ import * as Scope from "effect/Scope";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import * as DesktopCuaBridgeServer from "./DesktopCuaBridgeServer.ts";
-import type { DesktopCuaHost } from "./DesktopCuaHost.ts";
+import type { DesktopCuaDisclosurePlatform } from "./DesktopCuaDisclosure.ts";
+import type { DesktopCuaDisclosureState, DesktopCuaHost } from "./DesktopCuaHost.ts";
 
 interface HttpTestResponse {
   readonly statusCode: number;
@@ -89,6 +90,27 @@ function makeFakeDesktopCuaHost() {
   let disposeCount = 0;
   const sensitiveReasons = new Set<string>();
   const calls: Array<{ readonly method: string; readonly args: unknown }> = [];
+  const disclosureListeners = new Set<(state: DesktopCuaDisclosureState) => void>();
+  let disclosureState: DesktopCuaDisclosureState = {
+    phase: "idle",
+    active: false,
+    controlGeneration,
+    sensitiveReasons: [],
+    updatedAtMs: 1_000,
+  };
+
+  const emitDisclosure = (next: Partial<DesktopCuaDisclosureState>) => {
+    disclosureState = {
+      ...disclosureState,
+      ...next,
+      controlGeneration,
+      sensitiveReasons: [...sensitiveReasons],
+      updatedAtMs: disclosureState.updatedAtMs + 1,
+    };
+    for (const listener of Array.from(disclosureListeners)) {
+      listener(disclosureState);
+    }
+  };
 
   const egressState = () => ({
     sensitiveReasons: [...sensitiveReasons],
@@ -110,6 +132,27 @@ function makeFakeDesktopCuaHost() {
       return pausedForHumanTakeover;
     },
     getControlGeneration: () => controlGeneration,
+    getDisclosureState: () => {
+      calls.push({ method: "getDisclosureState", args: {} });
+      return disclosureState;
+    },
+    subscribeDisclosure: (listener) => {
+      disclosureListeners.add(listener);
+      return () => {
+        disclosureListeners.delete(listener);
+      };
+    },
+    endLease: (reason) => {
+      calls.push({ method: "endLease", args: { reason } });
+      emitDisclosure({
+        phase: "stopped",
+        active: false,
+        target: undefined,
+        cursor: undefined,
+        lastReason: reason ?? "lease_ended",
+      });
+      return disclosureState;
+    },
 
     preflight: async () => {
       calls.push({ method: "preflight", args: {} });
@@ -189,6 +232,17 @@ function makeFakeDesktopCuaHost() {
           windowId: String(windowId),
           includeAccessibilityTree: opts?.includeAccessibilityTree,
           includeScreenshot: opts?.includeScreenshot,
+        },
+      });
+      emitDisclosure({
+        phase: opts?.includeScreenshot === true ? "seeing" : "reading_controls",
+        active: true,
+        target: {
+          pid,
+          windowId: String(windowId),
+          appName: "Calculator",
+          windowTitle: "Calculator",
+          bounds: { x: 0, y: 0, width: 800, height: 600 },
         },
       });
       const targetRef: CuaTargetRef = {
@@ -644,6 +698,28 @@ describe("DesktopCuaBridgeServer", () => {
         result: { controlGeneration: 3, paused: false },
       });
 
+      const disclosure = yield* callRpc("getDisclosureState");
+      expect(disclosure.statusCode).toBe(200);
+      expect(disclosure.json).toMatchObject({
+        ok: true,
+        result: {
+          phase: "reading_controls",
+          active: true,
+          target: { pid: 101, windowId: "77", appName: "Calculator" },
+        },
+      });
+
+      const endedLease = yield* callRpc("endDesktopLease", { reason: "turn_done" });
+      expect(endedLease.statusCode).toBe(200);
+      expect(endedLease.json).toMatchObject({
+        ok: true,
+        result: {
+          phase: "stopped",
+          active: false,
+          lastReason: "turn_done",
+        },
+      });
+
       // Closing the Effect scope disposes both the HTTP listener and DesktopCuaHost
       expect(fake.getDisposeCount()).toBe(0);
       yield* Scope.close(scope, Exit.void);
@@ -948,5 +1024,66 @@ describe("DesktopCuaBridgeServer", () => {
         expect(missingSafeStorage.statusCode).toBe(503);
         expect(missingSafeStorage.json).toMatchObject({ ok: false });
       }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "attaches the disclosure controller inside DesktopCuaBridge.make and disposes it cleanly on scope close",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFakeDesktopCuaHost();
+        let hudUpdates = 0;
+        let hudDestroyed = 0;
+        let trayDestroyed = 0;
+        const mockDisclosurePlatform: DesktopCuaDisclosurePlatform = {
+          createHud: () => ({
+            update: () => {
+              hudUpdates += 1;
+            },
+            hide: () => undefined,
+            destroy: () => {
+              hudDestroyed += 1;
+            },
+          }),
+          createOverlay: () => ({
+            update: () => undefined,
+            hide: () => undefined,
+            destroy: () => undefined,
+          }),
+          createTray: () => ({
+            update: () => undefined,
+            destroy: () => {
+              trayDestroyed += 1;
+            },
+          }),
+        };
+
+        const scope = yield* Scope.make();
+        const context = yield* Layer.buildWithScope(
+          DesktopCuaBridgeServer.layerWith({
+            host: fake.host,
+            disclosurePlatform: mockDisclosurePlatform,
+          }),
+          scope,
+        );
+        const bridge = Context.get(context, DesktopCuaBridgeServer.DesktopCuaBridge);
+
+        const obsRes = yield* Effect.promise(() =>
+          sendHttpRequest({
+            url: bridge.url,
+            headers: { Authorization: `Bearer ${bridge.token}` },
+            body: JSON.stringify({
+              method: "observeWindow",
+              params: { pid: 101, windowId: "77", includeScreenshot: true },
+            }),
+          }),
+        );
+        expect(obsRes.statusCode).toBe(200);
+        expect(hudUpdates).toBe(1);
+        expect(trayDestroyed).toBe(0);
+
+        yield* Scope.close(scope, Exit.void);
+        expect(hudDestroyed).toBe(1);
+        expect(trayDestroyed).toBe(1);
+      }),
   );
 });

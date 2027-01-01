@@ -1631,6 +1631,54 @@ export type CuaVaultIsolationMode = typeof CuaVaultIsolationMode.Type;
 export const CuaCodexCoexistenceMode = Schema.Literals(["kmcode_primary", "codex_primary", "both"]);
 export type CuaCodexCoexistenceMode = typeof CuaCodexCoexistenceMode.Type;
 
+const CuaChromeApprovalModeWrite = CuaChromeApprovalMode.check(
+  Schema.makeFilter(
+    (value) =>
+      value === "interactive" ||
+      'Chrome bypass token mode is disabled until host-managed token storage is implemented; use "interactive".',
+  ),
+);
+
+const CuaChromeAutoConnectWrite = Schema.Boolean.check(
+  Schema.makeFilter(
+    (value) =>
+      value === false ||
+      "Whole-profile Chrome --autoConnect is not yet implemented; keep chromeAutoConnectEnabled=false.",
+  ),
+);
+
+const CuaPauseOnScreenLockWrite = Schema.Boolean.check(
+  Schema.makeFilter(
+    (value) =>
+      value === true ||
+      "Disabling screen-lock pause requires an isolated graphical worker and is not yet supported; keep pauseOnScreenLock=true.",
+  ),
+);
+
+const CuaPaymentConfirmationModeWrite = CuaPaymentConfirmationMode.check(
+  Schema.makeFilter(
+    (value) =>
+      value === "human_final_click" ||
+      'Out-of-band Link checkout confirmation is not yet implemented; keep paymentConfirmationMode="human_final_click".',
+  ),
+);
+
+const CuaVaultIsolationModeWrite = CuaVaultIsolationMode.check(
+  Schema.makeFilter(
+    (value) =>
+      value === "standard" ||
+      'OS-user sandboxed-agent vault isolation is not yet implemented; keep vaultIsolationMode="standard".',
+  ),
+);
+
+const CuaCodexCoexistenceModeWrite = CuaCodexCoexistenceMode.check(
+  Schema.makeFilter(
+    (value) =>
+      value !== "both" ||
+      'codexNativeCuaCoexistence="both" is deprecated and equivalent to "kmcode_primary"; use "kmcode_primary" or "codex_primary".',
+  ),
+);
+
 /** Trust-boundary defaults and harness coexistence policy for KM-CUA. */
 export const CuaSettings = Schema.Struct({
   chromeApprovalMode: CuaChromeApprovalMode.pipe(
@@ -1649,6 +1697,67 @@ export const CuaSettings = Schema.Struct({
   ),
 });
 export type CuaSettings = typeof CuaSettings.Type;
+
+/**
+ * Tolerantly coerces obsolete or unimplemented persisted CUA settings to their
+ * implemented conservative values so legacy config files never reset unrelated settings.
+ */
+export function coerceLegacyCuaSettings(cua: CuaSettings): {
+  readonly settings: CuaSettings;
+  readonly warnings: ReadonlyArray<string>;
+} {
+  const warnings: Array<string> = [];
+  let chromeApprovalMode = cua.chromeApprovalMode;
+  if (chromeApprovalMode !== "interactive") {
+    warnings.push(
+      `cua.chromeApprovalMode="${chromeApprovalMode}" is not supported without host-managed token storage; using "interactive".`,
+    );
+    chromeApprovalMode = "interactive";
+  }
+  let chromeAutoConnectEnabled = cua.chromeAutoConnectEnabled;
+  if (chromeAutoConnectEnabled !== false) {
+    warnings.push("cua.chromeAutoConnectEnabled=true is not yet implemented; using false.");
+    chromeAutoConnectEnabled = false;
+  }
+  let pauseOnScreenLock = cua.pauseOnScreenLock;
+  if (pauseOnScreenLock !== true) {
+    warnings.push("cua.pauseOnScreenLock=false is not yet supported; using true.");
+    pauseOnScreenLock = true;
+  }
+  let paymentConfirmationMode = cua.paymentConfirmationMode;
+  if (paymentConfirmationMode !== "human_final_click") {
+    warnings.push(
+      `cua.paymentConfirmationMode="${paymentConfirmationMode}" is not yet implemented; using "human_final_click".`,
+    );
+    paymentConfirmationMode = "human_final_click";
+  }
+  let vaultIsolationMode = cua.vaultIsolationMode;
+  if (vaultIsolationMode !== "standard") {
+    warnings.push(
+      `cua.vaultIsolationMode="${vaultIsolationMode}" is not yet implemented; using "standard".`,
+    );
+    vaultIsolationMode = "standard";
+  }
+  let codexNativeCuaCoexistence = cua.codexNativeCuaCoexistence;
+  if (codexNativeCuaCoexistence === "both") {
+    warnings.push('cua.codexNativeCuaCoexistence="both" normalized to "kmcode_primary".');
+    codexNativeCuaCoexistence = "kmcode_primary";
+  }
+  return {
+    settings:
+      warnings.length === 0
+        ? cua
+        : {
+            chromeApprovalMode,
+            chromeAutoConnectEnabled,
+            pauseOnScreenLock,
+            paymentConfirmationMode,
+            vaultIsolationMode,
+            codexNativeCuaCoexistence,
+          },
+    warnings,
+  };
+}
 
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
@@ -2587,12 +2696,12 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   cua: Schema.optionalKey(
     Schema.Struct({
-      chromeApprovalMode: Schema.optionalKey(CuaChromeApprovalMode),
-      chromeAutoConnectEnabled: Schema.optionalKey(Schema.Boolean),
-      pauseOnScreenLock: Schema.optionalKey(Schema.Boolean),
-      paymentConfirmationMode: Schema.optionalKey(CuaPaymentConfirmationMode),
-      vaultIsolationMode: Schema.optionalKey(CuaVaultIsolationMode),
-      codexNativeCuaCoexistence: Schema.optionalKey(CuaCodexCoexistenceMode),
+      chromeApprovalMode: Schema.optionalKey(CuaChromeApprovalModeWrite),
+      chromeAutoConnectEnabled: Schema.optionalKey(CuaChromeAutoConnectWrite),
+      pauseOnScreenLock: Schema.optionalKey(CuaPauseOnScreenLockWrite),
+      paymentConfirmationMode: Schema.optionalKey(CuaPaymentConfirmationModeWrite),
+      vaultIsolationMode: Schema.optionalKey(CuaVaultIsolationModeWrite),
+      codexNativeCuaCoexistence: Schema.optionalKey(CuaCodexCoexistenceModeWrite),
     }),
   ),
   /** Merges per host, replacing patched fields whole; redaction markers retain secrets, empty secrets remove them. A non-empty token map keeps the saved tokens of hosts it omits; an empty map clears them all. */

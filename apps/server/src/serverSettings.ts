@@ -1,5 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  coerceLegacyCuaSettings,
   type McpServerName,
   type McpServerProjectOverride,
   ModelSelection,
@@ -632,9 +633,15 @@ function decodeSettingsFile(
     : Exit.isFailure(legacy)
       ? legacy.cause
       : undefined;
+  const coercedCua =
+    Exit.isSuccess(decoded) && failure === undefined
+      ? coerceLegacyCuaSettings(decoded.value.cua)
+      : undefined;
   const settings: ServerSettings =
     Exit.isSuccess(decoded) && failure === undefined
-      ? decoded.value
+      ? coercedCua !== undefined && coercedCua.warnings.length > 0
+        ? { ...decoded.value, cua: coercedCua.settings }
+        : decoded.value
       : // The file may hold choices we can no longer read, so opt-in behaviour stays off.
         {
           ...managed.defaults,
@@ -648,7 +655,12 @@ function decodeSettingsFile(
           sidebarAutoSettleOnMerge: false,
           promptSuggestionsEnabled: false,
         };
-  return { settings, legacy: Exit.isSuccess(legacy) ? legacy.value : undefined, failure };
+  return {
+    settings,
+    legacy: Exit.isSuccess(legacy) ? legacy.value : undefined,
+    failure,
+    cuaWarnings: coercedCua?.warnings ?? [],
+  };
 }
 
 const LEGACY_BITBUCKET_SECRET_NAMES: Readonly<Record<string, string>> = {
@@ -1076,6 +1088,15 @@ const make = Effect.gen(function* () {
         legacySourceControl = { bitbucket: file.legacy.bitbucket, github: file.legacy.github };
       }
       settings = file.settings;
+      if (file.cuaWarnings.length > 0) {
+        yield* Effect.logWarning(
+          "coerced unsupported or deprecated CUA settings from settings.json",
+          {
+            path: settingsPath,
+            warnings: file.cuaWarnings,
+          },
+        );
+      }
       if (file.failure !== undefined) {
         parseFailure = Option.some(Cause.squash(file.failure));
         yield* Effect.logWarning("failed to parse settings.json, using defaults", {

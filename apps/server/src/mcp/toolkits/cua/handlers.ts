@@ -345,10 +345,6 @@ const handlers = {
         scope,
         ...(input.sessionKey !== undefined ? { sessionKey: input.sessionKey } : {}),
         ...(input.clientName !== undefined ? { clientName: input.clientName } : {}),
-        ...(input.allowBypassToken !== undefined
-          ? { allowBypassToken: input.allowBypassToken }
-          : {}),
-        ...(input.bypassToken !== undefined ? { bypassToken: input.bypassToken } : {}),
         ...(input.sensitive !== undefined ? { sensitive: input.sensitive } : {}),
         ...(input.disposition !== undefined ? { disposition: input.disposition } : {}),
       });

@@ -17,6 +17,7 @@ import {
   MAX_SIDEBAR_THREAD_PREVIEW_COUNT,
   MIN_SIDEBAR_THREAD_PREVIEW_COUNT,
   ClaudeSettings,
+  coerceLegacyCuaSettings,
   DEFAULT_SERVER_SETTINGS,
   DEFAULT_TEXT_FONT_SIZE,
   requiredScopesForProjectMutation,
@@ -604,7 +605,7 @@ describe("client appearance settings", () => {
 });
 
 describe("CUA trust and coexistence settings", () => {
-  it("defaults to strict trust boundaries and accepts sparse CUA patches", () => {
+  it("defaults to strict trust boundaries and accepts supported sparse CUA patches", () => {
     const defaults = decodeServerSettings({});
     expect(defaults.cua).toEqual({
       chromeApprovalMode: "interactive",
@@ -617,14 +618,58 @@ describe("CUA trust and coexistence settings", () => {
 
     const patch = decodeServerSettingsPatch({
       cua: {
-        chromeApprovalMode: "bypass_token",
-        codexNativeCuaCoexistence: "both",
+        chromeApprovalMode: "interactive",
+        codexNativeCuaCoexistence: "codex_primary",
       },
     });
     expect(patch.cua).toEqual({
-      chromeApprovalMode: "bypass_token",
-      codexNativeCuaCoexistence: "both",
+      chromeApprovalMode: "interactive",
+      codexNativeCuaCoexistence: "codex_primary",
     });
+  });
+
+  it("rejects unsupported non-default CUA patch overrides with actionable messages", () => {
+    expect(() =>
+      decodeServerSettingsPatch({ cua: { chromeApprovalMode: "bypass_token" } }),
+    ).toThrow(/host-managed token storage/u);
+    expect(() => decodeServerSettingsPatch({ cua: { chromeAutoConnectEnabled: true } })).toThrow(
+      /--autoConnect is not yet implemented/u,
+    );
+    expect(() => decodeServerSettingsPatch({ cua: { pauseOnScreenLock: false } })).toThrow(
+      /isolated graphical worker/u,
+    );
+    expect(() =>
+      decodeServerSettingsPatch({ cua: { paymentConfirmationMode: "link_out_of_band" } }),
+    ).toThrow(/Out-of-band Link checkout confirmation/u);
+    expect(() =>
+      decodeServerSettingsPatch({ cua: { vaultIsolationMode: "sandboxed_agent" } }),
+    ).toThrow(/sandboxed-agent vault isolation/u);
+    expect(() => decodeServerSettingsPatch({ cua: { codexNativeCuaCoexistence: "both" } })).toThrow(
+      /deprecated and equivalent to "kmcode_primary"/u,
+    );
+  });
+
+  it("tolerantly decodes legacy CUA settings on read and coerces obsolete values with warnings", () => {
+    const legacy = decodeServerSettings({
+      cua: {
+        chromeApprovalMode: "bypass_token",
+        chromeAutoConnectEnabled: true,
+        pauseOnScreenLock: false,
+        paymentConfirmationMode: "link_out_of_band",
+        vaultIsolationMode: "sandboxed_agent",
+        codexNativeCuaCoexistence: "both",
+      },
+    });
+    const coerced = coerceLegacyCuaSettings(legacy.cua);
+    expect(coerced.settings).toEqual({
+      chromeApprovalMode: "interactive",
+      chromeAutoConnectEnabled: false,
+      pauseOnScreenLock: true,
+      paymentConfirmationMode: "human_final_click",
+      vaultIsolationMode: "standard",
+      codexNativeCuaCoexistence: "kmcode_primary",
+    });
+    expect(coerced.warnings).toHaveLength(6);
   });
 
   it("rejects invalid CUA policy values", () => {

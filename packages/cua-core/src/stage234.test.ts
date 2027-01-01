@@ -1403,6 +1403,12 @@ describe("Stage 4: CuaToolCatalog (Golden Path)", () => {
     }));
     expect(docsRes.isError).toBeUndefined();
     expect(docsRes.text).toContain("# cua_batch Guide");
+
+    const vaultDoc = getTopicDoc("vault")!;
+    expect(vaultDoc.content).toContain("request_secret");
+    expect(vaultDoc.content).toContain("fillSecretRef");
+    expect(vaultDoc.content).not.toContain("cua_vault");
+    expect(getTopicDoc("desktop")!.content).toContain("codexNativeCuaCoexistence");
   });
 
   it("produces self-teaching runtime errors for bracketed refs, disabled surfaces, and unknown outcomes", async () => {

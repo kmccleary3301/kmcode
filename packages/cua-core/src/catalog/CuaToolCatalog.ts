@@ -1247,10 +1247,11 @@ const TOPIC_DOC_CONTENTS: Readonly<
     content: [
       "# Native Desktop Surface",
       "- Physical OS input is serialized per `(hostId, osSessionId)` while browser and mobile targets execute concurrently.",
-      "- Start with `cua_desktop action=permissions` and `list_windows`, then `observe_window` before clicking.",
+      "- Start with `cua_desktop action=permissions` and `list_windows`, then `observe` before clicking.",
       "- Coordinates require a captured coordinate-space envelope; out-of-bounds points are refused before reaching the OS driver.",
       "- Elevated/UAC windows, OS password prompts, and Stripe Link approval windows are hard-refused.",
-      "- Human takeover bumps `controlGeneration`, rejects queued actions immediately, and requires explicit release before resume.",
+      "- Human takeover or OS screen lock bumps `controlGeneration`, rejects queued actions immediately, and requires explicit release before resume.",
+      '- Codex configuration: `ServerSettings.cua.codexNativeCuaCoexistence="kmcode_primary"` (default) exposes KMCode\'s 5 `cua_*` tools on `t3-code-direct`; set `"codex_primary"` in `settings.json` to hide them.',
     ].join("\n"),
   },
   mobile: {
@@ -1278,10 +1279,10 @@ const TOPIC_DOC_CONTENTS: Readonly<
     content: [
       "# Vault & Payment Safety",
       "- Never ask the user to paste passwords, OTPs, or card numbers into chat.",
-      "- Call `cua_vault action=request_secret` to display KMCode's private card and obtain a one-use `secret-ref:<hex>` handle.",
-      "- Pass that handle to `cua_vault action=fill_secret_ref` (or `cua_batch` step `fillSecretRef`); plaintext never enters model context, logs, or recordings.",
+      "- Call `request_secret` to display KMCode's private card and obtain a one-use `secret-ref:<hex>` handle.",
+      "- Pass that handle to `cua_batch` step `fillSecretRef` or `cua_desktop` `action=type` (`secretRef`); plaintext never enters model context, logs, or recordings.",
       "- During sensitive intervals, `observe`, `screenshot`, `evaluate`, and recording fail closed (`egress_blocked_sensitive`).",
-      "- Stripe Link approval URLs are hard-blocked across all surfaces so agents cannot self-approve spend requests.",
+      "- Stripe Link approval URLs are hard-blocked at runtime across all surfaces; final merchant checkout confirmation stays human-confirmed by policy.",
     ].join("\n"),
   },
   errors: {

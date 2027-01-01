@@ -1183,23 +1183,11 @@ describe("CuaService", () => {
   );
 
   it.effect(
-    "manages live chromeAction lifecycle (start/status/list_tabs/takeover/release/stop) and enforces interactive vs bypass_token approval policy",
+    "manages live chromeAction lifecycle (start/status/list_tabs/takeover/release/stop) and enforces interactive-only token-free URLs",
     () =>
       Effect.gen(function* () {
         // 1. Default interactive mode (no ServerSettings -> defaults strictly to interactive)
         const cuaDefault = yield* CuaService.makeCuaService();
-
-        // Attempting allowBypassToken in default interactive mode MUST be refused!
-        const refusedBypass = yield* cuaDefault.chromeAction({
-          action: "start",
-          sessionId: "sess-chrome-live",
-          allowBypassToken: true,
-          bypassToken: "secret-launch-token-1",
-        });
-        expect(refusedBypass.outcome.status).toBe("refused");
-        if (refusedBypass.outcome.status === "refused") {
-          expect(refusedBypass.outcome.refusalCode).toBe("approval_required");
-        }
 
         // Standard interactive start succeeds and NEVER emits a `token=` parameter
         const started = yield* cuaDefault.chromeAction({
@@ -1310,20 +1298,20 @@ describe("CuaService", () => {
         expect(afterStop.surfaces.chrome.relayCount).toBe(0);
         expect(afterStop.leases).toHaveLength(0);
 
-        // 2. ServerSettings with chromeApprovalMode="bypass_token":
-        //    - Omitting allowBypassToken STILL stays interactive without token
-        //    - Explicit allowBypassToken=true without bypassToken refuses with invalid_argument
-        //    - Explicit allowBypassToken=true + bypassToken emits token in connectUrl
-        const bypassSettings = yield* ServerSettings.ServerSettingsService.pipe(
+        // 2. Even if legacy settings persisted chromeApprovalMode="bypass_token",
+        //    live MCP chromeAction stays interactive and never leaks a token into connectUrl.
+        const legacyBypassSettings = yield* ServerSettings.ServerSettingsService.pipe(
           Effect.provide(
             ServerSettings.ServerSettingsService.layerTest({
               cua: { chromeApprovalMode: "bypass_token" },
             }).pipe(Layer.orDie),
           ),
         );
-        const cuaBypass = yield* CuaService.makeCuaService({ serverSettings: bypassSettings });
+        const cuaLegacy = yield* CuaService.makeCuaService({
+          serverSettings: legacyBypassSettings,
+        });
 
-        const stayInteractive = yield* cuaBypass.chromeAction({
+        const stayInteractive = yield* cuaLegacy.chromeAction({
           action: "start",
           sessionId: "sess-bypass-opt",
         });
@@ -1335,33 +1323,40 @@ describe("CuaService", () => {
         expect(stayData.approvalMode).toBe("interactive");
         expect(new URL(String(stayData.connectUrl)).searchParams.get("token")).toBeNull();
 
-        const missingToken = yield* cuaBypass.chromeAction({
-          action: "start",
-          sessionId: "sess-bypass-opt",
-          allowBypassToken: true,
+        yield* cuaLegacy.chromeAction({ action: "stop", sessionId: "sess-bypass-opt" });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "refuses unsupported foreground deliveryMode on cua_desktop press instead of silently dropping it",
+    () =>
+      Effect.gen(function* () {
+        const cua = yield* CuaService.makeCuaService({
+          desktopAdapter: new NativeDesktopAdapter({ driver: makeFakeDesktopDriver().driver }),
         });
-        expect(missingToken.outcome.status).toBe("refused");
-        if (missingToken.outcome.status === "refused") {
-          expect(missingToken.outcome.refusalCode).toBe("invalid_argument");
+
+        const obs = yield* cua.desktopAction({
+          action: "observe",
+          sessionId: "sess-press-fg",
+          pid: 4242,
+          windowId: "1001",
+        });
+        expect(obs.outcome.status).toBe("delivered");
+
+        const fgPress = yield* cua.desktopAction({
+          action: "press",
+          sessionId: "sess-press-fg",
+          pid: 4242,
+          windowId: "1001",
+          key: "w",
+          modifiers: ["Control"],
+          deliveryMode: "foreground",
+        });
+        expect(fgPress.outcome.status).toBe("refused");
+        if (fgPress.outcome.status === "refused") {
+          expect(fgPress.outcome.refusalCode).toBe("invalid_argument");
+          expect(fgPress.outcome.nativeCode).toBe("foreground_press_unsupported");
         }
-
-        const withToken = yield* cuaBypass.chromeAction({
-          action: "start",
-          sessionId: "sess-bypass-opt",
-          allowBypassToken: true,
-          bypassToken: "explicit-bypass-token-42",
-        });
-        expect(withToken.outcome.status).toBe("delivered");
-        const tokenData =
-          withToken.outcome.status === "delivered"
-            ? (withToken.outcome.data as Record<string, unknown>)
-            : {};
-        expect(tokenData.approvalMode).toBe("bypass_token");
-        expect(new URL(String(tokenData.connectUrl)).searchParams.get("token")).toBe(
-          "explicit-bypass-token-42",
-        );
-
-        yield* cuaBypass.chromeAction({ action: "stop", sessionId: "sess-bypass-opt" });
       }).pipe(Effect.scoped),
   );
 

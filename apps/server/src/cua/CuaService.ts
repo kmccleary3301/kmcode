@@ -288,8 +288,6 @@ export interface CuaChromeActionInput {
   readonly sessionKey?: string | undefined;
   readonly hostId?: string | undefined;
   readonly clientName?: string | undefined;
-  readonly allowBypassToken?: boolean | undefined;
-  readonly bypassToken?: string | undefined;
   readonly sensitive?: boolean | undefined;
   readonly disposition?: TargetReleaseDisposition | undefined;
   readonly scope?: McpInvocationContext.McpThreadInvocationScope | undefined;
@@ -3522,6 +3520,13 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
                 if (input.key === undefined || input.key.length === 0) {
                   return refusedOutcome("invalid_argument", "cua_desktop press requires key");
                 }
+                if (input.deliveryMode === "foreground") {
+                  return refusedOutcome(
+                    "invalid_argument",
+                    'cua_desktop press does not support deliveryMode="foreground" on @trycua/cua-driver@0.91.1. Use background press, cua_desktop invoke_menu, or click an element instead.',
+                    { nativeCode: "foreground_press_unsupported" },
+                  );
+                }
                 return adapter.pressKey(targetRef, input.key, dispatchCtx, input.modifiers);
               }
               case "invoke_menu": {
@@ -3571,7 +3576,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
     if (Option.isNone(serverSettingsOpt)) return "interactive";
     return runPromise(
       serverSettingsOpt.value.getSettings.pipe(
-        Effect.map((current) => current.cua.chromeApprovalMode),
+        Effect.map(() => "interactive" as const),
         Effect.orElseSucceed(() => "interactive" as const),
       ),
     );
@@ -3641,36 +3646,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
 
         switch (input.action) {
           case "start": {
-            const configuredApprovalMode = await readChromeApprovalModeAsync();
-            if (input.allowBypassToken === true && configuredApprovalMode !== "bypass_token") {
-              return makeResult(
-                refusedOutcome(
-                  "approval_required",
-                  "Chrome bypass token mode is disabled in server settings (chromeApprovalMode='interactive'); interactive per-connection approval is required.",
-                ),
-              );
-            }
-            const trimmedToken = input.bypassToken?.trim();
-            if (
-              input.allowBypassToken === true &&
-              (trimmedToken === undefined || trimmedToken.length === 0)
-            ) {
-              return makeResult(
-                refusedOutcome(
-                  "invalid_argument",
-                  "cua_chrome start with allowBypassToken=true requires a non-empty bypassToken",
-                ),
-              );
-            }
-
-            const useBypassToken =
-              configuredApprovalMode === "bypass_token" &&
-              input.allowBypassToken === true &&
-              trimmedToken !== undefined &&
-              trimmedToken.length > 0;
-            const effectiveApprovalMode: CuaChromeApprovalMode = useBypassToken
-              ? "bypass_token"
-              : "interactive";
+            const effectiveApprovalMode: CuaChromeApprovalMode = "interactive";
 
             const previous = ownedChromeServers.get(sessionKey);
             if (previous !== undefined) {
@@ -3683,10 +3659,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
             const server = new ChromeRelayServer({
               clientId: sessionKey,
               hostId,
-              allowBypassToken: useBypassToken,
-              ...(useBypassToken && trimmedToken !== undefined
-                ? { bypassToken: trimmedToken }
-                : {}),
+              allowBypassToken: false,
               egressGate: gate,
             });
             try {
@@ -3703,10 +3676,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
 
             const connectUrl = server.buildConnectUrl({
               clientName: input.clientName?.trim() || "KMCode",
-              allowBypassToken: useBypassToken,
-              ...(useBypassToken && trimmedToken !== undefined
-                ? { bypassToken: trimmedToken }
-                : {}),
+              allowBypassToken: false,
             });
 
             chromeRelays.set(sessionKey, server.relay);

@@ -236,8 +236,6 @@ export const CuaChromeTool = Tool.make("cua_chrome", {
     action: CuaChromeActionSchema,
     sessionKey: Schema.optional(Schema.String),
     clientName: Schema.optional(Schema.String),
-    allowBypassToken: Schema.optional(Schema.Boolean),
-    bypassToken: Schema.optional(Schema.String),
     sensitive: Schema.optional(Schema.Boolean),
     disposition: Schema.optional(Schema.Literals(["close", "retain", "handoff"])),
   }),

@@ -2561,3 +2561,42 @@ it.effect("publishes edits made before the restored settings watch is registered
     }).pipe(Effect.provide(settingsLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.effect(
+  "coerces obsolete or unsupported persisted CUA settings without resetting unrelated user preferences",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      yield* Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        yield* fs.writeFileString(
+          config.settingsPath,
+          JSON.stringify({
+            responseStreamingMode: "turn",
+            defaultRuntimeMode: "full-access",
+            cua: {
+              chromeApprovalMode: "bypass_token",
+              chromeAutoConnectEnabled: true,
+              pauseOnScreenLock: false,
+              paymentConfirmationMode: "link_out_of_band",
+              vaultIsolationMode: "sandboxed_agent",
+              codexNativeCuaCoexistence: "both",
+            },
+          }),
+        );
+        yield* service.start;
+        const loaded = yield* service.getSettings;
+        assert.equal(loaded.responseStreamingMode, "turn");
+        assert.equal(loaded.defaultRuntimeMode, "full-access");
+        assert.deepEqual(loaded.cua, {
+          chromeApprovalMode: "interactive",
+          chromeAutoConnectEnabled: false,
+          pauseOnScreenLock: true,
+          paymentConfirmationMode: "human_final_click",
+          vaultIsolationMode: "standard",
+          codexNativeCuaCoexistence: "kmcode_primary",
+        });
+      }).pipe(Effect.provide(layerServerSettings()));
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);

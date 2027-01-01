@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import type * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as MutableRef from "effect/MutableRef";
 import * as FileSystem from "effect/FileSystem";
@@ -713,6 +714,63 @@ const parameterValidationMessage = (error: unknown) =>
 const isPreviewAutomationError = Schema.is(PreviewAutomationError);
 const isPreviewScreenshotSaveError = Schema.is(PreviewScreenshotSaveError);
 
+const isSensitiveLockError = (error: unknown): boolean => {
+  if (!Predicate.isObject(error)) return false;
+  const record = error as Record<string, unknown>;
+  if (
+    record._tag === "BrowserSensitiveLockError" ||
+    record.remoteTag === "BrowserSensitiveLockError" ||
+    record.sensitiveLock === true ||
+    record.sensitiveSuppressed === true ||
+    record.refusalReason === "sensitive_egress_locked" ||
+    record.evidenceSuppressed === true ||
+    (typeof record.reason === "string" &&
+      /sensitive (?:interval|lock|takeover)|secret taint/i.test(record.reason))
+  ) {
+    return true;
+  }
+  if (Predicate.isObject(record.error) && isSensitiveLockError(record.error)) {
+    return true;
+  }
+  if (Predicate.isObject(record.detail) && isSensitiveLockError(record.detail)) {
+    return true;
+  }
+  if (record.cause !== undefined && record.cause !== error && isSensitiveLockError(record.cause)) {
+    return true;
+  }
+  return false;
+};
+
+const isSensitiveSuppressedResult = (result: unknown): boolean => {
+  if (isSensitiveLockError(result)) return true;
+  if (!isCallToolResult(result)) return false;
+  if (
+    Predicate.isObject(result.structuredContent) &&
+    isSensitiveLockError(result.structuredContent)
+  ) {
+    return true;
+  }
+  if (result.isError === true) {
+    for (const block of result.content) {
+      if (
+        block.type === "text" &&
+        (block.text.includes("BrowserSensitiveLockError") ||
+          /sensitive (?:interval|lock|takeover)|secret taint/i.test(block.text))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
+const isSensitiveSuppressedExit = (exit: Exit.Exit<unknown, unknown>): boolean => {
+  if (exit._tag === "Success") return isSensitiveSuppressedResult(exit.value);
+  return exit.cause.reasons.some(
+    (reason) => Cause.isFailReason(reason) && isSensitiveLockError(reason.error),
+  );
+};
+
 const previewSnapshotFailure = Effect.fn("previewSnapshotFailure")(function <E>(
   cause: Cause.Cause<E>,
 ) {
@@ -721,6 +779,7 @@ const previewSnapshotFailure = Effect.fn("previewSnapshotFailure")(function <E>(
   }
   const failures = cause.reasons.filter(Cause.isFailReason);
   const firstFailure = failures[0]?.error;
+  const sensitiveLock = isSensitiveLockError(firstFailure);
   const errorTag =
     typeof firstFailure === "object" &&
     firstFailure !== null &&
@@ -742,6 +801,7 @@ const previewSnapshotFailure = Effect.fn("previewSnapshotFailure")(function <E>(
         _tag: errorTag,
         operation: "snapshot",
         failureCount: failures.length,
+        ...(sensitiveLock ? { sensitiveLock: true } : {}),
         ...(message === undefined ? {} : { message }),
       },
     },
@@ -796,6 +856,26 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
           Effect.flatMap(({ encodedResult }) =>
             Effect.gen(function* () {
+              if (isSensitiveSuppressedResult(encodedResult)) {
+                return new McpSchema.CallToolResult({
+                  isError: true,
+                  structuredContent: {
+                    error: {
+                      _tag: "BrowserSensitiveLockError",
+                      operation: "snapshot",
+                      sensitiveLock: true,
+                      message:
+                        "Preview snapshot suppressed while a sensitive interval or secret taint is active.",
+                    },
+                  },
+                  content: [
+                    {
+                      type: "text",
+                      text: "Preview snapshot failed: Preview snapshot suppressed while a sensitive interval or secret taint is active.",
+                    },
+                  ],
+                });
+              }
               const snapshot = encodedResult as SnapshotMetadata & {
                 readonly url: string;
                 readonly screenshot: {
@@ -1324,6 +1404,8 @@ const withToolAnalytics =
 const SCREENSHOT_TOOLS: ReadonlySet<string> = new Set([
   "preview_snapshot",
   "device_screenshot",
+  "device_snapshot",
+  "device_act",
   "html_preview",
 ]);
 
@@ -1331,7 +1413,9 @@ const SCREENSHOT_TOOLS: ReadonlySet<string> = new Set([
 const isCallToolResult = Schema.is(McpSchema.CallToolResult);
 
 function screenshotToolOutput(result: unknown): Record<string, unknown> | undefined {
-  if (!isCallToolResult(result) || result.isError === true) return undefined;
+  if (!isCallToolResult(result) || result.isError === true || isSensitiveSuppressedResult(result)) {
+    return undefined;
+  }
   const images = result.content.flatMap((block) => {
     if (block.type !== "image") return [];
     const data = Buffer.from(block.data).toString("base64");
@@ -1390,6 +1474,9 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
                   return;
                 }
                 if (exit._tag === "Failure" && Cause.hasInterruptsOnly(exit.cause)) {
+                  return;
+                }
+                if (isSensitiveSuppressedExit(exit)) {
                   return;
                 }
                 const screenshot =

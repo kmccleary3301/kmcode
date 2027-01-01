@@ -1,6 +1,7 @@
 // No T3 imports inside the string; resolve Pi and typebox from the user's Pi install.
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -10,6 +11,7 @@ import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
 
 export const T3_MCP_BROWSER_TOOLS_ENV = "T3_MCP_BROWSER_TOOLS";
+export const T3_MCP_DEVICE_TOOLS_ENV = "T3_MCP_DEVICE_TOOLS";
 
 export const T3_MCP_URL_ENV = "T3_MCP_URL";
 export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
@@ -115,7 +117,9 @@ const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
 const OMP_RUNTIME_ENV = ${JSON.stringify(T3_OMP_RUNTIME_ENV)};
 const RUNTIME_INSTRUCTIONS_ENV = ${JSON.stringify(T3_PI_RUNTIME_INSTRUCTIONS_ENV)};
 const BROWSER_TOOLS_ENV = ${JSON.stringify(T3_MCP_BROWSER_TOOLS_ENV)};
+const DEVICE_TOOLS_ENV = ${JSON.stringify(T3_MCP_DEVICE_TOOLS_ENV)};
 const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim())};
+const DEVICE_INSTRUCTIONS = ${JSON.stringify(T3_CODE_DEVICE_TOOL_INSTRUCTIONS.trim())};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
@@ -877,6 +881,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       ORCHESTRATION_INSTRUCTIONS,
       ...(runtimeInstructions === undefined ? [PULL_REQUEST_LINKING_INSTRUCTIONS] : []),
       ...(env(BROWSER_TOOLS_ENV) === "1" ? [BROWSER_INSTRUCTIONS] : []),
+      ...(env(DEVICE_TOOLS_ENV) === "1" ? [DEVICE_INSTRUCTIONS] : []),
     ].join("\\n\\n");
     const sections = event.systemPromptOptions?.sections;
     if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {

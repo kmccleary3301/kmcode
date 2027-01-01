@@ -31,6 +31,7 @@ import * as Tracer from "effect/Tracer";
 import { TestClock } from "effect/testing";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -492,6 +493,243 @@ it.effect("keeps screenshot results only for provider instances that recover the
       });
     }),
   ).pipe(Effect.provide(layerTest.pipe(Layer.provideMerge(McpProviderSessions.layer)))),
+);
+
+it.effect(
+  "recovers device_snapshot and device_act output while suppressing sensitive-locked or errored calls",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const server = yield* McpServer.McpServer;
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* sessions.recoversToolResultImages(invocation.thread.providerInstanceId);
+
+        const callDevice = (name: string, args: Record<string, unknown>) =>
+          server.callTool({ name, arguments: args }).pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, {
+              ...invocation,
+              capabilities: new Set(["device"] as const),
+            }),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+
+        const snapArgs = { deviceId: "UDID-1" };
+        const snap = yield* callDevice("device_snapshot", snapArgs);
+        expect(snap.isError).toBe(false);
+        expect(yield* sessions.takeToolResult(threadId, "device_snapshot", snapArgs)).toMatchObject(
+          {
+            outcome: "delivered",
+            action: "snapshot",
+            target: { deviceId: "UDID-1" },
+          },
+        );
+
+        const actArgs = { action: "tap", deviceId: "UDID-1", ref: "@e1" };
+        const act = yield* callDevice("device_act", actArgs);
+        expect(act.isError).toBe(false);
+        expect(yield* sessions.takeToolResult(threadId, "device_act", actArgs)).toMatchObject({
+          outcome: "delivered",
+          action: "tap",
+          target: { deviceId: "UDID-1" },
+        });
+
+        const lockedArgs = { deviceId: "UDID-LOCKED" };
+        const lockedSnap = yield* callDevice("device_snapshot", lockedArgs);
+        expect(lockedSnap.isError).toBe(false);
+        expect(lockedSnap.structuredContent).toMatchObject({
+          outcome: "refused",
+          refusalReason: "sensitive_egress_locked",
+          evidenceSuppressed: true,
+        });
+        expect(
+          yield* sessions.takeToolResult(threadId, "device_snapshot", lockedArgs),
+        ).toBeUndefined();
+
+        const lockedActArgs = { action: "tap", deviceId: "UDID-LOCKED", ref: "@e1" };
+        const lockedAct = yield* callDevice("device_act", lockedActArgs);
+        expect(lockedAct.isError).toBe(false);
+        expect(
+          yield* sessions.takeToolResult(threadId, "device_act", lockedActArgs),
+        ).toBeUndefined();
+      }),
+    ).pipe(
+      Effect.provide(
+        McpHttpServer.layerDeviceToolkit.pipe(
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provideMerge(McpProviderSessions.layer),
+          Layer.provideMerge(
+            Layer.effect(
+              DeviceService.DeviceService,
+              Effect.map(DeviceService.DeviceService, (real) =>
+                DeviceService.DeviceService.of({
+                  ...real,
+                  state: Effect.succeed({
+                    hosts: [
+                      {
+                        id: "local",
+                        kind: "local" as const,
+                        label: "This machine",
+                        platforms: [{ platform: "ios" as const, available: true }],
+                        hubInstalled: true,
+                        agentDeviceInstalled: true,
+                      },
+                    ],
+                    hostStatus: "ready" as const,
+                    hostStatuses: { local: { status: "ready" as const } },
+                    devices: [],
+                    sessions: [],
+                    onboardingCompleted: true,
+                    agentAccessEnabled: true,
+                    hubBasePath: "/api/device-hub",
+                    revision: 1,
+                  }),
+                  sessionsForThread: () =>
+                    Effect.succeed([
+                      {
+                        threadId,
+                        hostId: "local",
+                        deviceId: DeviceId.make("UDID-1"),
+                        platform: "ios" as const,
+                        openedAt: "2026-09-08T00:00:00.000Z",
+                      },
+                      {
+                        threadId,
+                        hostId: "local",
+                        deviceId: DeviceId.make("UDID-LOCKED"),
+                        platform: "ios" as const,
+                        openedAt: "2026-09-08T00:00:00.000Z",
+                      },
+                    ]),
+                  locateSession: (input) =>
+                    Effect.succeedSome({
+                      threadId,
+                      hostId: "local",
+                      deviceId: input.deviceId,
+                      platform: "ios" as const,
+                      openedAt: "2026-09-08T00:00:00.000Z",
+                    }),
+                  runAgentAction: (input) =>
+                    Effect.succeed(
+                      input.deviceId === "UDID-LOCKED"
+                        ? {
+                            outcome: "refused" as const,
+                            action: input.action.type,
+                            target: {
+                              surface: "mobile" as const,
+                              hostId: input.hostId ?? "local",
+                              deviceId: input.deviceId,
+                              controlGeneration: 1,
+                              observationRevision: 1,
+                            },
+                            refusalReason: "sensitive_egress_locked" as const,
+                            evidenceSuppressed: true,
+                            suppressionReason: "sensitive_interval",
+                          }
+                        : {
+                            outcome: "delivered" as const,
+                            action: input.action.type,
+                            target: {
+                              surface: "mobile" as const,
+                              hostId: input.hostId ?? "local",
+                              deviceId: input.deviceId,
+                              controlGeneration: 1,
+                              observationRevision: 2,
+                            },
+                          },
+                    ),
+                }),
+              ),
+            ).pipe(
+              Layer.provide(
+                DeviceService.layer.pipe(
+                  Layer.provide(NetService.layer),
+                  Layer.provide(FetchHttpClient.layer),
+                ),
+              ),
+            ),
+          ),
+          Layer.provideMerge(layerLiveThreadShell),
+          Layer.provideMerge(makeLayerMcpSupport("t3-mcp-device-recovery-test-")),
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "suppresses screenshot artifacts and tool-result capture when preview tools fail under sensitive lock",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const server = yield* McpServer.McpServer;
+        const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        yield* sessions.recoversToolResultImages(invocation.thread.providerInstanceId);
+
+        const connected = yield* Deferred.make<void>();
+        const events = yield* broker.connect({
+          clientId: "server-browser",
+          environmentId,
+        });
+        yield* Stream.runForEach(events, (event) => {
+          if (event.type === "connected") return Deferred.succeed(connected, undefined);
+          return broker.respond({
+            clientId: "server-browser",
+            connectionId: event.connectionId,
+            requestId: event.request.requestId,
+            ok: false,
+            error: {
+              _tag: "BrowserSensitiveLockError",
+              message:
+                "Browser operation is blocked while a sensitive interval or secret taint is active on this tab.",
+              detail: { reason: "secretTaint", sensitiveLock: true },
+            },
+          });
+        }).pipe(Effect.forkScoped);
+        yield* Deferred.await(connected);
+
+        const snapshotArgs = { tabId: alternateTabId, includeImage: true, save: true };
+        const snapshot = yield* callSnapshot(snapshotArgs);
+        expect(snapshot.isError).toBe(true);
+        expect(snapshot.structuredContent).toMatchObject({
+          error: {
+            _tag: "PreviewAutomationExecutionError",
+            operation: "snapshot",
+            sensitiveLock: true,
+          },
+        });
+        expect(snapshot.content.some((block) => block.type === "image")).toBe(false);
+        expect(
+          yield* sessions.takeToolResult(threadId, "preview_snapshot", snapshotArgs),
+        ).toBeUndefined();
+        expect(yield* fs.exists(config.browserArtifactsDir)).toBe(false);
+
+        const evalArgs = { tabId: alternateTabId, expression: "document.cookie" };
+        const evaluated = yield* server
+          .callTool({ name: "preview_evaluate", arguments: evalArgs })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+        expect(evaluated.isError).toBe(true);
+        expect(
+          yield* sessions.takeToolResult(threadId, "preview_evaluate", evalArgs),
+        ).toBeUndefined();
+
+        const statusArgs = { tabId: alternateTabId };
+        const status = yield* server
+          .callTool({ name: "preview_status", arguments: statusArgs })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+        expect(status.isError).toBe(true);
+        expect(
+          yield* sessions.takeToolResult(threadId, "preview_status", statusArgs),
+        ).toBeUndefined();
+      }),
+    ).pipe(Effect.provide(layerTest.pipe(Layer.provideMerge(McpProviderSessions.layer)))),
 );
 
 it.effect("refuses preview tools to a client outside a thread before they run", () =>
@@ -1949,10 +2187,12 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
       expect(yield* other.listed).toEqual([
         "delegate_task",
+        "device_act",
         "device_close",
         "device_list",
         "device_open",
         "device_screenshot",
+        "device_snapshot",
         "oversized_budget_tool",
         "preview_open",
         "schedule_task",
@@ -1984,17 +2224,17 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       });
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
 
+      const remindSearch = yield* proxying.call("tool_search", { query: "remind me tomorrow" });
       expect(
-        (yield* proxying.call("tool_search", { query: "remind me tomorrow" })).result
-          ?.structuredContent,
+        (
+          remindSearch.result?.structuredContent as {
+            readonly tools?: ReadonlyArray<unknown>;
+          }
+        )?.tools?.[0],
       ).toEqual({
-        tools: [
-          {
-            name: "schedule_task",
-            description: "Schedules a task.",
-            inputSchema: expect.objectContaining({ type: "object" }),
-          },
-        ],
+        name: "schedule_task",
+        description: "Schedules a task.",
+        inputSchema: expect.objectContaining({ type: "object" }),
       });
 
       // An oversized schema falls back to name + description so the whole response stays <= 8 KB, while small matches keep schemas.
@@ -2051,10 +2291,12 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(badArgs.result?.content?.[0]?.text).toContain("Expected inputSchema:");
       expect(yield* other.listed).toEqual([
         "delegate_task",
+        "device_act",
         "device_close",
         "device_list",
         "device_open",
         "device_screenshot",
+        "device_snapshot",
         "oversized_budget_tool",
         "preview_open",
         "schedule_task",

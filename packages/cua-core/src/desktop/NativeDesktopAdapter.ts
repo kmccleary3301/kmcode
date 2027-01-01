@@ -54,10 +54,28 @@ export interface CuaDriverActionResult {
 
 export interface CuaDriverImageContent {
   readonly mimeType: string;
+  readonly dataBase64?: string | undefined;
   readonly data?: string | Uint8Array | undefined;
   readonly base64?: string | undefined;
   readonly width?: number | undefined;
   readonly height?: number | undefined;
+}
+
+function extractImageBase64(image: CuaDriverImageContent | undefined): string | undefined {
+  if (image === undefined) return undefined;
+  if (typeof image.dataBase64 === "string" && image.dataBase64.length > 0) {
+    return image.dataBase64;
+  }
+  if (typeof image.base64 === "string" && image.base64.length > 0) {
+    return image.base64;
+  }
+  if (typeof image.data === "string" && image.data.length > 0) {
+    return image.data;
+  }
+  if (image.data instanceof Uint8Array && image.data.byteLength > 0) {
+    return Buffer.from(image.data).toString("base64");
+  }
+  return undefined;
 }
 
 export interface CuaDriverToolResult {
@@ -137,6 +155,7 @@ export interface CuaDriverWindowStateOutput {
   readonly screenshotHeight?: number | undefined;
   readonly screenshotScale?: number | undefined;
   readonly screenshotMimeType?: string | undefined;
+  readonly screenshotFilePath?: string | undefined;
   readonly windowBounds?: CuaDriverWindowBounds | undefined;
   readonly images?: ReadonlyArray<CuaDriverImageContent> | undefined;
 }
@@ -779,12 +798,7 @@ export class NativeDesktopAdapter {
       rootId: imageId,
     };
 
-    const imageBase64 =
-      typeof firstImage?.base64 === "string"
-        ? firstImage.base64
-        : typeof firstImage?.data === "string"
-          ? firstImage.data
-          : undefined;
+    const imageBase64 = extractImageBase64(firstImage);
 
     return deliveredOutcome({
       data: {
@@ -925,13 +939,7 @@ export class NativeDesktopAdapter {
 
     const firstImage = raw.images?.[0];
     const imageBase64 =
-      options?.includeScreenshot === true
-        ? typeof firstImage?.base64 === "string"
-          ? firstImage.base64
-          : typeof firstImage?.data === "string"
-            ? firstImage.data
-            : undefined
-        : undefined;
+      options?.includeScreenshot === true ? extractImageBase64(firstImage) : undefined;
 
     return deliveredOutcome({
       data: {

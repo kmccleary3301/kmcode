@@ -1835,6 +1835,81 @@ const HAS_LOCAL_CUA_DRIVER = await loadCuaDriverModule(LOCAL_CUA_DRIVER_ENTRY).t
 );
 
 describe("NativeDesktopAdapter live @trycua/cua-driver@0.91.1 smoke test", () => {
+  it("extracts SnapshotImage.dataBase64 from getWindowState and getDesktopState", async () => {
+    const fakePng =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const adapter = new NativeDesktopAdapter({
+      hostId: "test-host",
+      driver: {
+        async callTool() {
+          return { text: "ok", images: [] };
+        },
+        async listApps() {
+          return { apps: [] };
+        },
+        async listWindows() {
+          return { windows: [] };
+        },
+        async getWindowState(input) {
+          return {
+            pid: input.pid,
+            windowId: input.windowId,
+            snapshotId: "s00000001",
+            appName: "Calculator",
+            windowTitle: "Calculator",
+            elements: [],
+            screenshotWidth: 460,
+            screenshotHeight: 816,
+            screenshotScale: 2,
+            screenshotMimeType: "image/png",
+            windowBounds: { x: 414, y: 532, width: 230, height: 408 },
+            images: [{ mimeType: "image/png", dataBase64: fakePng }],
+          };
+        },
+        async getDesktopState() {
+          return {
+            text: "desktop",
+            structuredJson: JSON.stringify({
+              screenshot_width: 1280,
+              screenshot_height: 720,
+              scale: 2,
+            }),
+            images: [{ mimeType: "image/png", dataBase64: fakePng }],
+          };
+        },
+        async click() {
+          return { effect: 0 as const };
+        },
+        async typeText() {
+          return { text: "ok" };
+        },
+        async pressKey() {
+          return { text: "ok" };
+        },
+        async invokeMenu() {
+          return { text: "ok" };
+        },
+      },
+    });
+
+    const winObs = await adapter.observeWindow(49572, 4988n, {
+      includeAccessibilityTree: true,
+      includeScreenshot: true,
+    });
+    expect(winObs.status).toBe("delivered");
+    if (winObs.status === "delivered" && winObs.data !== undefined) {
+      expect(winObs.data.evidence.imageBase64).toBe(fakePng);
+      expect(winObs.data.evidence.imageMimeType).toBe("image/png");
+    }
+
+    const desktopObs = await adapter.observeDesktop();
+    expect(desktopObs.status).toBe("delivered");
+    if (desktopObs.status === "delivered" && desktopObs.data !== undefined) {
+      expect(desktopObs.data.evidence.imageBase64).toBe(fakePng);
+      expect(desktopObs.data.evidence.imageMimeType).toBe("image/png");
+    }
+  });
+
   it.skipIf(!HAS_LOCAL_CUA_DRIVER)(
     "dynamically loads @trycua/cua-driver@0.91.1 and runs checkPermissions() and listWindows()",
     async () => {

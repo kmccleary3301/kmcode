@@ -1208,6 +1208,80 @@ describe("DesktopCuaHost & DesktopCuaProcess", () => {
     expect(applyWindowsDisplayScaleToCoordinateSpace(winCalcSpace, 1, "win32")).toBe(winCalcSpace);
   });
 
+  it("follows the disclosed window and ends the disclosure once it closes", async () => {
+    const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "desktop-cua-follow-"));
+    const workerScript = NodePath.join(tmpDir, "mock-worker.cjs");
+    NodeFS.writeFileSync(
+      workerScript,
+      `
+const listings = [
+  [],
+  [{ windowId: "7", pid: 42, appName: "Notes", title: "Notes", bounds: { x: 250, y: 125, width: 500, height: 375 }, isOnScreen: true }],
+  [{ windowId: "7", pid: 42, appName: "Notes", title: "Notes", bounds: { x: 250, y: 125, width: 500, height: 375 }, isOnScreen: false, minimized: true }],
+  [],
+];
+process.on("message", (msg) => {
+  if (!msg || msg.type !== "request") return;
+  const { id, method, params } = msg;
+  const reply = (result) => process.send({ type: "response", id, ok: true, result });
+  if (method === "listWindows") return reply({ status: "delivered", data: listings.shift() });
+  if (method === "observeWindow") {
+    const ref = { surface: "desktop", hostId: "desktop-local", targetId: "window:" + params.pid + ":" + params.windowId, controlGeneration: 1, observationRevision: 1, rootId: "s1" };
+    return reply({
+      status: "delivered",
+      data: {
+        targetRef: ref,
+        pid: params.pid,
+        windowId: String(params.windowId),
+        rootId: "s1",
+        appName: "Notes",
+        elements: [],
+        coordinateSpace: { imageId: "s1", pixelWidth: 500, pixelHeight: 375, logicalOriginX: 0, logicalOriginY: 0, logicalWidth: 500, logicalHeight: 375, scale: 1, scrollX: 0, scrollY: 0, unit: "pixel" },
+        evidence: ref,
+      },
+    });
+  }
+  reply({ disposed: true });
+  if (method === "dispose") process.exit(0);
+});
+process.send("ready");
+`,
+      "utf8",
+    );
+    const host = createDesktopCuaHost({
+      workerPath: workerScript,
+      platform: "win32",
+      resolveDisplayScale: () => 1.25,
+    });
+
+    try {
+      await host.observeWindow(42, "7", { includeScreenshot: true });
+      const phases: Array<string> = [];
+      host.subscribeDisclosure((state) => phases.push(state.phase));
+
+      // A window the list never showed has not closed.
+      expect((await host.refreshDisclosureTarget()).phase).toBe("seeing");
+      expect((await host.refreshDisclosureTarget()).target).toMatchObject({
+        bounds: { x: 200, y: 100, width: 400, height: 300 },
+        onScreen: true,
+      });
+      expect((await host.refreshDisclosureTarget()).target?.onScreen).toBe(false);
+      expect(phases).toEqual([]);
+
+      const closed = await host.refreshDisclosureTarget();
+      expect(closed).toMatchObject({
+        phase: "stopped",
+        active: false,
+        lastReason: "target_closed",
+      });
+      expect(closed.target).toBeUndefined();
+      expect(phases).toEqual(["stopped"]);
+    } finally {
+      await host.dispose();
+      NodeFS.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it("clears disclosure overlay when the disclosed target window is gone (target_not_found) and scales Windows cursor frames to DIPs", async () => {
     const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "desktop-cua-gone-"));
     const workerScript = NodePath.join(tmpDir, "mock-worker.cjs");

@@ -160,6 +160,7 @@ function makeFakeDesktopCuaHost() {
       });
       return disclosureState;
     },
+    refreshDisclosureTarget: async () => disclosureState,
 
     preflight: async () => {
       calls.push({ method: "preflight", args: {} });

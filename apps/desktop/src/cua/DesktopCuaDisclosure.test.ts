@@ -86,11 +86,16 @@ function createFakeDisclosureHost(initial?: Partial<DesktopCuaDisclosureState>) 
       });
       return state;
     },
+    refreshDisclosureTarget: async () => state,
   } as unknown as DesktopCuaHost;
 
   return {
     host,
     emit,
+    // The real host reports a move only through its return value, never to subscribers.
+    moveTarget: (patch: Partial<NonNullable<DesktopCuaDisclosureState["target"]>>) => {
+      if (state.target !== undefined) state = { ...state, target: { ...state.target, ...patch } };
+    },
     takeoverCalls,
     endLeaseCalls,
     listenerCount: () => listeners.size,
@@ -435,6 +440,53 @@ describe("DesktopCuaDisclosure", () => {
       trayActive: false,
       trayDestroyed: 2,
     });
+  });
+
+  it("hides the outline while its window moves or is off screen, then shows it in place", async () => {
+    vi.useFakeTimers();
+    const fakeHost = createFakeDisclosureHost();
+    const mock = createMockDisclosurePlatform();
+    const controller = createDesktopCuaDisclosureController(fakeHost.host, {
+      platform: mock.platform,
+    });
+    const tick = () => vi.advanceTimersByTimeAsync(250);
+    const bounds = { x: 100, y: 80, width: 400, height: 500 };
+    const movedBounds = { ...bounds, x: 300 };
+    const movedOutline = computeOverlayBounds(movedBounds, DESKTOP_CUA_OVERLAY_PADDING_PX);
+
+    fakeHost.emit({
+      phase: "seeing",
+      active: true,
+      target: { pid: 4001, windowId: "101", appName: "Calculator", bounds },
+      controlGeneration: 1,
+      sensitiveReasons: [],
+      updatedAtMs: 1_001,
+    });
+    expect(mock.snapshot()).toMatchObject({
+      overlayVisible: true,
+      lastOverlayPayload: { windowId: "101" },
+    });
+
+    fakeHost.moveTarget({ bounds: movedBounds });
+    await tick();
+    expect(mock.snapshot().overlayVisible).toBe(false);
+    await tick();
+    expect(mock.snapshot()).toMatchObject({
+      overlayVisible: true,
+      lastOverlayPayload: { bounds: movedOutline },
+    });
+
+    fakeHost.moveTarget({ onScreen: false });
+    await tick();
+    expect(mock.snapshot()).toMatchObject({ overlayVisible: false, hudVisible: true });
+    fakeHost.moveTarget({ onScreen: true });
+    await tick();
+    expect(mock.snapshot().overlayVisible).toBe(true);
+
+    fakeHost.host.endLease("turn_ended");
+    expect(vi.getTimerCount()).toBe(0);
+    expect(mock.snapshot()).toMatchObject({ overlayVisible: false, hudVisible: false });
+    controller.dispose();
   });
 
   it("wires HUD Take over and Stop buttons and Tray actions to DesktopCuaHost", () => {

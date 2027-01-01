@@ -2,6 +2,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Resolves sandboxed CUA HUD preload path in Electron main process.
 
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as Electron from "electron";
@@ -26,6 +27,7 @@ export const DESKTOP_CUA_OVERLAY_PADDING_PX = 4;
 const HUD_WIDTH_PX = 420;
 const HUD_HEIGHT_PX = 48;
 const HUD_TOP_MARGIN_PX = 12;
+const TARGET_TRACK_INTERVAL_MS = 250;
 
 export type DesktopCuaHudAction = "takeover" | "stop";
 export type DesktopCuaActionSource = "hud" | "tray";
@@ -51,6 +53,8 @@ export type DesktopCuaOverlayPhase = "reading_controls" | "seeing" | "acting" | 
 
 export interface DesktopCuaOverlayRenderPayload {
   readonly phase: DesktopCuaOverlayPhase;
+  /** The outlined window. The overlay stacks directly above it, under whatever covers it. */
+  readonly windowId: string;
   readonly bounds: DesktopCuaDisclosureBounds;
   readonly borderColor: string;
   readonly glowColor: string;
@@ -483,6 +487,8 @@ export function createElectronDisclosurePlatform(
   options?: ElectronDisclosurePlatformOptions,
 ): DesktopCuaDisclosurePlatform {
   const hudPreloadPath = options?.hudPreloadPath ?? resolveDefaultHudPreloadPath();
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- Window stacking differs per OS and this runs outside Effect.
+  const platform = NodeOS.platform();
 
   return {
     createHud: (onAction) => {
@@ -597,7 +603,6 @@ export function createElectronDisclosurePlatform(
         y: 0,
         width: 1,
         height: 1,
-        alwaysOnTop: true,
         backgroundColor: "#00000000",
         focusable: false,
         frame: false,
@@ -618,26 +623,44 @@ export function createElectronDisclosurePlatform(
           sandbox: true,
         },
       });
-      applyAlwaysOnTopAndWorkspaces(window);
+      window.setVisibleOnAllWorkspaces(false, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true,
+      });
+      if (platform === "darwin") window.setHiddenInMissionControl(true);
       window.setIgnoreMouseEvents(true);
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       window.webContents.on("will-navigate", (event) => event.preventDefault());
 
       let loaded = false;
-      let shouldBeVisible = false;
+      // Tracked here because macOS reports a fully covered window as not visible.
+      let shown = false;
       let pendingPayload: DesktopCuaOverlayRenderPayload | undefined;
+      let renderedPayload: string | undefined;
+
+      const hideWindow = () => {
+        if (!shown || window.isDestroyed()) return;
+        shown = false;
+        window.hide();
+      };
 
       const flush = () => {
-        if (!loaded || window.isDestroyed()) return;
-        if (pendingPayload !== undefined) {
+        if (!loaded || window.isDestroyed() || pendingPayload === undefined) return;
+        const payload = JSON.stringify(pendingPayload);
+        if (payload !== renderedPayload) {
+          renderedPayload = payload;
           void window.webContents
-            .executeJavaScript(`window.updateCuaOverlay(${JSON.stringify(pendingPayload)})`)
+            .executeJavaScript(`window.updateCuaOverlay(${payload})`)
             .catch(() => undefined);
         }
-        if (shouldBeVisible) {
-          if (!window.isVisible()) window.showInactive();
-        } else if (window.isVisible()) {
-          window.hide();
+        try {
+          // Elsewhere moveAbove also shows the window, without it first appearing over everything.
+          if (!shown && platform === "linux") window.showInactive();
+          shown = true;
+          window.moveAbove(`window:${pendingPayload.windowId}:0`);
+        } catch {
+          // The target is gone, or the platform cannot stack against another app's window.
+          hideWindow();
         }
       };
 
@@ -654,7 +677,6 @@ export function createElectronDisclosurePlatform(
         update: (payload) => {
           if (window.isDestroyed()) return;
           pendingPayload = payload;
-          shouldBeVisible = true;
           const current = window.getBounds();
           const next = payload.bounds;
           if (
@@ -668,14 +690,10 @@ export function createElectronDisclosurePlatform(
           flush();
         },
         hide: () => {
-          shouldBeVisible = false;
           pendingPayload = undefined;
-          if (!window.isDestroyed() && window.isVisible()) {
-            window.hide();
-          }
+          hideWindow();
         },
         destroy: () => {
-          shouldBeVisible = false;
           if (!window.isDestroyed()) {
             window.destroy();
           }
@@ -720,6 +738,14 @@ export function createElectronDisclosurePlatform(
   };
 }
 
+function sameBounds(
+  a: DesktopCuaDisclosureBounds | undefined,
+  b: DesktopCuaDisclosureBounds | undefined,
+): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
 export function createDesktopCuaDisclosureController(
   host: DesktopCuaHost,
   options?: DesktopCuaDisclosureControllerOptions,
@@ -737,6 +763,8 @@ export function createDesktopCuaDisclosureController(
   let disposed = false;
   let hadDisclosedPhase = false;
   let stoppedHoldTimer: ReturnType<typeof setTimeout> | undefined;
+  let trackTimer: ReturnType<typeof setTimeout> | undefined;
+  let tracking = false;
   let lastState = host.getDisclosureState();
 
   const clearStoppedTimer = () => {
@@ -770,6 +798,71 @@ export function createDesktopCuaDisclosureController(
     host.endLease(reason);
   };
 
+  const syncOverlay = (state: DesktopCuaDisclosureState) => {
+    const target = state.target;
+    if (
+      state.phase === "paused_sensitive" ||
+      target?.bounds === undefined ||
+      target.onScreen === false
+    ) {
+      overlay?.hide();
+      return;
+    }
+
+    const overlayPhase = state.phase as DesktopCuaOverlayPhase;
+    const overlayBounds = computeOverlayBounds(target.bounds);
+    const colors = overlayColors(overlayPhase);
+    const relativeCursor =
+      overlayPhase !== "paused_human" && state.cursor !== undefined
+        ? {
+            x: state.cursor.x - overlayBounds.x,
+            y: state.cursor.y - overlayBounds.y,
+            kind: state.cursor.kind,
+            timestampMs: state.cursor.timestampMs,
+          }
+        : undefined;
+
+    overlay ??= platform.createOverlay();
+    overlay.update({
+      phase: overlayPhase,
+      windowId: target.windowId,
+      bounds: overlayBounds,
+      borderColor: colors.borderColor,
+      glowColor: colors.glowColor,
+      ...(relativeCursor !== undefined ? { cursor: relativeCursor } : {}),
+    });
+  };
+
+  const stopTracking = () => {
+    tracking = false;
+    if (trackTimer !== undefined) {
+      clearTimeout(trackTimer);
+      trackTimer = undefined;
+    }
+  };
+
+  // Neither the target moving nor another window covering it reaches the host as an event.
+  const trackTarget = async () => {
+    trackTimer = undefined;
+    const previous = lastState.target;
+    const state = await host.refreshDisclosureTarget();
+    if (!tracking) return;
+    lastState = state;
+    const moved =
+      previous?.windowId === state.target?.windowId &&
+      !sameBounds(previous?.bounds, state.target?.bounds);
+    // A trailing outline looks detached, so it stays hidden until the window settles.
+    if (moved) overlay?.hide();
+    else syncOverlay(state);
+    scheduleTracking();
+  };
+
+  const scheduleTracking = () => {
+    if (trackTimer !== undefined) return;
+    trackTimer = setTimeout(() => void trackTarget(), TARGET_TRACK_INTERVAL_MS);
+    trackTimer.unref?.();
+  };
+
   const applyState = (state: DesktopCuaDisclosureState) => {
     if (disposed) return;
     lastState = state;
@@ -781,6 +874,7 @@ export function createDesktopCuaDisclosureController(
       (state.phase === "paused_sensitive" || state.phase === "paused_human");
 
     if (!isDisclosedPhase(state.phase) || isIdleBackgroundPause) {
+      stopTracking();
       overlay?.hide();
       destroyTray();
       if (state.phase === "stopped" && stoppedHoldMs > 0 && hadDisclosedPhase) {
@@ -835,32 +929,13 @@ export function createDesktopCuaDisclosureController(
       canTakeOver,
     });
 
-    if (isSensitive || state.target?.bounds === undefined) {
-      overlay?.hide();
-      return;
+    syncOverlay(state);
+    if (isSensitive || state.target === undefined) {
+      stopTracking();
+    } else if (!tracking) {
+      tracking = true;
+      scheduleTracking();
     }
-
-    const overlayPhase = state.phase as DesktopCuaOverlayPhase;
-    const overlayBounds = computeOverlayBounds(state.target.bounds);
-    const colors = overlayColors(overlayPhase);
-    const relativeCursor =
-      overlayPhase !== "paused_human" && state.cursor !== undefined
-        ? {
-            x: state.cursor.x - overlayBounds.x,
-            y: state.cursor.y - overlayBounds.y,
-            kind: state.cursor.kind,
-            timestampMs: state.cursor.timestampMs,
-          }
-        : undefined;
-
-    overlay ??= platform.createOverlay();
-    overlay.update({
-      phase: overlayPhase,
-      bounds: overlayBounds,
-      borderColor: colors.borderColor,
-      glowColor: colors.glowColor,
-      ...(relativeCursor !== undefined ? { cursor: relativeCursor } : {}),
-    });
   };
 
   const unsubscribe = host.subscribeDisclosure(applyState);
@@ -874,6 +949,7 @@ export function createDesktopCuaDisclosureController(
       if (disposed) return;
       disposed = true;
       clearStoppedTimer();
+      stopTracking();
       unsubscribe();
       const hudToDestroy = hud;
       const overlayToDestroy = overlay;

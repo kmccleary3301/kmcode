@@ -144,6 +144,8 @@ export interface DesktopCuaDisclosureTarget {
         readonly height: number;
       }
     | undefined;
+  /** False while the window is minimized, hidden, or on another Space. */
+  readonly onScreen?: boolean | undefined;
 }
 
 export interface DesktopCuaCursorEvent {
@@ -199,6 +201,11 @@ export interface DesktopCuaHost {
     listener: (state: DesktopCuaDisclosureState) => void,
   ) => () => void;
   readonly endLease: (reason?: string) => DesktopCuaDisclosureState;
+  /**
+   * Re-reads where the disclosed window is. Subscribers hear nothing about a move,
+   * but the disclosure stops once the window is gone.
+   */
+  readonly refreshDisclosureTarget: () => Promise<DesktopCuaDisclosureState>;
   readonly preflight: (options?: DesktopCuaCallOptions) => Promise<DesktopCuaPreflightResult>;
   readonly health: (options?: DesktopCuaCallOptions) => Promise<DesktopCuaHealthResult>;
   readonly listApps: (
@@ -446,6 +453,8 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
   let disclosureUpdatedAtMs = now();
   const disclosureListeners = new Set<(state: DesktopCuaDisclosureState) => void>();
   const trackedTargets = new Map<string, TrackedTargetDisclosureMeta>();
+  // Some observable windows never appear in the window list, so only one seen there can go missing.
+  let listedTargetKey: string | undefined;
 
   let escapeShortcutRegistered = false;
   let agentEscapeInFlight = 0;
@@ -515,6 +524,19 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
     if (patch.setLastReason === true) disclosureLastReason = patch.lastReason;
     disclosureUpdatedAtMs = now();
     return emitDisclosure();
+  };
+
+  const toLogicalWindowBounds = (
+    bounds: CuaDriverWindowBounds,
+  ): NonNullable<DesktopCuaDisclosureTarget["bounds"]> => {
+    const scale = platform === "win32" ? options?.resolveDisplayScale?.(bounds) : undefined;
+    if (scale === undefined || !Number.isFinite(scale) || scale <= 0) return bounds;
+    return {
+      x: Math.round(bounds.x / scale),
+      y: Math.round(bounds.y / scale),
+      width: Number((bounds.width / scale).toFixed(2)),
+      height: Number((bounds.height / scale).toFixed(2)),
+    };
   };
 
   const resolveCursorForTarget = (
@@ -981,6 +1003,59 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
         lastReason: reason ?? "lease_ended",
         setLastReason: true,
       }),
+
+    refreshDisclosureTarget: async () => {
+      const target = disclosureTarget;
+      if (
+        disposed ||
+        target === undefined ||
+        sensitiveReasons.size > 0 ||
+        activeProcess?.alive !== true
+      ) {
+        return buildDisclosureState();
+      }
+      const outcome = await runRead("listWindows", { pid: target.pid });
+      const current = disclosureTarget;
+      if (
+        outcome.status !== "delivered" ||
+        outcome.data === undefined ||
+        current === undefined ||
+        current.pid !== target.pid ||
+        current.windowId !== target.windowId
+      ) {
+        return buildDisclosureState();
+      }
+
+      const targetKey = `window:${current.pid}:${current.windowId}`;
+      const listed = outcome.data.find((window) => window.windowId === current.windowId);
+      if (listed === undefined) {
+        if (listedTargetKey !== targetKey || !isActiveControlPhase(disclosurePhase)) {
+          return buildDisclosureState();
+        }
+        trackedTargets.delete(targetKey);
+        return updateDisclosure({
+          phase: "stopped",
+          target: undefined,
+          setTarget: true,
+          cursor: undefined,
+          setCursor: true,
+          lastReason: "target_closed",
+          setLastReason: true,
+        });
+      }
+
+      listedTargetKey = targetKey;
+      disclosureTarget = {
+        ...current,
+        bounds: toLogicalWindowBounds(listed.bounds),
+        onScreen: listed.isOnScreen && listed.minimized !== true && listed.onCurrentSpace !== false,
+      };
+      const tracked = trackedTargets.get(targetKey);
+      if (tracked !== undefined) {
+        trackedTargets.set(targetKey, { ...tracked, target: disclosureTarget });
+      }
+      return buildDisclosureState();
+    },
 
     preflight: async (callOptions) => {
       const hostProbe = options?.probeHostPermissions?.();

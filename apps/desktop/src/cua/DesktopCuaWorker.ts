@@ -756,5 +756,8 @@ function isDirectWorkerEntry(): boolean {
 }
 
 if (process.argv[2] === "serve" && isDirectWorkerEntry()) {
-  attachDesktopCuaWorkerIpc(createDesktopCuaWorkerRuntime());
+  const driverSpecifier = process.env.T3_CUA_DRIVER_SPECIFIER?.trim();
+  attachDesktopCuaWorkerIpc(
+    createDesktopCuaWorkerRuntime(driverSpecifier ? { driverSpecifier } : undefined),
+  );
 }

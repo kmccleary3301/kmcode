@@ -21,8 +21,84 @@ import {
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { replaceThreadLinks, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
+import { workEntryDeviceOperation } from "./presentation.ts";
 
 const MAX_TEXT_BLOCK_DEPTH = 4;
+
+export function threadSendTarget(
+  item: OrchestrationV2TurnItem | undefined,
+  sourceEnvironmentId: EnvironmentId,
+): {
+  readonly recipients: readonly {
+    readonly ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+    readonly title?: string | undefined;
+    readonly failed?: boolean | undefined;
+  }[];
+  readonly message: string;
+} | null {
+  if (item === undefined) return null;
+
+  let tool: string | null = null;
+  let args: unknown;
+  if (item.type === "dynamic_tool") {
+    tool = resolveT3McpToolId(item.toolName);
+    if (
+      isRecord(item.input) &&
+      (item.input.truncated === true || item.input.detailTruncated === true)
+    ) {
+      return null;
+    }
+    args = isRecord(item.input) && isRecord(item.input.args) ? item.input.args : item.input;
+  } else {
+    const operation = workEntryDeviceOperation(item);
+    if (operation?.kind !== "call") return null;
+    tool = resolveT3McpToolId(operation.toolName);
+    args = operation.input;
+  }
+
+  if (
+    (tool !== "t3_thread_send" &&
+      tool !== "t3_thread_send_attachments" &&
+      tool !== "t3_thread_broadcast") ||
+    !isRecord(args) ||
+    isSummarizedValue(args) ||
+    typeof args.message !== "string" ||
+    isRedactedMessage(args.message)
+  ) {
+    return null;
+  }
+
+  const message = args.message;
+  const broadcast = tool === "t3_thread_broadcast";
+  const ids = broadcast ? args.threadIds : [args.threadId];
+  if (!Array.isArray(ids) || !ids.length) return null;
+  const environmentId =
+    !broadcast && typeof args.environmentId === "string" && args.environmentId.trim()
+      ? EnvironmentId.make(args.environmentId.trim())
+      : sourceEnvironmentId;
+  const output = item.type === "dynamic_tool" && isRecord(item.output) ? item.output : undefined;
+  const results = broadcast && Array.isArray(output?.results) ? output.results : undefined;
+  const recipients = [];
+  for (const id of ids) {
+    if (typeof id !== "string" || !id.trim()) return null;
+    const threadId = ThreadId.make(id.trim());
+    const result = broadcast
+      ? results?.find((record: unknown) => isRecord(record) && record.threadId === threadId)
+      : output;
+    const title = isRecord(result) && typeof result.title === "string" ? result.title : undefined;
+    const failed = broadcast && isRecord(result) ? result.error != null : undefined;
+    recipients.push({
+      ref: { environmentId, threadId },
+      ...(title === undefined ? {} : { title }),
+      ...(failed === undefined ? {} : { failed }),
+    });
+  }
+  return { recipients, message };
+}
+
+function isRedactedMessage(message: string): boolean {
+  return /\[(?:REDACTED(?:_SECRET)?|redacted)\]|<redacted>|\*{4,}/iu.test(message);
+}
 
 export function threadReadTarget(
   item: OrchestrationV2TurnItem | undefined,

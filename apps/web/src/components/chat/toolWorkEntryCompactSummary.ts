@@ -477,6 +477,17 @@ export function resolveToolWorkEntryCompactSummary(input: {
           ? dynamicInput.patterns[0].trim()
           : undefined;
   const searchObject = webSearchQuery ?? (verbObj.object === "the web" ? "" : verbObj.object);
+  // The CUA transport name is not an action. Prefer the step label to tool arguments.
+  const computer =
+    entry.toolSurface === "computer" &&
+    nativeItem?.type === "dynamic_tool" &&
+    nativeToolName.toLowerCase().includes("cua_");
+  const onlyStep =
+    computer && Array.isArray(dynamicInput?.steps) && dynamicInput.steps.length === 1
+      ? dynamicInput.steps[0]
+      : undefined;
+  const computerAction =
+    isRecord(onlyStep) && typeof onlyStep.label === "string" ? onlyStep.label.trim() : undefined;
 
   return {
     toolName: presentation.toolName,
@@ -487,16 +498,22 @@ export function resolveToolWorkEntryCompactSummary(input: {
     language,
     verb: isQueued
       ? m(msg("Queued"))
+      : computer
+        ? m(msg("Computer use"))
+        : isWebSearch
+          ? searchObject
+            ? isRunning
+              ? m(msg("Searching the web for"))
+              : m(msg("Searched the web for"))
+            : isRunning
+              ? m(msg("Searching the web"))
+              : m(msg("Searched the web"))
+          : threadVerb,
+    object: computer
+      ? computerAction || (typeof dynamicInput?.surface === "string" ? dynamicInput.surface : "")
       : isWebSearch
         ? searchObject
-          ? isRunning
-            ? m(msg("Searching the web for"))
-            : m(msg("Searched the web for"))
-          : isRunning
-            ? m(msg("Searching the web"))
-            : m(msg("Searched the web"))
-        : threadVerb,
-    object: isWebSearch ? searchObject : (threadTarget ?? displayObject),
+        : (threadTarget ?? displayObject),
     objectIsPath: verbObj.objectIsPath,
     media: verbObj.media,
     isQueued,

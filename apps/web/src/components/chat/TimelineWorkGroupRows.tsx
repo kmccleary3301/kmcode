@@ -1,4 +1,5 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
+import { threadSendTarget } from "@t3tools/client-runtime/work-log/item-detail";
 import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { type ToolActivityIcon } from "@t3tools/contracts";
@@ -32,7 +33,7 @@ import { workEntryDisplayIndicatesToolFailure, workLogEntryIsToolLike } from "..
 import ChatMarkdown from "../ChatMarkdown";
 import { escapeAsterisksOutsideMath } from "~/markdown/wordsHast";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
-import { ChevronRightIcon, Minimize2Icon, XIcon } from "lucide-react";
+import { ArrowRightLeftIcon, ChevronRightIcon, Minimize2Icon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import {
@@ -69,6 +70,7 @@ import {
   ToolActivityIconView,
 } from "./TimelineToolActivityIcon";
 import {
+  OutgoingMessageLabel,
   useThreadReadTarget,
   threadReadLabel,
   ThreadReadLabel,
@@ -886,7 +888,12 @@ export function LiveWorkEntryTimelineRow({
     ctx.threadRef !== null,
   );
   const from = useSettledLabel(settled);
-  const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m, ctx.windowsHost);
+  const label =
+    row.entry.toolSurface === "computer" &&
+    row.entry.structuredPayload?.type === "dynamic_tool" &&
+    row.entry.structuredPayload.toolName?.toLowerCase().includes("cua_")
+      ? gt`Computer use`
+      : liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m, ctx.windowsHost);
   const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
   const intent =
     transcriptStyle !== "terminal" &&
@@ -906,6 +913,7 @@ export function LiveWorkEntryTimelineRow({
       </div>
     );
 
+  const send = threadSendTarget(item ?? row.entry.structuredPayload, ctx.activeThreadEnvironmentId);
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
   const thoughtLine =
     row.thought && !row.expanded
@@ -977,6 +985,8 @@ export function LiveWorkEntryTimelineRow({
                   : thoughtPreviewMarkdown(gt`Thought`)
               }
             />
+          ) : send ? (
+            <OutgoingMessageLabel send={send} entry={row.entry} open={row.expanded} />
           ) : threadLabel ? (
             <ThreadReadLabel label={threadLabel} linked={false} />
           ) : (
@@ -984,7 +994,10 @@ export function LiveWorkEntryTimelineRow({
           )
         }
         iconName={workEntryIconName(row.entry)}
-        toolIcon={workEntryIdentityIcon(row.entry, serverIcon)}
+        iconNode={
+          send ? <ArrowRightLeftIcon aria-hidden className="size-3.5 text-icon-muted" /> : undefined
+        }
+        toolIcon={send ? undefined : workEntryIdentityIcon(row.entry, serverIcon)}
         failed={failed}
         active={row.active}
         createdAt={row.createdAt}

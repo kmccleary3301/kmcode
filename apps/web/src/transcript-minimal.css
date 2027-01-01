@@ -105,16 +105,21 @@
   .tool-intent-tag:empty {
     display: none;
   }
-  /* One icon column on the prose edge: step, group and thought glyphs share
-     the 1rem gutter at the same weight, start-aligned so narrow glyphs (the
-     failure X, loaders, the avatar) start where the text does. Lines drop the
-     2px hover inset; Minimal never paints a hover box. */
+  /* Step, group and thought glyphs share a start-aligned 1rem gutter.
+     Lines drop the 2px hover inset; Minimal never paints a hover box. */
   :is(.tool-status-gutter, .step-glyph) {
     color: var(--muted-foreground);
   }
   :is(.tool-status-gutter, .step-glyph, .minimal-agents-glyph),
   :is(.tool-status-gutter, .step-glyph, .minimal-agents-glyph) > span {
     justify-content: flex-start;
+  }
+  /* The spinner uses only the top three rows of a four-row Braille cell.
+     Center the whole cycle, not the lit dots of each individual frame. */
+  :is(.step-glyph, .minimal-agent-glyph) [data-ascii-loader] {
+    width: 1rem;
+    text-align: center;
+    translate: 0 0.1em;
   }
   :is(.tool-status-gutter, .step-glyph) svg {
     width: 0.875rem;

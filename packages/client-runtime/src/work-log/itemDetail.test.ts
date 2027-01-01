@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   CheckpointId,
   CheckpointScopeId,
+  EnvironmentId,
   NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -14,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import {
   fileReadExcerpt,
   isJsonToolText,
+  threadSendTarget,
   toolArgumentLanguage,
   toolCallLines,
   turnItemHasDetail,
@@ -80,6 +82,138 @@ function toolItem(output: unknown): Extract<OrchestrationV2TurnItem, { type: "dy
     output,
   };
 }
+const sourceEnvironmentId = EnvironmentId.make("source");
+
+function sendItem(
+  toolName: string,
+  input: unknown,
+  output?: unknown,
+): Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }> {
+  return { ...toolItem(output), toolName, input };
+}
+
+describe("threadSendTarget", () => {
+  it("extracts a direct send without treating the source as its target", () => {
+    const item = sendItem("mcp__t3-code__t3_thread_send", {
+      args: { threadId: "mcp:launch:7c0", message: "Keep this", environmentId: "remote" },
+    });
+    expect(threadSendTarget(item, sourceEnvironmentId)).toEqual({
+      recipients: [
+        {
+          ref: {
+            environmentId: EnvironmentId.make("remote"),
+            threadId: ThreadId.make("mcp:launch:7c0"),
+          },
+        },
+      ],
+      message: "Keep this",
+    });
+  });
+
+  it("extracts broadcast recipients and matched partial-failure results", () => {
+    const item = sendItem(
+      "t3_thread_broadcast",
+      {
+        message: "Same update",
+        threadIds: ["first", "second"],
+      },
+      {
+        results: [
+          { threadId: "first", title: "First", error: "not delivered" },
+          { threadId: "second" },
+        ],
+      },
+    );
+    expect(threadSendTarget(item, sourceEnvironmentId)).toEqual({
+      recipients: [
+        {
+          ref: { environmentId: sourceEnvironmentId, threadId: ThreadId.make("first") },
+          title: "First",
+          failed: true,
+        },
+        {
+          ref: { environmentId: sourceEnvironmentId, threadId: ThreadId.make("second") },
+          failed: false,
+        },
+      ],
+      message: "Same update",
+    });
+  });
+
+  it("extracts attachment sends with their explicit destination and message", () => {
+    const item = sendItem("t3_thread_send_attachments", {
+      threadId: "attachment-target",
+      message: "Files attached",
+      environmentId: "remote",
+    });
+    expect(threadSendTarget(item, sourceEnvironmentId)).toEqual({
+      recipients: [
+        {
+          ref: {
+            environmentId: EnvironmentId.make("remote"),
+            threadId: ThreadId.make("attachment-target"),
+          },
+        },
+      ],
+      message: "Files attached",
+    });
+  });
+
+  it("reads exact command JSON before a shell pipeline without running it", () => {
+    const item = {
+      ...toolItem(undefined),
+      type: "command_execution" as const,
+      output: '{"delivery":"steered"}',
+      input: `mcp__t3-code__t3_thread_send -j '{"threadId":"mcp:launch:7c0","message":"KEEP this"}' | jq '{delivery,status}'`,
+    };
+    expect(threadSendTarget(item, sourceEnvironmentId)).toEqual({
+      recipients: [
+        {
+          ref: { environmentId: sourceEnvironmentId, threadId: ThreadId.make("mcp:launch:7c0") },
+        },
+      ],
+      message: "KEEP this",
+    });
+  });
+
+  it("fails closed for redacted messages and partial projected input", () => {
+    expect(
+      threadSendTarget(
+        sendItem("t3_thread_send", { message: "hidden [REDACTED_SECRET]", threadId: "target" }),
+        sourceEnvironmentId,
+      ),
+    ).toBeNull();
+    expect(
+      threadSendTarget(
+        sendItem("t3_thread_send", {
+          truncated: true,
+          summary: '{"threadId":"target","message":"partial"}',
+        }),
+        sourceEnvironmentId,
+      ),
+    ).toBeNull();
+  });
+
+  it("fails closed when the outgoing target or command JSON is ambiguous", () => {
+    expect(
+      threadSendTarget(
+        sendItem("t3_thread_broadcast", { message: "hello", threadIds: [] }),
+        sourceEnvironmentId,
+      ),
+    ).toBeNull();
+    expect(
+      threadSendTarget(
+        {
+          ...toolItem(undefined),
+          type: "command_execution" as const,
+          output: "",
+          input: "mcp__t3-code__t3_thread_send -j '{broken}'",
+        },
+        sourceEnvironmentId,
+      ),
+    ).toBeNull();
+  });
+});
 
 describe("fileReadExcerpt", () => {
   const path = "/repo/src/main.ts";

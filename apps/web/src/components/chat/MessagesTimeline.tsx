@@ -24,7 +24,8 @@ import { AudioPreviewUnmountContext } from "../files/AudioPreview";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { MarkdownFindContext } from "./markdownFindContext";
 import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
-import { WorkLogBlock, WorkLogRow } from "./WorkLog";
+import { WorkLogBlock, WorkLogButton, WorkLogRow } from "./WorkLog";
+import { StepChevron } from "./StepChevron";
 import { TranscriptStyleCtx } from "./transcriptStyle";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { deriveTimelineActivity } from "./TimelineWorkGroupRows.logic";
@@ -102,6 +103,7 @@ import {
   ArrowRightIcon,
   BotIcon,
   CircleAlertIcon,
+  LayersIcon,
   MessageSquareIcon,
   MessagesSquareIcon,
   Minimize2Icon,
@@ -2873,41 +2875,36 @@ function BackgroundRunsFoldTimelineRow({
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const label = row.count === 1 ? gt`1 earlier update` : gt`${row.count} earlier updates`;
+  // Keep the closed fold one step tall, even for a long unattended conversation.
+  const latest = row.expanded ? undefined : row.previews.at(-1);
+  const preview = latest && markdownPlainText(latest.text.slice(0, 400));
 
   return (
-    <div
-      className="group/timeline-row relative flex flex-col gap-1 border-b border-border/60 pb-2 pe-0.5 pt-1"
-      data-t3-part="timeline-background-updates"
-    >
-      <div className="flex items-center gap-1">
-        <button
-          type="button"
-          aria-expanded={row.expanded}
-          data-scroll-anchor-ignore
-          onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id, row.expanded)}
-          className="flex cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-        >
-          <span>{label}</span>
-          <ChevronRightIcon
-            className={cn("motion-chevron size-3.5 shrink-0", row.expanded && "rotate-90")}
-          />
-        </button>
-        <TimelineRowTimestamp
-          createdAt={row.createdAt}
-          timestampFormat={ctx.timestampFormat}
-          className="ms-auto"
-        />
-      </div>
-      {row.expanded ? null : (
-        <div className="flex min-w-0 flex-col gap-0.5 ps-6">
-          {row.previews.map((preview) => (
-            <p key={preview.runId} className="truncate text-xs text-muted-foreground/70">
-              {/* One truncated line, so the start is all it can show. */}
-              {markdownPlainText(preview.text.slice(0, 400))}
-            </p>
-          ))}
-        </div>
-      )}
+    <div data-t3-part="timeline-background-updates" className="py-1">
+      <WorkLogButton
+        aria-expanded={row.expanded}
+        aria-label={label}
+        data-scroll-anchor-ignore
+        onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id, row.expanded)}
+        icon={<LayersIcon aria-hidden className="size-3.5 text-icon-muted" />}
+        label={
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="flex shrink-0 items-center gap-1 tabular-nums text-muted-foreground transition-colors group-hover/timeline-row:text-foreground">
+              {label}
+              <StepChevron open={row.expanded} always />
+            </span>
+            {preview ? (
+              <span className="truncate text-muted-foreground/75" dir="auto">
+                {preview}
+              </span>
+            ) : null}
+            <span aria-hidden className="h-px min-w-4 flex-1 bg-border/60" />
+          </span>
+        }
+        trailing={
+          <TimelineRowTimestamp createdAt={row.createdAt} timestampFormat={ctx.timestampFormat} />
+        }
+      />
     </div>
   );
 }

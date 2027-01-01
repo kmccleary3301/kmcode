@@ -2594,6 +2594,87 @@ const SENDER_THREAD_ID = ThreadId.make("thread-sender");
 const AGENT_MESSAGE = "Review finished\n\nThe migration drops the index before backfilling it.";
 
 describe("MessagesTimeline agent messages", () => {
+  it("folds the older exchanges into one line without hiding the latest response", async () => {
+    setup();
+    const entries = ["first", "second", "last"].flatMap((key) => {
+      const runId = RunId.make(key);
+      return [
+        message(
+          `Question ${key}`,
+          { runId, createdBy: "agent", senderThreadId: SENDER_THREAD_ID },
+          `ask-${key}`,
+        ),
+        message(`Answer ${key}`, { runId, role: "assistant" }, `answer-${key}`),
+      ];
+    });
+    await using screen = await renderTimeline(entries);
+    const fold = () => screen.button("2 earlier updates");
+    await vi.waitFor(() => expect(fold()).toHaveAttribute("aria-expanded", "false"));
+    expect(fold().textContent).toContain("Answer second");
+    expect(screen.text()).not.toContain("Answer first");
+    expect(screen.text()).toContain("Answer last");
+    await click(fold());
+    await vi.waitFor(() => expect(screen.text()).toContain("Answer first"));
+    await click(fold());
+    await vi.waitFor(() => expect(screen.text()).not.toContain("Answer first"));
+    expect(screen.text()).toContain("Answer last");
+  });
+
+  it.each(["shell", "broadcast"])(
+    "shows the %s recipient and opens the message, not the transport",
+    async (kind) => {
+      setup();
+      const primary = ThreadId.make("cleanup");
+      const other = ThreadId.make("build");
+      const titles: Record<ThreadId, string> = {
+        [primary]: "Storage Cleanup Manager",
+        [other]: "Build monitor",
+      };
+      environmentQuery.titles = Atom.make<AsyncResult.AsyncResult<Record<ThreadId, string>, never>>(
+        AsyncResult.success(titles),
+      );
+      onTestFinished(() => {
+        environmentQuery.titles = null;
+      });
+      const body = "Keep the Android intermediates.\nNo files were deleted.";
+      const common = { runId: null, updatedAt: DateTime.makeUnsafe(CREATED_AT) };
+      const item =
+        kind === "shell"
+          ? v2Item("command_execution", {
+              ...common,
+              input: `mcp__t3-code__t3_thread_send -j '${JSON.stringify({ threadId: primary, message: body })}' |jq '{delivery}'`,
+              output: '{"delivery":"steered"}',
+            })
+          : v2Item("dynamic_tool", {
+              ...common,
+              toolName: "mcp__t3-code__t3_thread_broadcast",
+              input: { threadIds: [primary, other], message: body },
+              output: {
+                results: [
+                  { threadId: primary, delivery: "steered" },
+                  { threadId: other, error: { code: "busy", message: "Unavailable" } },
+                ],
+              },
+            });
+      const entries = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [item],
+        optimisticMessages: [],
+      });
+      await using screen = await renderTimeline(entries);
+      const button = () => screen.button(/Storage Cleanup Manager/);
+      await vi.waitFor(() => expect(button()).toHaveAttribute("aria-expanded", "false"));
+      if (kind === "broadcast") expect(button().textContent).toContain("Build monitor");
+      await click(button());
+      await vi.waitFor(() => expect(button()).toHaveAttribute("aria-expanded", "true"));
+      expect(screen.text()).toContain(body);
+      expect(screen.text()).not.toContain("mcp__t3-code__");
+      expect(screen.text()).not.toContain("steered");
+      if (kind === "broadcast") expect(screen.text()).toContain("Build monitorFailed");
+      await click(button());
+      await vi.waitFor(() => expect(button()).toHaveAttribute("aria-expanded", "false"));
+    },
+  );
+
   it("folds a message from another agent into a one-line preview", async () => {
     setup();
     const onOpenThread = vi.fn();

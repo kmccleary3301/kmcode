@@ -1,5 +1,7 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
-import { WorkLogDetails, WorkLogRow } from "./WorkLog";
+import { WorkLogButton, WorkLogDetails, WorkLogRow } from "./WorkLog";
+import { ActivityDisclosurePanel, useActivityDisclosure } from "./ActivityDisclosure";
+import { markdownPlainText } from "./timelineMinimapItems";
 import {
   getQuestionAnswerHistory,
   getQuestionTextPreview,
@@ -9,6 +11,7 @@ import {
   isOrchestrationV2WorkActive,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
+  type ScopedThreadRef,
   type OrchestrationV2TurnItem,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -25,6 +28,7 @@ import {
 import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
 import {
   threadReadTarget,
+  threadSendTarget,
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
 } from "@t3tools/client-runtime/work-log/item-detail";
@@ -33,6 +37,7 @@ import { msg, T, useGT, useMessages, Var, select, part } from "gt-react";
 import {
   memo,
   use,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -63,8 +68,10 @@ import { readNativeTodoPlan } from "./todoPlan";
 import { isNativeWaitTool, isT3ThreadWait } from "./NativeWaitingPane.logic";
 import * as DateTime from "effect/DateTime";
 import {
+  ArrowRightLeftIcon,
   CircleAlertIcon,
   ExternalLinkIcon,
+  MessagesSquareIcon,
   RotateCcwIcon,
   TerminalIcon,
   XIcon,
@@ -124,7 +131,18 @@ export function useThreadReadTarget(
   sourceEnvironmentId: EnvironmentId,
   canNavigate: boolean,
 ): ThreadReadTarget | null {
-  const target = threadReadTarget(entry.structuredPayload, sourceEnvironmentId);
+  return useResolvedThreadTarget(
+    threadReadTarget(entry.structuredPayload, sourceEnvironmentId),
+    sourceEnvironmentId,
+    canNavigate,
+  );
+}
+
+function useResolvedThreadTarget(
+  target: { readonly ref: ScopedThreadRef; readonly title?: string | null | undefined } | null,
+  sourceEnvironmentId: EnvironmentId,
+  canNavigate: boolean,
+): ThreadReadTarget | null {
   const ref = target?.ref ?? null;
   const remote = ref !== null && ref.environmentId !== sourceEnvironmentId;
   const connectionPhase = useAtomValue(
@@ -235,6 +253,12 @@ export function ThreadReadLabel({
   linked: boolean;
   titleOnly?: boolean;
 }) {
+  const title = <ThreadTargetTitle label={label} linked={linked} />;
+  if (titleOnly) return <span className="flex min-w-0">{title}</span>;
+  return <ThreadReadSentence label={label} title={title} />;
+}
+
+function ThreadTargetTitle({ label, linked }: { label: ThreadReadTarget; linked: boolean }) {
   const links = useLinkedEnvironments(
     linked && label.checkLinkedRoute ? label.sourceEnvironmentId : null,
     linked && label.checkLinkedRoute ? label.environmentId : undefined,
@@ -246,7 +270,7 @@ export function ThreadReadLabel({
     onKeyDown: stopRowToggle,
     children: label.title,
   };
-  const title = !linked ? (
+  return !linked ? (
     <span className="min-w-0 truncate">{label.title}</span>
   ) : label.useLinkedRoute || links.has(label.environmentId) ? (
     <Link
@@ -265,7 +289,15 @@ export function ThreadReadLabel({
       params={{ environmentId: label.environmentId, threadId: label.threadId }}
     />
   );
-  if (titleOnly) return <span className="flex min-w-0">{title}</span>;
+}
+
+function ThreadReadSentence({
+  label,
+  title,
+}: {
+  label: ThreadReadLabelData;
+  title: React.ReactElement;
+}) {
   return (
     <span className="flex min-w-0">
       {label.status === "completed" ? (
@@ -300,6 +332,163 @@ export function ThreadReadLabel({
         </T>
       )}
     </span>
+  );
+}
+
+type OutgoingMessage = NonNullable<ReturnType<typeof threadSendTarget>>;
+
+function Recipient({
+  recipient,
+  linked,
+}: {
+  recipient: OutgoingMessage["recipients"][number];
+  linked: boolean;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const gt = useGT();
+  const target = useResolvedThreadTarget(
+    recipient,
+    ctx.activeThreadEnvironmentId,
+    ctx.threadRef !== null,
+  );
+  return (
+    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+      <MessagesSquareIcon aria-hidden className="size-3.5 shrink-0 text-icon-muted" />
+      {target ? (
+        <ThreadTargetTitle label={target} linked={linked && ctx.threadRef !== null} />
+      ) : (
+        gt`Thread`
+      )}
+      {linked && recipient.failed ? <span className="text-destructive">{gt`Failed`}</span> : null}
+    </span>
+  );
+}
+
+export function OutgoingMessageLabel({
+  send,
+  entry,
+  open,
+}: {
+  send: OutgoingMessage;
+  entry: TimelineWorkEntry;
+  open: boolean;
+}) {
+  const gt = useGT();
+  const status = entry.toolLifecycleStatus;
+  const failed = status === "failed" || workEntryDisplayIndicatesToolFailure(entry);
+  const action =
+    status === "stopped"
+      ? gt`Stopped`
+      : status === "declined"
+        ? gt`Declined`
+        : status === "inProgress"
+          ? gt`Sending`
+          : failed
+            ? gt`Failed`
+            : gt`Sent`;
+  return (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <span className={cn("shrink-0", failed && "text-destructive")}>{action}</span>
+      <span
+        className={cn(
+          "flex min-w-0 items-center gap-2 font-medium text-foreground/90",
+          !open && "max-w-[60%] shrink-0",
+        )}
+      >
+        {send.recipients.slice(0, 2).map((recipient) => (
+          <Recipient key={recipient.ref.threadId} recipient={recipient} linked={false} />
+        ))}
+      </span>
+      {send.recipients.length > 2 ? (
+        <span className="shrink-0 tabular-nums">+{send.recipients.length - 2}</span>
+      ) : null}
+      {!failed && send.recipients.some((recipient) => recipient.failed) ? (
+        <CircleAlertIcon aria-label={gt`Failed`} className="size-3.5 shrink-0 text-destructive" />
+      ) : null}
+      <StepChevron open={open} always />
+      {!open && send.message ? (
+        <span dir="auto" className="min-w-0 flex-1 truncate text-muted-foreground/75">
+          {markdownPlainText(send.message.slice(0, 400))}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function OutgoingMessageRow({
+  send,
+  workEntry,
+  groupAnchorKey,
+}: WorkEntryRowProps & { send: OutgoingMessage }) {
+  const ctx = use(TimelineRowCtx);
+  const group = use(WorkGroupViewCtx);
+  const id = useId();
+  const syncLayout = useSyncLayout();
+  const disclosure = useActivityDisclosure({
+    cache: group?.state.expandedEntries ?? ctx.workGroupViewState.expandedEntries,
+    disclosureKey: workEntry.id,
+    defaultOpen: ctx.autoExpandedEntryIds.has(workEntry.id),
+  });
+  const item = workEntry.projectedItem;
+  const [inspect, setInspect] = useState(false);
+  const gt = useGT();
+  return (
+    <div data-t3-part="outgoing-message">
+      <WorkLogButton
+        icon={<ArrowRightLeftIcon aria-hidden className="size-3.5 text-icon-muted" />}
+        aria-expanded={disclosure.open}
+        aria-controls={id}
+        onClick={() => {
+          if (group) group.onToggleEntry();
+          else if (groupAnchorKey !== undefined) ctx.onToggleWorkEntry(groupAnchorKey);
+          disclosure.toggle();
+          syncLayout();
+        }}
+        label={<OutgoingMessageLabel send={send} entry={workEntry} open={disclosure.open} />}
+      />
+      <ActivityDisclosurePanel id={id} open={disclosure.open} instant={disclosure.instant}>
+        {disclosure.open ? (
+          <WorkLogDetails>
+            <div className="flex min-w-0 flex-col gap-1.5 py-1 text-sm">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                {send.recipients.map((recipient) => (
+                  <Recipient key={recipient.ref.threadId} recipient={recipient} linked />
+                ))}
+              </div>
+              {send.message ? (
+                <div
+                  dir="auto"
+                  className="whitespace-pre-wrap wrap-anywhere leading-relaxed text-foreground"
+                >
+                  {send.message}
+                </div>
+              ) : null}
+              {item ? (
+                <details
+                  open={inspect}
+                  onToggle={(event) => setInspect(event.currentTarget.open)}
+                  className="text-xs text-muted-foreground"
+                >
+                  <summary className="w-fit cursor-pointer select-none hover:text-foreground">{gt`Details`}</summary>
+                  {inspect ? (
+                    <V2ItemInspector
+                      projectedItem={item}
+                      environmentId={ctx.activeThreadEnvironmentId}
+                      cwd={ctx.markdownCwd}
+                      workspaceRoot={ctx.workspaceRoot}
+                      onOpenToolDiff={ctx.onOpenToolDiff}
+                      onImageExpand={ctx.onImageExpand}
+                      source={ctx.turnItemSource}
+                      rowLabel={workEntry.label}
+                    />
+                  ) : null}
+                </details>
+              ) : null}
+            </div>
+          </WorkLogDetails>
+        ) : null}
+      </ActivityDisclosurePanel>
+    </div>
   );
 }
 
@@ -603,6 +792,8 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
     );
   }
   if (isToolWorkEntry(props.workEntry)) {
+    const send = threadSendTarget(item, ctx.activeThreadEnvironmentId);
+    if (send) return <OutgoingMessageRow {...props} send={send} />;
     return (
       <TimelineToolWorkEntryCardRow
         workEntry={props.workEntry}

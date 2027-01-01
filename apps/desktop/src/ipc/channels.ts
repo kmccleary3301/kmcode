@@ -158,6 +158,8 @@ export const PORT_FORWARD_CHANGE_CHANNEL = "desktop:port-forward-change";
 export const PORT_FORWARD_SHARES_LOOPBACK_CHANNEL = "desktop:port-forward-shares-loopback";
 
 export const MAC_PERMISSION_HELPER_CHANNEL = "desktop:mac-permission-helper";
+export const CUA_LIVE_PREVIEW_EVENT_CHANNEL = "desktop:cua-live-preview-event";
+export const CUA_LIVE_PREVIEW_CLOSE_CHANNEL = "desktop:cua-live-preview-close";
 export const CUA_HUD_ACTION_CHANNEL = "cua-hud:action";
 export const CUA_HUD_STATE_CHANNEL = "cua-hud:state";
 

@@ -1,6 +1,7 @@
 import type {
   DesktopAppearanceWatchEvent,
   DesktopBridge,
+  DesktopCuaLivePreviewEvent,
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewFindResultEvent,
   DesktopPreviewOpenLinkEvent,
@@ -748,5 +749,23 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       return () =>
         ipcRenderer.removeListener(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
     },
+  },
+  cuaLivePreview: {
+    onEvent: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, rawEvent: unknown) => {
+        if (typeof rawEvent !== "object" || rawEvent === null || !("type" in rawEvent)) return;
+        const type = (rawEvent as { type?: unknown }).type;
+        if (type !== "frame" && type !== "clear") return;
+        listener(rawEvent as DesktopCuaLivePreviewEvent);
+      };
+      ipcRenderer.on(IpcChannels.CUA_LIVE_PREVIEW_EVENT_CHANNEL, wrappedListener);
+      return () =>
+        ipcRenderer.removeListener(IpcChannels.CUA_LIVE_PREVIEW_EVENT_CHANNEL, wrappedListener);
+    },
+    close: (reason) =>
+      ipcRenderer.invoke(
+        IpcChannels.CUA_LIVE_PREVIEW_CLOSE_CHANNEL,
+        reason === undefined ? {} : { reason },
+      ),
   },
 } satisfies DesktopBridge);

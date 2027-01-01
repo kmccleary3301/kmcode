@@ -85,6 +85,11 @@ NodeChildProcess.execFileSync(
   [NodePath.join(desktopDir, "scripts/build-apple-speech.mjs")],
   { stdio: "inherit" },
 );
+NodeChildProcess.execFileSync(
+  process.execPath,
+  [NodePath.join(desktopDir, "scripts/build-cua-live-preview.mjs")],
+  { stdio: "inherit" },
+);
 
 await waitForResources({
   baseDir: desktopDir,

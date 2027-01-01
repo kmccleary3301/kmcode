@@ -1,4 +1,6 @@
 import type {
+  DesktopCuaLivePreviewEvent,
+  DesktopCuaLivePreviewFrameEvent,
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
   ScopedThreadRef,
@@ -6,7 +8,7 @@ import type {
 import { computerUseFrame } from "@t3tools/shared/toolOutput";
 import { useGT } from "gt-react";
 import { Layers2Icon, Maximize2Icon, XIcon } from "lucide-react";
-import { useRef, useState, type PointerEvent } from "react";
+import { useRef, useState, useSyncExternalStore, type PointerEvent } from "react";
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { useClientSettings } from "~/hooks/useSettings";
 import type { PreviewMiniPlayerSize } from "~/previewMiniPlayerStore";
@@ -83,23 +85,105 @@ interface PreviewProps {
   open: (image: ExpandedImagePreview) => void;
 }
 
+let latestLiveDesktopFrame: DesktopCuaLivePreviewFrameEvent | null = null;
+const liveDesktopListeners = new Set<() => void>();
+const disabledLiveDesktopListeners = new Set<() => void>();
+let unsubscribeDesktopLivePreview: (() => void) | null = null;
+
+function ensureDesktopLivePreviewSubscribed(): void {
+  if (unsubscribeDesktopLivePreview !== null || typeof window === "undefined") return;
+  const api = window.desktopBridge?.cuaLivePreview;
+  if (api === undefined) return;
+  unsubscribeDesktopLivePreview = api.onEvent((event: DesktopCuaLivePreviewEvent) => {
+    if (event.type === "frame" && liveDesktopListeners.size === 0) {
+      latestLiveDesktopFrame = null;
+      void window.desktopBridge?.cuaLivePreview?.close("floating_preview_disabled");
+      return;
+    }
+    latestLiveDesktopFrame = event.type === "frame" ? event : null;
+    for (const listener of Array.from(liveDesktopListeners)) {
+      listener();
+    }
+  });
+}
+
+function maybeReleaseDesktopLivePreviewSubscription(): void {
+  if (liveDesktopListeners.size > 0 || disabledLiveDesktopListeners.size > 0) return;
+  unsubscribeDesktopLivePreview?.();
+  unsubscribeDesktopLivePreview = null;
+  latestLiveDesktopFrame = null;
+}
+
+function subscribeLiveDesktopFrame(listener: () => void): () => void {
+  liveDesktopListeners.add(listener);
+  ensureDesktopLivePreviewSubscribed();
+  return () => {
+    liveDesktopListeners.delete(listener);
+    maybeReleaseDesktopLivePreviewSubscription();
+  };
+}
+
+function subscribeDisabledLiveDesktopFrame(listener: () => void): () => void {
+  disabledLiveDesktopListeners.add(listener);
+  ensureDesktopLivePreviewSubscribed();
+  if (latestLiveDesktopFrame !== null && liveDesktopListeners.size === 0) {
+    latestLiveDesktopFrame = null;
+    void window.desktopBridge?.cuaLivePreview?.close("floating_preview_disabled");
+  }
+  return () => {
+    disabledLiveDesktopListeners.delete(listener);
+    maybeReleaseDesktopLivePreviewSubscription();
+  };
+}
+
+const getLiveDesktopFrame = () => latestLiveDesktopFrame;
+const getNullLiveDesktopFrame = () => null;
+
+function useLiveDesktopPreviewFrame(enabled: boolean): DesktopCuaLivePreviewFrameEvent | null {
+  return useSyncExternalStore(
+    enabled ? subscribeLiveDesktopFrame : subscribeDisabledLiveDesktopFrame,
+    enabled ? getLiveDesktopFrame : getNullLiveDesktopFrame,
+    getNullLiveDesktopFrame,
+  );
+}
+
 export function ComputerUsePreview(props: PreviewProps) {
   const enabled = useClientSettings((settings) => settings.browserAutoShowFloatingPreview);
+  const liveFrame = useLiveDesktopPreviewFrame(enabled);
   const [closed, setClosed] = useState(false);
+  const [dismissedLiveLeaseId, setDismissedLiveLeaseId] = useState<string | null>(null);
   const canvas = useChatCanvas();
-  if (!enabled || closed || !canvas || !props.frames.length) return null;
+
+  if (!enabled) return null;
+
+  const activeLiveFrame =
+    liveFrame !== null && liveFrame.leaseId !== dismissedLiveLeaseId ? liveFrame : null;
+  const hasSnapshotFrames = !closed && props.frames.length > 0;
+  if (!canvas || (!hasSnapshotFrames && activeLiveFrame === null)) return null;
+
   const top = canvas.detailsCardTopInset;
   const details = props.detailsOpen ? canvas.detailsCardPlacement : null;
   const width = details?.x ?? canvas.container.width;
   const height = canvas.container.height - top - props.composerHeight;
   if (width < 240 || height < 160) return null;
+
+  const handleClose = () => {
+    setClosed(true);
+    if (activeLiveFrame !== null) {
+      setDismissedLiveLeaseId(activeLiveFrame.leaseId);
+      void window.desktopBridge?.cuaLivePreview?.close("user_closed_preview");
+    }
+  };
+
   return (
     <div className="pointer-events-none absolute left-0 z-[46]" style={{ top, width, height }}>
       <ComputerFrameAssets
         {...props}
+        frames={hasSnapshotFrames ? props.frames : []}
+        liveFrame={activeLiveFrame}
         container={{ width, height }}
         obstacle={canvas.layout.frame}
-        close={() => setClosed(true)}
+        close={handleClose}
       />
     </div>
   );
@@ -109,18 +193,34 @@ interface FrameImage {
   readonly targetKey: string;
   readonly src: string;
   readonly dimensions: PreviewMiniPlayerSize | undefined;
+  readonly liveLabel?: string | undefined;
 }
 
 function ComputerFrameAssets(
   props: PreviewProps & {
+    liveFrame: DesktopCuaLivePreviewFrameEvent | null;
     container: PreviewMiniPlayerSize;
     obstacle: PreviewMiniPlayerFrame | null;
     close: () => void;
   },
 ) {
+  const gt = useGT();
   const first = useFrameAsset(props.thread, props.frames[0]);
   const second = useFrameAsset(props.thread, props.frames[1]);
   const images: FrameImage[] = [];
+  if (props.liveFrame !== null) {
+    const label = props.liveFrame.appName ?? props.liveFrame.windowTitle;
+    const liveWord = gt`Live`;
+    images.push({
+      targetKey: `live:${props.liveFrame.leaseId}`,
+      src: `data:${props.liveFrame.mimeType};base64,${props.liveFrame.dataBase64}`,
+      dimensions:
+        props.liveFrame.width > 0 && props.liveFrame.height > 0
+          ? { width: props.liveFrame.width, height: props.liveFrame.height }
+          : undefined,
+      liveLabel: label ? `${liveWord} · ${label}` : liveWord,
+    });
+  }
   for (const [index, asset] of [first, second].entries()) {
     const frame = props.frames[index];
     if (frame && asset._tag === "Success") {
@@ -283,6 +383,15 @@ export function ComputerPreviewStack({
           <Maximize2Icon />
         </button>
       </div>
+      {front.liveLabel ? (
+        <div
+          data-computer-live-badge
+          className="pointer-events-none absolute top-2 right-2 z-20 flex items-center gap-1.5 rounded-full bg-black/75 px-2 py-0.5 text-3xs font-medium tracking-wide text-white shadow-sm"
+        >
+          <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />
+          <span className="max-w-32 truncate">{front.liveLabel}</span>
+        </div>
+      ) : null}
       {corners.map((corner) => (
         <div
           key={corner}

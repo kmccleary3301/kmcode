@@ -7,6 +7,7 @@ import {
   appleSpeechPrepare,
   appleSpeechTranscribe,
 } from "./methods/appleSpeech.ts";
+import { closeCuaLivePreview } from "./methods/cuaLivePreview.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
 import {
   commitAppearanceState,
@@ -211,6 +212,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(appleSpeechAvailable);
   yield* ipc.handle(appleSpeechPrepare);
   yield* ipc.handle(appleSpeechTranscribe);
+  yield* ipc.handle(closeCuaLivePreview);
   yield* ipc.handle(pasteAsText);
   yield* ipc.handle(revealWindow);
   yield* ipc.handle(allowThreadPopout);

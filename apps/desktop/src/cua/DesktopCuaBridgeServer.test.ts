@@ -4,6 +4,7 @@ import * as NodeHttp from "node:http";
 
 import { deliveredOutcome, type CuaTargetRef } from "@kmcode/cua-core/contract";
 import { describe, expect, it } from "@effect/vitest";
+import type { DesktopCuaLivePreviewEvent } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -15,6 +16,12 @@ import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import * as DesktopCuaBridgeServer from "./DesktopCuaBridgeServer.ts";
 import type { DesktopCuaDisclosurePlatform } from "./DesktopCuaDisclosure.ts";
 import type { DesktopCuaDisclosureState, DesktopCuaHost } from "./DesktopCuaHost.ts";
+import {
+  SC_STREAM_ERROR_USER_STOPPED,
+  type DesktopLivePreviewSessionBinding,
+  type DesktopLivePreviewStreamCallbacks,
+  type DesktopLivePreviewTransport,
+} from "./DesktopLivePreviewStream.ts";
 
 interface HttpTestResponse {
   readonly statusCode: number;
@@ -1119,6 +1126,147 @@ describe("DesktopCuaBridgeServer", () => {
         expect(bridge.host.pausedForHumanTakeover).toBe(false);
         expect(bridge.host.getControlGeneration()).toBe(1);
         expect(fake.calls.some((call) => call.method === "interruptForHumanTakeover")).toBe(false);
+
+        yield* Scope.close(scope, Exit.void);
+      }),
+  );
+
+  it.effect(
+    "opens live preview stream only on visual seeing (not AX-only reading), broadcasts frames, and revokes lease on -3817 user stop",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFakeDesktopCuaHost();
+        const events: DesktopCuaLivePreviewEvent[] = [];
+        let starts = 0;
+        let stops = 0;
+        let activeCallbacks: DesktopLivePreviewStreamCallbacks | undefined;
+        let lastBinding: DesktopLivePreviewSessionBinding | undefined;
+
+        const fakeTransport: DesktopLivePreviewTransport = {
+          start: async (binding, callbacks) => {
+            starts += 1;
+            lastBinding = binding;
+            activeCallbacks = callbacks;
+            return {
+              stop: () => {
+                stops += 1;
+              },
+            };
+          },
+        };
+
+        const scope = yield* Scope.make();
+        const context = yield* Layer.buildWithScope(
+          DesktopCuaBridgeServer.layerWith({
+            host: fake.host,
+            disableDisclosure: true,
+            livePreviewTransport: fakeTransport,
+            onLivePreviewEvent: (event) => events.push(event),
+          }),
+          scope,
+        );
+        const bridge = Context.get(context, DesktopCuaBridgeServer.DesktopCuaBridge);
+
+        // AX-only read (includeScreenshot: false) must NOT open a video stream.
+        const axRes = yield* Effect.promise(() =>
+          sendHttpRequest({
+            url: bridge.url,
+            headers: { Authorization: `Bearer ${bridge.token}` },
+            body: JSON.stringify({
+              method: "observeWindow",
+              params: { pid: 101, windowId: "77", includeScreenshot: false },
+            }),
+          }),
+        );
+        expect(axRes.statusCode).toBe(200);
+        yield* Effect.promise(() => Promise.resolve());
+        expect(starts).toBe(0);
+
+        // Visual observation (includeScreenshot: true) opens the window-filtered live stream.
+        const visualRes = yield* Effect.promise(() =>
+          sendHttpRequest({
+            url: bridge.url,
+            headers: { Authorization: `Bearer ${bridge.token}` },
+            body: JSON.stringify({
+              method: "observeWindow",
+              params: { pid: 101, windowId: "77", includeScreenshot: true },
+            }),
+          }),
+        );
+        expect(visualRes.statusCode).toBe(200);
+        yield* Effect.promise(async () => {
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(starts).toBe(1);
+        expect(lastBinding).toMatchObject({ pid: 101, windowId: "77" });
+
+        activeCallbacks?.onFrame({
+          mimeType: "image/jpeg",
+          dataBase64: "AQID",
+          width: 400,
+          height: 300,
+          timestampMs: 1000,
+          sequence: 1,
+        });
+        expect(events.some((e) => e.type === "frame" && e.dataBase64 === "AQID")).toBe(true);
+
+        // User dismissing preview stops stream without revoking lease and prevents immediate reopen.
+        const closeRes = yield* Effect.promise(() =>
+          sendHttpRequest({
+            url: bridge.url,
+            headers: { Authorization: `Bearer ${bridge.token}` },
+            body: JSON.stringify({
+              method: "closeLivePreview",
+              params: { reason: "user_closed_preview" },
+            }),
+          }),
+        );
+        expect(closeRes.statusCode).toBe(200);
+        expect(stops).toBe(1);
+        expect(bridge.host.pausedForHumanTakeover).toBe(false);
+
+        // Re-observing the same window within the same generation stays closed.
+        yield* Effect.promise(() =>
+          sendHttpRequest({
+            url: bridge.url,
+            headers: { Authorization: `Bearer ${bridge.token}` },
+            body: JSON.stringify({
+              method: "observeWindow",
+              params: { pid: 101, windowId: "77", includeScreenshot: true },
+            }),
+          }),
+        );
+        yield* Effect.promise(async () => {
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(starts).toBe(1);
+
+        // Switching to a new window opens a fresh stream; OS -3817 Stop revokes the entire lease.
+        yield* Effect.promise(() =>
+          sendHttpRequest({
+            url: bridge.url,
+            headers: { Authorization: `Bearer ${bridge.token}` },
+            body: JSON.stringify({
+              method: "observeWindow",
+              params: { pid: 202, windowId: "88", includeScreenshot: true },
+            }),
+          }),
+        );
+        yield* Effect.promise(async () => {
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(starts).toBe(2);
+
+        activeCallbacks?.onError({
+          kind: "user_stopped",
+          code: SC_STREAM_ERROR_USER_STOPPED,
+          message: "User stopped ScreenCaptureKit stream",
+        });
+        expect(bridge.host.pausedForHumanTakeover).toBe(true);
+        expect(events.some((e) => e.type === "clear" && e.status === "revoked")).toBe(true);
 
         yield* Scope.close(scope, Exit.void);
       }),

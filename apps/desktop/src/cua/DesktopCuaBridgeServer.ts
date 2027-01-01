@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 
+import type { DesktopCuaLivePreviewEvent } from "@t3tools/contracts";
 import type { CuaCoordinateUnit, CuaPoint, CuaTargetRef } from "@kmcode/cua-core/contract";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -16,6 +17,8 @@ import * as Electron from "electron";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as IpcChannels from "../ipc/channels.ts";
 import {
   createDesktopCuaDisclosureController,
   createElectronDisclosurePlatform,
@@ -29,6 +32,15 @@ import {
   type DesktopCuaHostClickInput,
   type DesktopCuaHostOptions,
 } from "./DesktopCuaHost.ts";
+import {
+  createDesktopLivePreviewStreamController,
+  type DesktopLivePreviewStreamController,
+  type DesktopLivePreviewTransport,
+} from "./DesktopLivePreviewStream.ts";
+import {
+  createMacosScreenCaptureKitTransport,
+  resolveMacosCuaLivePreviewBinaryPath,
+} from "./MacosScreenCaptureKitTransport.ts";
 
 export const DESKTOP_CUA_BRIDGE_URL_ENV = "T3_DESKTOP_CUA_BRIDGE_URL";
 export const DESKTOP_CUA_BRIDGE_TOKEN_ENV = "T3_DESKTOP_CUA_BRIDGE_TOKEN";
@@ -54,6 +66,8 @@ export type DesktopCuaBridgeMethod =
   | "resumeAfterHumanTakeover"
   | "endDesktopLease"
   | "getDisclosureState"
+  | "getLivePreviewState"
+  | "closeLivePreview"
   | "vaultEncrypt"
   | "vaultDecrypt";
 
@@ -69,6 +83,9 @@ export interface DesktopCuaBridgeServerOptions {
   readonly safeStorage?: DesktopCuaBridgeSafeStorage | undefined;
   readonly disclosurePlatform?: DesktopCuaDisclosurePlatform | undefined;
   readonly disableDisclosure?: boolean | undefined;
+  readonly livePreviewTransport?: DesktopLivePreviewTransport | undefined;
+  readonly disableLivePreview?: boolean | undefined;
+  readonly onLivePreviewEvent?: ((event: DesktopCuaLivePreviewEvent) => void) | undefined;
   readonly token?: string | undefined;
   readonly maxBodyBytes?: number | undefined;
   readonly hostAddress?: string | undefined;
@@ -87,6 +104,8 @@ export interface DesktopCuaBridgeServiceShape {
   readonly url: string;
   readonly token: string;
   readonly host: DesktopCuaHost;
+  readonly livePreview?: DesktopLivePreviewStreamController | undefined;
+  readonly closeLivePreview?: ((reason?: string) => Promise<void>) | undefined;
 }
 
 class RpcBadRequestError extends Schema.TaggedError<RpcBadRequestError>()("RpcBadRequestError", {
@@ -126,6 +145,8 @@ const isPayloadTooLargeError = Schema.is(PayloadTooLargeError);
 interface RpcDispatchContext {
   readonly safeStorage: DesktopCuaBridgeSafeStorage | undefined;
   readonly runEffect: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>;
+  readonly getLivePreview?: (() => DesktopLivePreviewStreamController | undefined) | undefined;
+  readonly closeLivePreview?: ((reason?: string) => Promise<void>) | undefined;
 }
 
 async function requireAvailableSafeStorage(
@@ -399,6 +420,20 @@ async function dispatchRpcMethod(
     case "getDisclosureState":
       return host.getDisclosureState();
 
+    case "getLivePreviewState": {
+      const controller = rpcContext.getLivePreview?.();
+      return controller === undefined ? null : controller.getState();
+    }
+
+    case "closeLivePreview": {
+      const reason = typeof params.reason === "string" ? params.reason : undefined;
+      if (rpcContext.closeLivePreview !== undefined) {
+        await rpcContext.closeLivePreview(reason);
+      }
+      const controller = rpcContext.getLivePreview?.();
+      return controller === undefined ? null : controller.getState();
+    }
+
     case "vaultEncrypt": {
       const plaintextBase64 = params.plaintextBase64;
       if (typeof plaintextBase64 !== "string" || plaintextBase64.length === 0) {
@@ -453,6 +488,10 @@ async function dispatchRpcMethod(
 async function startDesktopCuaBridgeServerInternal(
   options: DesktopCuaBridgeServerOptions | undefined,
   runEffect: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>,
+  livePreviewHooks?: {
+    readonly getLivePreview: () => DesktopLivePreviewStreamController | undefined;
+    readonly closeLivePreview: (reason?: string) => Promise<void>;
+  },
 ): Promise<DesktopCuaBridgeHandle> {
   const hostAddress = options?.hostAddress ?? "127.0.0.1";
   if (!LOOPBACK_HOSTS.has(hostAddress)) {
@@ -465,6 +504,12 @@ async function startDesktopCuaBridgeServerInternal(
   const rpcContext: RpcDispatchContext = {
     safeStorage: options?.safeStorage,
     runEffect,
+    ...(livePreviewHooks !== undefined
+      ? {
+          getLivePreview: livePreviewHooks.getLivePreview,
+          closeLivePreview: livePreviewHooks.closeLivePreview,
+        }
+      : {}),
   };
   const activeControllers = new Set<AbortController>();
   let disposePromise: Promise<void> | undefined;
@@ -767,9 +812,25 @@ export const make = Effect.fn("DesktopCuaBridge.make")(function* (
     options?.safeStorage ??
     (Option.isSome(contextSafeStorage) ? contextSafeStorage.value : undefined);
   const contextEnvironment = yield* Effect.serviceOption(DesktopEnvironment.DesktopEnvironment);
+  const contextElectronWindow = yield* Effect.serviceOption(ElectronWindow.ElectronWindow);
   const resolvedHudPreloadPath = Option.isSome(contextEnvironment)
     ? NodePath.join(contextEnvironment.value.dirname, "cua-hud-preload.cjs")
     : undefined;
+
+  let livePreviewController: DesktopLivePreviewStreamController | undefined;
+  let dismissedPreviewKey: string | undefined;
+
+  const closeLivePreview = async (reason?: string): Promise<void> => {
+    const controller = livePreviewController;
+    if (controller === undefined) return;
+    const state = controller.getState();
+    if (reason === "user_closed_preview" || reason === "floating_preview_disabled") {
+      if (state.session !== undefined) {
+        dismissedPreviewKey = `${state.session.controlGeneration}:${state.session.pid}:${state.session.windowId}`;
+      }
+    }
+    await controller.close(reason);
+  };
 
   const resolvedHostOptions: DesktopCuaHostOptions | undefined =
     options?.host !== undefined
@@ -798,6 +859,10 @@ export const make = Effect.fn("DesktopCuaBridge.make")(function* (
             ...(resolvedSafeStorage !== undefined ? { safeStorage: resolvedSafeStorage } : {}),
           },
           runPromise,
+          {
+            getLivePreview: () => livePreviewController,
+            closeLivePreview,
+          },
         ),
       catch: (cause) => new DesktopCuaBridgeStartError({ cause }),
     }),
@@ -820,6 +885,141 @@ export const make = Effect.fn("DesktopCuaBridge.make")(function* (
         }),
       ),
       (controller) => Effect.sync(() => controller.dispose()),
+    );
+  }
+
+  const resolvedLivePreviewTransport: DesktopLivePreviewTransport | undefined =
+    options?.livePreviewTransport ??
+    (options?.disableLivePreview !== true && Option.isSome(contextEnvironment)
+      ? (() => {
+          const binaryPath = resolveMacosCuaLivePreviewBinaryPath({
+            platform: contextEnvironment.value.platform,
+            isPackaged: contextEnvironment.value.isPackaged,
+            resourcesPath: contextEnvironment.value.resourcesPath,
+            rootDir: contextEnvironment.value.rootDir,
+            arch: contextEnvironment.value.processArch,
+          });
+          return binaryPath !== undefined
+            ? createMacosScreenCaptureKitTransport({ binaryPath })
+            : undefined;
+        })()
+      : undefined);
+
+  if (resolvedLivePreviewTransport !== undefined) {
+    const emitLivePreviewEvent = (event: DesktopCuaLivePreviewEvent): void => {
+      try {
+        options?.onLivePreviewEvent?.(event);
+      } catch {
+        // Isolate observer callback failures.
+      }
+      if (Option.isSome(contextElectronWindow)) {
+        runFork(
+          contextElectronWindow.value
+            .sendAll(IpcChannels.CUA_LIVE_PREVIEW_EVENT_CHANNEL, event)
+            .pipe(Effect.ignore),
+        );
+      }
+    };
+
+    const controller = yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        let lastBroadcastStatus: string | undefined;
+        const created = createDesktopLivePreviewStreamController(handle.host, {
+          transport: resolvedLivePreviewTransport,
+          onFrame: (frame, session) => {
+            lastBroadcastStatus = "streaming";
+            const disclosure = handle.host.getDisclosureState();
+            const target =
+              disclosure.target !== undefined &&
+              disclosure.target.pid === session.pid &&
+              disclosure.target.windowId === session.windowId
+                ? disclosure.target
+                : undefined;
+            emitLivePreviewEvent({
+              type: "frame",
+              leaseId: session.leaseId,
+              pid: session.pid,
+              windowId: session.windowId,
+              ...(target?.appName !== undefined ? { appName: target.appName } : {}),
+              ...(target?.windowTitle !== undefined ? { windowTitle: target.windowTitle } : {}),
+              mimeType: frame.mimeType,
+              dataBase64: frame.dataBase64,
+              width: frame.width,
+              height: frame.height,
+              timestampMs: frame.timestampMs,
+              sequence: frame.sequence,
+            });
+          },
+          onFramesCleared: (reason) => {
+            const state = created.getState();
+            lastBroadcastStatus = state.status;
+            emitLivePreviewEvent({
+              type: "clear",
+              status: state.status,
+              reason,
+            });
+          },
+        });
+        created.subscribeState((state) => {
+          if (
+            state.status !== "streaming" &&
+            state.status !== "starting" &&
+            state.status !== "idle" &&
+            lastBroadcastStatus !== state.status
+          ) {
+            lastBroadcastStatus = state.status;
+            emitLivePreviewEvent({
+              type: "clear",
+              status: state.status,
+              ...(state.lastReason !== undefined ? { reason: state.lastReason } : {}),
+            });
+          }
+        });
+        return created;
+      }),
+      (created) => Effect.promise(() => created.dispose()),
+    );
+    livePreviewController = controller;
+
+    // Automatically open the window-filtered live stream whenever the desktop host
+    // enters visual observation (`seeing`) on a leased window, without opening a
+    // stream for AX-only reads (`reading_controls`).
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        handle.host.subscribeDisclosure((disclosure) => {
+          if (disclosure.phase === "stopped" || disclosure.phase === "idle") {
+            dismissedPreviewKey = undefined;
+            return;
+          }
+          if (
+            disclosure.phase !== "seeing" ||
+            disclosure.target === undefined ||
+            disclosure.sensitiveReasons.length > 0 ||
+            handle.host.pausedForHumanTakeover
+          ) {
+            return;
+          }
+          const targetKey = `${disclosure.controlGeneration}:${disclosure.target.pid}:${disclosure.target.windowId}`;
+          if (dismissedPreviewKey === targetKey) {
+            return;
+          }
+          const current = controller.getState();
+          if (
+            (current.status === "starting" || current.status === "streaming") &&
+            current.session?.pid === disclosure.target.pid &&
+            current.session.windowId === disclosure.target.windowId &&
+            current.session.controlGeneration === disclosure.controlGeneration
+          ) {
+            return;
+          }
+          void controller.openForPreview({
+            leaseId: `desktop:${disclosure.target.pid}:${disclosure.target.windowId}`,
+            pid: disclosure.target.pid,
+            windowId: disclosure.target.windowId,
+          });
+        }),
+      ),
+      (unsubscribe) => Effect.sync(() => unsubscribe()),
     );
   }
 
@@ -858,6 +1058,8 @@ export const make = Effect.fn("DesktopCuaBridge.make")(function* (
     url: handle.url,
     token: handle.token,
     host: handle.host,
+    ...(livePreviewController !== undefined ? { livePreview: livePreviewController } : {}),
+    closeLivePreview,
   });
 });
 

@@ -109,3 +109,17 @@ it("drags without opening, resizes from the opposite corner, and fits a narrowed
   await screen.rerender(stack(280));
   expect(bounds().right).toBeLessThanOrEqual(280);
 });
+
+it("displays the live badge for streaming desktop frames", async () => {
+  await using screen = await render(
+    <ComputerPreviewStack
+      images={[{ ...a, targetKey: "live:desktop:42:9001", liveLabel: "LIVE · Calculator" }]}
+      container={container}
+      open={vi.fn()}
+      close={vi.fn()}
+      obstacle={null}
+    />,
+  );
+  const badge = screen.container.querySelector("[data-computer-live-badge]");
+  expect(badge?.textContent).toContain("LIVE · Calculator");
+});

@@ -1209,6 +1209,47 @@ export const DesktopAppearanceReadInputSchema = Schema.Struct({
 });
 export type DesktopAppearanceReadInput = typeof DesktopAppearanceReadInputSchema.Type;
 
+export const DesktopCuaLivePreviewStatusSchema = Schema.Literals([
+  "idle",
+  "starting",
+  "streaming",
+  "paused_sensitive",
+  "paused_human",
+  "paused_system",
+  "revoked",
+  "closed",
+]);
+export type DesktopCuaLivePreviewStatus = typeof DesktopCuaLivePreviewStatusSchema.Type;
+
+export const DesktopCuaLivePreviewFrameEventSchema = Schema.Struct({
+  type: Schema.Literal("frame"),
+  leaseId: Schema.String,
+  pid: Schema.Number,
+  windowId: Schema.String,
+  appName: Schema.optionalKey(Schema.String),
+  windowTitle: Schema.optionalKey(Schema.String),
+  mimeType: Schema.String,
+  dataBase64: Schema.String,
+  width: Schema.Number,
+  height: Schema.Number,
+  timestampMs: Schema.Number,
+  sequence: Schema.Number,
+});
+export type DesktopCuaLivePreviewFrameEvent = typeof DesktopCuaLivePreviewFrameEventSchema.Type;
+
+export const DesktopCuaLivePreviewClearEventSchema = Schema.Struct({
+  type: Schema.Literal("clear"),
+  status: DesktopCuaLivePreviewStatusSchema,
+  reason: Schema.optionalKey(Schema.String),
+});
+export type DesktopCuaLivePreviewClearEvent = typeof DesktopCuaLivePreviewClearEventSchema.Type;
+
+export const DesktopCuaLivePreviewEventSchema = Schema.Union([
+  DesktopCuaLivePreviewFrameEventSchema,
+  DesktopCuaLivePreviewClearEventSchema,
+]);
+export type DesktopCuaLivePreviewEvent = typeof DesktopCuaLivePreviewEventSchema.Type;
+
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
@@ -1400,6 +1441,11 @@ export interface DesktopBridge {
     supportedLocales: () => Promise<readonly string[]>;
     prepare: (locale: string) => Promise<DesktopAppleSpeechResult>;
     transcribe: (input: { locale: string; pcm: Uint8Array }) => Promise<DesktopAppleSpeechResult>;
+  };
+  /** Native desktop CUA live preview stream (macOS ScreenCaptureKit window-filtered frames). */
+  cuaLivePreview?: {
+    onEvent: (listener: (event: DesktopCuaLivePreviewEvent) => void) => () => void;
+    close: (reason?: string) => Promise<void>;
   };
 }
 

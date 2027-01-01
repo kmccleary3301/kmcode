@@ -40,6 +40,7 @@ import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as CuaService from "../cua/CuaService.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as AperturePreview from "../aperture/AperturePreview.ts";
@@ -125,6 +126,8 @@ import {
   DeviceScreenshotToolkit,
   DeviceStandardToolkit,
 } from "./toolkits/device/tools.ts";
+import * as CuaHandlers from "./toolkits/cua/handlers.ts";
+import { CuaToolkit } from "./toolkits/cua/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
@@ -722,11 +725,17 @@ const isSensitiveLockError = (error: unknown): boolean => {
     record.remoteTag === "BrowserSensitiveLockError" ||
     record.sensitiveLock === true ||
     record.sensitiveSuppressed === true ||
+    record.finalObservationSuppressed === true ||
     record.refusalReason === "sensitive_egress_locked" ||
+    record.refusalCode === "egress_blocked_sensitive" ||
+    record.refusalCode === "egress_blocked_secret_taint" ||
     record.evidenceSuppressed === true ||
     (typeof record.reason === "string" &&
       /sensitive (?:interval|lock|takeover)|secret taint/i.test(record.reason))
   ) {
+    return true;
+  }
+  if (Predicate.isObject(record.outcome) && isSensitiveLockError(record.outcome)) {
     return true;
   }
   if (Predicate.isObject(record.error) && isSensitiveLockError(record.error)) {
@@ -1406,6 +1415,8 @@ const SCREENSHOT_TOOLS: ReadonlySet<string> = new Set([
   "device_screenshot",
   "device_snapshot",
   "device_act",
+  "cua_batch",
+  "cua_desktop",
   "html_preview",
 ]);
 
@@ -1820,6 +1831,18 @@ export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceScreenshotRegistration,
 );
 
+export const layerCuaToolkit = toolkitRegistration(CuaToolkit, CuaHandlers.layer).pipe(
+  Layer.provide(
+    Layer.unwrap(
+      Effect.map(Effect.serviceOption(CuaService.CuaService), (existing) =>
+        Option.isSome(existing)
+          ? Layer.succeed(CuaService.CuaService, existing.value)
+          : CuaService.layer,
+      ),
+    ),
+  ),
+);
+
 /**
  * `McpServer` for in-process calls, which provide `McpInvocationContext`
  * around `callTool` as the auth middleware does for each /mcp request.
@@ -1865,6 +1888,7 @@ export const layerTools = Layer.mergeAll(
   layerPullRequestsToolkit,
   layerIssuesToolkit,
   layerDeviceToolkit,
+  layerCuaToolkit,
   layerHtmlToolkit,
   layerApertureToolkit,
   layerMessageToolkit,

@@ -1,4 +1,5 @@
 import { expect, it } from "@effect/vitest";
+import { deliveredOutcome, NativeDesktopAdapter, type CuaDriverLike } from "@kmcode/cua-core";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -40,6 +41,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as McpOAuth from "../auth/McpOAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as CuaService from "../cua/CuaService.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { FEEDBACK_CLI_CLIENT_LABEL } from "../feedback/FeedbackReport.ts";
@@ -650,6 +652,113 @@ it.effect(
           ),
           Layer.provideMerge(layerLiveThreadShell),
           Layer.provideMerge(makeLayerMcpSupport("t3-mcp-device-recovery-test-")),
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "recovers cua_batch and cua_desktop output while suppressing sensitive-locked calls",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const server = yield* McpServer.McpServer;
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* sessions.recoversToolResultImages(invocation.thread.providerInstanceId);
+
+        const callCua = (name: string, args: Record<string, unknown>) =>
+          server.callTool({ name, arguments: args }).pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, {
+              ...invocation,
+              capabilities: new Set(["preview", "device"] as const),
+            }),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+
+        const batchArgs = {
+          surface: "browser",
+          targetId: "tab-cua-ok",
+          steps: [{ kind: "click", ref: "e1" }],
+          finalObserve: true,
+        };
+        const batchOk = yield* callCua("cua_batch", batchArgs);
+        expect(batchOk.isError).toBe(false);
+        expect(yield* sessions.takeToolResult(threadId, "cua_batch", batchArgs)).toMatchObject({
+          surface: "browser",
+          committedSteps: 1,
+        });
+
+        // Trigger sensitive takeover on desktop; observe must be suppressed from tool result capture.
+        yield* callCua("cua_desktop", {
+          action: "takeover",
+          pid: 11,
+          windowId: "22",
+          sensitive: true,
+        });
+        const lockedDesktopArgs = { action: "observe", pid: 11, windowId: "22" };
+        const lockedDesktop = yield* callCua("cua_desktop", lockedDesktopArgs);
+        expect(lockedDesktop.isError).toBe(false);
+        expect(lockedDesktop.structuredContent).toMatchObject({
+          outcome: { status: "refused", refusalCode: "egress_blocked_sensitive" },
+          sensitiveSuppressed: true,
+        });
+        expect(
+          yield* sessions.takeToolResult(threadId, "cua_desktop", lockedDesktopArgs),
+        ).toBeUndefined();
+      }),
+    ).pipe(
+      Effect.provide(
+        McpHttpServer.layerCuaToolkit.pipe(
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provideMerge(McpProviderSessions.layer),
+          Layer.provideMerge(
+            CuaService.layerCustom({
+              desktopAdapter: new NativeDesktopAdapter({
+                driver: {
+                  async callTool() {
+                    return {
+                      text: "ok",
+                      structuredJson: JSON.stringify({
+                        accessibility: true,
+                        screen_recording: true,
+                      }),
+                    };
+                  },
+                  async listApps() {
+                    return { apps: [] };
+                  },
+                  async listWindows() {
+                    return { windows: [] };
+                  },
+                  async getWindowState(input) {
+                    return { pid: input.pid, windowId: input.windowId, rootId: "r1", elements: [] };
+                  },
+                  async getDesktopState() {
+                    return { text: "ok" };
+                  },
+                  async click() {
+                    return { effect: "confirmed" };
+                  },
+                  async typeText() {
+                    return { text: "ok" };
+                  },
+                  async pressKey() {
+                    return { text: "ok" };
+                  },
+                  async invokeMenu() {
+                    return { text: "ok" };
+                  },
+                } satisfies CuaDriverLike,
+                hostId: "local",
+              }),
+              browserBridge: {
+                executeStep: async () => deliveredOutcome({ nativeStatus: "ok" }),
+                observe: async () => deliveredOutcome({ data: { rootId: "r1", elements: [] } }),
+              },
+            }),
+          ),
+          Layer.provideMerge(layerLiveThreadShell),
+          Layer.provideMerge(makeLayerMcpSupport("t3-mcp-cua-recovery-test-")),
         ),
       ),
     ),

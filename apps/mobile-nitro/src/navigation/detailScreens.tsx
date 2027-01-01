@@ -1,3 +1,4 @@
+import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { msg } from "gt-i18n";
 import { createStackNavigator } from "nitro-ui-navigation";
 
@@ -227,13 +228,21 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadFile"
         component={ThreadFileScreen}
         options={({ route }) => ({
-          title: route.params.path.split("/").at(-1) ?? m(msg({ context: "noun" })`File`),
+          title:
+            filePreviewKind({ name: route.params.path }) === "audio"
+              ? ""
+              : (route.params.path.split("/").at(-1) ?? m(msg({ context: "noun" })`File`)),
         })}
       />
       <DetailStack.Screen
         name="ThreadAttachment"
         component={ThreadAttachmentScreen}
-        options={({ route }) => ({ title: route.params.attachment.name })}
+        options={({ route }) => ({
+          title:
+            filePreviewKind(route.params.attachment) === "audio"
+              ? ""
+              : route.params.attachment.name,
+        })}
       />
       <DetailStack.Screen
         name="VideoPreview"

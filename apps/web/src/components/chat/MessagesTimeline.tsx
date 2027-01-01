@@ -133,6 +133,7 @@ import {
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
   liveAnswerPreview,
+  workEntryIsVisibleInGroup,
   type MessagesTimelineRow,
   type TimelineLatestRun,
 } from "./MessagesTimeline.logic";
@@ -981,7 +982,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     listIdentityKey,
     isWorking || holding,
     animateArrivals && !reducedMotion,
-    thought.timelineEntries.at(-1)?.id,
+    thought.timelineEntries.findLast(
+      (entry) => entry.kind !== "work" || workEntryIsVisibleInGroup(entry.entry, true),
+    )?.id,
   );
   const [drawPredecessor, setDrawPredecessor] = useState<{
     readonly data: ReadonlyArray<MessagesTimelineRow>;

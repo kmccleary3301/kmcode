@@ -60,7 +60,7 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     return (
       <WorkLogBlock continues={row.continuesWorkLog}>
         <SubagentTaskTracker members={members} names={row.agentNames}>
-          {members.map((child) => (
+          {(disclosure?.preview ?? members).map((child) => (
             <V2LifecycleRow
               key={child.id}
               environmentId={ctx.activeThreadEnvironmentId}

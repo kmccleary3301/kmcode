@@ -360,6 +360,14 @@ it.each([false, true])("reveals only new replies at 16× (reduced motion %s)", a
   );
   expect([...animated]).toEqual(reduced ? [] : ["new"]);
   animated.clear();
+  const paragraph = () =>
+    screen.container.querySelector('[data-message-id="new"] [data-stream-mdx] p');
+  await expect.poll(paragraph).not.toBeNull();
+  const completed = paragraph();
+  await screen.rerender(timeline([...items, message("One more question", {}, "follow-up")]));
+  await expect.element(screen.getByText("One more question")).toBeVisible();
+  expect(paragraph()).toBe(completed);
+  expect([...animated]).toEqual([]);
   await screen.rerender(
     <MessagesTimeline
       key="reopened"
@@ -546,6 +554,10 @@ it("keeps a thought on screen as it ends and folds", async () => {
     <MessagesTimeline {...props} timelineEntries={thought("inProgress")} />,
   );
   await expect.element(screen.getByRole("button", { name: "Thinking" })).toBeVisible();
+  const liveHeading = screen.getByRole("button", { name: "Thinking" }).element();
+  const trace = () => screen.container.querySelector(".cursor-thinking-scroller .chat-markdown");
+  const liveTrace = trace();
+  expect(liveTrace).not.toBeNull();
   const next = work("command-1", {
     runId,
     itemType: "command_execution",
@@ -558,9 +570,16 @@ it("keeps a thought on screen as it ends and folds", async () => {
   );
   const heading = screen.getByRole("button", { name: "Thought" });
   await expect.element(heading).toBeInTheDocument();
+  expect(heading.element()).toBe(liveHeading);
+  expect(trace()).toBe(liveTrace);
   expect(heading.element().closest(".step-row-enter")).toBeNull();
   expect(heading.element().querySelector(".roll-out")?.getAttribute("data-from")).toBe("Thinking");
 
+  const empty = reasoning("thought-2", "", "inProgress");
+  await screen.rerender(
+    <MessagesTimeline {...props} timelineEntries={[...thought("completed"), next, empty]} />,
+  );
+  expect(trace()).toBe(liveTrace);
   const later = reasoning("thought-2", "The list measures twice.", "inProgress");
   await screen.rerender(
     <MessagesTimeline {...props} timelineEntries={[...thought("completed"), next, later]} />,
@@ -569,6 +588,15 @@ it("keeps a thought on screen as it ends and folds", async () => {
   await expect.element(line).toBeInTheDocument();
   expect(line.element().closest(".step-row-enter")).toBeNull();
   expect(line.element().querySelector(".roll-out")?.getAttribute("data-from")).toBe("Thought");
+  const incoming = screen.getByRole("button", { name: "Thinking" });
+  await expect.element(incoming).toBeInTheDocument();
+  expect(incoming.element().closest(".step-row-enter")).not.toBeNull();
+  const current = incoming.element();
+  const more = reasoning("thought-2", "The list measures twice. Check layout.", "inProgress");
+  await screen.rerender(
+    <MessagesTimeline {...props} timelineEntries={[...thought("completed"), next, more]} />,
+  );
+  expect(incoming.element()).toBe(current);
 });
 
 it("keeps historical OMP answers and hides adjacent setWidget terminal prompts", async () => {
@@ -1354,6 +1382,60 @@ describe("MessagesTimeline work rows", () => {
     },
   );
 
+  it("reveals only agents inside the card that offers Show more", async () => {
+    setup();
+    const child = (id: string, providerTurnId: string, status = "running"): Entry => ({
+      id,
+      kind: "event",
+      createdAt: CREATED_AT,
+      projectedItem: v2Item("subagent", {
+        id,
+        subagentId: id,
+        title: id,
+        providerTurnId,
+        origin: "provider_native",
+        driver: "pi",
+        providerInstanceId: "pi",
+        status,
+        prompt: `Inspect ${id}`,
+        childThreadId: null,
+        result: null,
+        updatedAt: DateTime.makeUnsafe(CREATED_AT),
+      }),
+    });
+    await using screen = await renderTimeline(
+      [
+        child("a", "first", "completed"),
+        child("b", "first", "completed"),
+        child("c", "first"),
+        child("d", "first"),
+        child("e", "first"),
+        child("failure", "first", "failed"),
+        child("Watched video disclosures", "second"),
+      ],
+      { isWorking: true, runningRunId: RunId.make("run-1"), transcriptStyle: "minimal" },
+    );
+    const cards = screen.container.querySelectorAll<HTMLElement>("[data-subagent-task-tracker]");
+    expect(cards).toHaveLength(2);
+    const height = () => cards[0]!.getBoundingClientRect().height;
+    const ids = (card: HTMLElement) =>
+      [...card.querySelectorAll<HTMLElement>("[data-subagent-id]")].map(
+        (row) => row.dataset.subagentId,
+      );
+    const preview = ["c", "d", "e", "failure"];
+    await expect.poll(() => ids(cards[0]!)).toEqual(preview);
+    expect(ids(cards[1]!)).toEqual(["Watched video disclosures"]);
+    expect(cards[1]!.textContent).not.toMatch(/Show (?:less|\d+ more)/);
+    const initialHeight = height();
+    await screen.getByRole("button", { name: "Show 2 more" }).click();
+    await expect.poll(() => ids(cards[0]!)).toEqual(["a", "b", ...preview]);
+    await expect.poll(height).toBeGreaterThan(initialHeight);
+    await screen.getByRole("button", { name: "Show less" }).click();
+    await expect.poll(() => ids(cards[0]!)).toEqual(preview);
+    await expect.poll(height).toBe(initialHeight);
+    expect(ids(cards[1]!)).toEqual(["Watched video disclosures"]);
+  });
+
   it("keeps the work disclosure per thread when a fork shares its agents", async () => {
     setup();
     using _threadAtom = vi
@@ -1506,6 +1588,179 @@ describe("MessagesTimeline work rows", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     await click(toggle);
     await vi.waitFor(() => expect(screen.container.contains(output)).toBe(false));
+  });
+
+  const videoId =
+    "native-omp-01a2a9db-a3fb-73cb-96b0-d9b8a0f7303b-1d0f693d-c481-4f22-bf7c-263743398934-mov";
+  it.each([
+    ["video_view", "/repo/clip.mov", "clip.mov"],
+    ["read", "recording.mov", "recording.mov"],
+    ["video_view", `/home/me/userdata/attachments/${videoId}.mov`, "recording.mov"],
+  ])("plays a watched video on demand for %s %s", async (toolName, path, name) => {
+    setup();
+    using _threadAtom = vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(
+      Atom.make({
+        projection: {
+          subagents: [],
+          visibleTurnItems: [],
+          turnItems: [
+            {
+              type: "user_message",
+              ordinal: 0,
+              attachments: [
+                { type: "file", id: videoId, name: "recording.mov", mimeType: "video/quicktime" },
+              ],
+            },
+            {
+              type: "user_message",
+              ordinal: 2,
+              attachments: [
+                { type: "file", id: "later", name: "recording.mov", mimeType: "text/plain" },
+              ],
+            },
+          ],
+        },
+      }) as never,
+    );
+    stubbedAsset.url = "/watched-source.mov";
+    onTestFinished(() => {
+      stubbedAsset.url = "";
+    });
+    await using screen = await renderTimeline(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [
+          v2Item("dynamic_tool", {
+            toolName,
+            ordinal: 1,
+            runId: null,
+            input: { path },
+            output: [{ type: "text", text: "JPEG frame marker" }],
+            updatedAt: DateTime.makeUnsafe(CREATED_AT),
+          }),
+        ],
+        optimisticMessages: [],
+      }),
+      { workspaceRoot: "/repo" },
+    );
+    await click(screen.button(/^Watched /));
+    const play = await vi.waitFor(() => screen.button(`Play ${name}`));
+    expect(screen.container.textContent).not.toContain("JPEG frame marker");
+    expect(screen.container.querySelector("video[src], video[autoplay]")).toBeNull();
+    await click(play);
+    expect(screen.container.querySelector("video")?.getAttribute("src")).toBe(stubbedAsset.url);
+  });
+
+  it("keeps queued actions clickable after opening a watched video and a long thought", async () => {
+    setup();
+    stubbedAsset.url = "/watched-source.mov";
+    onTestFinished(() => {
+      stubbedAsset.url = "";
+    });
+    const runId = RunId.make("run-1");
+    const actions = vi.fn();
+    const video = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        v2Item("dynamic_tool", {
+          toolName: "video_view",
+          input: { path: "/repo/recording.mov" },
+          output: [{ type: "text", text: "Frame metadata" }],
+          updatedAt: DateTime.makeUnsafe(CREATED_AT),
+        }),
+      ],
+      optimisticMessages: [],
+    });
+    await using screen = await renderTimeline(
+      [
+        message("Inspect these frames", { runId }),
+        work("reasoning", {
+          runId,
+          itemType: "reasoning",
+          tone: "thinking",
+          label: "Thought",
+          detail: "Review this step in detail. ".repeat(120),
+          toolLifecycleStatus: "completed",
+        }),
+        message("I’ll inspect the recording.", { role: "assistant", runId }, "reply"),
+        ...video,
+      ],
+      {
+        isWorking: true,
+        runningRunId: runId,
+        workspaceRoot: "/repo",
+        transcriptStyle: "minimal",
+        footer: (
+          <ol className="relative">
+            {["citation", "image", "follow-up"].map((id) => (
+              <li key={id} data-queued-message-id={id}>
+                <div data-queued-message-bubble>{id}</div>
+                <button type="button" onClick={() => actions(id)}>
+                  Edit {id}
+                </button>
+              </li>
+            ))}
+          </ol>
+        ),
+      },
+    );
+    // The live step swaps its summary for "Thought" while open.
+    for (const name of [/^Watched /, /^(Thought$|Review this step)/]) {
+      const disclosure = screen.getByRole("button", { name }).first();
+      await expect.element(disclosure).toBeVisible();
+      if (disclosure.element().getAttribute("aria-expanded") === "true") await disclosure.click();
+      await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");
+      await disclosure.click();
+      await expect.element(disclosure).toHaveAttribute("aria-expanded", "true");
+      await screen.getByRole("button", { name: "Edit citation" }).click();
+      await disclosure.click();
+      await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");
+      await screen.getByRole("button", { name: "Edit follow-up" }).click();
+    }
+    expect(actions.mock.calls).toEqual([["citation"], ["follow-up"], ["citation"], ["follow-up"]]);
+  });
+
+  it("keeps an unknown watched video attachment unavailable", async () => {
+    setup();
+    await using screen = await renderTimeline(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [
+          v2Item("dynamic_tool", {
+            toolName: "video_view",
+            runId: null,
+            input: { path: `/home/me/userdata/attachments/${videoId}.mov` },
+            outputOmitted: true,
+            updatedAt: DateTime.makeUnsafe(CREATED_AT),
+          }),
+        ],
+        optimisticMessages: [],
+      }),
+    );
+    await click(screen.button(/^Watched /));
+    await vi.waitFor(() => expect(screen.text()).toContain("Video unavailable"));
+    expect(screen.container.querySelector("video")).toBeNull();
+  });
+
+  it("keeps the failure message for a watched video", async () => {
+    setup();
+    await using screen = await renderTimeline(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [
+          v2Item("dynamic_tool", {
+            toolName: "video_view",
+            status: "failed",
+            runId: null,
+            input: { path: "clip.mov" },
+            output: [{ type: "text", text: "Unsupported codec" }],
+            updatedAt: DateTime.makeUnsafe(CREATED_AT),
+          }),
+        ],
+        optimisticMessages: [],
+      }),
+    );
+    await click(screen.button(/clip\.mov/));
+    expect(screen.container.querySelector("pre[data-error]")?.textContent).toContain(
+      "Unsupported codec",
+    );
+    expect(screen.container.querySelector("video")).toBeNull();
   });
 
   it("shows the absolute path once in an expanded missing-file error", async () => {

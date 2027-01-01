@@ -1,3 +1,4 @@
+import "~/index.css";
 import { encodeSpeechWav } from "@t3tools/shared/speech";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -8,9 +9,25 @@ import { AudioPreview } from "./AudioPreview";
 import { InlineAudioPreview } from "./InlineAudioPreview";
 
 describe("AudioPreview", () => {
+  it("keeps a long filename out of the inline player and retains its accessible open action", async () => {
+    const name = "An unusually long file name that should not displace the waveform.wav";
+    const open = vi.fn();
+    await using screen = await render(
+      <div style={{ width: 230 }}>
+        <AudioPreview compact name={name} src="/review.wav" onOpen={open} />
+      </div>,
+    );
+    expect(screen.container.innerText).not.toContain(name);
+    const rail = screen.getByRole("slider").element();
+    expect(rail.getBoundingClientRect().width).toBeGreaterThan(60);
+    await screen.getByRole("button", { name: `Preview ${name}` }).click();
+    expect(open).toHaveBeenCalledOnce();
+    expect(screen.container.querySelector("audio[src]")).toBeNull();
+  });
   it("adjusts and restores the full viewer volume without starting a download", async () => {
     await using screen = await render(<AudioPreview src="/sample.wav" name="sample.wav" />);
     const audio = screen.container.querySelector("audio")!;
+    expect(screen.container.innerText).not.toContain("sample.wav");
     await userEvent.click(screen.getByRole("slider", { name: "Volume" }));
     await vi.waitFor(() => expect(audio.volume).toBeCloseTo(0.5, 1));
     const level = audio.volume;
@@ -49,7 +66,7 @@ describe("AudioPreview", () => {
       );
       const play = screen.getByRole("button", { name: "Play recording" });
       await expect.element(play).toBeEnabled();
-      await expect.element(screen.getByText("−0:12")).toBeVisible();
+      await expect.element(screen.getByText("0:12", { exact: true })).toBeVisible();
       const rail = screen.getByRole("slider");
       await userEvent.click(rail);
       await userEvent.keyboard("{Home}{ArrowRight}");
@@ -72,6 +89,43 @@ describe("AudioPreview", () => {
     }
   });
 
+  it("seeks the overview and pans around the centered time without loading audio", async () => {
+    await using screen = await render(
+      <AudioPreview
+        name="Interview.wav"
+        src="/api/assets/signed/interview.wav"
+        voice={{ duration: 90, peaks: [0, 0.6, 1, 0, 0.4, 0], remove: undefined }}
+      />,
+    );
+    const slider = screen.getByRole("slider", { name: "Audio playback position" });
+    const elapsed = () => Number(slider.element().getAttribute("value"));
+    const pointer = async (from: number, to = from) => {
+      const { x, y, width, height } = slider.element().getBoundingClientRect();
+      for (const type of ["mousePressed", "mouseMoved", "mouseReleased"] as const) {
+        await cdp().send("Input.dispatchMouseEvent", {
+          type,
+          x: x + width * (type === "mousePressed" ? from : to),
+          y: y + height / 2,
+          button: "left",
+          buttons: type === "mouseReleased" ? 0 : 1,
+          clickCount: 1,
+        });
+      }
+    };
+    await pointer(0.5);
+    expect(elapsed()).toBeCloseTo(45, 0);
+    await screen.getByRole("button", { name: "Zoom in" }).click();
+    await pointer(0.75);
+    expect(elapsed()).toBeCloseTo(52.5, 0);
+    await pointer(0.25, 0.75);
+    expect(elapsed()).toBeCloseTo(37.5, 0);
+    await screen.getByRole("button", { name: "Zoom out" }).click();
+    expect(elapsed()).toBeCloseTo(37.5, 0);
+    await pointer(0.5, 0.25);
+    expect(elapsed()).toBeCloseTo(22.5, 0);
+    expect(screen.container.querySelector("audio[src]")).toBeNull();
+  });
+
   it("plays a draft at the selected speed, seeks, and pauses without resetting", async () => {
     const file = new File([encodeSpeechWav(new Float32Array(16_000 * 15))], "Voice.wav", {
       type: "audio/wav",
@@ -80,7 +134,11 @@ describe("AudioPreview", () => {
       <InlineAudioPreview file={file} name={file.name} voiceDuration={15} />,
     );
     const audio = screen.container.querySelector("audio")!;
+    const expand = screen.getByRole("button", { name: "Audio preview" });
+    await expand.click();
     await userEvent.selectOptions(screen.getByRole("combobox"), "1.5");
+    await expand.click();
+    expect(screen.container.querySelector("select")).toBeNull();
     await screen.getByRole("button", { name: "Play recording" }).click();
     await vi.waitFor(() => expect(audio.currentTime).toBeGreaterThan(0));
     expect(audio.playbackRate).toBe(1.5);

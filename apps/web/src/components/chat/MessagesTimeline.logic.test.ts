@@ -1048,7 +1048,7 @@ describe("deriveMessagesTimelineRows", () => {
       );
     const first = work("first", "completed", true);
     const arriving = shape([work("first", "inProgress", true)]);
-    expect(arriving).toEqual(["live-activity-row active", "work-group:first:details"]);
+    expect(arriving).toEqual(["work-live:first active", "work-group:first:details"]);
     expect(shape([first])).toEqual(arriving);
     expect(shape([first, work("step", "completed", false)])).toEqual([
       "work-live:first",
@@ -1071,15 +1071,15 @@ describe("deriveMessagesTimelineRows", () => {
     expect(shape([first, reply(false), work("second", "inProgress", true)])).toEqual([
       "first",
       "reply",
-      "live-activity-row active",
+      "work-live:second active",
       "work-group:second:details",
     ]);
     expect(shape([first, work("second", "inProgress", true)])).toEqual([
       "first",
-      "live-activity-row active",
+      "work-live:second active",
       "work-group:second:details",
     ]);
-    expect(shape([first], closed)).toEqual(["live-activity-row active"]);
+    expect(shape([first], closed)).toEqual(["work-live:first active"]);
   });
 
   it("keeps answered questions in their own row outside tool groups and turn folds", () => {
@@ -3154,7 +3154,6 @@ describe("linked timeline resources", () => {
           child("d"),
         ],
         expandedRunIds: new Set([runId]),
-        expandedWorkGroupIds: new Set([`agents:${runId}`]),
       });
       if (status === "completed") {
         expect(rows.find((row) => row.id === "a")).toMatchObject({

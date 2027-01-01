@@ -6,7 +6,7 @@ import { use, useEffect, useRef, useSyncExternalStore } from "react";
 import { AccessibilityInfo, Linking, Platform, Pressable, View } from "react-native";
 import Animated, { useAnimatedStyle, withTiming, type SharedValue } from "react-native-reanimated";
 
-import { LEVEL_TIMING, useMobileMotion } from "../../components/ui/Motion";
+import { LEVEL_TIMING, SHORT_FADE_IN, useMobileMotion } from "../../components/ui/Motion";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -18,6 +18,10 @@ import { voiceInputAtom } from "./VoiceInputProvider";
 
 type MeterProps = { readonly audioLevels: SharedValue<ReadonlyArray<number>> };
 
+// The recorder publishes every 80 ms. Settle before the next sample so pauses stay visible.
+const ATTACK = { ...LEVEL_TIMING, duration: 52 };
+const RELEASE = { ...LEVEL_TIMING, duration: 80 };
+
 function WaveformBar({
   audioLevels,
   index,
@@ -28,19 +32,20 @@ function WaveformBar({
   readonly count: number;
   readonly reduced: boolean;
 }) {
-  const edge = Math.min(index, count - 1 - index);
-  const tint = edge === 0 ? 0.38 : edge === 1 ? 0.66 : edge === 2 ? 0.86 : 1;
+  const tint = Math.min(1, 0.22 + ((index + 0.5) / count) * 2.2);
   const height = count === VOICE_WAVEFORM_SAMPLE_COUNT ? 18 : 14;
   const animatedStyle = useAnimatedStyle(() => {
     const samples = audioLevels.value;
-    const level = Math.min(1, (samples[samples.length - count + index] ?? 0) * 1.65);
+    const slot = reduced ? samples.length - 1 : samples.length - count + index;
+    const sample = samples[slot] ?? 0;
+    const signal = Math.max(0, sample - 0.01);
+    const level = (signal * 1.65) / (1 + signal * 0.65);
+    const timing = sample > (samples[slot - 1] ?? 0) ? ATTACK : RELEASE;
     return {
-      opacity: withTiming(tint * (0.42 + level * 0.58), LEVEL_TIMING),
+      opacity: withTiming(tint * (0.32 + level * 0.68), timing),
       transform: [
         {
-          scaleY: reduced
-            ? 2.5 / height
-            : withTiming((2.5 + level * (height - 2.5)) / height, LEVEL_TIMING),
+          scaleY: reduced ? 0.35 : withTiming((2.5 + level * (height - 2.5)) / height, timing),
         },
       ],
     };
@@ -83,24 +88,39 @@ export function CompactVoiceWaveform(props: MeterProps) {
 export function ComposerDictationLevelPill(props: MeterProps) {
   const { session } = useAtomValue(voiceInputAtom);
   const preview = useSyncExternalStore(session.subscribePreview, session.getPreview);
+  const live = useSyncExternalStore(
+    session.subscribe,
+    () => session.getSnapshot().state.phase === "recording",
+  );
   return (
     <View pointerEvents="none" className="max-w-full items-center">
-      <View className="max-w-full items-center gap-1 rounded-[18px] border border-raised-border bg-raised px-3 py-2 shadow-md shadow-black/10">
+      <Animated.View
+        entering={SHORT_FADE_IN}
+        className={cn(
+          "max-w-full flex-row items-center gap-3 rounded-[18px] border border-raised-border bg-raised px-3 py-2 shadow-md shadow-black/10",
+          preview && "w-[320px]",
+        )}
+      >
         {preview ? (
-          <View className="max-w-full flex-row items-center gap-0.5">
+          <Animated.View
+            entering={SHORT_FADE_IN}
+            className="min-w-0 flex-1 flex-row items-center gap-0.5"
+          >
             <Text
-              className="min-w-0 shrink text-base italic text-foreground-muted"
+              className="min-w-0 shrink text-base text-foreground/80"
               numberOfLines={1}
               ellipsizeMode="head"
               accessibilityLiveRegion="none"
             >
               {preview}
             </Text>
-            <View className="h-4 w-[1.5px] rounded-full bg-foreground-muted" />
-          </View>
+            {live ? <View className="h-4 w-[1.5px] rounded-full bg-foreground" /> : null}
+          </Animated.View>
         ) : null}
-        <VoiceWaveform audioLevels={props.audioLevels} />
-      </View>
+        <View style={{ opacity: live ? 1 : 0.45 }}>
+          <VoiceWaveform audioLevels={props.audioLevels} />
+        </View>
+      </Animated.View>
     </View>
   );
 }
@@ -154,7 +174,9 @@ function VoiceActionButton(props: {
         <SymbolView
           name={props.icon}
           size={iconSize}
-          tintColorClassName="accent-icon"
+          tintColorClassName={
+            props.icon === "stop.fill" ? "accent-danger-foreground" : "accent-icon"
+          }
           type="monochrome"
         />
       )}

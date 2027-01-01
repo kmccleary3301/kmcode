@@ -62,6 +62,13 @@ it("fades the first line in below its header, and never fades one out that was n
   expect(first?.delay).toBeGreaterThan(
     project(shown, "one", true, true, "ask").get("working")?.delay ?? Infinity,
   );
+  const tool = { kind: "work-live", id: wait.id } as MessagesTimelineRow;
+  const activity = createTimelineArrivals();
+  activity([ask, sending], "one", true, true, "ask");
+  const delayed = activity(shown, "one", true, true, "ask").get(wait.id);
+  const replacement = activity([ask, working, tool], "one", true, true, "ask").get(tool.id);
+  expect(replacement).toEqual({ delay: 0 });
+  expect(replacement).not.toBe(delayed);
   const next = [ask, working, step];
   expect(project(next, "one", true, true, "step").get("step")?.wait).toBeUndefined();
 

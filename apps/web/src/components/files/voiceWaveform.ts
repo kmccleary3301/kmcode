@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 // Keep just the peaks through the draft → pending → uploaded handoff, never the audio.
 const peaks = new Map<string, number[]>();
-const waveformBars = Array.from({ length: 36 }, (_, i) => String(i));
+const RECORDING_COLUMNS = 288;
 
 export function recordingFile(wav: Uint8Array<ArrayBuffer>) {
   const name = `recording-${Date.now()}.wav`;
@@ -15,8 +15,8 @@ export function recordingFile(wav: Uint8Array<ArrayBuffer>) {
 function recordingPeaks(buffer: ArrayBuffer, offset = 0, length = buffer.byteLength) {
   if (length <= 44 || length % 2 !== 0) return [];
   const samples = new Int16Array(buffer, offset + 44, (length - 44) / 2);
-  const bars = waveformBars.length;
-  const values = waveformBars.map((_, i) => {
+  const bars = Math.min(RECORDING_COLUMNS, samples.length);
+  const values = Array.from({ length: bars }, (_, i) => {
     const end = Math.floor(((i + 1) * samples.length) / bars);
     let energy = 0;
     for (let j = Math.floor((i * samples.length) / bars); j < end; j++) {

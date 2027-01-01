@@ -82,6 +82,7 @@ import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../..
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
 import { useQueuedFlight } from "./useQueuedFlight";
 import { QueuedDeparture } from "./QueuedDeparture";
+import { createRowGlide, GLIDE_ID } from "./rowGlide";
 
 function setup() {
   state.workflow = null;
@@ -414,6 +415,86 @@ it("keeps the newest message in sight when a longer queue folds", async () => {
   expect(shown()).toEqual(["one", "two", "three", "four"]);
   await page.getByRole("button", { name: "Show fewer" }).click();
   await vi.waitFor(() => expect(shown()).toEqual(["one", "four"]));
+});
+
+it("settles the queue after removing the fourth message while the timeline updates", async () => {
+  setup();
+  const queue = (names: string[]) => {
+    state.workflow = {
+      activeRun: { id: "run:active" },
+      canPromoteToSteer: true,
+      queuedRuns: names.map((name) => ({
+        run: { id: RunId.make(`run:${name}`), userMessageId: `message:${name}` },
+        text: `${name} ${"Check the attached screenshot. ".repeat(4)}`,
+        attachments: [],
+        stopBlocksPromotion: false,
+      })),
+    };
+  };
+  const view = () => (
+    <div data-testid="viewport" style={{ position: "relative", width: 520 }}>
+      <div style={{ position: "relative", height: 48 }}>
+        <div style={{ position: "absolute", top: 0, height: 48 }}>
+          <div className="messages-timeline-row-frame">
+            <div data-timeline-row-id="working">Working</div>
+          </div>
+        </div>
+      </div>
+      <QueuedRunsControl {...baseProps} />
+    </div>
+  );
+  const names = ["one", "two", "three"];
+  queue([...names, "four"]);
+  await using screen = await renderUi(view());
+  const viewport = screen.container.querySelector<HTMLElement>('[data-testid="viewport"]')!;
+  const stop = createRowGlide(viewport, { isLive: () => true });
+  // Wait for layout delivery, not a fixed delay or the end of an animation.
+  const timelineMeasured = async () => {
+    const measured = vi.fn();
+    const observer = new ResizeObserver(measured);
+    observer.observe(viewport);
+    try {
+      await vi.waitFor(() => expect(measured).toHaveBeenCalled());
+    } finally {
+      observer.disconnect();
+    }
+  };
+  try {
+    await timelineMeasured();
+    expect(viewport.querySelectorAll("li[data-queued-message-id]")).toHaveLength(2);
+    queue(names);
+    await screen.rerender(view());
+    const cards = [...viewport.querySelectorAll<HTMLElement>("li[data-queued-message-id]")];
+    expect(cards).toHaveLength(3);
+    const working = viewport.querySelector<HTMLElement>("[data-timeline-row-id]")!;
+    // Re-measure while the surviving card is in flight, then keep updating
+    // the transcript as the elapsed-time label would after the queue settles.
+    const first = cards[0]!;
+    const travel = first.getAnimations().find((motion) => motion.id === GLIDE_ID)!;
+    travel.pause();
+    travel.currentTime = Number(travel.effect!.getTiming().duration) / 2;
+    const halfway = first.getBoundingClientRect().top;
+    working.textContent = "Working for 1s";
+    await timelineMeasured();
+    expect(first.getBoundingClientRect().top).toBeCloseTo(halfway, 0);
+    travel.finish();
+    await Promise.allSettled(cards.flatMap((card) => card.getAnimations().map((a) => a.finished)));
+    const atRest = cards.map((card) => ({ card, bounds: card.getBoundingClientRect() }));
+    for (let tick = 2; tick <= 5; tick++) {
+      working.textContent = `Working for ${tick}s`;
+      await timelineMeasured();
+      for (const { card, bounds } of atRest) {
+        const box = card.getBoundingClientRect();
+        expect(box.top).toBe(bounds.top);
+        expect(box.height).toBe(bounds.height);
+        expect(card.getAnimations().some((a) => a.id === GLIDE_ID)).toBe(false);
+      }
+    }
+    await page.getByRole("button", { name: "Send now" }).first().click();
+    await vi.waitFor(() => expect(state.commandCalls).toBe(1));
+  } finally {
+    stop();
+  }
 });
 
 it("shows a queued code fragment with its first line's indentation", async () => {

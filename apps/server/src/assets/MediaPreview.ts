@@ -34,7 +34,8 @@ export class MediaPreview extends Context.Service<
   }
 >()("t3/assets/MediaPreview") {}
 
-const BARS = 128;
+// One sample per visible column even at 3× in the expanded player.
+const BARS = 288;
 const SAMPLE_RATE = 24000;
 const MAX_OUTPUT_BYTES = 128 * 1024;
 

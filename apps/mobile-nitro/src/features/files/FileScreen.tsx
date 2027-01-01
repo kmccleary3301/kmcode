@@ -250,7 +250,9 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
-        title={{ text: props.title, subtitle: props.subtitle }}
+        title={
+          props.view === "audio" ? { text: "" } : { text: props.title, subtitle: props.subtitle }
+        }
         {...(props.onToggleFilesInspector === undefined
           ? {}
           : {

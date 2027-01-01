@@ -593,6 +593,7 @@ function dynamicInput(
 export interface OmpPaneModelOptions {
   /** The step's title already shows the file path, so a read's input omits it. */
   readonly pathInTitle?: boolean;
+  readonly hideOutput?: boolean;
 }
 
 export function ompPaneModel(
@@ -654,6 +655,12 @@ export function ompPaneModel(
       const toolName = (item.toolName ?? "").toLowerCase();
       const args = record(item.input);
       const pathHint = text(args?.path) ?? text(args?.file_path);
+      if (options.hideOutput) {
+        return {
+          ...settled,
+          input: dynamicInput(toolName, item.input, options.pathInTitle ?? false),
+        };
+      }
       const outputRecord = record(item.output);
       const blocks = Array.isArray(item.output) ? item.output : outputRecord?.content;
       const fileContent = record(outputRecord?.FileContent);

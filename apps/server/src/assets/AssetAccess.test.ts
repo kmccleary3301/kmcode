@@ -916,7 +916,7 @@ describe("AssetAccess", () => {
         const audio = yield* Effect.promise(() => response.json());
         expect(audio).toEqual({ duration: 2, peaks: expect.any(Array) });
         const { peaks } = yield* decodeAudioPreview(audio);
-        expect(peaks).toHaveLength(128);
+        expect(peaks.length).toBeGreaterThanOrEqual(96 * 3);
         expect(peaks.every((value) => value >= 0 && value <= 1)).toBe(true);
         expect(peaks[0]).toBe(1);
         expect(peaks.at(-1)).toBe(0);
@@ -956,7 +956,7 @@ describe("AssetAccess", () => {
         const edited = yield* request(audioUrl, "audio");
         expect(yield* Effect.promise(() => edited.json())).toEqual({
           duration: 1,
-          peaks: Array(128).fill(0),
+          peaks: Array(peaks.length).fill(0),
         });
         const original = path.join(root, "original.wav");
         yield* fs.rename(wav, original);

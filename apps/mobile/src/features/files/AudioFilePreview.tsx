@@ -39,10 +39,9 @@ export function AudioFilePreview(props: {
   useEffect(() => handleLoaded(isLoaded), [isLoaded]);
   const duration = playback.duration || preview?.duration || 0;
   return (
-    <View className="flex-1 items-center justify-center gap-4 px-4">
+    <View className="grow items-center justify-center gap-4 px-4">
       <RaisedSurface className="w-full max-w-[480px] p-2">
-        <AudioTransport playback={playback} duration={duration} peaks={preview?.peaks} />
-        <View className="flex-row items-center justify-center gap-6">
+        <AudioTransport playback={playback} duration={duration} peaks={preview?.peaks}>
           <Button
             label="−15s"
             tone="text"
@@ -57,7 +56,7 @@ export function AudioFilePreview(props: {
             disabled={!duration || playback.busy || playback.failed}
             onPress={() => playback.seek(Math.min(duration, playback.currentTime + 15))}
           />
-        </View>
+        </AudioTransport>
       </RaisedSurface>
       {playback.failed ? (
         <Text className="text-center text-foreground">

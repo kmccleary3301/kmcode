@@ -641,7 +641,7 @@ export function createRowGlide(
   const innerScroll = new WeakMap<Element, number>();
   const wordStarts = new WeakMap<Element, number>();
   let watched = 0;
-  let laidOut = false;
+  let afterLayout: "idle" | "ready" | "corrected" | "deferred" = "idle";
   let rechecking = false;
   let cuts: Animation[] = [];
   let showing = transcript();
@@ -1750,9 +1750,10 @@ export function createRowGlide(
   // oxlint-disable-next-line t3code/no-raw-resize-observer -- Native per-frame delivery places the rows before paint.
   const frames = new ResizeObserver(() => {
     asked = false;
-    laidOut = true;
+    afterLayout = "ready";
     view.setTimeout(() => {
-      laidOut = false;
+      if (afterLayout === "deferred" && probeRoot.isConnected) watch();
+      afterLayout = "idle";
     });
     settle();
     const revealing =
@@ -1822,8 +1823,14 @@ export function createRowGlide(
     // and a history response extend a press while the list settles.
     if (!toggle || records.some((record) => record.attributeName !== "style"))
       watched = WATCHED_FRAMES;
-    if (laidOut) settle();
-    else watch();
+    // Allow one correction for a later list measurement. A correction can itself
+    // write clips and spacing; recursively settling those mutations can starve
+    // paint and input indefinitely. Coalesce further writes into the next frame.
+    if (afterLayout === "idle") watch();
+    else if (afterLayout === "ready") {
+      afterLayout = "corrected";
+      settle();
+    } else afterLayout = "deferred";
   });
 
   const letGo = () => {

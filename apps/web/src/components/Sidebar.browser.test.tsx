@@ -969,7 +969,7 @@ describe("sidebar thread card layout", () => {
       heights: [98, 98, 98, 98, 98],
     },
     {
-      // On the top line hover controls narrow the title, so it reserves both lines to not jump.
+      // A wrapped top-line title always reserves both lines.
       name: "title wrapping on the top line",
       layout: {
         top: ["projectIcon", "title:wrap", "time"],
@@ -1170,6 +1170,33 @@ describe("sidebar thread card layout", () => {
     }
     if (!("hidden" in layout && layout.hidden.includes("pullRequest"))) {
       await expect.element(screen.getByRole("link", { name: /PR #4242/ })).toBeInTheDocument();
+    }
+    if (row.name === "default") {
+      const cards = [
+        ...screen.container.querySelectorAll<HTMLElement>("[data-testid=sidebar-row-card]"),
+      ];
+      const actions = cards.map((card) => {
+        const snooze = card.querySelector<HTMLButtonElement>('button[aria-label="Snooze thread"]')!;
+        const slot = snooze.parentElement!.parentElement!;
+        return { card, snooze, slot, left: slot.getBoundingClientRect().left };
+      });
+      const [upper, lower] = actions.slice(-2);
+      for (const target of [upper!, lower!, upper!]) {
+        await userEvent.hover(target.card);
+        await userEvent.hover(target.snooze);
+        for (const { card, snooze, slot, left } of actions) {
+          expect(slot.getBoundingClientRect().left).toBe(left);
+          expect(getComputedStyle(snooze).pointerEvents).toBe(
+            card === target.card ? "auto" : "none",
+          );
+        }
+      }
+      await userEvent.keyboard("{Tab}");
+      lower!.snooze.focus();
+      expect(lower!.snooze.matches(":focus-visible")).toBe(true);
+      expect(getComputedStyle(lower!.snooze).pointerEvents).toBe("auto");
+      expect(lower!.slot.getBoundingClientRect().left).toBe(lower!.left);
+      lower!.snooze.blur();
     }
     for (const [index, state] of states.entries()) {
       const item = screen.container.querySelector<HTMLElement>(

@@ -1101,7 +1101,6 @@ function MessageAttachmentFile(props: {
               disposition: "inline",
             },
           }}
-          sizeBytes={attachment.sizeBytes}
           voiceDuration={voiceMessageDuration(attachment)}
           onOpen={openAttachment}
           onPlaybackStart={props.onPlaybackStart}
@@ -3408,7 +3407,6 @@ function renderFeedEntry(
               <ThreadInlineFilePreview
                 key={attachment.id}
                 source={{ kind: "document", attachment, name: attachment.name }}
-                sizeBytes={attachment.sizeBytes}
                 voiceDuration={voiceMessageDuration(attachment)}
                 onOpen={() =>
                   props.onPressPreview({ kind: "document", attachment, name: attachment.name })

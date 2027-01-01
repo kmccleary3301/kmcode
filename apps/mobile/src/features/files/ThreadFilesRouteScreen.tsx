@@ -1224,8 +1224,8 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   return withInspector(
     <View className="flex-1 bg-sheet">
       <FileHeader
-        title={basename(relativePath)}
-        subtitle={headerSubtitle}
+        title={isAudioFile ? "" : basename(relativePath)}
+        subtitle={isAudioFile ? "" : headerSubtitle}
         activeMode={resolvedActiveMode}
         fileInspectorSupported={fileInspector.supported}
         onBack={handleBack}

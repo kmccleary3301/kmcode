@@ -23,6 +23,7 @@ import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
 import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
 import {
   chooseAudioDestination,
+  chooseAutomaticAudio,
   chooseTranscriptCleanup,
   bindAudioGrant,
   pendingCloudAudioChoice,
@@ -60,6 +61,7 @@ const mocks = vi.hoisted(() => ({
   committed: vi.fn(),
   draft: "",
   appleSpeech: false,
+  localHost: false,
   storedDraft: "" as string | null,
   renders: 0,
   onLevel: undefined as ((level: number) => void) | undefined,
@@ -81,7 +83,10 @@ vi.mock("../state/session", () => ({
     return Option.some(prepared);
   },
 }));
-vi.mock("../state/clientHostEnvironment", () => ({ useIsClientHostEnvironment: () => false }));
+vi.mock("../state/clientHostEnvironment", () => ({
+  useIsClientHostEnvironment: (id: string | null) =>
+    mocks.localHost && id === mocks.primaryEnvironmentId,
+}));
 vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => mocks.primaryEnvironmentId,
   useEnvironment: (environmentId: string | null) =>
@@ -178,7 +183,8 @@ vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
       return { text: `Cleaned ${transcript}` };
     }),
 }));
-vi.mock("./appleSpeech", () => ({
+vi.mock(import("./appleSpeech"), async (original) => ({
+  ...(await original()),
   useAppleSpeechLocales: () => (mocks.appleSpeech ? ["en-US"] : []),
 }));
 vi.mock("./browserVoiceInput", () => ({
@@ -263,6 +269,7 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.committed.mockClear();
   mocks.draft = "";
   mocks.appleSpeech = false;
+  mocks.localHost = false;
   mocks.storedDraft = "";
 }
 
@@ -406,6 +413,42 @@ it.each([["revoked", null]])(
     expect(mocks.committed).not.toHaveBeenCalled();
   },
 );
+
+it("prefers local streaming, falls back on this Mac between presses and respects Off", async () => {
+  setup();
+  mocks.localHost = true;
+  mocks.appleSpeech = true;
+  mocks.settings = { speechLanguage: "en" };
+  chooseAutomaticAudio();
+  await using screen = await render(<Probe />);
+  const dictate = async () => {
+    const started = mocks.voice.start();
+    await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("recording"));
+    await started;
+    await act(() => mocks.voice.stop());
+  };
+  await dictate();
+  expect(mocks.transcribeCalls).toEqual(["primary-env"]);
+  mocks.connected.delete("primary-env");
+  await screen.rerender(<Probe />);
+  await dictate();
+  expect(mocks.transcribeCalls).toEqual(["primary-env", "apple-speech"]);
+  chooseAudioDestination(null);
+  mocks.connected.add("primary-env");
+  await screen.rerender(<Probe />);
+  expect(mocks.voice.available).toBe(false);
+});
+
+it("never substitutes an unsupported Apple locale or a remote environment automatically", async () => {
+  setup();
+  mocks.appleSpeech = true;
+  mocks.settings = { speechLanguage: "de" };
+  chooseAutomaticAudio();
+  await using screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  expect(screen.router?.state.location.pathname).toBe("/settings/voice");
+  expectNoAudioSent();
+});
 
 it.each([true])(
   "transcribes on this Mac with Apple Speech, never an environment, when available is %s",

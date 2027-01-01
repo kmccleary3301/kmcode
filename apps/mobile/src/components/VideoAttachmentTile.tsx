@@ -91,7 +91,11 @@ export function VideoAttachmentTile(props: {
                 {props.name}
               </AppText>
               {preview && preview.duration > 0 ? (
-                <AppText className="text-xs tabular-nums text-white">
+                <AppText
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  className="shrink-0 text-xs tabular-nums text-white"
+                >
                   {mediaTime(preview.duration)}
                 </AppText>
               ) : null}

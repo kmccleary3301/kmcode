@@ -137,7 +137,7 @@ function RemoveButton(props: { readonly name: string; readonly onPress: () => vo
 const VOICE_BLUE = "#087AFF";
 const VOICE_HEIGHT = 48;
 
-export function VoiceMessage(props: { readonly duration: number }) {
+export function VoiceMessage(props: { readonly duration: number | null }) {
   return (
     <View
       layout={{
@@ -163,7 +163,7 @@ export function VoiceMessage(props: { readonly duration: number }) {
         <Icon name="waveform" size={22} color={ON_OVERLAY} />
       </View>
       <Text fontSize={14} fontWeight="medium" color={ON_OVERLAY} iosRenderer="label">
-        {formatVoiceElapsed(props.duration)}
+        {props.duration === null ? "--:--" : formatVoiceElapsed(props.duration)}
       </Text>
     </View>
   );

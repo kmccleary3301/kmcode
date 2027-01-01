@@ -29,7 +29,11 @@ const AudioDestination = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("device") }),
 ]);
 export type AudioDestination = typeof AudioDestination.Type;
-const Grant = Schema.Struct({ id: Schema.String, destination: AudioDestination });
+const Grant = Schema.Struct({
+  id: Schema.String,
+  destination: AudioDestination,
+  automatic: Schema.optional(Schema.Literal(true)),
+});
 const AudioGrant = Schema.NullOr(Grant);
 const sameGrant = Schema.toEquivalence(AudioGrant);
 const SavedChoice = Schema.Union([AudioGrant, Schema.Literal("off")]);
@@ -80,6 +84,19 @@ function replaceChoice(choice: AudioChoice, previous = readChoice()) {
 
 export function chooseAudioDestination(destination: AudioDestination | null) {
   replaceChoice(destination ? { id: randomUUID(), destination } : "off");
+}
+
+export function chooseAutomaticAudio() {
+  replaceChoice(null);
+}
+
+// A first press must not overwrite a newer choice or a pending cloud confirmation.
+export function grantAutomaticAudio(destination: Exclude<AudioDestination, { kind: "cloud" }>) {
+  const current = readChoice();
+  if (current && (current === "off" || "pending" in current || !current.automatic)) return null;
+  const id = randomUUID();
+  replaceChoice({ id, destination, automatic: true }, current);
+  return id;
 }
 
 export function pendingCloudAudioChoice(

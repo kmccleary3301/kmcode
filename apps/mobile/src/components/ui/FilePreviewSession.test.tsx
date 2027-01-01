@@ -36,6 +36,20 @@ vi.mock("../../lib/previewPresentation", () => ({ usePreviewPresentation: () => 
 vi.mock("./Dialog", () => ({ alert: harness.alert }));
 vi.mock("./Button", () => ({ Button: () => null }));
 vi.mock("./SheetHeader", () => ({ SheetHeader: () => null }));
+vi.mock("./Sheet", () => ({
+  Sheet: ({ title, children }: { title: string; children: ReactNode }) => (
+    <>
+      {title}
+      {children}
+    </>
+  ),
+}));
+vi.mock("react-native-gesture-handler", () => ({
+  GestureHandlerRootView: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock("../../features/files/AudioFilePreview", () => ({
+  AudioFilePreview: ({ uri }: { uri: string }) => <audio aria-label="Recording" src={uri} />,
+}));
 vi.mock("./AppText", () => ({ AppText: () => null }));
 vi.mock("../PdfPreview", () => import("../PdfPreview.android"));
 vi.mock("../../features/files/FilePasswordPrompt", () => ({ FilePasswordPrompt: () => null }));
@@ -91,6 +105,7 @@ vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
 vi.mock("expo-haptics", () => ({ notificationAsync: vi.fn() }));
 vi.mock("react-native", () => ({
   Modal: ({ children }: { children: ReactNode }) => children,
+  ScrollView: ({ children }: { children: ReactNode }) => children,
   Platform: { OS: "android", Version: 35 },
   View: ({ children }: { children: ReactNode }) => children,
 }));
@@ -161,6 +176,31 @@ async function openGallery(
 }
 
 const platforms = ["ios", "android"] as const;
+
+it.each(platforms)(
+  "opens a signed recording inside the app without handing it to a document viewer on %s",
+  async (platform) => {
+    const uri = "https://signed.test/review.wav";
+    harness.refreshAssetUrl.mockResolvedValueOnce(uri);
+    await using preview = await openGallery(
+      {
+        kind: "document",
+        name: "review.wav",
+        environmentId,
+        resource: {
+          _tag: "media-file",
+          threadId: ThreadId.make("review"),
+          path: "/repo/review.wav",
+        },
+      },
+      [],
+      platform,
+    );
+    expect(preview.container.querySelector("audio")?.src).toBe(uri);
+    expect(preview.container.textContent).not.toContain("review.wav");
+    expect(harness.alert).not.toHaveBeenCalled();
+  },
+);
 
 it.each(platforms)("opens while a sibling is still resolving, on %s", async (platform) => {
   const slow = Promise.withResolvers<string>();

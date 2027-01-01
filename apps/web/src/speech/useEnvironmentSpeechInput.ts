@@ -36,12 +36,12 @@ import {
 import { useIsClientHostEnvironment } from "../state/clientHostEnvironment";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../state/session";
-import { useAppleSpeechLocales } from "./appleSpeech";
+import { canUseAppleSpeech, useAppleSpeechLocales } from "./appleSpeech";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import {
   bindAudioGrant,
-  chooseAudioDestination,
+  grantAutomaticAudio,
   useAudioChoice,
   useRawAudioChoice,
 } from "./voiceConsent";
@@ -147,20 +147,37 @@ export function useVoiceTranscriptionDestination() {
   const gt = useGT();
   const hydrated = useClientSettingsHydrated();
   const choice = useAudioChoice();
-  const grant = choice === "off" ? null : choice;
-  const appleSpeechAvailable = useAppleSpeechLocales().length > 0;
-  const device = hydrated && grant?.destination.kind === "device";
+  const saved = choice === "off" ? null : choice;
+  const automatic = hydrated && (choice === null || saved?.automatic === true);
+  const locales = useAppleSpeechLocales();
+  const language = useClientSettings((settings) => settings.speechLanguage);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const primaryIsClientHost = useIsClientHostEnvironment(primaryEnvironmentId);
+  const primaryTranscribes =
+    useEnvironment(primaryEnvironmentId)?.serverConfig?.environment.capabilities
+      .voiceTranscription === true;
+  const primaryAllowed = useEnvironmentScope(primaryEnvironmentId, AuthOrchestrationOperateScope);
+  const primaryConnected = Option.isSome(usePreparedConnection(primaryEnvironmentId));
+  // The local engine can stream words. Apple Speech in the desktop bridge is batch-only.
+  const localId =
+    automatic && primaryIsClientHost && primaryTranscribes && primaryAllowed && primaryConnected
+      ? primaryEnvironmentId
+      : null;
+  const preferDevice = automatic && !localId && canUseAppleSpeech(locales, language);
+  // Re-evaluate automatic choices between presses. Each recording still needs an exact grant.
+  const grant = automatic
+    ? (preferDevice && saved?.destination.kind === "device") ||
+      (saved?.destination.kind === "environment" && saved.destination.environmentId === localId)
+      ? saved
+      : null
+    : saved;
+  const device = hydrated && (preferDevice || grant?.destination.kind === "device");
   const environmentId =
     hydrated && grant && grant.destination.kind !== "device"
       ? grant.destination.environmentId
       : null;
   const environment = useEnvironment(environmentId);
   const clientHost = useIsClientHostEnvironment(environmentId);
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const primaryIsClientHost = useIsClientHostEnvironment(primaryEnvironmentId);
-  const primaryTranscribes =
-    useEnvironment(primaryEnvironmentId)?.serverConfig?.environment.capabilities
-      .voiceTranscription === true;
   const connection = Option.getOrNull(usePreparedConnection(environmentId));
   const canDictate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const cloud = grant?.destination.kind === "cloud" ? grant.destination : undefined;
@@ -171,14 +188,13 @@ export function useVoiceTranscriptionDestination() {
       provider ? "cloudVoiceTranscription" : "voiceTranscription"
     ] === true;
   return {
-    ...(hydrated && choice === null ? { offerFirstRunSetup: true } : {}),
-    ...(hydrated && choice === null && primaryIsClientHost && primaryTranscribes
-      ? { localDefaultEnvironmentId: primaryEnvironmentId }
-      : {}),
+    ...(automatic ? { automatic: true } : {}),
+    ...(automatic && !grant ? { offerFirstRunSetup: true } : {}),
+    ...(!grant && localId ? { localDefaultEnvironmentId: localId } : {}),
     // The chosen environment runs on this machine.
     ...(clientHost ? { clientHost: true } : {}),
     environmentId,
-    ...(device ? { device: true, onDevice: appleSpeechAvailable } : {}),
+    ...(device ? { device: true, onDevice: locales.length > 0 } : {}),
     ...(provider ? { cloudProvider: provider } : {}),
     ...(model ? { cloudModel: model } : {}),
     grantId: grant?.id ?? null,
@@ -268,9 +284,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const busyElsewhere = !owns && voiceInputBlocksSubmission(snapshot.state);
 
   const startRequestRef = useRef(0);
-  const grantedPressRef = useRef<{ readonly owner: string; readonly settle: () => void } | null>(
-    null,
-  );
+  const grantedPressRef = useRef<{
+    readonly grantId: string;
+    readonly owner: string;
+    readonly settle: () => void;
+  } | null>(null);
   // Ends a granted press that will not start, so whoever awaits `start()` stops waiting.
   const dropGrantedPress = (owner?: string) => {
     const press = grantedPressRef.current;
@@ -582,19 +600,22 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       return;
     }
     if (!grantId) {
-      if (destination.localDefaultEnvironmentId) {
+      if (onDevice || destination.localDefaultEnvironmentId) {
         // This press is the consent: the audio stays on this machine. Recording starts once the
         // grant's session exists, and the returned promise waits for it so a held shortcut's
         // release still lands after preparation.
         const environmentId = destination.localDefaultEnvironmentId;
+        const id = grantAutomaticAudio(
+          environmentId ? { kind: "environment", environmentId } : { kind: "device" },
+        );
+        if (!id) return;
         dropGrantedPress();
         await new Promise<void>((settle) => {
-          const press = { owner: latestRef.current.input.ownerKey, settle };
+          const press = { grantId: id, owner: latestRef.current.input.ownerKey, settle };
           grantedPressRef.current = press;
           window.setTimeout(() => {
             if (grantedPressRef.current === press) dropGrantedPress();
           }, GRANT_RESUME_WINDOW_MS);
-          chooseAudioDestination({ kind: "environment", environmentId });
         });
         return;
       }
@@ -675,11 +696,12 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   useEffect(() => {
     const press = grantedPressRef.current;
     if (!press) return;
-    const canResume = press.owner === input.ownerKey && !input.disabled && !rawAudio;
+    const canResume =
+      press.grantId === grantId && press.owner === input.ownerKey && !input.disabled && !rawAudio;
     // The status probe decides between recording and the model download, so the press waits for it.
     if (
       canResume &&
-      (!grantId || !destinationSession || !prepared || status?.prepared !== prepared)
+      (!destinationSession || (!onDevice && (!prepared || status?.prepared !== prepared)))
     )
       return;
     grantedPressRef.current = null;
@@ -687,6 +709,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     else press.settle();
   }, [
     grantId,
+    onDevice,
     destinationSession,
     prepared,
     status,
@@ -698,7 +721,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
 
   const destinationReady =
     grantId === null
-      ? Boolean(destination.localDefaultEnvironmentId) ||
+      ? onDevice ||
+        Boolean(destination.localDefaultEnvironmentId) ||
         (Boolean(destination.offerFirstRunSetup) && input.offerSetup !== false)
       : onDevice ||
         (prepared !== null &&

@@ -21,6 +21,7 @@ import { useAssetImageLoader } from "../../ui/assetImages.ts";
 import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { shareUrl } from "../../ui/uikit.ts";
 import { MediaMenu, shareMediaUrl } from "../files/FilePreviews.tsx";
+import { attachmentViewer } from "../files/attachmentViewer.ts";
 import { openAttachment } from "../files/openAttachment.ts";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { VoiceMessage } from "./AttachmentStrip.tsx";
@@ -297,11 +298,38 @@ export function AttachmentFileCard(props: {
     attachmentResource(attachment),
   );
   const duration = voiceMessageDuration(attachment);
-  if (duration !== null) {
+  const share = () => {
+    if (url._tag !== "Success") return;
+    if (attachment.sizeBytes > SHARE_FILE_MAX_BYTES) shareUrl(url.url);
+    else void shareMediaUrl(url.url, { name: attachment.name, mimeType: attachment.mimeType }, m);
+  };
+  const download = props.download ? (
+    <Pressable
+      onPress={share}
+      accessibilityTitle={m(msg`Download ${{ name: attachment.name }}`)}
+      layout={{
+        width: 44,
+        minHeight: 44,
+        marginRight: 4,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <Icon
+        name="arrow.down"
+        size={16}
+        color={url._tag === "Success" ? theme.muted : theme.tertiary}
+      />
+    </Pressable>
+  ) : null;
+  if (duration !== null || attachmentViewer(attachment) === "audio") {
     return (
-      <Pressable onPress={() => open(attachment)} layout={{ alignSelf: "flex-start" }}>
-        <VoiceMessage duration={duration} />
-      </Pressable>
+      <View layout={{ flexDirection: "row", alignItems: "center", alignSelf: "flex-start" }}>
+        <Pressable onPress={() => open(attachment)} accessibilityTitle={m(msg("Audio"))}>
+          <VoiceMessage duration={duration} />
+        </Pressable>
+        {download}
+      </View>
     );
   }
   const extension = attachment.name.match(/\.([a-z0-9]{1,8})$/i)?.[1]?.toUpperCase();
@@ -310,11 +338,6 @@ export function AttachmentFileCard(props: {
     attachment.sizeBytes > 0
       ? `${typeLabel} · ${formatAttachmentSize(attachment.sizeBytes, m, locale)}`
       : typeLabel;
-  const share = () => {
-    if (url._tag !== "Success") return;
-    if (attachment.sizeBytes > SHARE_FILE_MAX_BYTES) shareUrl(url.url);
-    else void shareMediaUrl(url.url, { name: attachment.name, mimeType: attachment.mimeType }, m);
-  };
   return (
     <View
       layout={{
@@ -353,25 +376,7 @@ export function AttachmentFileCard(props: {
         </View>
         <Icon name="chevron.right" size={12} color={theme.muted} />
       </Pressable>
-      {props.download ? (
-        <Pressable
-          onPress={share}
-          accessibilityTitle={m(msg`Download ${{ name: attachment.name }}`)}
-          layout={{
-            width: 44,
-            minHeight: 44,
-            marginRight: 4,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <Icon
-            name="arrow.down"
-            size={16}
-            color={url._tag === "Success" ? theme.muted : theme.tertiary}
-          />
-        </Pressable>
-      ) : null}
+      {download}
     </View>
   );
 }

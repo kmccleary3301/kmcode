@@ -8,6 +8,8 @@ import { type M, getMessages, useMessages, msg, useGT } from "gt-react-native";
 import * as Dialog from "./Dialog";
 import { useContext, useEffect, useEffectEvent, useState, type ComponentType } from "react";
 
+import { inlineFilePreviewKind } from "../../lib/filePreview";
+import { AudioPreviewSheet } from "../../features/files/AudioPreviewSheet";
 import { loadLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
 import {
   downloadAndShareAttachment,
@@ -102,10 +104,11 @@ async function resolvePreviewUri(
 }
 
 // Shares from the unresolved item so remote URLs refresh and draft files take their own lease.
-function pdfActionsSource(item: FilePreviewItem): MediaActionsSource {
+function documentActionsSource(item: FilePreviewItem): MediaActionsSource {
   const metadata = {
     name: filePreviewName(item),
-    mimeType: item.mimeType ?? "application/pdf",
+    mimeType:
+      item.mimeType ?? (item.kind === "pdf" ? "application/pdf" : "application/octet-stream"),
     ...(item.sourceIdentifier ? { sourceIdentifier: item.sourceIdentifier } : {}),
   };
   if ("uri" in item) return { ...metadata, uri: item.uri };
@@ -134,12 +137,13 @@ function ResolvedFilePreview(
   const [uris, setUris] = useState<readonly (string | null | undefined)[]>(() =>
     items.map((item) => ("uri" in item ? item.uri : undefined)),
   );
+  const [revision, setRevision] = useState(0);
   const onResolutionError = useEffectEvent((error: PreviewResolutionError) => {
     if (props.onOpenError) props.onOpenError(error.cause);
     else Dialog.alert(gt`Could not open preview`, error.fallbackMessage);
     props.onRequestClose();
   });
-  // Resolves once per presentation and holds local file leases until it closes.
+  // Hold local leases through dismissal; only reconnecting remote audio needs a new URL.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resolves preview files and holds their local file leases until the preview closes
   useEffect(() => {
     const controller = new AbortController();
@@ -147,7 +151,7 @@ function ResolvedFilePreview(
     const settle = (index: number, uri: string | null) =>
       setUris((current) => current.map((value, at) => (at === index ? uri : value)));
     items.forEach((item, index) => {
-      if ("uri" in item) return;
+      if ("uri" in item || (revision > 0 && !("resource" in item))) return;
       void resolvePreviewUri(item, controller.signal).then(
         (resolved) => {
           if (controller.signal.aborted) return resolved?.dispose?.();
@@ -173,7 +177,7 @@ function ResolvedFilePreview(
       controller.abort();
       for (const dispose of leases) dispose();
     };
-  }, [items, selectedIndex]);
+  }, [items, selectedIndex, revision]);
   const selected = { ...items[selectedIndex]!, name: filePreviewName(items[selectedIndex]!) };
   if (selected.kind === "image") {
     const images = items.map((item, index) => {
@@ -200,6 +204,17 @@ function ResolvedFilePreview(
   }
   const uri = uris[selectedIndex];
   if (!uri) return null;
+  if (selected.kind === "document" && inlineFilePreviewKind(selected) === "audio") {
+    return (
+      <AudioPreviewSheet
+        uri={uri}
+        source={selected.actionsSource ?? documentActionsSource(selected)}
+        onRetry={() => setRevision((value) => value + 1)}
+        onClose={props.onRequestClose}
+        onAttachFile={props.onAttachFile}
+      />
+    );
+  }
   const onOpenError = async (error: unknown) => {
     if (
       selected.webLink &&
@@ -235,7 +250,9 @@ function ResolvedFilePreview(
     ]);
   };
   const actionsSource =
-    selected.kind === "pdf" ? (selected.actionsSource ?? pdfActionsSource(selected)) : undefined;
+    selected.kind === "pdf"
+      ? (selected.actionsSource ?? documentActionsSource(selected))
+      : undefined;
   return (
     <Viewer
       source={{

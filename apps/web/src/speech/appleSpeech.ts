@@ -4,6 +4,7 @@ import { isMacPlatform } from "../lib/utils";
 
 const emptyLocales: readonly string[] = [];
 let locales = emptyLocales;
+let systemLanguages = emptyLocales;
 let probe: Promise<void> | undefined;
 const listeners = new Set<() => void>();
 
@@ -28,12 +29,21 @@ export function resolveAppleSpeechLocale(
   return system.find((locale) => supportsAppleSpeechLocale(available, locale)) ?? system[0];
 }
 
+export function canUseAppleSpeech(available: readonly string[], language: string) {
+  if (!available.length) return false;
+  if (language !== "auto") return supportsAppleSpeechLocale(available, language);
+  const preferred = systemLanguages.length ? systemLanguages : [navigator.language];
+  return preferred.some((tag) => supportsAppleSpeechLocale(available, tag));
+}
+
 function probeLocales() {
   if (!isMacHost() || locales.length > 0 || probe || !window.desktopBridge?.appleSpeech) return;
   probe = window.desktopBridge.appleSpeech
     .supportedLocales()
     .then((value) => {
       if (value.length === 0) return;
+      // Electron reads these synchronously over IPC. Probe once, outside editor renders.
+      systemLanguages = window.desktopBridge?.getPreferredSystemLanguages?.() ?? [];
       locales = value;
       window.removeEventListener("focus", probeLocales);
       listeners.forEach((notify) => notify());

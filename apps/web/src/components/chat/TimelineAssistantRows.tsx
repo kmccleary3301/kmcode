@@ -10,6 +10,7 @@ import { MessageId, type TurnItemId } from "@t3tools/contracts";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useSurfaceChange } from "~/lib/motion";
 import { useTranscriptReveal } from "./timelineArrival";
 import { type ChatMessage } from "../../types";
@@ -67,6 +68,7 @@ export function AssistantTimelineRow({
       : text;
 
   const reveal = useTranscriptReveal(messageText, Boolean(row.message.streaming));
+  const onDrawn = useStableCallback(() => ctx.onReplyDrawn(row.message.id));
   const [recapAtMount] = useState(row.turnRecap !== undefined);
   const metaRef = useSurfaceChange<HTMLDivElement>(row.showAssistantMeta);
   const content = (
@@ -96,7 +98,7 @@ export function AssistantTimelineRow({
             previewMarkdownFences
             cwd={ctx.markdownCwd}
             threadRef={ctx.threadRef ?? undefined}
-            onDrawn={() => ctx.onReplyDrawn(row.message.id)}
+            onDrawn={onDrawn}
             lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
             skills={ctx.skills}
             headingLevelOffset={MESSAGE_HEADING_LEVEL}

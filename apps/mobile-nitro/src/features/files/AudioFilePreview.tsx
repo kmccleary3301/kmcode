@@ -123,8 +123,12 @@ function AudioFilePreviewSession(props: {
           />
           <View layout={{ flex: 1 - progress }} />
         </View>
-        <Text fontSize={13} color={theme.muted} textAlign="center">
-          {`${formatTimestamp(status.currentTime)} / ${formatTimestamp(status.duration)}`}
+        <Text fontSize={13} color={theme.muted} textAlign="center" numberOfLines={1}>
+          {status.duration <= 0
+            ? "--:--"
+            : status.playing || status.currentTime > 0
+              ? `−${formatTimestamp(status.duration - Math.floor(status.currentTime))}`
+              : formatTimestamp(status.duration)}
         </Text>
       </View>
 

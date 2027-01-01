@@ -258,7 +258,11 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
               {props.name}
             </AppText>
             {preview && preview.duration > 0 ? (
-              <AppText className="shrink-0 overflow-hidden rounded-md bg-black/70 px-2 py-1 font-t3-medium text-xs tabular-nums text-white">
+              <AppText
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                className="shrink-0 overflow-hidden rounded-md bg-black/70 px-2 py-1 font-t3-medium text-xs tabular-nums text-white"
+              >
                 {mediaTime(preview.duration)}
               </AppText>
             ) : null}

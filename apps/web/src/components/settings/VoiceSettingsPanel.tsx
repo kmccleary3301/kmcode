@@ -79,6 +79,7 @@ import {
 import { preferredSpeechLanguages } from "../../speech/preferredSpeechLanguages";
 import {
   chooseAudioDestination,
+  chooseAutomaticAudio,
   chooseTranscriptCleanup,
   useCleanupGrant,
   useRawAudioChoice,
@@ -141,7 +142,7 @@ import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings"
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const OFF = "off";
-const UNSET = "unset";
+const AUTOMATIC = "automatic";
 const DEVICE = "device";
 const formatSize = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
 const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string | Msg; hint: string }> = {
@@ -1480,14 +1481,14 @@ export function VoiceSettingsPanel() {
       })),
     }));
   const cloudChoices = cloudGroups.flatMap((group) => group.choices);
-  const destinationValue = destination.device
-    ? DEVICE
-    : destination.cloudProvider
-      ? JSON.stringify(["cloud", destination.environmentId, destination.cloudProvider])
-      : destination.environmentId
-        ? JSON.stringify(["environment", destination.environmentId])
-        : destination.offerFirstRunSetup
-          ? UNSET
+  const destinationValue = destination.automatic
+    ? AUTOMATIC
+    : destination.device
+      ? DEVICE
+      : destination.cloudProvider
+        ? JSON.stringify(["cloud", destination.environmentId, destination.cloudProvider])
+        : destination.environmentId
+          ? JSON.stringify(["environment", destination.environmentId])
           : OFF;
   const cloudEnvironment = environments.find(
     (env) => env.environmentId === pendingCloud?.environmentId,
@@ -1503,6 +1504,9 @@ export function VoiceSettingsPanel() {
   const localDefaultEnvironment = environments.find(
     (environment) => environment.environmentId === destination.localDefaultEnvironmentId,
   );
+  const automaticLabel = destination.device
+    ? APPLE_SPEECH_LABEL
+    : (localDefaultEnvironment ?? chosenEnvironment)?.label;
   const model = prepared && modelStatus?.supported ? modelStatus : null;
   const advancedTargetIds = [
     "voice-input",
@@ -1549,8 +1553,10 @@ export function VoiceSettingsPanel() {
           description={
             destination.environmentId && chosenUnsupported
               ? gt`${{ label: chosenEnvironment.label }} can’t transcribe audio locally. Choose another destination.`
-              : destinationValue === UNSET && localDefaultEnvironment
-                ? gt`Your first dictation uses ${{ label: localDefaultEnvironment.label }}, so audio stays on this computer.`
+              : destination.automatic
+                ? automaticLabel
+                  ? gt`Your first dictation uses ${{ label: automaticLabel }}, so audio stays on this computer.`
+                  : gt`Voice input is not available`
                 : gt`Where your speech is turned into text.`
           }
           control={
@@ -1569,7 +1575,8 @@ export function VoiceSettingsPanel() {
                   }
                   setPendingCloud(null);
                   const chosen = environmentChoices.find((choice) => choice.value === value);
-                  if (value === OFF) chooseAudioDestination(null);
+                  if (value === AUTOMATIC) chooseAutomaticAudio();
+                  else if (value === OFF) chooseAudioDestination(null);
                   else if (value === DEVICE) chooseAudioDestination({ kind: "device" });
                   else if (chosen)
                     chooseAudioDestination({
@@ -1589,24 +1596,21 @@ export function VoiceSettingsPanel() {
                         <LaptopIcon aria-hidden className="size-4" />
                       ) : destination.cloudProvider ? (
                         <CloudSpeechLogo provider={destination.cloudProvider} />
-                      ) : destination.environmentId ||
-                        (destinationValue === UNSET && localDefaultEnvironment) ? (
+                      ) : destination.environmentId || localDefaultEnvironment ? (
                         <MonitorIcon aria-hidden className="size-4" />
                       ) : (
                         <MicOffIcon aria-hidden className="size-4" />
                       )}
                       <span className="truncate">
-                        {destination.device
-                          ? appleSpeechLabel
-                          : destination.cloudProvider
-                            ? CLOUD_SPEECH_LABELS[destination.cloudProvider]
-                            : destination.environmentId
-                              ? (chosenEnvironment?.label ?? gt`Chosen environment (unavailable)`)
-                              : destinationValue === UNSET && localDefaultEnvironment
-                                ? localDefaultEnvironment.label
-                                : destination.offerFirstRunSetup
-                                  ? gt`Not set`
-                                  : gt`Off`}
+                        {destination.automatic
+                          ? gt`Automatic`
+                          : destination.device
+                            ? appleSpeechLabel
+                            : destination.cloudProvider
+                              ? CLOUD_SPEECH_LABELS[destination.cloudProvider]
+                              : destination.environmentId
+                                ? (chosenEnvironment?.label ?? gt`Chosen environment (unavailable)`)
+                                : gt`Off`}
                         {destination.cloudProvider && (
                           <span className="text-muted-foreground">
                             {" via "}
@@ -1618,6 +1622,9 @@ export function VoiceSettingsPanel() {
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
+                  <SelectItem value={AUTOMATIC}>
+                    <T>Automatic</T>
+                  </SelectItem>
                   <SelectItem value={OFF}>
                     <span className="flex items-center gap-2">
                       <MicOffIcon aria-hidden className="size-4" />

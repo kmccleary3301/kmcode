@@ -6,6 +6,7 @@ import { TimelineRowCtx } from "./timelineRowContext";
 import type { RunId } from "@t3tools/contracts";
 import {
   timelineEntryRunId,
+  workEntryIsVisibleInGroup,
   type MessagesTimelineRow,
   type TimelineLatestRun,
 } from "./MessagesTimeline.logic";
@@ -258,7 +259,10 @@ export function useThoughtArrival(
   enabled: boolean,
 ) {
   const latest = entries.findLast(
-    (entry) => entry.kind === "work" && entry.entry.itemType === "reasoning",
+    (entry) =>
+      entry.kind === "work" &&
+      entry.entry.itemType === "reasoning" &&
+      workEntryIsVisibleInGroup(entry.entry),
   );
   const id = latest?.id;
   const [observed, setObserved] = useState({ identity, id, arriving: false });
@@ -425,7 +429,7 @@ export function createTimelineArrivals() {
       const previousPrompt = source.findLastIndex(
         (row) => row.kind === "message" && row.message.role === "user",
       );
-      const previous = new Set(source.slice(previousPrompt + 1).map((row) => row.id));
+      const previous = new Map(source.slice(previousPrompt + 1).map((row) => [row.id, row.kind]));
       const steps = source.filter((row): row is LiveStepRow => row.kind === "work-live");
       const samePrompt = rows[lastPrompt]?.id === source[previousPrompt]?.id;
       const appended = tail !== lastEntry || !samePrompt;
@@ -460,7 +464,9 @@ export function createTimelineArrivals() {
       let index = 0;
       let opened = false;
       for (const row of rows.slice(lastPrompt + 1)) {
-        const pending = samePrompt ? arrivals.get(row.id) : undefined;
+        // A wait and the activity that replaces it can share the live slot.
+        const existing = previous.get(row.id) === row.kind;
+        const pending = samePrompt && existing ? arrivals.get(row.id) : undefined;
         if (instant || (row.kind === "thinking" && row.reserved)) continue;
         if (landed && samePrompt) {
           const alone =
@@ -471,7 +477,7 @@ export function createTimelineArrivals() {
         } else if (continues && row === nextWait)
           next.set(row.id, { delay: 0, continuingWait: true });
         else if (pending && !displayed.has(pending)) next.set(row.id, pending);
-        else if (previous.has(row.id)) continue;
+        else if (existing) continue;
         else if (row.kind === "thinking") {
           // After a step it waits by its own rule, and a group's disclosure is on the page already.
           if (row.waits || row.groupId) continue;
@@ -486,10 +492,11 @@ export function createTimelineArrivals() {
           else if (row.kind === "working") {
             opened = true;
             next.set(row.id, { delay: headerDelay });
-          } else if (appended || working !== live) {
+          } else if (appended || working !== live || previous.get(row.id) === "thinking") {
             const replacesWait =
               ((row.kind === "message" && row.message.role === "assistant") ||
                 (row.kind === "work" && !row.isExpandedToolGroup) ||
+                row.kind === "work-live" ||
                 row.kind === "work-toggle") &&
               visibleWait &&
               waitShown > LEAST_SEEN &&

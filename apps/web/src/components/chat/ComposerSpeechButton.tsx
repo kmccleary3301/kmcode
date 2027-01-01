@@ -2,7 +2,7 @@ import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { msg, useGT, useMessages } from "gt-react";
 import { MicIcon, XIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, type PointerEvent } from "react";
+import { useEffect, useEffectEvent, type PointerEvent } from "react";
 
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
@@ -263,14 +263,9 @@ export function ComposerDictationLevel(props: {
     props.ownerKey,
     (activity) => activity.preview,
   );
-  const text = preview ? preview.committed + preview.tentative : "";
-  const words = useRef<HTMLDivElement>(null);
-  const compact = props.size === "compact" || props.size === "pill";
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follow the latest words within this line only, never scroll the conversation
-  useLayoutEffect(() => {
-    const line = words.current;
-    if (line && text) line.scrollTop = line.scrollHeight;
-  }, [text]);
+  const hasWords = Boolean(preview?.committed || preview?.tentative);
+  const pill = props.size === "pill";
+  const compact = props.size === "compact" || pill;
   if (!owns) return null;
   const raw = Boolean(target.attachRecording);
   const placeholder = raw
@@ -284,40 +279,42 @@ export function ComposerDictationLevel(props: {
     <div
       data-slot="dictation-preview"
       className={cn(
-        "flex w-full min-w-0 items-end gap-3 text-foreground/75 motion-safe:transition-opacity motion-safe:duration-150 motion-safe:ease-out motion-safe:starting:opacity-0",
+        "flex w-full min-w-0 items-end gap-3 text-foreground transition-opacity duration-150 ease-disclosure starting:opacity-0",
         compact ? "max-h-full text-sm leading-5" : "py-1 text-base leading-6",
       )}
     >
       <div
-        ref={words}
         dir="auto"
         aria-live="off"
         className={cn(
-          "min-w-0 flex-1 self-center overflow-hidden whitespace-pre-wrap [overflow-wrap:anywhere] [scrollbar-width:none]",
-          props.size === "pill" ? "max-h-5" : compact ? "max-h-10" : "max-h-24",
-          text ? "italic" : "text-muted-foreground",
+          "min-w-0 flex-1 self-center overflow-hidden pe-1",
+          pill ? "max-h-5 whitespace-nowrap" : compact ? "max-h-10" : "max-h-24",
+          // Anchor the latest words even when the field resizes between revisions.
+          hasWords ? "flex justify-end" : "truncate text-muted-foreground",
+          hasWords && !pill && "flex-col whitespace-pre-wrap [overflow-wrap:anywhere]",
         )}
       >
-        {text ? (
-          <span className="motion-safe:transition-opacity motion-safe:duration-150 motion-safe:starting:opacity-0">
-            {text}
+        {hasWords && preview ? (
+          <span className="min-w-full shrink-0 transition-opacity duration-150 ease-disclosure starting:opacity-0">
+            {preview.committed}
+            <span className="text-foreground/70">{preview.tentative}</span>
+            {props.live ? (
+              <span
+                aria-hidden
+                className="relative inline-block h-[1em] w-0 translate-y-[0.13em] after:absolute after:inset-y-0 after:start-0.5 after:w-[1.5px] after:rounded-full after:bg-primary"
+              />
+            ) : null}
           </span>
         ) : (
           placeholder
         )}
-        {text && props.live ? (
-          <span
-            aria-hidden
-            className="ms-0.5 inline-block h-[1em] w-px translate-y-[0.13em] bg-current"
-          />
-        ) : null}
       </div>
       <VoiceLevelLine
         subscribe={props.live ? session.subscribeLevel : undefined}
         history={session.getLevelHistory()}
         fadeEdges
         className={cn(
-          "shrink-0 text-foreground/80 motion-safe:transition-opacity motion-safe:duration-150",
+          "shrink-0 text-foreground/90 transition-opacity duration-150 ease-disclosure",
           compact ? "h-5 w-[min(30%,4.75rem)]" : "mb-0.5 h-5 w-[min(30%,6rem)]",
           !props.live && "opacity-45",
         )}

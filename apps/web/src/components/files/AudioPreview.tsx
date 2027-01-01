@@ -1,13 +1,25 @@
-import { PauseIcon, PlayIcon, RotateCwIcon, Volume2Icon, VolumeXIcon, XIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  PauseIcon,
+  PlayIcon,
+  RotateCwIcon,
+  Volume2Icon,
+  VolumeXIcon,
+  XIcon,
+  ZoomInIcon,
+  ZoomOutIcon,
+} from "lucide-react";
 import { useGT } from "gt-react";
 import { createContext, useContext, useRef, useState } from "react";
-import { audioBarHeights, audioMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
+import { audioMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { middleTruncateAttachmentName } from "../composerInlineChip";
 import { cn } from "~/lib/utils";
 import { mediaTime, useMediaPreview } from "../media/useMediaPreview";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
+import { AudioRail } from "./AudioRail";
 
 export const AudioPreviewUnmountContext = createContext<((audio: HTMLAudioElement) => void) | null>(
   null,
@@ -69,89 +81,6 @@ function cancelDetachedAudio(audio: HTMLAudioElement) {
   });
 }
 
-// A fixed number of display columns keeps a dense preview legible in a small chip.
-function peakPath(peaks: readonly number[], columns: number) {
-  const heights = audioBarHeights(peaks, columns);
-  let path = "";
-  for (const [index, { height }] of heights.entries()) {
-    const radius = (height - 2) / 2;
-    path += `M${index * 5 + 2.5} ${14 - radius}V${14 + radius}`;
-  }
-  return { path, width: heights.length * 5 };
-}
-
-function AudioRail(props: {
-  readonly duration: number;
-  readonly position: number;
-  readonly peaks: readonly number[] | undefined;
-  readonly compact: boolean;
-  readonly onSeek: (seconds: number) => void;
-}) {
-  const gt = useGT();
-  const { duration, position, peaks } = props;
-  const progress = duration ? `${Math.min(100, (position / duration) * 100)}%` : "0%";
-  const waveform = peaks?.length ? peakPath(peaks, props.compact ? 36 : 76) : null;
-  return (
-    <span className="relative flex h-7 min-w-0 flex-1 items-center rounded-sm has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-current">
-      {waveform ? (
-        <svg
-          aria-hidden
-          className="h-full w-full overflow-visible"
-          viewBox={`0 0 ${waveform.width} 28`}
-          preserveAspectRatio="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-        >
-          <path d={waveform.path} opacity="0.52" />
-          <path
-            d={waveform.path}
-            className="stroke-message-action"
-            style={{ clipPath: `inset(0 calc(100% - ${progress}) 0 0)` }}
-          />
-        </svg>
-      ) : (
-        <span aria-hidden className="h-1 w-full rounded-full bg-current/20">
-          <span
-            className="block h-full rounded-full bg-message-action"
-            style={{ width: progress }}
-          />
-        </span>
-      )}
-      {duration > 0 && (
-        <span
-          aria-hidden
-          className={cn(
-            "absolute -translate-x-1/2 rounded-full bg-message-action",
-            waveform
-              ? "h-full w-0.5 before:absolute before:-top-px before:left-1/2 before:size-1 before:-translate-x-1/2 before:rounded-full before:bg-inherit"
-              : "size-2.5 shadow-sm",
-          )}
-          style={{ left: progress }}
-        />
-      )}
-      <input
-        type="range"
-        aria-label={gt`Audio playback position`}
-        aria-valuetext={`${mediaTime(position)} / ${mediaTime(duration)}`}
-        min={0}
-        max={duration}
-        step={0.01}
-        value={position}
-        disabled={!duration}
-        className="absolute inset-0 m-0 size-full cursor-pointer opacity-0 disabled:cursor-default"
-        onChange={(event) => props.onSeek(event.target.valueAsNumber)}
-        onKeyDown={(event) => {
-          const delta = event.key === "ArrowLeft" ? -5 : event.key === "ArrowRight" ? 5 : 0;
-          if (!delta) return;
-          event.preventDefault();
-          props.onSeek(Math.max(0, Math.min(duration, position + delta)));
-        }}
-      />
-    </span>
-  );
-}
-
 function AudioTransport(
   props: AudioPreviewProps & { onPlayingChange: (playing: boolean) => void },
 ) {
@@ -164,10 +93,17 @@ function AudioTransport(
   const [duration, setDuration] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   const [rate, setRate] = useState(1);
+  const [detail, setDetail] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
   const preview = useMediaPreview(props.voice?.peaks?.length ? null : props.src, "audio");
   const total = duration || preview?.duration || props.voice?.duration || 0;
+  const peaks = props.voice?.peaks?.length ? props.voice.peaks : preview?.peaks;
+  const canZoom = !!peaks?.length && total > 0;
+  const zoomed = canZoom && detail;
+  const ZoomIcon = zoomed ? ZoomOutIcon : ZoomInIcon;
+  const zoomLabel = zoomed ? gt`Zoom out` : gt`Zoom in`;
   const position = total ? Math.min(total, elapsed) : elapsed;
   const failed = error || (props.failed && !playing && !waiting);
   const loading = !failed && ((!props.src && !playing) || waiting);
@@ -239,15 +175,18 @@ function AudioTransport(
         : props.voice
           ? gt`Play recording`
           : gt`Play ${{ name: props.name }}`;
-  const title = props.voice ? gt`Voice` : middleTruncateAttachmentName(props.name);
+  const showControls = !props.compact || expanded;
+  const remaining = total ? mediaTime(total - Math.floor(position)) : null;
+  const time =
+    remaining === null ? mediaTime(position) : position > 0 ? `−${remaining}` : remaining;
   const Icon = failed ? RotateCwIcon : playing ? PauseIcon : PlayIcon;
   return (
     <span
       dir="ltr"
       onMouseDown={remove ? (event) => event.stopPropagation() : undefined}
       className={cn(
-        "inline-flex max-w-full min-w-0 items-center gap-2.5 rounded-2xl px-3 py-2 align-middle text-xs leading-none font-medium tabular-nums select-none",
-        props.compact ? "w-72" : "w-full max-w-lg gap-4 rounded-3xl p-5",
+        "inline-flex max-w-full min-w-0 items-center gap-3 rounded-2xl px-3.5 py-2.5 align-middle text-xs leading-none font-medium tabular-nums select-none",
+        props.compact ? "w-80" : "w-full max-w-lg gap-4 rounded-3xl p-5",
         bubble
           ? "bg-message text-message-foreground"
           : "bg-muted/60 text-foreground ring-1 ring-border/50 ring-inset",
@@ -291,7 +230,7 @@ function AudioTransport(
         onClick={() => void toggle()}
         className={cn(
           "flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-sm motion-press hover:bg-message-action-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-message-action-foreground disabled:cursor-default",
-          props.compact ? "size-9" : "size-11",
+          props.compact ? "size-10" : "size-11",
           remove && "size-8",
         )}
       >
@@ -304,23 +243,7 @@ function AudioTransport(
           />
         )}
       </button>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        {!props.voice &&
-          (props.onOpen ? (
-            <button
-              type="button"
-              aria-label={gt`Preview ${{ name: props.name }}`}
-              onClick={() => {
-                audio.current?.pause();
-                props.onOpen?.();
-              }}
-              className="max-w-full cursor-pointer self-start truncate rounded-sm text-left leading-4 hover:underline focus-visible:outline-2 focus-visible:outline-current"
-            >
-              {title}
-            </button>
-          ) : (
-            <span className="truncate leading-4">{title}</span>
-          ))}
+      <span className="@container flex min-w-0 flex-1 flex-col gap-1">
         <span className="flex items-center gap-2">
           {failed ? (
             <span
@@ -332,7 +255,10 @@ function AudioTransport(
               compact={!!props.compact}
               position={position}
               duration={total}
-              peaks={props.voice?.peaks ?? preview?.peaks}
+              peaks={peaks}
+              audio={audio}
+              running={playing && !loading && !failed}
+              zoomed={zoomed}
               onSeek={(seconds) => {
                 const element = audio.current;
                 if (element?.hasAttribute("src")) element.currentTime = seconds;
@@ -340,83 +266,148 @@ function AudioTransport(
               }}
             />
           )}
-          <span
-            data-thread-find-ignore
-            className="relative flex h-6 w-10 shrink-0 items-center justify-center rounded-full bg-current/8 px-1 text-2xs font-semibold hover:bg-current/15 has-focus-visible:outline-2 has-focus-visible:outline-current"
-          >
-            {rate}×
-            <select
-              aria-label={gt`Playback speed`}
-              value={rate}
-              onChange={(event) => {
-                const value = Number(event.target.value);
-                setRate(value);
-                if (audio.current) audio.current.playbackRate = value;
-              }}
-              className="absolute inset-0 size-full cursor-pointer opacity-0"
-            >
-              {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((value) => (
-                <option key={value} value={value}>
-                  {value}×
-                </option>
-              ))}
-            </select>
-          </span>
         </span>
-        <span className="flex items-center justify-between gap-1 text-2xs leading-3.5 text-current/75">
-          <span>{mediaTime(position)}</span>
-          {!props.compact && (
-            <span className="inline-flex min-w-0 items-center gap-1">
-              <button
-                type="button"
-                className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full hover:bg-current/10"
-                aria-label={muted || volume === 0 ? gt`Unmute` : gt`Mute`}
-                onClick={() => {
-                  const element = audio.current;
-                  if (!element) return;
-                  element.muted = !(muted || volume === 0);
-                  if (volume === 0) element.volume = 1;
-                }}
+        {showControls && !failed && (
+          <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-1 text-2xs leading-4 text-current/75">
+            <span>{mediaTime(position)}</span>
+            <span className="flex items-center gap-1">
+              {canZoom && (
+                <SharedTooltipTrigger
+                  label={zoomed ? zoomLabel : `${zoomLabel} · 3×`}
+                  render={
+                    <button
+                      type="button"
+                      aria-label={zoomLabel}
+                      onClick={() => setDetail(!detail)}
+                      className={cn(
+                        "motion-press grid size-7 cursor-pointer place-items-center rounded-full transition-colors hover:bg-current/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current",
+                        zoomed && "bg-message-action/10 text-message-action",
+                      )}
+                    />
+                  }
+                >
+                  <ZoomIcon className="size-4" />
+                </SharedTooltipTrigger>
+              )}
+              <span
+                data-thread-find-ignore
+                className="relative flex h-6 w-11 shrink-0 items-center justify-center rounded-full bg-current/8 px-1 text-2xs font-semibold hover:bg-current/15 has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-current"
               >
-                {muted || volume === 0 ? (
-                  <VolumeXIcon className="size-4" />
-                ) : (
-                  <Volume2Icon className="size-4" />
-                )}
-              </button>
-              <input
-                type="range"
-                aria-label={gt`Volume`}
-                className="h-6 w-20 min-w-0 cursor-pointer accent-message-action"
-                min="0"
-                max="1"
-                step="0.01"
-                value={muted ? 0 : volume}
-                onChange={(event) => {
-                  const element = audio.current;
-                  if (!element) return;
-                  element.volume = event.currentTarget.valueAsNumber;
-                  element.muted = false;
-                }}
-              />
+                {rate}×
+                <select
+                  aria-label={gt`Playback speed`}
+                  value={rate}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    setRate(value);
+                    if (audio.current) audio.current.playbackRate = value;
+                  }}
+                  className="absolute inset-0 size-full cursor-pointer opacity-0"
+                >
+                  {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((value) => (
+                    <option key={value} value={value}>
+                      {value}×
+                    </option>
+                  ))}
+                </select>
+              </span>
+              {!props.compact && (
+                <span className="inline-flex min-w-0 items-center gap-1">
+                  <button
+                    type="button"
+                    className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full hover:bg-current/10"
+                    aria-label={muted || volume === 0 ? gt`Unmute` : gt`Mute`}
+                    onClick={() => {
+                      const element = audio.current;
+                      if (!element) return;
+                      element.muted = !(muted || volume === 0);
+                      if (volume === 0) element.volume = 1;
+                    }}
+                  >
+                    {muted || volume === 0 ? (
+                      <VolumeXIcon className="size-4" />
+                    ) : (
+                      <Volume2Icon className="size-4" />
+                    )}
+                  </button>
+                  <span className="group relative flex h-7 w-12 min-w-0 items-center rounded-full px-1 has-focus-visible:ring-2 has-focus-visible:ring-inset has-focus-visible:ring-ring @min-[21rem]:w-20">
+                    <span aria-hidden className="relative h-1 w-full rounded-full bg-current/15">
+                      <span
+                        className="absolute inset-0 origin-left rounded-full bg-current"
+                        style={{ transform: `scaleX(${muted ? 0 : volume})` }}
+                      />
+                      <span
+                        className="absolute top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-current transition-transform ease-disclosure group-hover:scale-125 group-active:scale-110"
+                        style={{ left: `${(muted ? 0 : volume) * 100}%` }}
+                      />
+                    </span>
+                    <input
+                      type="range"
+                      aria-label={gt`Volume`}
+                      className="absolute inset-0 m-0 size-full cursor-pointer opacity-0"
+                      min="0"
+                      max="1"
+                      step="0.01"
+                      value={muted ? 0 : volume}
+                      onChange={(event) => {
+                        const element = audio.current;
+                        if (!element) return;
+                        element.volume = event.currentTarget.valueAsNumber;
+                        element.muted = false;
+                      }}
+                    />
+                  </span>
+                </span>
+              )}
+            </span>
+            <span>{remaining ? `−${remaining}` : "–:––"}</span>
+          </span>
+        )}
+      </span>
+      {props.compact && (
+        <span className="flex shrink-0 items-center gap-1">
+          {!showControls && !failed && (
+            <span
+              className="text-right whitespace-nowrap text-2xs text-current/75"
+              style={{ minWidth: `${mediaTime(total || position).length + 1}ch` }}
+            >
+              {time}
             </span>
           )}
-          {props.voice && props.onOpen && (
+          {(props.onOpen || !failed) && (
             <button
               type="button"
-              aria-label={gt`Audio preview`}
+              aria-label={
+                props.onOpen && !props.voice
+                  ? gt`Preview ${{ name: props.name }}`
+                  : gt`Audio preview`
+              }
+              aria-expanded={props.onOpen ? undefined : expanded}
               onClick={() => {
-                audio.current?.pause();
-                props.onOpen?.();
+                if (props.onOpen) {
+                  audio.current?.pause();
+                  props.onOpen();
+                } else {
+                  setExpanded(!expanded);
+                }
               }}
-              className="min-w-0 cursor-pointer truncate rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-current"
+              className="motion-press grid size-7 cursor-pointer place-items-center rounded-full text-current/60 hover:bg-current/10 hover:text-current focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current"
             >
-              {title}
+              {props.onOpen ? (
+                <ChevronRightIcon aria-hidden className="size-4" />
+              ) : (
+                <ChevronDownIcon
+                  aria-hidden
+                  className={cn(
+                    "size-4 motion-safe:transition-transform ease-disclosure",
+                    expanded && "rotate-180",
+                  )}
+                />
+              )}
             </button>
           )}
-          <span>{total ? `−${mediaTime(Math.ceil(total - position))}` : "–:––"}</span>
         </span>
-      </span>
+      )}
       {remove && (
         <button
           type="button"

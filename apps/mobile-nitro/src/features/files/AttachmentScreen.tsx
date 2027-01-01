@@ -176,7 +176,7 @@ function PendingRecording(
       (unavailable ? m(msg("File unavailable")) : null));
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      <NavigationBar title={{ text: m(msg("Audio")) }} />
+      <NavigationBar />
       <ListMessage
         icon={failure ? "exclamationmark.triangle" : "ellipsis"}
         title={failure ?? m(msg("Loading file..."))}
@@ -216,12 +216,13 @@ function AttachmentContent(props: {
     attachment.sizeBytes > 0
       ? m(msg`Attachment · ${{ size: formatAttachmentSize(attachment.sizeBytes, m, locale) }}`)
       : m(msg("Attachment"));
+  const title = viewer === "audio" ? { text: "" } : { text: attachment.name, subtitle };
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       {unavailable ? (
         <>
-          <NavigationBar title={{ text: attachment.name, subtitle }} />
+          <NavigationBar title={title} />
           <ListMessage
             icon="exclamationmark.triangle"
             title={m(msg("File unavailable"))}
@@ -231,7 +232,7 @@ function AttachmentContent(props: {
       ) : textual ? (
         url === null ? (
           <>
-            <NavigationBar title={{ text: attachment.name, subtitle }} />
+            <NavigationBar title={title} />
             <ListMessage icon="ellipsis" title={m(msg("Loading file..."))} />
           </>
         ) : (
@@ -247,10 +248,7 @@ function AttachmentContent(props: {
       ) : (
         <>
           <NavigationBar
-            title={{
-              text: voiceMessageDuration(attachment) === null ? attachment.name : m(msg("Audio")),
-              subtitle,
-            }}
+            title={title}
             menu={{
               title: m(msg("File actions")),
               items: urlMenuItems(url, m, {

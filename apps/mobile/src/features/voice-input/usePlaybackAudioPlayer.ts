@@ -1,5 +1,5 @@
 import { useReleasingSharedObjectWithLifecycle } from "expo";
-import { createAudioPlayer, useAudioPlayerStatus } from "expo-audio";
+import { createAudioPlayer, useAudioPlayerStatus, type AudioStatus } from "expo-audio";
 import { useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { useFullscreenVideoOpen, useMediaAudioSessionHold } from "../../lib/videoAudioSession";
@@ -12,6 +12,22 @@ import {
   releaseAudioSession,
 } from "../../lib/audioSession";
 
+export interface AudioPlayback {
+  readonly isLoaded: boolean;
+  readonly duration: number;
+  readonly currentTime: number;
+  readonly advancing: boolean;
+  readonly seeking: boolean;
+  readonly playing: boolean;
+  readonly busy: boolean;
+  readonly failed: boolean;
+  readonly speed: number;
+  readonly toggle: () => void;
+  readonly pause: () => void;
+  readonly seek: (time: number) => void;
+  readonly changeSpeed: (rate: number) => void;
+}
+
 export function usePlaybackAudioPlayer(props: {
   readonly resolveUri: () => Promise<{
     readonly url: string;
@@ -20,7 +36,7 @@ export function usePlaybackAudioPlayer(props: {
   readonly revisioned?: boolean;
   readonly onPlaybackStart?: () => void;
   readonly onPlaybackActivityChange?: (active: boolean) => void;
-}) {
+}): AudioPlayback {
   const { onPlaybackActivityChange } = props;
   // An empty source keeps native buffering off until the user explicitly plays.
   const player = useReleasingSharedObjectWithLifecycle(
@@ -35,6 +51,12 @@ export function usePlaybackAudioPlayer(props: {
   const [error, setError] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [startTime, setStartTime] = useState(0);
+  const [seekTarget, setSeekTarget] = useState<{
+    readonly time: number;
+    readonly previous: AudioStatus;
+    readonly pending: boolean;
+  } | null>(null);
+  const latestSeek = useRef(0);
   const active = useRef(true);
   // ExoPlayer reports isLoaded=false during seeks, even with a valid source.
   const source = useRef<{ readonly fileRevision?: string } | null>(null);
@@ -85,6 +107,14 @@ export function usePlaybackAudioPlayer(props: {
       subscription.remove();
     };
   }, [pause, release]);
+  // Android can resolve seekTo before publishing a new status, especially while paused.
+  const seeking = seekTarget?.pending === true;
+  const currentTime =
+    seekTarget && (seeking || seekTarget.previous === status)
+      ? seekTarget.time
+      : Number.isFinite(status.currentTime) && (status.isLoaded || status.currentTime > 0)
+        ? status.currentTime
+        : startTime;
   const toggle = () => {
     if (status.playing || audioToken.current) return pause();
     const token = acquireAudioSession("playback", pause, () => {
@@ -122,8 +152,8 @@ export function usePlaybackAudioPlayer(props: {
             if (isCurrentRequest()) setStartTime(0);
           }
         } else if (
-          status.didJustFinish ||
-          (status.duration > 0 && status.currentTime >= status.duration)
+          (status.didJustFinish && seekTarget?.previous !== status) ||
+          (status.duration > 0 && currentTime >= status.duration)
         ) {
           // A workspace recording can be overwritten at the same path; replay loads the new bytes.
           const resolved = props.revisioned ? await props.resolveUri() : null;
@@ -164,19 +194,35 @@ export function usePlaybackAudioPlayer(props: {
       setStartTime(time);
       return;
     }
-    void player.seekTo(time).catch(() => {
-      if (active.current) {
+    const request = ++latestSeek.current;
+    setSeekTarget({ time, previous: status, pending: true });
+    void player.seekTo(time, 0, 0).then(
+      () => {
+        if (!active.current || latestSeek.current !== request) return;
+        setSeekTarget({ time, previous: status, pending: false });
+      },
+      () => {
+        if (!active.current || latestSeek.current !== request) return;
+        setSeekTarget(null);
         pause();
         onPlaybackActivityChange?.(false);
         setError(true);
-      }
-    });
+      },
+    );
   };
   return {
     isLoaded: status.isLoaded && !status.error,
     duration: Number.isFinite(status.duration) && status.duration > 0 ? status.duration : 0,
-    currentTime:
-      status.isLoaded && Number.isFinite(status.currentTime) ? status.currentTime : startTime,
+    currentTime,
+    advancing:
+      playbackRequested &&
+      status.playing &&
+      status.isLoaded &&
+      !status.isBuffering &&
+      !status.didJustFinish &&
+      !loading &&
+      !seeking,
+    seeking,
     playing: playbackRequested || status.playing,
     busy: loading || (playbackRequested && (!status.isLoaded || status.isBuffering)),
     failed: error || Boolean(status.error),

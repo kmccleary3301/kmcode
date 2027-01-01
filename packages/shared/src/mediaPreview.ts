@@ -29,13 +29,21 @@ export function audioBarHeights(peaks: readonly number[], columns: number) {
   const count = Math.min(peaks.length, columns);
   const heights = new Array<{ start: number; height: number }>(count);
   let from = 0;
+  let loudest = 0;
   for (let index = 0; index < count; index++) {
     const to = Math.floor(((index + 1) * peaks.length) / count);
     let energy = 0;
     for (let i = from; i < to; i++) energy += peaks[i]! ** 2;
     const amplitude = Math.sqrt(energy / (to - from));
-    heights[index] = { start: from, height: 2 + Math.round(22 * amplitude ** 0.8) };
+    loudest = Math.max(loudest, amplitude);
+    heights[index] = { start: from, height: amplitude };
     from = to;
+  }
+  // Normalize the pooled signal, not the raw peak. A single transient shouldn't
+  // flatten the entire overview. Bound the gain so the noise floor stays quiet.
+  const reference = Math.max(0.25, loudest);
+  for (const column of heights) {
+    column.height = 2 + Math.round(22 * (column.height / reference) ** 0.85);
   }
   return heights;
 }

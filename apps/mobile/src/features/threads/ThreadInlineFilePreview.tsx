@@ -1,28 +1,22 @@
 import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { RegistryContext, useAtomMount } from "@effect/atom-react";
 import { useIsFocused } from "@react-navigation/native";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { AudioTransport } from "../../components/AudioTransport";
 import { useMediaPreview } from "../../lib/useMediaPreview";
 import { useShownValue } from "../../lib/useShownValue";
-import { useGT, useMessages } from "gt-react-native";
 import { useContext, useState } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import * as Effect from "effect/Effect";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { localAttachmentPreviewAtom } from "../../lib/localAttachmentPreview";
 import { filePreviewKey } from "../../lib/filePreviewGallery";
-import { AppText as Text } from "../../components/ui/AppText";
-import { SymbolView } from "../../components/ui/AppSymbol";
 import { useImageAssetUrlState, useRefreshAssetUrlSuccess } from "../../state/assets";
 import { ThreadMediaRetainContext, ThreadMediaVisibleContext } from "./ThreadMarkdownVideo";
 import { usePlaybackAudioPlayer } from "../voice-input/usePlaybackAudioPlayer";
 
 type PreviewProps = {
   readonly source: FilePreviewSource;
-  readonly sizeBytes?: number;
   readonly voiceDuration?: number | null;
   readonly draft?: boolean;
   readonly visible?: boolean;
@@ -30,32 +24,6 @@ type PreviewProps = {
   readonly onPlaybackStart?: () => void;
   readonly onLongPress?: () => void;
 };
-
-function FileCardHeader(props: PreviewProps) {
-  const gt = useGT();
-  const messages = useMessages();
-  const locale = useFormattingLocale();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={gt`Open ${{ name: props.source.name }}`}
-      onPress={props.onOpen}
-      onLongPress={props.onLongPress}
-      className="h-11 flex-row items-center gap-2 px-4 pt-1 active:bg-subtle"
-    >
-      <SymbolView name="waveform" size={17} tintColorClassName="accent-foreground-secondary" />
-      <Text className="min-w-0 flex-1 text-sm font-t3-medium text-foreground" numberOfLines={1}>
-        {props.source.name}
-      </Text>
-      {props.sizeBytes !== undefined ? (
-        <Text className="shrink text-xs tabular-nums text-foreground-muted" numberOfLines={1}>
-          {formatAttachmentSize(props.sizeBytes, messages, locale)}
-        </Text>
-      ) : null}
-      <SymbolView name="chevron.right" size={12} tintColorClassName="accent-foreground-muted" />
-    </Pressable>
-  );
-}
 
 function VisibleFilePreview(
   props: PreviewProps & { readonly onPlaybackActivityChange?: (active: boolean) => void },
@@ -95,18 +63,14 @@ function VisibleFilePreview(
     playback.pause();
     props.onOpen?.();
   };
-  const voice = props.voiceDuration != null;
   return (
-    <>
-      {!voice ? <FileCardHeader {...props} onOpen={open} /> : null}
-      <AudioTransport
-        playback={playback}
-        duration={preview?.duration ?? props.voiceDuration ?? 0}
-        peaks={preview?.peaks}
-        onOpen={voice && props.onOpen ? open : undefined}
-        onLongPress={props.onLongPress}
-      />
-    </>
+    <AudioTransport
+      playback={playback}
+      duration={preview?.duration ?? props.voiceDuration ?? 0}
+      peaks={preview?.peaks}
+      onOpen={props.onOpen ? open : undefined}
+      onLongPress={props.onLongPress}
+    />
   );
 }
 
@@ -139,12 +103,7 @@ export function ThreadInlineFilePreview(props: PreviewProps) {
       }
       style={{ width: voice ? (props.draft ? 238 : 280) : 320, maxWidth: "100%" }}
     >
-      {player ?? (
-        <>
-          {!voice ? <FileCardHeader {...props} /> : null}
-          <View className="h-16" />
-        </>
-      )}
+      {player ?? <View className="h-16" />}
     </RaisedSurface>
   );
 }

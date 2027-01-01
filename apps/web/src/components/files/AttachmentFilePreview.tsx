@@ -505,9 +505,9 @@ export function AttachmentFilePreview(props: {
       </span>
       <ChevronRightIcon className="mx-1 size-3.5 shrink-0 text-muted-foreground/60" />
       <span aria-current="page" className="min-w-0 truncate px-0.5 font-medium text-foreground">
-        {voiceMessageDuration(props) === null ? props.name : gt`Audio preview`}
+        {kind === "audio" || voiceMessageDuration(props) !== null ? gt`Audio preview` : props.name}
       </span>
-      {props.sizeBytes > 0 ? (
+      {kind !== "audio" && props.sizeBytes > 0 ? (
         <span className="ml-2 shrink-0 text-muted-foreground">
           {formatAttachmentSize(props.sizeBytes, messages, locale)}
         </span>

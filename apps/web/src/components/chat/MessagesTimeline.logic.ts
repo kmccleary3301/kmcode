@@ -588,6 +588,7 @@ type AgentDisclosure = {
   readonly groupId: string;
   readonly count: number;
   readonly expanded: boolean;
+  readonly preview: ReadonlyArray<SubagentTurnItem> | null;
 };
 
 export const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
@@ -895,7 +896,6 @@ function liveStepRows(
   steps: ReadonlyArray<Extract<TimelineEntry, { kind: "work" }>>,
   input: Parameters<typeof workGroupState>[2] & { readonly locale?: string | undefined },
   keptThought: KeptThought | undefined,
-  thoughtRowId: (entryId: string) => string,
   resolve: MessageResolver,
 ): Array<Extract<MessagesTimelineRow, { kind: "work" | "work-live" }>> {
   return steps.flatMap(({ id, createdAt, entry }) => {
@@ -925,7 +925,7 @@ function liveStepRows(
     const active = arriving || (kept && keptThought.last);
     const heading = {
       kind: "work-live",
-      id: active ? thoughtRowId(id) : `work-live:${id}`,
+      id: `work-live:${id}`,
       createdAt,
       entry,
       groupedEntries,
@@ -2908,66 +2908,65 @@ export function deriveMessagesTimelineRows(
       resolve,
     );
   };
-  const agentDisclosures = new Map<string, AgentDisclosure>();
+  const needsReader = (item: SubagentTurnItem) =>
+    item.status === "failed" ||
+    item.status === "waiting" ||
+    (item.childThreadId !== null && input.subagentRequests?.has(item.childThreadId) === true);
+
+  // Only the final row knows which launches share a card after tool rows are folded.
+  const cardDisclosure = (
+    id: string,
+    members: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  ): AgentDisclosure | undefined => {
+    const running: SubagentTurnItem[] = [];
+    const settled: SubagentTurnItem[] = [];
+    for (const { item } of members) {
+      if (item.type !== "subagent" || needsReader(item)) continue;
+      (isLiveSubagentTurnItem(item) ? running : settled).push(item);
+    }
+    const count = running.length + settled.length - INLINE_AGENT_LIMIT;
+    if (count <= 0) return undefined;
+    const groupId = `agents:${id}`;
+    const expanded =
+      input.expandedWorkGroupIds?.has(groupId) === true ||
+      (input.collapsedWorkGroupIds?.has(groupId) !== true &&
+        members.some(({ item }) => input.heldOpenEntryIds?.has(item.id) === true));
+    if (expanded) return { groupId, count, expanded, preview: null };
+    const hidden = new Set([...running, ...settled].slice(INLINE_AGENT_LIMIT));
+    const preview = members.flatMap(({ item }) =>
+      item.type === "subagent" && !hidden.has(item) ? [item] : [],
+    );
+    return { groupId, count, expanded, preview };
+  };
   const agentsByRun = new Map<RunId, TurnAgents>();
   let workingAgents: Extract<MessagesTimelineRow, { kind: "working" }>["agents"];
   for (const [runId, group] of turnGroups?.groupsByRunId ?? []) {
     const active =
       input.isWorking &&
       (runId === unsettledRunId || (runlessWorkActive && turnGroups?.runlessKey === runId));
-    const agentIds: string[] = [];
-    const running: string[] = [];
-    const settled: string[] = [];
-    let live = 0;
-    const needsReader = (item: SubagentTurnItem) =>
-      item.status === "failed" ||
-      item.status === "waiting" ||
-      (item.childThreadId !== null && input.subagentRequests?.has(item.childThreadId) === true);
-    // A card with an agent to see to stays whole when the turn folds around it.
-    for (const card of agentCards(group.entries)) {
-      if (!card.some(({ item }) => needsReader(item))) continue;
-      for (const { id } of card) {
-        collapsedEntryIds.delete(id);
-        collapsedSupersededEntryIds.delete(id);
-      }
-    }
-    for (const entry of group.entries) {
-      if (entry.kind !== "event" || entry.projectedItem.item.type !== "subagent") continue;
-      const item = entry.projectedItem.item;
-      agentIds.push(entry.id);
-      const isLive = isLiveSubagentTurnItem(item);
-      if (isLive) live++;
-      if (needsReader(item)) continue;
-      if (!collapsedEntryIds.has(entry.id) && !collapsedSupersededEntryIds.has(entry.id)) {
-        (isLive ? running : settled).push(entry.id);
-      }
-    }
-    if (agentIds.length === 0) continue;
+    const cards = agentCards(group.entries);
+    if (cards.length === 0) continue;
     const groupId = `collapsed-work:${runId}`;
     const collapsed =
       active &&
       input.collapsedWorkGroupIds?.has(groupId) === true &&
       input.expandedWorkGroupIds?.has(groupId) !== true;
+    let live = 0;
+    for (const card of cards) {
+      // Keep a card needing attention together when the completed turn folds.
+      const attention = card.some(({ item }) => needsReader(item));
+      for (const { id, item } of card) {
+        if (isLiveSubagentTurnItem(item)) live++;
+        if (attention) {
+          collapsedEntryIds.delete(id);
+          collapsedSupersededEntryIds.delete(id);
+        }
+        if (collapsed && !needsReader(item)) collapsedEntryIds.add(id);
+      }
+    }
     const agents = { running: live };
     if (active) workingAgents = { ...agents, groupId, expanded: !collapsed };
     else agentsByRun.set(runId, agents);
-    const count = running.length + settled.length - INLINE_AGENT_LIMIT;
-    const listId = `agents:${runId}`;
-    const expanded =
-      input.expandedWorkGroupIds?.has(listId) === true ||
-      (input.collapsedWorkGroupIds?.has(listId) !== true &&
-        group.entries.some((entry) => input.heldOpenEntryIds?.has(entry.id) === true));
-    if (collapsed || (count > 0 && !expanded)) {
-      for (const id of [...running, ...settled].slice(collapsed ? 0 : INLINE_AGENT_LIMIT)) {
-        collapsedEntryIds.add(id);
-      }
-    }
-    if (!collapsed && count > 0) {
-      const last = agentIds.findLast(
-        (id) => !collapsedEntryIds.has(id) && !collapsedSupersededEntryIds.has(id),
-      );
-      if (last) agentDisclosures.set(last, { groupId: listId, count, expanded });
-    }
     if (collapsed) {
       for (const entry of group.entries) {
         if (
@@ -3070,9 +3069,10 @@ export function deriveMessagesTimelineRows(
     !failedGroupHeading
       ? {
           kind: "work-live" as const,
-          id: latestToolKeepsActivityLive
-            ? LIVE_ACTIVITY_ROW_ID
-            : `work-live:${activeWorkAnchor.id}`,
+          id:
+            latestToolKeepsActivityLive && activeWorkAnchor.entry.itemType !== "reasoning"
+              ? LIVE_ACTIVITY_ROW_ID
+              : `work-live:${activeWorkAnchor.id}`,
           createdAt: activeWorkAnchor.createdAt,
           entry: (latestRunningToolEntry ?? latestVisibleToolEntry).entry,
           groupedEntries: activeGroupEntries,
@@ -3223,7 +3223,6 @@ export function deriveMessagesTimelineRows(
         visibleActiveToolEntries,
         input,
         keptThought,
-        () => LIVE_ACTIVITY_ROW_ID,
         resolve,
       );
       nextRows.push(
@@ -3507,16 +3506,7 @@ export function deriveMessagesTimelineRows(
               loneEntry.runId != null &&
               runIdIsActiveResponse(loneEntry.runId)));
         if (activeInProgressToolEntries.length > 0 && groupState === "live") {
-          nextRows.push(
-            ...liveStepRows(
-              groupId,
-              visibleGroupSteps,
-              input,
-              keptThought,
-              (id) => `work-live:${id}`,
-              resolve,
-            ),
-          );
+          nextRows.push(...liveStepRows(groupId, visibleGroupSteps, input, keptThought, resolve));
           hasActivityRow = true;
         } else if (activeInProgressToolEntries.length > 0) {
           const latestActiveToolEntry = activeInProgressToolEntries.at(-1)!;
@@ -3547,16 +3537,7 @@ export function deriveMessagesTimelineRows(
             ...(displayLabel === undefined ? {} : { displayLabel }),
           });
         } else if (groupState === "live" || isOpenThought) {
-          nextRows.push(
-            ...liveStepRows(
-              groupId,
-              visibleGroupSteps,
-              input,
-              keptThought,
-              (id) => `work-live:${id}`,
-              resolve,
-            ),
-          );
+          nextRows.push(...liveStepRows(groupId, visibleGroupSteps, input, keptThought, resolve));
         } else {
           const summaryKind = toolGroupSummaryKind(visibleGroupedEntries);
           const primarySourceEntry = visibleGroupedEntries.find(
@@ -3697,9 +3678,7 @@ export function deriveMessagesTimelineRows(
         ];
         nextRows[nextRows.length - 1] = {
           ...previous,
-          agentDisclosure: agentDisclosures.get(timelineEntry.id),
           subagents,
-          agentNames: agentNames(subagents),
         };
         continue;
       }
@@ -3708,10 +3687,6 @@ export function deriveMessagesTimelineRows(
         id: timelineEntry.id,
         createdAt: timelineEntry.createdAt,
         projectedItem: timelineEntry.projectedItem,
-        agentDisclosure: agentDisclosures.get(timelineEntry.id),
-        ...(timelineEntry.projectedItem.item.type === "subagent"
-          ? { agentNames: agentNames([timelineEntry.projectedItem]) }
-          : {}),
       });
       continue;
     }
@@ -3941,6 +3916,17 @@ export function deriveMessagesTimelineRows(
           backgroundRunFoldState.runIdByEntryId,
         );
   return result.map((row, index) => {
+    if (row.kind === "event" && row.projectedItem.item.type === "subagent") {
+      const members = row.subagents ?? [row.projectedItem];
+      row = {
+        ...row,
+        agentNames: agentNames(members),
+        agentDisclosure:
+          turnGroups && members.length > INLINE_AGENT_LIMIT
+            ? cardDisclosure(row.id, members)
+            : undefined,
+      };
+    }
     if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {
       return { ...row, continuesWorkLog: true };
     }
@@ -4422,7 +4408,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       return (
         a.projectedItem === (b as typeof a).projectedItem &&
         a.resourceSummary === (b as typeof a).resourceSummary &&
-        shallow(a.agentDisclosure, (b as typeof a).agentDisclosure) &&
+        Equal.equals(a.agentDisclosure, (b as typeof a).agentDisclosure) &&
         Equal.equals(a.subagents, (b as typeof a).subagents) &&
         Equal.equals(a.agentNames, (b as typeof a).agentNames)
       );

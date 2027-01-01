@@ -302,8 +302,8 @@ vi.mock("react-native-safe-area-context", () => ({
 vi.mock("expo-haptics", () => ({ selectionAsync: async () => {} }));
 vi.mock("expo-image", () => ({ Image: () => null }));
 vi.mock("expo/fetch", () => ({}));
-vi.mock("react-native-svg", () => ({}));
-vi.mock("uniwind", () => ({}));
+vi.mock("react-native-svg", () => ({ default: "svg", Path: "path" }));
+vi.mock("uniwind", () => ({ withUniwind: (component: string) => component }));
 vi.mock("./easing", () => ({ MOBILE_EASING: {}, MOBILE_TRANSITION: {} }));
 vi.mock("../components/ui/Motion", () => ({
   useMobileMotion: () => ({ reduced: true, enter: 0, exit: 0 }),
@@ -322,6 +322,9 @@ vi.mock("../components/ui/ListActionRow", () => ({
 }));
 vi.mock("../components/ui/NativePresentation", () => ({
   PresentationSource: ({ children }: { children?: ReactNode }) => children,
+}));
+vi.mock("@react-native-menu/menu", () => ({
+  MenuView: ({ children }: { children?: ReactNode }) => children,
 }));
 vi.mock("../components/ui/Menu", () => ({
   Menu: ({ children }: { children?: ReactNode }) => children,
@@ -534,7 +537,7 @@ describe("ThreadInlineFilePreview playback", () => {
     expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
       "https://example.com/api/media-preview/signed/voice.wav?kind=audio",
     ]);
-    expect(container.textContent).toContain("−1:23");
+    expect(container.textContent).toBe("1:23");
     expect(audio.refresh).not.toHaveBeenCalled();
     expect(audio.createPlayer).toHaveBeenCalledWith(null, expect.anything());
     expect(audio.player.replace).not.toHaveBeenCalled();
@@ -598,8 +601,9 @@ describe("ThreadInlineFilePreview playback", () => {
       container.querySelector<HTMLButtonElement>('button[aria-label="Play audio"]')!.click(),
     );
     expect(audio.played).toHaveBeenCalledOnce();
+    expect(container.textContent).toBe("−0:10");
     await act(async () =>
-      container.querySelector<HTMLButtonElement>('button[aria-label="Open sound.mp3"]')!.click(),
+      container.querySelector<HTMLButtonElement>('button[aria-label="Open Audio"]')!.click(),
     );
     expect(audio.enabled).toBe(true);
     const play = container.querySelector<HTMLButtonElement>('button[aria-label="Play audio"]')!;
@@ -685,6 +689,7 @@ describe("ThreadInlineFilePreview playback", () => {
     const pauseButton = () =>
       container.querySelector<HTMLButtonElement>('button[aria-label="Pause audio"]');
     expect(playButton()).not.toBeNull();
+    expect(container.textContent).toBe("0:10");
     // An idle preview still unmounts off-screen, so off-screen rows stay cheap.
     await act(async () => render(false));
     expect(playButton()).toBeNull();

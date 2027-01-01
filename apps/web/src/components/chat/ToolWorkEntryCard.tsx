@@ -52,6 +52,7 @@ import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ShimmerLayers } from "../ui/shimmer";
+import { WatchedVideo } from "./WatchedVideo";
 import { OmpToolPane } from "./omp-pane/OmpToolPane";
 import { CommandOutputPanel, commandOutputAtom } from "./CommandOutputPanel";
 import { GlyphSwap } from "./GlyphSwap";
@@ -621,14 +622,19 @@ export function ToolWorkEntryCard(props: {
     threadTargetTitle,
     subagentLiveContent: overlaySubagentLiveContent,
   });
-  const compactReadPath = !isTerminal
-    ? compactDirectFileReadPath(
-        summaryData.family === "read",
-        nativeItem,
-        entry,
-        summaryData.failed,
-      )
-    : null;
+  // Frame blocks can be large even before the tool finishes. Keep failures
+  // readable, but never hydrate or stringify frames for the preview.
+  const hideVideoFrames = summaryData.media === "video" && !summaryData.failed;
+  const watchedVideo = hideVideoFrames && nativeItem?.status === "completed";
+  const compactReadPath =
+    !isTerminal && !watchedVideo
+      ? compactDirectFileReadPath(
+          summaryData.family === "read",
+          nativeItem,
+          entry,
+          summaryData.failed,
+        )
+      : null;
   const compactDirectRead = compactReadPath !== null;
   const stepState = summaryData.isQueued
     ? "queued"
@@ -653,7 +659,7 @@ export function ToolWorkEntryCard(props: {
     });
   }
   const needsInputDetail = hasSummarizedToolInput(detailWireItem);
-  const needsOutputDetail = hasOmittedToolOutput(detailWireItem);
+  const needsOutputDetail = !hideVideoFrames && hasOmittedToolOutput(detailWireItem);
   // The wire drops edit and write bodies; an open pane reads them (live, as
   // each streamed revision lands).
   const needsFileBody =
@@ -707,7 +713,7 @@ export function ToolWorkEntryCard(props: {
   const hasInputCopyError = inputCopyErrorId === canonicalId && !hasCurrentFetchedItem;
   const hasOutputCopyError = outputCopyErrorId === canonicalId && !hasCurrentFetchedItem;
   const parsedNativeInputDetail =
-    compactDirectRead || props.detailSource != null || nativeItem === undefined
+    hideVideoFrames || compactDirectRead || props.detailSource != null || nativeItem === undefined
       ? null
       : parseCachedActivityDetail(nativeItem);
   const nativeInputDetail =
@@ -900,7 +906,7 @@ export function ToolWorkEntryCard(props: {
   const pathInTitle = !isTerminal || !summaryData.intent;
   const basePaneModel: OmpPaneModel =
     paneItem !== undefined
-      ? ompPaneModel(paneItem, { pathInTitle })
+      ? ompPaneModel(paneItem, { pathInTitle, hideOutput: hideVideoFrames })
       : {
           input: hasWorkEntryCallContent(entry)
             ? { kind: "prose", text: buildToolCallInputText(entry, props.workspaceRoot) }
@@ -1088,7 +1094,15 @@ export function ToolWorkEntryCard(props: {
     </>
   );
   const outputOverride =
-    streamsCommandOutput && cardBodyOpen && projectedSource !== null ? (
+    watchedVideo && targetEnvironmentId && parentThreadId ? (
+      <WatchedVideo
+        environmentId={targetEnvironmentId}
+        threadId={parentThreadId}
+        ordinal={nativeItem.ordinal}
+        workspaceRoot={props.cwd ?? props.workspaceRoot}
+        path={summaryData.objectIsPath ? summaryData.object : undefined}
+      />
+    ) : streamsCommandOutput && cardBodyOpen && projectedSource !== null ? (
       <div className="omp-pane-output-text empty:hidden">
         <CommandOutputPanel
           environmentId={projectedSource.environmentId}
@@ -1146,7 +1160,8 @@ export function ToolWorkEntryCard(props: {
           : paneModel.input.kind === "file" || paneModel.input.kind === "cells"
             ? 12
             : undefined;
-  const liveOutputText = summaryData.isRunning ? streamPreviewText(entry) : null;
+  const liveOutputText =
+    summaryData.isRunning && !hideVideoFrames ? streamPreviewText(entry) : null;
   const liveOutputLines = liveOutputText ? liveOutputText.trimEnd().split(/\r?\n/) : [];
   const maxLiveLines = isBash ? 10 : 3;
   const liveOmittedCount =

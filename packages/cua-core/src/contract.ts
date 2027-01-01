@@ -483,6 +483,27 @@ export function classifyPostDispatchAbort(
   });
 }
 
+function formatDriverDispatchError(error: unknown): string {
+  const base = error instanceof Error ? error.message : String(error);
+  if (typeof error === "object" && error !== null && "inner" in error) {
+    const inner = (error as { readonly inner?: unknown }).inner;
+    if (typeof inner === "object" && inner !== null) {
+      const rec = inner as Record<string, unknown>;
+      const innerMsg = typeof rec["message"] === "string" ? rec["message"].trim() : "";
+      const innerCode = typeof rec["errorCode"] === "string" ? rec["errorCode"].trim() : "";
+      if (innerMsg.length > 0) {
+        return innerCode.length > 0
+          ? `${base} (${innerCode}): ${innerMsg}`
+          : `${base}: ${innerMsg}`;
+      }
+      if (innerCode.length > 0) {
+        return `${base} (${innerCode})`;
+      }
+    }
+  }
+  return base;
+}
+
 export async function dispatchWithAbortGuard<TData>(
   ctx: CuaDispatchContext,
   getCurrentState: () => {
@@ -504,7 +525,7 @@ export async function dispatchWithAbortGuard<TData>(
     if (signal?.aborted) {
       return classifyPostDispatchAbort(signal.reason ?? error);
     }
-    const message = error instanceof Error ? error.message : String(error);
+    const message = formatDriverDispatchError(error);
     return unknownOutcome("driver_error", `Action failed after dispatch: ${message}`, {
       nativeStatus: "error",
     });

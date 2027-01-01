@@ -3208,6 +3208,20 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
               desktopEgressGate.exitSensitive("human_takeover");
             }
           }
+          const hasActiveDesktopLease = arbiter
+            .listTargets()
+            .some((entry) => entry.surface === "desktop" && entry.owner !== null);
+          if (
+            !hasActiveDesktopLease &&
+            desktopLoadState.kind === "ready" &&
+            desktopLoadState.adapter.endDesktopLease !== undefined
+          ) {
+            try {
+              await desktopLoadState.adapter.endDesktopLease("released");
+            } catch {
+              // Best-effort overlay teardown on release.
+            }
+          }
           return makeResult(
             deliveredOutcome({
               data: released,
@@ -3945,6 +3959,15 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
         } else {
           getGateForTarget(target.surface, targetKey).exitSensitive("human_takeover");
         }
+      }
+      if (
+        target.surface === "desktop" &&
+        desktopLoadState.kind === "ready" &&
+        desktopLoadState.adapter.endDesktopLease !== undefined &&
+        !arbiter.listTargets().some((entry) => entry.surface === "desktop" && entry.owner !== null)
+      ) {
+        const endDesktopLease = desktopLoadState.adapter.endDesktopLease;
+        yield* Effect.promise(() => endDesktopLease("released").catch(() => undefined));
       }
       return released;
     },

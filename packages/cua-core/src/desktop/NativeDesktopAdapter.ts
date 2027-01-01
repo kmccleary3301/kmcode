@@ -626,19 +626,66 @@ function mapNativeErrorCode(code: string | undefined): CuaRefusalCode {
   if (code === undefined) return "native_refused";
   const lower = code.toLowerCase();
   if (lower.includes("background_unavailable")) return "background_unavailable";
+  if (
+    lower.includes("screenshot_context_missing") ||
+    lower.includes("window_never_read") ||
+    lower.includes("desktop_never_read")
+  ) {
+    return "missing_coordinate_frame";
+  }
   if (lower.includes("permission") || lower.includes("tcc") || lower.includes("denied")) {
     return "permission_denied";
   }
   if (lower.includes("invalid_element_token") || lower.includes("stale")) {
     return "stale_observation_revision";
   }
-  if (lower.includes("window_not_found") || lower.includes("not_found")) {
+  if (
+    lower.includes("window_not_found") ||
+    lower.includes("window_pid_mismatch") ||
+    lower.includes("not_found")
+  ) {
     return "target_not_found";
   }
   if (lower.includes("out_of_bounds") || lower.includes("coordinate")) {
     return "out_of_bounds";
   }
   return "native_refused";
+}
+
+function mapThrownDriverToolError<TData = unknown>(
+  error: unknown,
+): CuaActionOutcome<TData> | undefined {
+  if (typeof error !== "object" || error === null || !("inner" in error)) {
+    return undefined;
+  }
+  const tag = "tag" in error ? (error as { readonly tag?: unknown }).tag : undefined;
+  if (tag !== "Tool" && tag !== "InvalidArguments") {
+    return undefined;
+  }
+  const inner = (error as { readonly inner?: unknown }).inner;
+  if (typeof inner !== "object" || inner === null) {
+    return undefined;
+  }
+  const rec = inner as Record<string, unknown>;
+  const errorCode = typeof rec["errorCode"] === "string" ? rec["errorCode"] : undefined;
+  const message = typeof rec["message"] === "string" ? rec["message"] : undefined;
+  if (errorCode === undefined && message === undefined) {
+    return undefined;
+  }
+  if (tag === "InvalidArguments") {
+    return refusedOutcome("invalid_argument", message ?? "Invalid native driver arguments", {
+      nativeStatus: "refused",
+      nativeCode: errorCode,
+    });
+  }
+  return refusedOutcome(
+    mapNativeErrorCode(errorCode),
+    message ?? `Native driver tool error: ${errorCode ?? "unknown"}`,
+    {
+      nativeStatus: "refused",
+      nativeCode: errorCode,
+    },
+  );
 }
 
 export function mapNativeEffectToOutcome<TData = unknown>(input: {
@@ -1131,10 +1178,17 @@ export class NativeDesktopAdapter {
         ? mergeCaptureFilters(this.defaultCaptureFilter, options?.captureFilter)
         : undefined;
     const asyncOpts = options?.signal !== undefined ? { signal: options.signal } : undefined;
-    const raw =
-      effectiveFilter !== undefined && typeof this.driver.getWindowStateFiltered === "function"
-        ? await this.driver.getWindowStateFiltered(windowInput, effectiveFilter, asyncOpts)
-        : await this.driver.getWindowState(windowInput, asyncOpts);
+    let raw: CuaDriverWindowStateOutput;
+    try {
+      raw =
+        effectiveFilter !== undefined && typeof this.driver.getWindowStateFiltered === "function"
+          ? await this.driver.getWindowStateFiltered(windowInput, effectiveFilter, asyncOpts)
+          : await this.driver.getWindowState(windowInput, asyncOpts);
+    } catch (error) {
+      const mapped = mapThrownDriverToolError<DesktopWindowObservation>(error);
+      if (mapped !== undefined) return mapped;
+      throw error;
+    }
 
     const forbidden = checkForbiddenWindowTarget({
       appName: raw.appName,
@@ -1300,22 +1354,30 @@ export class NativeDesktopAdapter {
       );
     }
 
-    // Optional live refresh check catches silent mutations (e.g. Calculator View
-    // menu opening/closing) even when callers did not re-observe first.
+    // Live refresh catches silent index shifts; because getWindowState rotates cua-driver's
+    // snapshot id, dispatch the fresh live elementToken once the fingerprint matches.
     let liveRootId = currentEl?.rootId ?? tracked.rootId;
     let liveFingerprint = currentEl?.fingerprint;
+    let dispatchElementToken = ref.opaqueRef;
     if (options?.verifyLiveState !== false) {
-      const liveState = await this.driver.getWindowState(
-        {
-          pid: tracked.pid,
-          windowId: tracked.windowId,
-          ...(this.session !== undefined ? { session: this.session } : {}),
-          includeAccessibilityTree: true,
-          includeScreenshot: false,
-          treeFormat: "elements",
-        },
-        ctx.signal !== undefined ? { signal: ctx.signal } : undefined,
-      );
+      let liveState: CuaDriverWindowStateOutput;
+      try {
+        liveState = await this.driver.getWindowState(
+          {
+            pid: tracked.pid,
+            windowId: tracked.windowId,
+            ...(this.session !== undefined ? { session: this.session } : {}),
+            includeAccessibilityTree: true,
+            includeScreenshot: false,
+            treeFormat: "elements",
+          },
+          ctx.signal !== undefined ? { signal: ctx.signal } : undefined,
+        );
+      } catch (error) {
+        const mapped = mapThrownDriverToolError<CuaDriverActionResult>(error);
+        if (mapped !== undefined) return mapped;
+        throw error;
+      }
 
       const liveForbidden = checkForbiddenWindowTarget({
         appName: liveState.appName ?? tracked.appName,
@@ -1339,7 +1401,8 @@ export class NativeDesktopAdapter {
         (el) =>
           el.elementToken === ref.opaqueRef ||
           `${liveRootId}#${el.elementIndex.toString()}` === ref.opaqueRef ||
-          `${tracked.rootId}#${el.elementIndex.toString()}` === ref.opaqueRef,
+          `${tracked.rootId}#${el.elementIndex.toString()}` === ref.opaqueRef ||
+          (currentEl !== undefined && el.elementIndex === currentEl.elementIndex),
       );
       if (matched !== undefined) {
         const normalizedName =
@@ -1350,12 +1413,27 @@ export class NativeDesktopAdapter {
           ...(matched.enabled !== undefined ? { enabled: matched.enabled } : {}),
           ...(matched.automationId !== undefined ? { automationId: matched.automationId } : {}),
         };
+        if (matched.elementToken !== undefined && matched.elementToken.length > 0) {
+          dispatchElementToken = matched.elementToken;
+        }
       } else if (liveState.elements !== undefined) {
+        if (currentEl !== undefined) {
+          return refusedOutcome(
+            "stale_observation_revision",
+            `Element ref "${ref.opaqueRef}" is no longer present in live window state; re-observe before clicking`,
+            { nativeStatus: "stale_element_token" },
+          );
+        }
         liveFingerprint = undefined;
       }
     }
 
-    const validation = validateTargetRef(ref, {
+    const refForValidation: CuaTargetRef =
+      ref.fingerprint !== undefined || currentEl === undefined
+        ? ref
+        : { ...ref, fingerprint: currentEl.fingerprint };
+
+    const validation = validateTargetRef(refForValidation, {
       surface: "desktop",
       hostId: this.hostId,
       targetId: tracked.targetId,
@@ -1376,22 +1454,28 @@ export class NativeDesktopAdapter {
         observationRevision: tracked.observationRevision,
       }),
       async () => {
-        const result = await this.driver.click(
-          {
-            target: this.buildWindowTarget(tracked.pid, tracked.windowId),
-            position: this.buildElementPosition(ref.opaqueRef!),
-            deliveryMode: options?.deliveryMode === "foreground" ? 1 : 0,
-            ...(this.session !== undefined ? { session: this.session } : {}),
-          },
-          ctx.signal !== undefined ? { signal: ctx.signal } : undefined,
-        );
-        return mapNativeEffectToOutcome({
-          effect: result.effect,
-          errorCode: result.error?.code,
-          summary: result.summary,
-          hint: result.error?.hint ?? result.nextStep,
-          data: result,
-        });
+        try {
+          const result = await this.driver.click(
+            {
+              target: this.buildWindowTarget(tracked.pid, tracked.windowId),
+              position: this.buildElementPosition(dispatchElementToken),
+              deliveryMode: options?.deliveryMode === "foreground" ? 1 : 0,
+              ...(this.session !== undefined ? { session: this.session } : {}),
+            },
+            ctx.signal !== undefined ? { signal: ctx.signal } : undefined,
+          );
+          return mapNativeEffectToOutcome({
+            effect: result.effect,
+            errorCode: result.error?.code,
+            summary: result.summary,
+            hint: result.error?.hint ?? result.nextStep,
+            data: result,
+          });
+        } catch (error) {
+          const mapped = mapThrownDriverToolError<CuaDriverActionResult>(error);
+          if (mapped !== undefined) return mapped;
+          throw error;
+        }
       },
     );
   }
@@ -1463,24 +1547,30 @@ export class NativeDesktopAdapter {
         observationRevision: isDesktop ? this.observationRevision : tracked!.observationRevision,
       }),
       async () => {
-        const result = await this.driver.click(
-          {
-            target: isDesktop
-              ? this.buildDesktopTarget()
-              : this.buildWindowTarget(tracked!.pid, tracked!.windowId),
-            position: this.buildCoordinatePosition(point),
-            deliveryMode: options?.deliveryMode === "foreground" ? 1 : 0,
-            ...(this.session !== undefined ? { session: this.session } : {}),
-          },
-          ctx.signal !== undefined ? { signal: ctx.signal } : undefined,
-        );
-        return mapNativeEffectToOutcome({
-          effect: result.effect,
-          errorCode: result.error?.code,
-          summary: result.summary,
-          hint: result.error?.hint ?? result.nextStep,
-          data: result,
-        });
+        try {
+          const result = await this.driver.click(
+            {
+              target: isDesktop
+                ? this.buildDesktopTarget()
+                : this.buildWindowTarget(tracked!.pid, tracked!.windowId),
+              position: this.buildCoordinatePosition(point),
+              deliveryMode: options?.deliveryMode === "foreground" ? 1 : 0,
+              ...(this.session !== undefined ? { session: this.session } : {}),
+            },
+            ctx.signal !== undefined ? { signal: ctx.signal } : undefined,
+          );
+          return mapNativeEffectToOutcome({
+            effect: result.effect,
+            errorCode: result.error?.code,
+            summary: result.summary,
+            hint: result.error?.hint ?? result.nextStep,
+            data: result,
+          });
+        } catch (error) {
+          const mapped = mapThrownDriverToolError<CuaDriverActionResult>(error);
+          if (mapped !== undefined) return mapped;
+          throw error;
+        }
       },
     );
   }
@@ -1526,15 +1616,21 @@ export class NativeDesktopAdapter {
         observationRevision: tracked.observationRevision,
       }),
       async () => {
-        const result = await this.driver.typeText(
-          {
-            text,
-            target: this.buildWindowTarget(tracked.pid, tracked.windowId),
-            ...(this.session !== undefined ? { session: this.session } : {}),
-          },
-          ctx.signal !== undefined ? { signal: ctx.signal } : undefined,
-        );
-        return this.mapToolResult(result);
+        try {
+          const result = await this.driver.typeText(
+            {
+              text,
+              target: this.buildWindowTarget(tracked.pid, tracked.windowId),
+              ...(this.session !== undefined ? { session: this.session } : {}),
+            },
+            ctx.signal !== undefined ? { signal: ctx.signal } : undefined,
+          );
+          return this.mapToolResult(result);
+        } catch (error) {
+          const mapped = mapThrownDriverToolError<CuaDriverToolResult>(error);
+          if (mapped !== undefined) return mapped;
+          throw error;
+        }
       },
     );
   }
@@ -1576,16 +1672,22 @@ export class NativeDesktopAdapter {
         observationRevision: tracked.observationRevision,
       }),
       async () => {
-        const result = await this.driver.pressKey(
-          {
-            key,
-            target: this.buildWindowTarget(tracked.pid, tracked.windowId),
-            ...(modifiers !== undefined ? { modifiers: [...modifiers] } : {}),
-            ...(this.session !== undefined ? { session: this.session } : {}),
-          },
-          ctx.signal !== undefined ? { signal: ctx.signal } : undefined,
-        );
-        return this.mapToolResult(result);
+        try {
+          const result = await this.driver.pressKey(
+            {
+              key,
+              target: this.buildWindowTarget(tracked.pid, tracked.windowId),
+              ...(modifiers !== undefined ? { modifiers: [...modifiers] } : {}),
+              ...(this.session !== undefined ? { session: this.session } : {}),
+            },
+            ctx.signal !== undefined ? { signal: ctx.signal } : undefined,
+          );
+          return this.mapToolResult(result);
+        } catch (error) {
+          const mapped = mapThrownDriverToolError<CuaDriverToolResult>(error);
+          if (mapped !== undefined) return mapped;
+          throw error;
+        }
       },
     );
   }
@@ -1627,17 +1729,23 @@ export class NativeDesktopAdapter {
         observationRevision: tracked.observationRevision,
       }),
       async () => {
-        const result = await this.driver.invokeMenu(
-          {
-            pid: tracked.pid,
-            windowId: tracked.windowId,
-            path: [...path],
-            deliveryMode: options?.deliveryMode === "foreground" ? 1 : 0,
-            ...(this.session !== undefined ? { session: this.session } : {}),
-          },
-          ctx.signal !== undefined ? { signal: ctx.signal } : undefined,
-        );
-        return this.mapToolResult(result);
+        try {
+          const result = await this.driver.invokeMenu(
+            {
+              pid: tracked.pid,
+              windowId: tracked.windowId,
+              path: [...path],
+              deliveryMode: options?.deliveryMode === "foreground" ? 1 : 0,
+              ...(this.session !== undefined ? { session: this.session } : {}),
+            },
+            ctx.signal !== undefined ? { signal: ctx.signal } : undefined,
+          );
+          return this.mapToolResult(result);
+        } catch (error) {
+          const mapped = mapThrownDriverToolError<CuaDriverToolResult>(error);
+          if (mapped !== undefined) return mapped;
+          throw error;
+        }
       },
     );
   }

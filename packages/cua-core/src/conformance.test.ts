@@ -2052,6 +2052,187 @@ describe("NativeDesktopAdapter live @trycua/cua-driver@0.91.1 smoke test", () =>
     expect(rewriteAsarPathToUnpacked(regularPath, () => true)).toBe(regularPath);
   });
 
+  it("refreshes rotating snapshot elementTokens during verifyLiveState clickElement while still rejecting index shifts", async () => {
+    let snapshotCounter = 0;
+    let shifted = false;
+    const dispatchedTokens: Array<string> = [];
+
+    const adapter = new NativeDesktopAdapter({
+      hostId: "win-calc-host",
+      driver: {
+        async callTool() {
+          return { text: "ok" };
+        },
+        async listApps() {
+          return { apps: [] };
+        },
+        async listWindows() {
+          return { windows: [] };
+        },
+        async getWindowState(input) {
+          snapshotCounter += 1;
+          const sid = `s0000000${snapshotCounter}`;
+          return {
+            pid: input.pid,
+            windowId: input.windowId,
+            snapshotId: sid,
+            appName: "ApplicationFrameHost.exe",
+            windowTitle: "Calculator",
+            windowBounds: { x: 60, y: 1, width: 400, height: 665 },
+            elements: [
+              {
+                elementIndex: 30n,
+                role: "Button",
+                depth: 4,
+                elementToken: `${sid}:30`,
+                automationId: shifted ? "num1Button" : "num2Button",
+                label: shifted ? "One" : "Two",
+                enabled: true,
+              },
+            ],
+          };
+        },
+        async getDesktopState() {
+          return { text: "desktop" };
+        },
+        async click(input) {
+          const pos = input["position"] as { readonly inner?: { readonly elementToken?: string } };
+          const token = pos?.inner?.elementToken ?? "";
+          dispatchedTokens.push(token);
+          const expectedPrefix = `s0000000${snapshotCounter}:`;
+          if (!token.startsWith(expectedPrefix)) {
+            const err = Object.assign(new Error("DriverError.Tool"), {
+              tag: "Tool",
+              inner: {
+                tool: "click",
+                errorCode: "stale_element_token",
+                message: `element_token "${token}" is stale; expected prefix ${expectedPrefix}`,
+              },
+            });
+            throw err;
+          }
+          return { effect: 0, summary: `clicked ${token}` };
+        },
+        async typeText() {
+          return { text: "typed" };
+        },
+        async pressKey() {
+          return { text: "pressed" };
+        },
+        async invokeMenu() {
+          return { text: "menu" };
+        },
+      },
+    });
+
+    const obs = await adapter.observeWindow(13432, 595398n, { includeScreenshot: false });
+    expect(obs.status).toBe("delivered");
+    if (obs.status !== "delivered" || obs.data === undefined) return;
+
+    const btnTwo = obs.data.elements[0]!;
+    expect(btnTwo.opaqueRef).toBe("s00000001:30");
+
+    // 1. Clicking with s00000001:30 refreshes to s00000002 and dispatches s00000002:30 cleanly.
+    const clickRes = await adapter.clickElement(
+      { ...obs.data.targetRef, opaqueRef: btnTwo.opaqueRef },
+      { expectedControlGeneration: obs.data.targetRef.controlGeneration },
+    );
+    expect(clickRes.status).toBe("delivered");
+    expect(dispatchedTokens).toEqual(["s00000002:30"]);
+
+    // 2. If a View-menu shift swaps element 30 to "One", clickElement still refuses even without caller-supplied fingerprint.
+    shifted = true;
+    const shiftedRes = await adapter.clickElement(
+      { ...obs.data.targetRef, opaqueRef: btnTwo.opaqueRef },
+      { expectedControlGeneration: obs.data.targetRef.controlGeneration },
+    );
+    expect(shiftedRes.status).toBe("refused");
+    if (shiftedRes.status === "refused") {
+      expect(shiftedRes.refusalCode).toBe("fingerprint_mismatch");
+    }
+    expect(dispatchedTokens).toEqual(["s00000002:30"]);
+  });
+
+  it("maps thrown UniFFI DriverError.Tool errors cleanly and preserves inner diagnostics", async () => {
+    const adapter = new NativeDesktopAdapter({
+      hostId: "win-host",
+      driver: {
+        async callTool() {
+          return { text: "ok" };
+        },
+        async listApps() {
+          return { apps: [] };
+        },
+        async listWindows() {
+          return { windows: [] };
+        },
+        async getWindowState(input) {
+          return {
+            pid: input.pid,
+            windowId: input.windowId,
+            snapshotId: "s00000001",
+            appName: "Notepad.exe",
+            windowTitle: "Untitled - Notepad",
+            windowBounds: { x: 10, y: 10, width: 800, height: 600 },
+            elements: [],
+          };
+        },
+        async getDesktopState() {
+          return { text: "desktop" };
+        },
+        async click() {
+          throw Object.assign(new Error("DriverError.Tool"), {
+            tag: "Tool",
+            inner: {
+              tool: "click",
+              errorCode: "screenshot_context_missing",
+              message: "Call get_window_state with include_screenshot=true before clicking x,y",
+            },
+          });
+        },
+        async typeText() {
+          throw Object.assign(new Error("DriverError.Worker"), {
+            tag: "Worker",
+            inner: {
+              errorCode: "worker_timeout",
+              message: "Native helper timed out after 5000ms",
+            },
+          });
+        },
+        async pressKey() {
+          return { text: "ok" };
+        },
+        async invokeMenu() {
+          return { text: "ok" };
+        },
+      },
+    });
+
+    const obs = await adapter.observeWindow(200, 300n, { includeScreenshot: false });
+    expect(obs.status).toBe("delivered");
+    if (obs.status !== "delivered" || obs.data === undefined) return;
+
+    const coordRes = await adapter.clickCoordinates(
+      obs.data.targetRef,
+      { x: 100, y: 50 },
+      { expectedControlGeneration: obs.data.targetRef.controlGeneration },
+    );
+    expect(coordRes.status).toBe("refused");
+    if (coordRes.status === "refused") {
+      expect(coordRes.refusalCode).toBe("missing_coordinate_frame");
+      expect(coordRes.message).toContain("include_screenshot=true");
+    }
+
+    const typeRes = await adapter.typeText(obs.data.targetRef, "hello", {
+      expectedControlGeneration: obs.data.targetRef.controlGeneration,
+    });
+    expect(typeRes.status).toBe("unknown");
+    if (typeRes.status === "unknown") {
+      expect(typeRes.message).toContain("worker_timeout");
+      expect(typeRes.message).toContain("Native helper timed out");
+    }
+  });
+
   it.skipIf(!HAS_LOCAL_CUA_DRIVER)(
     "dynamically loads @trycua/cua-driver@0.91.1 and runs checkPermissions() and listWindows()",
     async () => {

@@ -576,6 +576,7 @@ export function createElectronDisclosurePlatform(
         },
         hide: () => {
           shouldBeVisible = false;
+          pendingPayload = undefined;
           if (!window.isDestroyed() && window.isVisible()) {
             window.hide();
           }
@@ -604,7 +605,8 @@ export function createElectronDisclosurePlatform(
         hasShadow: false,
         maximizable: false,
         minimizable: false,
-        resizable: false,
+        // Keep resizable true so Electron on Windows does not clamp programmatic setBounds across DPI targets.
+        resizable: true,
         show: false,
         skipTaskbar: true,
         title: "KMCode CUA Target Overlay",
@@ -667,6 +669,7 @@ export function createElectronDisclosurePlatform(
         },
         hide: () => {
           shouldBeVisible = false;
+          pendingPayload = undefined;
           if (!window.isDestroyed() && window.isVisible()) {
             window.hide();
           }

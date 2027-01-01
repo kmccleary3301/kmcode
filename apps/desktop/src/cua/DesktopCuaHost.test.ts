@@ -1207,4 +1207,102 @@ describe("DesktopCuaHost & DesktopCuaProcess", () => {
     expect(applyWindowsDisplayScaleToCoordinateSpace(macRetina, 2, "win32")).toBe(macRetina);
     expect(applyWindowsDisplayScaleToCoordinateSpace(winCalcSpace, 1, "win32")).toBe(winCalcSpace);
   });
+
+  it("clears disclosure overlay when the disclosed target window is gone (target_not_found) and scales Windows cursor frames to DIPs", async () => {
+    const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "desktop-cua-gone-"));
+    const workerScript = NodePath.join(tmpDir, "mock-worker.cjs");
+    NodeFS.writeFileSync(
+      workerScript,
+      `
+let gone = false;
+process.on("message", (msg) => {
+  if (!msg || typeof msg !== "object") return;
+  if (msg.type !== "request") return;
+  const { id, method, params } = msg;
+  if (method === "observeWindow") {
+    if (gone) {
+      process.send({
+        type: "response",
+        id,
+        ok: true,
+        result: { status: "refused", refusalCode: "target_not_found", message: "window closed", retryable: false },
+      });
+      return;
+    }
+    gone = true;
+    process.send({
+      type: "response",
+      id,
+      ok: true,
+      result: {
+        status: "delivered",
+        data: {
+          targetRef: { surface: "desktop", hostId: "desktop-local", targetId: "window:" + params.pid + ":" + params.windowId, controlGeneration: 1, observationRevision: 1, rootId: "s1" },
+          pid: params.pid,
+          windowId: String(params.windowId),
+          rootId: "s1",
+          appName: "Notepad.exe",
+          windowTitle: "Temp.txt",
+          elements: [{ opaqueRef: "s1:0", elementIndex: "0", rootId: "s1", fingerprint: { role: "Button", name: "Close" }, isPassword: false, frame: { x: 100, y: 100, width: 100, height: 50 } }],
+          coordinateSpace: { imageId: "s1", pixelWidth: 500, pixelHeight: 375, logicalOriginX: 100, logicalOriginY: 100, logicalWidth: 500, logicalHeight: 375, scale: 1, scrollX: 0, scrollY: 0, unit: "pixel" },
+          evidence: { surface: "desktop", hostId: "desktop-local", targetId: "window:" + params.pid + ":" + params.windowId, controlGeneration: 1, observationRevision: 1, rootId: "s1" },
+        },
+      },
+    });
+    return;
+  }
+  if (method === "dispose") {
+    process.send({ type: "response", id, ok: true, result: { disposed: true } });
+    process.exit(0);
+  }
+  process.send({ type: "response", id, ok: true, result: { status: "delivered" } });
+});
+process.send("ready");
+`,
+      "utf8",
+    );
+
+    const host = createDesktopCuaHost({
+      workerPath: workerScript,
+      platform: "win32",
+      resolveDisplayScale: () => 1.25,
+    });
+
+    try {
+      const first = await host.observeWindow(19912, "2031992", { includeScreenshot: true });
+      expect(first.status).toBe("delivered");
+      if (first.status !== "delivered" || first.data === undefined) return;
+      expect(host.getDisclosureState().phase).toBe("seeing");
+      expect(host.getDisclosureState().target?.bounds).toEqual({
+        x: 80,
+        y: 80,
+        width: 400,
+        height: 300,
+      });
+
+      // Clicking element frame (100+50, 100+25) = (150, 125) physical maps to (120, 100) DIP at 125% DPI.
+      await host.click({
+        targetRef: { ...first.data.targetRef, opaqueRef: "s1:0" },
+      });
+      expect(host.getDisclosureState().cursor).toMatchObject({
+        x: 120,
+        y: 100,
+        kind: "click",
+      });
+
+      // Second observe returns target_not_found -> overlay must stop immediately instead of lingering.
+      const second = await host.observeWindow(19912, "2031992", { includeScreenshot: false });
+      expect(second.status).toBe("refused");
+      expect(host.getDisclosureState()).toMatchObject({
+        phase: "stopped",
+        active: false,
+        lastReason: "target_not_found",
+      });
+      expect(host.getDisclosureState().target).toBeUndefined();
+      expect(host.getDisclosureState().cursor).toBeUndefined();
+    } finally {
+      await host.dispose();
+      NodeFS.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -2252,4 +2252,67 @@ describe("CuaService", () => {
         expect(listRes.outcome.status).toBe("refused");
       }),
   );
+
+  it.effect(
+    "calls endDesktopLease on cua_desktop release once no active desktop leases remain",
+    () =>
+      Effect.gen(function* () {
+        const endLeaseReasons: Array<string | undefined> = [];
+        const baseAdapter = new NativeDesktopAdapter({
+          driver: makeFakeDesktopDriver().driver,
+          hostId: "local",
+        });
+        const adapter: DesktopCuaAdapterLike = Object.assign(
+          Object.create(Object.getPrototypeOf(baseAdapter)) as NativeDesktopAdapter,
+          baseAdapter,
+          {
+            endDesktopLease: async (reason?: string) => {
+              endLeaseReasons.push(reason);
+            },
+          },
+        );
+
+        const cua = yield* CuaService.makeCuaService({ desktopAdapter: adapter });
+
+        // Hold an active takeover lease on window 88 while releasing window 77.
+        yield* cua.desktopAction({
+          action: "observe",
+          sessionId: "sess-rel",
+          pid: 101,
+          windowId: "77",
+        });
+        yield* cua.desktopAction({
+          action: "observe",
+          sessionId: "sess-rel",
+          pid: 202,
+          windowId: "88",
+        });
+        yield* cua.desktopAction({
+          action: "takeover",
+          sessionId: "sess-rel",
+          pid: 202,
+          windowId: "88",
+        });
+
+        // Releasing window 77 keeps the disclosure state while window 88 still has an active lease.
+        yield* cua.desktopAction({
+          action: "release",
+          sessionId: "sess-rel",
+          pid: 101,
+          windowId: "77",
+          disposition: "retain",
+        });
+        expect(endLeaseReasons).toEqual([]);
+
+        // Releasing the last active desktop window clears the desktop disclosure overlay immediately.
+        yield* cua.desktopAction({
+          action: "release",
+          sessionId: "sess-rel",
+          pid: 202,
+          windowId: "88",
+          disposition: "retain",
+        });
+        expect(endLeaseReasons).toEqual(["released"]);
+      }),
+  );
 });

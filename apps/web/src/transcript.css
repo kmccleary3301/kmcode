@@ -4,7 +4,7 @@
  * timeline keep their colors and radii (Tailwind's --color-* utilities resolve through them).
  */
 .km-transcript {
-  --kmt-background: var(--app-theme-canvas, #fcfcfc);
+  --kmt-background: var(--app-theme-canvas, var(--background, #fcfcfc));
   --surface: var(--app-theme-surface, #ffffff);
   --surface-subtle: var(--app-theme-muted, #f9f9f9);
   /* Accent surfaces pair with their own foreground; hover stays neutral so text keeps contrast. */
@@ -1491,7 +1491,7 @@
 }
 
 .dark .km-transcript {
-  --kmt-background: var(--app-theme-canvas, #171717);
+  --kmt-background: var(--app-theme-canvas, var(--background, #171717));
   --surface: var(--app-theme-surface, #1d1d1d);
   --surface-subtle: var(--app-theme-muted, #212121);
   --surface-hover: color-mix(in srgb, var(--kmt-foreground) 8%, var(--surface-subtle));

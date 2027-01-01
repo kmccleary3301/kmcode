@@ -556,9 +556,17 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
         Number.isFinite(frame.width) &&
         Number.isFinite(frame.height)
       ) {
+        const space = tracked.coordinateSpace;
+        const winScale =
+          platform === "win32" &&
+          space !== undefined &&
+          Number.isFinite(space.scale) &&
+          space.scale > 1
+            ? space.scale
+            : 1;
         return {
-          x: frame.x + frame.width / 2,
-          y: frame.y + frame.height / 2,
+          x: (frame.x + frame.width / 2) / winScale,
+          y: (frame.y + frame.height / 2) / winScale,
           kind,
           timestampMs: now(),
         };
@@ -816,6 +824,23 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
     }
 
     const outcome = response.result;
+    if (
+      outcome.status === "refused" &&
+      outcome.refusalCode === "target_not_found" &&
+      disclosureTarget !== undefined &&
+      targetRef.targetId === `window:${disclosureTarget.pid}:${disclosureTarget.windowId}`
+    ) {
+      trackedTargets.delete(targetRef.targetId);
+      updateDisclosure({
+        phase: "stopped",
+        target: undefined,
+        setTarget: true,
+        cursor: undefined,
+        setCursor: true,
+        lastReason: "target_not_found",
+        setLastReason: true,
+      });
+    }
     if (
       controlGeneration !== op.startGeneration &&
       (outcome.status === "delivered" || outcome.status === "partial")
@@ -1243,7 +1268,18 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
           };
         }
       } else if (canDisclose) {
-        if (prevTarget !== undefined && isActiveControlPhase(prevPhase)) {
+        if (outcome.status === "refused" && outcome.refusalCode === "target_not_found") {
+          trackedTargets.delete(targetKey);
+          updateDisclosure({
+            phase: "stopped",
+            target: undefined,
+            setTarget: true,
+            cursor: undefined,
+            setCursor: true,
+            lastReason: "target_not_found",
+            setLastReason: true,
+          });
+        } else if (prevTarget !== undefined && isActiveControlPhase(prevPhase)) {
           updateDisclosure({
             phase: prevPhase,
             target: prevTarget,

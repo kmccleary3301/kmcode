@@ -602,3 +602,36 @@ describe("client appearance settings", () => {
     expect(encodeClientSettings(decodeClientSettings(selected))).toMatchObject(selected);
   });
 });
+
+describe("CUA trust and coexistence settings", () => {
+  it("defaults to strict trust boundaries and accepts sparse CUA patches", () => {
+    const defaults = decodeServerSettings({});
+    expect(defaults.cua).toEqual({
+      chromeApprovalMode: "interactive",
+      chromeAutoConnectEnabled: false,
+      pauseOnScreenLock: true,
+      paymentConfirmationMode: "human_final_click",
+      vaultIsolationMode: "standard",
+      codexNativeCuaCoexistence: "kmcode_primary",
+    });
+
+    const patch = decodeServerSettingsPatch({
+      cua: {
+        chromeApprovalMode: "bypass_token",
+        codexNativeCuaCoexistence: "both",
+      },
+    });
+    expect(patch.cua).toEqual({
+      chromeApprovalMode: "bypass_token",
+      codexNativeCuaCoexistence: "both",
+    });
+  });
+
+  it("rejects invalid CUA policy values", () => {
+    expect(() =>
+      decodeServerSettings({
+        cua: { chromeApprovalMode: "unapproved" },
+      }),
+    ).toThrow();
+  });
+});

@@ -1616,6 +1616,40 @@ export const ApertureSettings = Schema.Struct({
 });
 export type ApertureSettings = typeof ApertureSettings.Type;
 
+export const CuaChromeApprovalMode = Schema.Literals(["interactive", "bypass_token"]);
+export type CuaChromeApprovalMode = typeof CuaChromeApprovalMode.Type;
+
+export const CuaPaymentConfirmationMode = Schema.Literals([
+  "human_final_click",
+  "link_out_of_band",
+]);
+export type CuaPaymentConfirmationMode = typeof CuaPaymentConfirmationMode.Type;
+
+export const CuaVaultIsolationMode = Schema.Literals(["standard", "sandboxed_agent"]);
+export type CuaVaultIsolationMode = typeof CuaVaultIsolationMode.Type;
+
+export const CuaCodexCoexistenceMode = Schema.Literals(["kmcode_primary", "codex_primary", "both"]);
+export type CuaCodexCoexistenceMode = typeof CuaCodexCoexistenceMode.Type;
+
+/** Trust-boundary defaults and harness coexistence policy for KM-CUA. */
+export const CuaSettings = Schema.Struct({
+  chromeApprovalMode: CuaChromeApprovalMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed("interactive" as const)),
+  ),
+  chromeAutoConnectEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  pauseOnScreenLock: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  paymentConfirmationMode: CuaPaymentConfirmationMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed("human_final_click" as const)),
+  ),
+  vaultIsolationMode: CuaVaultIsolationMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed("standard" as const)),
+  ),
+  codexNativeCuaCoexistence: CuaCodexCoexistenceMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed("kmcode_primary" as const)),
+  ),
+});
+export type CuaSettings = typeof CuaSettings.Type;
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1866,6 +1900,7 @@ export const ServerSettings = Schema.Struct({
   ),
   observability: ObservabilitySettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   aperture: ApertureSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  cua: CuaSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Exact web addresses that may show this server's web app in a frame. Empty bans framing. */
   embedOrigins: StoredEmbedOrigins.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 
@@ -1941,6 +1976,7 @@ const SPARSE_NESTED_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   "cloudSpeechCredentials",
   "observability",
   "sourceControlWritingStyle",
+  "cua",
 ]);
 
 const LEGACY_PROJECT_OVERRIDE_KEYS = [
@@ -2547,6 +2583,16 @@ export const ServerSettingsPatch = Schema.Struct({
       defaultEntity: Schema.optionalKey(TrimmedString),
       defaultProject: Schema.optionalKey(TrimmedString),
       apiKey: Schema.optionalKey(TrimmedString),
+    }),
+  ),
+  cua: Schema.optionalKey(
+    Schema.Struct({
+      chromeApprovalMode: Schema.optionalKey(CuaChromeApprovalMode),
+      chromeAutoConnectEnabled: Schema.optionalKey(Schema.Boolean),
+      pauseOnScreenLock: Schema.optionalKey(Schema.Boolean),
+      paymentConfirmationMode: Schema.optionalKey(CuaPaymentConfirmationMode),
+      vaultIsolationMode: Schema.optionalKey(CuaVaultIsolationMode),
+      codexNativeCuaCoexistence: Schema.optionalKey(CuaCodexCoexistenceMode),
     }),
   ),
   /** Merges per host, replacing patched fields whole; redaction markers retain secrets, empty secrets remove them. A non-empty token map keeps the saved tokens of hosts it omits; an empty map clears them all. */

@@ -25,7 +25,6 @@ import {
   ClockIcon,
   CopyIcon,
   EarIcon,
-  EyeIcon,
   FileTextIcon,
   GlobeIcon,
   ListTodoIcon,
@@ -57,7 +56,7 @@ import { OmpToolPane } from "./omp-pane/OmpToolPane";
 import { CommandOutputPanel, commandOutputAtom } from "./CommandOutputPanel";
 import { GlyphSwap } from "./GlyphSwap";
 import { ompPaneModel, type OmpPaneModel } from "./omp-pane/ompPaneModel";
-import { VideoViewerIcon } from "./activityIcons";
+import { StackedPhotosIcon, VideoViewerIcon } from "./activityIcons";
 import { ComputerTraceThumbnail } from "../preview/ComputerUsePreview";
 import { ToolActivityPresenter } from "./ToolActivityPresenter";
 import type { TurnItemSource } from "./timelineRowContext";
@@ -86,7 +85,7 @@ import { fileReadNotFoundText } from "./V2ItemInspector.logic";
 
 type ActivityDetailCacheKey = "all" | "input" | "result";
 const MEDIA_STEP_ICONS: Record<ToolMediaKind, LucideIcon> = {
-  image: EyeIcon,
+  image: StackedPhotosIcon,
   video: VideoViewerIcon,
   audio: EarIcon,
 };

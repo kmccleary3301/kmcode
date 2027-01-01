@@ -403,7 +403,6 @@ function workRowSymbolName(icon: ThreadFeedActivity["icon"]): WorkContentIcon {
       return "doc.text";
     case "eye":
     case "image":
-      return "image";
     case "video":
     case "audio":
       return icon;
@@ -2654,8 +2653,8 @@ function toolGroupSummarySymbolName(kind: ToolGroupSummaryKind): WorkContentIcon
     case "unwatch-pr":
       return PullRequestGlyph.pullRequest;
     case "read":
+      return "eye";
     case "image":
-      return "image";
     case "video":
     case "audio":
       return kind;

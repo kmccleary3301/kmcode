@@ -4,8 +4,8 @@ import { createLucideIcon, type LucideIcon, type LucideProps } from "lucide-reac
 import { msg } from "gt-react";
 import { useClientSettings } from "~/hooks/useSettings";
 
-function activityIcon(id: ThinkingIconStyle | "video") {
-  return createLucideIcon(id === "video" ? "video-viewer" : `thinker-${id}`, [
+function activityIcon(id: keyof typeof ACTIVITY_ICON_PATHS, name = `thinker-${id}`) {
+  return createLucideIcon(name, [
     [
       "path",
       { d: ACTIVITY_ICON_PATHS[id], strokeWidth: String(activityIconStrokeWidth(id)), key: id },
@@ -13,7 +13,8 @@ function activityIcon(id: ThinkingIconStyle | "video") {
   ]);
 }
 
-export const VideoViewerIcon = activityIcon("video");
+export const StackedPhotosIcon = activityIcon("image", "stacked-photos");
+export const VideoViewerIcon = activityIcon("video", "video-viewer");
 
 export const THINKING_ICONS: Record<
   ThinkingIconStyle,

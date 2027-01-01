@@ -26,8 +26,9 @@ export function toolGroupSummaryIconName(
     case "unwatch-pr":
       return "pull-request";
     case "read":
-    case "image":
       return "eye";
+    case "image":
+      return "stacked-photos";
     case "video":
       return "video-viewer";
     case "audio":

@@ -26,7 +26,7 @@ import {
 import { useAssetUrlState } from "../../assets/assetUrls";
 import { cn } from "~/lib/utils";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
-import { ThinkingIcon, VideoViewerIcon } from "./activityIcons";
+import { StackedPhotosIcon, ThinkingIcon, VideoViewerIcon } from "./activityIcons";
 import { TimelineRowCtx } from "./timelineRowContext";
 import "./TimelineToolActivityIcon.css";
 
@@ -52,6 +52,7 @@ export type WorkEntryIconName =
   | "globe"
   | "hammer"
   | "message-circle"
+  | "stacked-photos"
   | "video-viewer"
   | "search"
   | "square-pen"
@@ -292,6 +293,8 @@ function WorkEntryIcon({ name, className }: { name: WorkEntryIconName; className
       return <EarIcon className={className} aria-hidden />;
     case "eye":
       return <EyeIcon className={className} aria-hidden />;
+    case "stacked-photos":
+      return <StackedPhotosIcon className={className} aria-hidden />;
     case "video-viewer":
       return <VideoViewerIcon className={className} aria-hidden />;
     case "globe":

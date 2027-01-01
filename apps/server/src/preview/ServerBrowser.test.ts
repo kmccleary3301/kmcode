@@ -4157,3 +4157,369 @@ it.effect("a popup that loaded before it was adopted reports success", () =>
     }),
   ).pipe(Effect.provide(layer)),
 );
+
+it.effect(
+  "private sensitive takeover blocks read-only calls, evaluate, and viewer frames until released",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const browser = yield* ServerBrowser.ServerBrowser;
+        const { broker, tabId } = yield* ready;
+        const page = contexts[0]!.page;
+        const mainCdp = contexts[0]!.sessions[0]!;
+        page.commit("http://localhost:5173/checkout?token=secret-url");
+        const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+        const viewerCdp = contexts[0]!.sessions[1]!;
+
+        // Open a second unlocked tab to confirm sibling status redacts the locked tab's URL.
+        const second = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { url: "http://localhost:5173/public", reuseExistingTab: false, open: false },
+        });
+        const secondTabId = PreviewTabId.make(second.tabId!);
+
+        // Drain initial viewer notifications before entering private takeover.
+        yield* viewer.input({ type: "takeControl", sensitive: true });
+        let lockedNotice = yield* Queue.take(viewer.output);
+        while (lockedNotice._tag !== "control" || lockedNotice.sensitiveLock !== true) {
+          lockedNotice = yield* Queue.take(viewer.output);
+        }
+
+        mainCdp.send.mockClear();
+        page.title.mockClear();
+
+        for (const operation of ["status", "snapshot", "waitFor", "recordingStart"] as const) {
+          const denied = yield* broker
+            .invoke<void>({
+              scope,
+              tabId,
+              operation,
+              input: operation === "waitFor" ? { text: "secret" } : {},
+            })
+            .pipe(Effect.flip);
+          expect(denied).toMatchObject({
+            _tag: "PreviewAutomationExecutionError",
+            remoteTag: "BrowserSensitiveLockError",
+          });
+        }
+
+        const evalDenied = yield* broker
+          .invoke<void>({
+            scope,
+            tabId,
+            operation: "evaluate",
+            input: { expression: "document.cookie" },
+          })
+          .pipe(Effect.flip);
+        expect(evalDenied).toMatchObject({
+          _tag: "PreviewAutomationExecutionError",
+          remoteTag: "BrowserSensitiveLockError",
+        });
+        expect(
+          mainCdp.send.mock.calls.filter(
+            ([method]) => method === "Runtime.evaluate" || method === "Page.captureScreenshot",
+          ),
+        ).toEqual([]);
+        expect(page.title).not.toHaveBeenCalled();
+
+        // Sibling tab status must not leak the locked tab's URL in the tab summary list.
+        const siblingStatus = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId: secondTabId,
+          operation: "status",
+          input: {},
+        });
+        expect(siblingStatus.tabs).toContainEqual(expect.objectContaining({ tabId, url: null }));
+
+        // Live screencast frames arriving while locked are acked and never emitted to viewers.
+        viewerCdp.send.mockClear();
+        viewerCdp.emit("Page.screencastFrame", {
+          data: makeJpeg(1280, 800),
+          sessionId: 42,
+          metadata: { deviceWidth: 1280, deviceHeight: 800 },
+        });
+        expect(viewerCdp.send).toHaveBeenCalledWith("Page.screencastFrameAck", { sessionId: 42 });
+        expect(yield* Queue.clear(viewer.output)).toEqual([]);
+
+        // Releasing private takeover lifts the lock and restores normal automation on the same tab.
+        yield* viewer.input({ type: "releaseControl" });
+        const restoredStatus = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "status",
+          input: {},
+        });
+        expect(restoredStatus.tabId).toBe(tabId);
+        expect(
+          yield* broker.invoke({
+            scope,
+            tabId,
+            operation: "evaluate",
+            input: { expression: "1 + 1" },
+          }),
+        ).toBe("evaluated");
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "secret taint blocks evaluate and recording chunks, suppresses logs, and lifts on navigation or explicit clear",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const browser = yield* ServerBrowser.ServerBrowser;
+        const { broker, tabId } = yield* ready;
+        const page = contexts[0]!.page;
+        const mainCdp = contexts[0]!.sessions[0]!;
+        page.commit("http://localhost:5173/payment");
+
+        const encodedFrames: Array<string> = [];
+        encoderPageOverride = {
+          ...makeContext().page,
+          evaluate: vi.fn(async (script: string | ((arg: unknown) => unknown), arg?: unknown) => {
+            if (typeof script === "function" && Array.isArray(arg) && typeof arg[0] === "string") {
+              encodedFrames.push(arg[0]);
+              return true;
+            }
+            if (typeof script === "function" && arg === undefined) {
+              return { mimeType: "video/webm", count: 1, bytes: 4 };
+            }
+            if (typeof script === "function" && typeof arg === "number") {
+              return Buffer.from("webm").toString("base64");
+            }
+            return undefined;
+          }),
+        } as unknown as Page;
+
+        yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+        const recordingCdp = contexts[0]!.sessions.at(-1)!;
+        const framesBeforeLock = encodedFrames.length;
+
+        yield* browser.enterSensitiveInterval!({
+          threadId: scope.thread.threadId,
+          tabId,
+          reason: "secretTaint",
+          field: "input[autocomplete='cc-number']",
+        });
+        expect(
+          Option.getOrUndefined(
+            yield* browser.sensitiveLockState!({ threadId: scope.thread.threadId, tabId }),
+          ),
+        ).toMatchObject({
+          active: true,
+          primaryReason: "secretTaint",
+          taintedFields: ["input[autocomplete='cc-number']"],
+        });
+
+        mainCdp.send.mockClear();
+        const evalBlocked = yield* broker
+          .invoke<void>({
+            scope,
+            tabId,
+            operation: "evaluate",
+            input: { expression: "document.querySelector('input').value" },
+          })
+          .pipe(Effect.flip);
+        expect(evalBlocked).toMatchObject({
+          _tag: "PreviewAutomationExecutionError",
+          remoteTag: "BrowserSensitiveLockError",
+        });
+        expect(mainCdp.send.mock.calls.filter(([method]) => method === "Runtime.evaluate")).toEqual(
+          [],
+        );
+
+        const stopBlocked = yield* broker
+          .invoke<void>({ scope, tabId, operation: "recordingStop", input: {} })
+          .pipe(Effect.flip);
+        expect(stopBlocked).toMatchObject({
+          _tag: "PreviewAutomationExecutionError",
+          remoteTag: "BrowserSensitiveLockError",
+        });
+
+        // Recording frames and page diagnostics emitted while tainted are suppressed.
+        recordingCdp.emit("Page.screencastFrame", {
+          data: "SENSITIVE_CARD_FRAME",
+          sessionId: 77,
+          metadata: { deviceWidth: 1280, deviceHeight: 800 },
+        });
+        page.emit("console", {
+          type: () => "log",
+          args: () => [{}],
+          text: () => "card=4242424242424242",
+        });
+        page.emit("response", {
+          url: () => "http://localhost:5173/api?otp=482910",
+          status: () => 200,
+          request: () => ({ method: "POST" }),
+        });
+        expect(encodedFrames.length).toBe(framesBeforeLock);
+        expect(encodedFrames).not.toContain("SENSITIVE_CARD_FRAME");
+
+        // Navigating to a new document cleanly lifts secret taint on the same tab.
+        const navigated = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "navigate",
+          input: { url: "http://localhost:5173/receipt" },
+        });
+        expect(navigated.tabId).toBe(tabId);
+        expect(navigated.url).toBe("http://localhost:5173/receipt");
+
+        const snapAfterNav = yield* broker.invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId,
+          operation: "snapshot",
+          input: {},
+        });
+        expect(JSON.stringify(snapAfterNav.consoleEntries)).not.toContain("4242424242424242");
+        expect(JSON.stringify(snapAfterNav.networkEntries)).not.toContain("482910");
+
+        // Stopping the recording after unlock succeeds with zero sensitive frames encoded.
+        yield* broker.invoke({ scope, tabId, operation: "recordingStop", input: {} });
+        expect(encodedFrames).not.toContain("SENSITIVE_CARD_FRAME");
+
+        // Re-tainting and explicitly clearing also restores evaluation without restarting the tab.
+        yield* browser.enterSensitiveInterval!({
+          threadId: scope.thread.threadId,
+          tabId,
+          reason: "secretTaint",
+          field: "input[autocomplete='one-time-code']",
+        });
+        expect(
+          yield* broker
+            .invoke<void>({ scope, tabId, operation: "evaluate", input: { expression: "2 + 2" } })
+            .pipe(Effect.flip),
+        ).toMatchObject({ remoteTag: "BrowserSensitiveLockError" });
+
+        yield* browser.clearSensitiveLock!({ threadId: scope.thread.threadId, tabId });
+        expect(
+          yield* broker.invoke({
+            scope,
+            tabId,
+            operation: "evaluate",
+            input: { expression: "2 + 2" },
+          }),
+        ).toBe("evaluated");
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "blind secret slot fill arms secretTaint before CDP Input.insertText, pauses recording, rejects slot reuse, and leaks zero secret bytes",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const browser = yield* ServerBrowser.ServerBrowser;
+        const { broker, tabId } = yield* ready;
+        const page = contexts[0]!.page;
+        const mainCdp = contexts[0]!.sessions[0]!;
+        const secret = "slot-secret-xyz-9912";
+        page.commit("http://localhost:5173/login");
+
+        const encodedFrames: Array<string> = [];
+        encoderPageOverride = {
+          ...makeContext().page,
+          evaluate: vi.fn(async (script: string | ((arg: unknown) => unknown), arg?: unknown) => {
+            if (typeof script === "function" && Array.isArray(arg) && typeof arg[0] === "string") {
+              encodedFrames.push(arg[0]);
+              return true;
+            }
+            if (typeof script === "function" && arg === undefined) {
+              return { mimeType: "video/webm", count: 1, bytes: 4 };
+            }
+            if (typeof script === "function" && typeof arg === "number") {
+              return Buffer.from("webm").toString("base64");
+            }
+            return undefined;
+          }),
+        } as unknown as Page;
+
+        yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+        const recordingCdp = contexts[0]!.sessions.at(-1)!;
+        const framesBeforeSecret = encodedFrames.length;
+
+        let lockStateDuringInsert: boolean | undefined;
+        const originalSend = mainCdp.send.getMockImplementation()!;
+        mainCdp.send.mockImplementation(async (method: string, params?: unknown) => {
+          if (method === "Input.insertText") {
+            lockStateDuringInsert = ServerBrowserPage.getSensitiveLock(
+              page as unknown as Page,
+            ).active;
+            return {};
+          }
+          return originalSend(method, params);
+        });
+
+        const slot = ServerBrowserPage.sealBlindSecret(secret);
+        const originalEvaluate = page.evaluate.getMockImplementation()!;
+        (
+          page.evaluate as unknown as {
+            mockImplementation: (fn: (script: unknown) => Promise<unknown>) => void;
+          }
+        ).mockImplementation(async (script: unknown) =>
+          typeof script === "function" ? true : originalEvaluate(),
+        );
+        const result = yield* broker.invoke({
+          scope,
+          tabId,
+          operation: "type",
+          input: {
+            [ServerBrowserPage.BLIND_SECRET_SLOT_KEY]: slot,
+          },
+        });
+
+        // Taint lock was already armed BEFORE Input.insertText was called.
+        expect(lockStateDuringInsert).toBe(true);
+        expect(result).toEqual({ ok: true, secretFilled: true, sensitiveLocked: true });
+        expect(JSON.stringify(result)).not.toContain(secret);
+        expect(
+          mainCdp.send.mock.calls.some(
+            ([method, params]) =>
+              method === "Input.insertText" &&
+              (params as { text?: string } | undefined)?.text === secret,
+          ),
+        ).toBe(true);
+
+        // Recording frames emitted after blind fill are dropped while tainted.
+        recordingCdp.emit("Page.screencastFrame", {
+          data: "SECRET_LOGIN_FRAME",
+          sessionId: 88,
+          metadata: { deviceWidth: 1280, deviceHeight: 800 },
+        });
+        expect(encodedFrames.length).toBe(framesBeforeSecret);
+        expect(encodedFrames).not.toContain("SECRET_LOGIN_FRAME");
+
+        // Reusing the same blind slot fails loudly.
+        const secondAttempt = yield* broker
+          .invoke<void>({
+            scope,
+            tabId,
+            operation: "type",
+            input: {
+              [ServerBrowserPage.BLIND_SECRET_SLOT_KEY]: slot,
+            },
+          })
+          .pipe(Effect.flip);
+        expect(secondAttempt._tag).toBe("PreviewAutomationExecutionError");
+        expect(JSON.stringify(secondAttempt)).not.toContain(secret);
+
+        // evaluate is blocked until lock is cleared or navigated.
+        const evalBlocked = yield* broker
+          .invoke<void>({
+            scope,
+            tabId,
+            operation: "evaluate",
+            input: { expression: "document.title" },
+          })
+          .pipe(Effect.flip);
+        expect(evalBlocked).toMatchObject({ remoteTag: "BrowserSensitiveLockError" });
+
+        expect(
+          Option.getOrUndefined(
+            yield* browser.sensitiveLockState!({ threadId: scope.thread.threadId, tabId }),
+          ),
+        ).toMatchObject({ active: true, primaryReason: "secretTaint" });
+      }),
+    ).pipe(Effect.provide(layer)),
+);

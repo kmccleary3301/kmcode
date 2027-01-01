@@ -1,6 +1,12 @@
 import { Schema } from "effect";
 
-import { EnvironmentId, NonBlankString, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  EnvironmentId,
+  NonBlankString,
+  SecretRef,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import {
   PREVIEW_VIEWPORT_MAX_AREA,
   PreviewRenderedViewportSize,
@@ -51,6 +57,7 @@ export const PREVIEW_AUTOMATION_SERVER_OPERATIONS = [
   "hover",
   "select",
   "drag",
+  "inspect",
 ] as const;
 export const PreviewAutomationOperation = Schema.Literals(PREVIEW_AUTOMATION_SERVER_OPERATIONS);
 export type PreviewAutomationOperation = typeof PreviewAutomationOperation.Type;
@@ -390,23 +397,43 @@ export type PreviewAutomationUploadInput = typeof PreviewAutomationUploadInput.T
 
 export const PreviewAutomationTypeInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
-  text: Schema.String,
+  text: Schema.optional(Schema.String),
+  secretRef: Schema.optional(SecretRef).annotate({
+    description:
+      "One-use secretRef from `request_secret`. Mutually exclusive with `text`; resolved server-side and injected blindly without exposing the secret.",
+  }),
   selector: Schema.optional(LegacySelector),
   locator: Schema.optional(Locator),
   clear: Schema.optional(
     Schema.Boolean.annotate({
-      description: "Clear the input first. Default false.",
+      description: "Clear the input first. Default false (true for fill).",
     }),
   ),
   timeoutMs: OptionalTimeoutMs,
 }).check(
-  Schema.makeFilter(
-    (input) =>
-      !(input.selector !== undefined && input.locator !== undefined) ||
-      "Provide at most one of selector or locator.",
-  ),
+  Schema.makeFilter((input) => {
+    if (input.selector !== undefined && input.locator !== undefined) {
+      return "Provide at most one of selector or locator.";
+    }
+    const hasText = input.text !== undefined;
+    const hasSecretRef = input.secretRef !== undefined;
+    if (hasText === hasSecretRef) {
+      return "Provide exactly one of text or secretRef.";
+    }
+    return true;
+  }),
 );
 export type PreviewAutomationTypeInput = typeof PreviewAutomationTypeInput.Type;
+
+export const PreviewAutomationFillInput = PreviewAutomationTypeInput;
+export type PreviewAutomationFillInput = typeof PreviewAutomationFillInput.Type;
+
+export const PreviewAutomationSecretFillResult = Schema.Struct({
+  ok: Schema.Literal(true),
+  secretFilled: Schema.Literal(true),
+  sensitiveLocked: Schema.Literal(true),
+});
+export type PreviewAutomationSecretFillResult = typeof PreviewAutomationSecretFillResult.Type;
 
 export const PreviewAutomationPressInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
@@ -438,6 +465,7 @@ export type PreviewAutomationScrollInput = typeof PreviewAutomationScrollInput.T
 export const PreviewAutomationActInputs = {
   click: PreviewAutomationClickInput,
   type: PreviewAutomationTypeInput,
+  fill: PreviewAutomationFillInput,
   hover: PreviewAutomationHoverInput,
   select: PreviewAutomationSelectInput,
   drag: PreviewAutomationDragInput,
@@ -452,6 +480,7 @@ export const PreviewAutomationActInput = Schema.Struct({
   action: Schema.Literals([
     "click",
     "type",
+    "fill",
     "hover",
     "select",
     "drag",
@@ -467,6 +496,7 @@ export const PreviewAutomationActInput = Schema.Struct({
   button: Schema.optional(Schema.Literals(["left", "right", "middle"])),
   clickCount: Schema.optional(Schema.Int),
   text: Schema.optional(Schema.String),
+  secretRef: Schema.optional(SecretRef),
   clear: Schema.optional(Schema.Boolean),
   values: Schema.optional(Schema.Array(Schema.String)),
   source: Schema.optional(Locator),
@@ -486,6 +516,65 @@ export const PreviewAutomationEvaluateInput = Schema.Struct({
   awaitPromise: Schema.optional(Schema.Boolean.annotate({ description: "Default true." })),
 });
 export type PreviewAutomationEvaluateInput = typeof PreviewAutomationEvaluateInput.Type;
+
+export const PreviewAutomationInspectKind = Schema.Literals([
+  "css_rules",
+  "style",
+  "layout",
+  "markdown",
+  "perf",
+]);
+export type PreviewAutomationInspectKind = typeof PreviewAutomationInspectKind.Type;
+
+export const PreviewAutomationInspectInput = Schema.Struct({
+  ...PreviewAutomationTabTargetFields,
+  kind: PreviewAutomationInspectKind,
+  locator: Schema.optional(Locator),
+  selector: Schema.optional(LegacySelector),
+  targets: Schema.optional(
+    Schema.Array(Locator).check(Schema.isMinLength(1)).check(Schema.isMaxLength(20)),
+  ),
+  preset: Schema.optional(Schema.Literals(["typography", "box", "layout", "codeblock"])),
+  properties: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
+  pseudoState: Schema.optional(
+    Schema.Array(
+      Schema.Literals(["hover", "focus", "focus-visible", "focus-within", "active", "visited"]),
+    ),
+  ),
+  includeInherited: Schema.optional(Schema.Boolean),
+  includeUserAgent: Schema.optional(Schema.Boolean),
+  includeLayout: Schema.optional(Schema.Boolean),
+  includeText: Schema.optional(Schema.Boolean),
+  onlyMainContent: Schema.optional(Schema.Boolean),
+  links: Schema.optional(Schema.Literals(["references", "inline", "none"])),
+  includeImages: Schema.optional(Schema.Boolean),
+  maxChars: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50_000 }))),
+  offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  durationMs: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 10_000 }))),
+  timeoutMs: OptionalTimeoutMs,
+}).check(
+  Schema.makeFilter((input) => {
+    if (input.selector !== undefined && input.locator !== undefined) {
+      return "Provide at most one of selector or locator.";
+    }
+    const hasSingle = input.locator !== undefined || input.selector !== undefined;
+    const hasTargets = input.targets !== undefined && input.targets.length > 0;
+    if (input.kind === "css_rules" && !hasSingle) {
+      return "css_rules requires locator or selector.";
+    }
+    if ((input.kind === "style" || input.kind === "layout") && !hasSingle && !hasTargets) {
+      return `${input.kind} requires locator, selector, or targets.`;
+    }
+    return true;
+  }),
+);
+export type PreviewAutomationInspectInput = typeof PreviewAutomationInspectInput.Type;
+
+export const PreviewAutomationInspectResult = Schema.Struct({
+  kind: PreviewAutomationInspectKind,
+  data: Schema.Unknown,
+});
+export type PreviewAutomationInspectResult = typeof PreviewAutomationInspectResult.Type;
 
 export const PreviewAutomationWaitForInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,

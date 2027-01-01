@@ -66,7 +66,12 @@ const makeDebuggee = (
     readonly capturesStall?: () => boolean;
     readonly refuse?: (method: string, sessionId: string | undefined) => boolean;
     /** Answers a command at once with this value, unless it returns undefined. */
-    readonly answer?: (method: string, sessionId: string | undefined) => unknown;
+    readonly answer?: (
+      method: string,
+      sessionId: string | undefined,
+      params?: Record<string, unknown>,
+    ) => unknown;
+    readonly targetId?: string;
   } = {},
 ) => {
   const emitter = new NodeEvents.EventEmitter();
@@ -74,38 +79,36 @@ const makeDebuggee = (
   const focusChanges: Array<() => void> = [];
   const sent: Array<unknown> = [];
   const methods: Array<string> = [];
+  const sentParams: Array<Record<string, unknown> | undefined> = [];
   const sessionIds: Array<string | undefined> = [];
   const rejects: Array<() => void> = [];
   const sendWaiters: Array<() => void> = [];
   const focusEmulation: Array<boolean> = [];
   const debuggee = Object.assign(emitter, {
-    sendCommand: (
-      method: string,
-      params?: { id?: number; enabled?: boolean },
-      sessionId?: string,
-    ) =>
+    sendCommand: (method: string, params?: Record<string, unknown>, sessionId?: string) =>
       new Promise((resolve, reject) => {
         if (options.refuse?.(method, sessionId)) {
           reject(new Error("Refused"));
           return;
         }
-        if (method === "Target.getTargetInfo") {
-          resolve({ targetInfo: { targetId: "GUEST" } });
+        if (method === "Target.getTargetInfo" && sessionId === undefined) {
+          resolve({ targetInfo: { targetId: options.targetId ?? "GUEST" } });
           return;
         }
         if (method === "Emulation.setFocusEmulationEnabled") {
-          focusEmulation.push(params?.enabled === true);
+          focusEmulation.push(params?.["enabled"] === true);
           if (options.deferFocus) focusChanges.push(() => resolve({}));
           else resolve({});
           return;
         }
-        const answer = options.answer?.(method, sessionId);
+        const answer = options.answer?.(method, sessionId, params);
         if (answer !== undefined) {
           resolve(answer);
           return;
         }
-        sent.push(params?.id);
+        sent.push(params?.["id"]);
         methods.push(method);
+        sentParams.push(params);
         sessionIds.push(sessionId);
         rejects.push(() => reject(new Error("Refused")));
         pending.push(() => resolve({ method }));
@@ -136,7 +139,8 @@ const makeDebuggee = (
       webContents: webContents as unknown as Electron.WebContents,
       debugger: debuggee as unknown as Electron.Debugger,
     },
-    emit: (method: string, params: unknown) => emitter.emit("message", {}, method, params, ""),
+    emit: (method: string, params: unknown, sessionId = "") =>
+      emitter.emit("message", {}, method, params, sessionId),
     navigate: () => webContents.emit("did-navigate"),
     reloads: () => reloads,
     /** The page's unsaved-changes guard blocks an unload, as Electron reports it; true if let through. */
@@ -162,6 +166,8 @@ const makeDebuggee = (
     sent,
     /** Methods of the same commands, in order. */
     methods,
+    /** Params of the same commands, in order. */
+    sentParams,
     /** Sessions of the same commands, in order; undefined for the page. */
     sessionIds,
     /** Refuses the pending command the debugger received with this id. */
@@ -552,10 +558,18 @@ describe("DesktopBrowserHost", () => {
       const host = yield* makeDrawnHost;
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
-      yield* watchReplies(host);
+      const replies = yield* watchReplies(host);
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({ id: 0, method: "Target.setAutoAttach", params: {} }),
+        }),
+      );
+      expect(yield* Queue.take(replies)).toBe(0);
       debuggee.emit("Target.attachedToTarget", {
         sessionId: "FRAME-SESSION",
-        targetInfo: { targetId: "FRAME", type: "iframe" },
+        targetInfo: { targetId: "FRAME", type: "iframe", parentId: "GUEST" },
       });
 
       // No agent turn is running: Playwright sets up each new frame on its own.
@@ -588,15 +602,29 @@ describe("DesktopBrowserHost", () => {
       const host = yield* makeDrawnHost;
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
-      yield* watchReplies(host);
-      const send = (id: number, method: string, sessionId: string) =>
+      const replies = yield* watchReplies(host);
+      const send = (
+        id: number,
+        method: string,
+        sessionId: string,
+        params: Record<string, unknown> = { id },
+      ) =>
         host.handleCommandLine(
           encodeJson({
             type: "cdp",
             ...key,
-            message: encodeJson({ id, method, params: { id }, sessionId }),
+            message: encodeJson({ id, method, params, sessionId }),
           }),
         );
+
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({ id: 0, method: "Target.setAutoAttach", params: {} }),
+        }),
+      );
+      expect(yield* Queue.take(replies)).toBe(0);
 
       // What Playwright sends, outside any turn, for a worker the page starts...
       debuggee.emit("Target.attachedToTarget", {
@@ -607,11 +635,25 @@ describe("DesktopBrowserHost", () => {
       yield* send(2, "Network.enable", "WORKER-SESSION");
       yield* send(3, "Runtime.runIfWaitingForDebugger", "WORKER-SESSION");
       yield* send(4, "Target.setAutoAttach", "WORKER-SESSION");
-      // ...and for a target it does not drive, such as a service worker.
-      yield* send(5, "Runtime.runIfWaitingForDebugger", "SERVICE-WORKER-SESSION");
-      yield* send(6, "Target.detachFromTarget", "t3-preview-page");
+      // ...and for a disallowed target, such as a service worker, which CdpRelay auto-resumes and detaches.
+      debuggee.emit("Target.attachedToTarget", {
+        sessionId: "SERVICE-WORKER-SESSION",
+        targetInfo: { targetId: "SERVICE-WORKER", type: "service_worker" },
+        waitingForDebugger: true,
+      });
+      yield* send(6, "Target.detachFromTarget", "t3-preview-page", {
+        sessionId: "WORKER-SESSION",
+      });
       yield* settle;
-      expect(debuggee.sent).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(debuggee.methods).toEqual([
+        "Runtime.enable",
+        "Network.enable",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.setAutoAttach",
+        "Runtime.runIfWaitingForDebugger",
+        "Target.detachFromTarget",
+        "Target.detachFromTarget",
+      ]);
 
       yield* TestClock.adjust("1 hour");
       expect(debuggee.focusEmulation).toEqual([]);
@@ -786,9 +828,17 @@ describe("DesktopBrowserHost", () => {
         Effect.forkScoped,
       );
       yield* Effect.yieldNow;
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({ id: 0, method: "Target.setAutoAttach", params: {} }),
+        }),
+      );
+      yield* settle;
       debuggee.emit("Target.attachedToTarget", {
         sessionId: "FRAME-SESSION",
-        targetInfo: { targetId: "FRAME", type: "iframe" },
+        targetInfo: { targetId: "FRAME", type: "iframe", parentId: "GUEST" },
       });
 
       yield* command(host, 1, "Input.insertText");
@@ -1137,6 +1187,348 @@ describe("DesktopBrowserHost", () => {
         expect(debuggee.blockUnload()).toBe(false);
         expect(dialogEvents.slice(4)).toEqual(["Opening", "Closed"]);
         expect(debuggee.methods).not.toContain("Page.handleJavaScriptDialog");
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "keeps auto-attached frame routing intact when a manual OOPIF session attaches and detaches",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const debuggee = makeDebuggee({
+          answer: (method, sessionId, params) => {
+            if (method === "Target.attachToTarget") {
+              debuggee.emit("Target.attachedToTarget", {
+                sessionId: "MANUAL-FRAME",
+                targetInfo: { targetId: params?.["targetId"], type: "iframe", parentId: "GUEST" },
+                waitingForDebugger: false,
+              });
+              return { sessionId: "MANUAL-FRAME" };
+            }
+            if (method === "Target.detachFromTarget") {
+              debuggee.emit("Target.detachedFromTarget", { sessionId: params?.["sessionId"] });
+              return {};
+            }
+            if (method === "Runtime.evaluate") {
+              return sessionId === undefined
+                ? { result: { type: "object", objectId: "FOCUSED-IFRAME" } }
+                : { result: { type: "object", subtype: "null", value: null } };
+            }
+            if (method === "DOM.describeNode") return { node: { frameId: "FRAME" } };
+            if (method === "Runtime.releaseObject") return {};
+            return undefined;
+          },
+        });
+        host.attach(key, debuggee.tab);
+        const errors: Array<string> = [];
+        const replies = yield* Queue.unbounded<Record<string, unknown>>();
+        yield* host.events.pipe(
+          Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
+          Stream.runForEach((event) => {
+            if (event.type !== "cdp") return Effect.void;
+            const parsed = JSON.parse(event.message) as Record<string, unknown>;
+            const { error } = decodeCdpError(event.message);
+            if (error) errors.push(error.message);
+            if (typeof parsed["id"] === "number") return Queue.offer(replies, parsed);
+            return Effect.void;
+          }),
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+
+        const raw = (message: Record<string, unknown>) =>
+          host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
+        yield* raw({ id: 1, method: "Target.setAutoAttach", params: {} });
+        expect((yield* Queue.take(replies))["id"]).toBe(1);
+        yield* raw({ id: 2, method: "Target.attachToBrowserTarget" });
+        const browserReply = yield* Queue.take(replies);
+        expect(browserReply["id"]).toBe(2);
+        const browserSession = (browserReply["result"] as { sessionId: string }).sessionId;
+
+        debuggee.emit("Target.attachedToTarget", {
+          sessionId: "AUTO-FRAME",
+          targetInfo: { targetId: "FRAME", type: "iframe", parentId: "GUEST" },
+        });
+        yield* raw({
+          id: 3,
+          method: "Target.attachToTarget",
+          params: { targetId: "FRAME", flatten: true },
+          sessionId: browserSession,
+        });
+        expect(yield* Queue.take(replies)).toEqual({
+          id: 3,
+          result: { sessionId: "MANUAL-FRAME" },
+          sessionId: browserSession,
+        });
+
+        // A command on MANUAL-FRAME holds focus, and detaching MANUAL-FRAME preserves AUTO-FRAME routing.
+        yield* raw({
+          id: 4,
+          method: "Page.createIsolatedWorld",
+          params: { id: 4, frameId: "FRAME" },
+          sessionId: "MANUAL-FRAME",
+        });
+        yield* settle;
+        expect(debuggee.focusEmulation).toEqual([true]);
+        expect(debuggee.sessionIds).toContain("MANUAL-FRAME");
+        debuggee.release();
+        expect((yield* Queue.take(replies))["id"]).toBe(4);
+
+        yield* raw({
+          id: 5,
+          method: "Target.detachFromTarget",
+          params: { sessionId: "MANUAL-FRAME" },
+          sessionId: browserSession,
+        });
+        expect((yield* Queue.take(replies))["id"]).toBe(5);
+
+        // Hidden-guest input still routes to AUTO-FRAME after MANUAL-FRAME detached.
+        yield* command(host, 6, "Input.insertText");
+        yield* settle;
+        debuggee.release();
+        expect((yield* Queue.take(replies))["id"]).toBe(6);
+
+        expect(errors).toEqual([]);
+        expect(debuggee.sessionIds[debuggee.methods.indexOf("Input.insertText")]).toBe(
+          "AUTO-FRAME",
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "detaches manual OOPIF sessions and disables Target.setAutoAttach on release so reconnects replay OOPIFs",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const targetCalls: Array<{
+          readonly method: string;
+          readonly params: Record<string, unknown> | undefined;
+          readonly sessionId: string | undefined;
+        }> = [];
+        const debuggee = makeDebuggee({
+          answer: (method, sessionId, params) => {
+            if (method.startsWith("Target.")) {
+              targetCalls.push({ method, params, sessionId });
+              if (method === "Target.attachToTarget") {
+                debuggee.emit("Target.attachedToTarget", {
+                  sessionId: "MANUAL-FRAME",
+                  targetInfo: { targetId: params?.["targetId"], type: "iframe", parentId: "GUEST" },
+                  waitingForDebugger: false,
+                });
+                return { sessionId: "MANUAL-FRAME" };
+              }
+              return {};
+            }
+            return undefined;
+          },
+        });
+        host.attach(key, debuggee.tab);
+        const replies = yield* Queue.unbounded<Record<string, unknown>>();
+        yield* host.events.pipe(
+          Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
+          Stream.runForEach((event) => {
+            if (event.type !== "cdp") return Effect.void;
+            const parsed = JSON.parse(event.message) as Record<string, unknown>;
+            if (typeof parsed["id"] === "number") return Queue.offer(replies, parsed);
+            return Effect.void;
+          }),
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+
+        const raw = (message: Record<string, unknown>) =>
+          host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
+        yield* raw({ id: 1, method: "Target.setAutoAttach", params: {} });
+        expect((yield* Queue.take(replies))["id"]).toBe(1);
+        yield* raw({ id: 2, method: "Target.attachToBrowserTarget" });
+        const browserReply1 = yield* Queue.take(replies);
+        expect(browserReply1["id"]).toBe(2);
+        const browserSession = (browserReply1["result"] as { sessionId: string }).sessionId;
+        yield* raw({
+          id: 3,
+          method: "Target.setAutoAttach",
+          params: { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
+          sessionId: "t3-preview-page",
+        });
+        expect((yield* Queue.take(replies))["id"]).toBe(3);
+
+        debuggee.emit("Target.attachedToTarget", {
+          sessionId: "AUTO-FRAME",
+          targetInfo: { targetId: "FRAME", type: "iframe", parentId: "GUEST" },
+        });
+        yield* raw({
+          id: 4,
+          method: "Target.attachToTarget",
+          params: { targetId: "FRAME", flatten: true },
+          sessionId: browserSession,
+        });
+        expect((yield* Queue.take(replies))["id"]).toBe(4);
+        targetCalls.length = 0;
+
+        // Release must dispose the relay: detach manual sessions and disable autoAttach.
+        yield* host.handleCommandLine(encodeJson({ type: "release", ...key }));
+        yield* settle;
+        expect(targetCalls).toEqual([
+          {
+            method: "Target.detachFromTarget",
+            params: { sessionId: "MANUAL-FRAME" },
+            sessionId: undefined,
+          },
+          {
+            method: "Target.setAutoAttach",
+            params: { autoAttach: false, waitForDebuggerOnStart: false, flatten: true },
+            sessionId: undefined,
+          },
+        ]);
+
+        // A fresh reconnecting relay resets autoAttach once, re-enables with filter, and accepts FRAME again.
+        targetCalls.length = 0;
+        yield* raw({ id: 10, method: "Target.setAutoAttach", params: {} });
+        expect((yield* Queue.take(replies))["id"]).toBe(10);
+        yield* raw({ id: 11, method: "Target.attachToBrowserTarget" });
+        const browserReply2 = yield* Queue.take(replies);
+        expect(browserReply2["id"]).toBe(11);
+        const browserSession2 = (browserReply2["result"] as { sessionId: string }).sessionId;
+        yield* raw({
+          id: 12,
+          method: "Target.setAutoAttach",
+          params: { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
+          sessionId: "t3-preview-page",
+        });
+        expect((yield* Queue.take(replies))["id"]).toBe(12);
+        expect(targetCalls.map((call) => [call.method, call.params?.["autoAttach"]])).toEqual([
+          ["Target.setAutoAttach", false],
+          ["Target.setAutoAttach", true],
+        ]);
+
+        debuggee.emit("Target.attachedToTarget", {
+          sessionId: "AUTO-FRAME-2",
+          targetInfo: { targetId: "FRAME", type: "iframe", parentId: "GUEST" },
+        });
+        yield* raw({
+          id: 13,
+          method: "Target.attachToTarget",
+          params: { targetId: "FRAME", flatten: true },
+          sessionId: browserSession2,
+        });
+        expect(yield* Queue.take(replies)).toEqual({
+          id: 13,
+          result: { sessionId: "MANUAL-FRAME" },
+          sessionId: browserSession2,
+        });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "rejects sibling tab, sibling OOPIF, and host window targets across preview relays",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const tab2Key = { threadId: "thread-1", tabId: "tab-2" };
+        const tab1 = makeDebuggee({
+          targetId: "GUEST-1",
+          answer: (method, _sessionId, params) =>
+            method === "Target.attachToTarget"
+              ? { sessionId: `MANUAL-${String(params?.["targetId"])}` }
+              : undefined,
+        });
+        const tab2 = makeDebuggee({ targetId: "GUEST-2" });
+        host.attach(key, tab1.tab);
+        host.attach(tab2Key, tab2.tab);
+
+        const replies = yield* Queue.unbounded<Record<string, unknown>>();
+        yield* host.events.pipe(
+          Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
+          Stream.runForEach((event) => {
+            if (event.type !== "cdp" || event.tabId !== key.tabId) return Effect.void;
+            const parsed = JSON.parse(event.message) as Record<string, unknown>;
+            if (typeof parsed["id"] === "number") return Queue.offer(replies, parsed);
+            return Effect.void;
+          }),
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+
+        const sendTo = (
+          tabKey: DesktopBrowserHost.DesktopBrowserTabKey,
+          message: Record<string, unknown>,
+        ) =>
+          host.handleCommandLine(
+            encodeJson({ type: "cdp", ...tabKey, message: encodeJson(message) }),
+          );
+
+        yield* sendTo(key, { id: 1, method: "Target.setAutoAttach", params: {} });
+        expect((yield* Queue.take(replies))["id"]).toBe(1);
+        yield* sendTo(key, { id: 2, method: "Target.attachToBrowserTarget" });
+        const browserReply = yield* Queue.take(replies);
+        expect(browserReply["id"]).toBe(2);
+        const browserSession = (browserReply["result"] as { sessionId: string }).sessionId;
+        yield* sendTo(tab2Key, { id: 100, method: "Target.setAutoAttach", params: {} });
+        yield* settle;
+
+        tab1.emit("Target.attachedToTarget", {
+          sessionId: "AUTO-1",
+          targetInfo: { targetId: "FRAME-1", type: "iframe", parentId: "GUEST-1" },
+        });
+        tab2.emit("Target.attachedToTarget", {
+          sessionId: "AUTO-2",
+          targetInfo: { targetId: "FRAME-2", type: "iframe", parentId: "GUEST-2" },
+        });
+
+        // Tab 1 can attach its own OOPIF, but cannot attach Tab 2, Tab 2's OOPIF, or the host window.
+        yield* sendTo(key, {
+          id: 3,
+          method: "Target.attachToTarget",
+          params: { targetId: "FRAME-1", flatten: true },
+          sessionId: browserSession,
+        });
+        yield* sendTo(key, {
+          id: 4,
+          method: "Target.attachToTarget",
+          params: { targetId: "GUEST-2", flatten: true },
+          sessionId: browserSession,
+        });
+        yield* sendTo(key, {
+          id: 5,
+          method: "Target.attachToTarget",
+          params: { targetId: "FRAME-2", flatten: true },
+          sessionId: browserSession,
+        });
+        yield* sendTo(key, {
+          id: 6,
+          method: "Target.attachToTarget",
+          params: { targetId: "HOST-WINDOW", flatten: true },
+          sessionId: browserSession,
+        });
+        // Nor can it escape through pageCommand Target.attachToTarget or Target.getTargets.
+        yield* sendTo(key, {
+          id: 7,
+          method: "Target.attachToTarget",
+          params: { targetId: "HOST-WINDOW", flatten: true },
+          sessionId: "t3-preview-page",
+        });
+        yield* sendTo(key, {
+          id: 8,
+          method: "Target.getTargets",
+          params: {},
+          sessionId: "t3-preview-page",
+        });
+
+        const byId = new Map<number, Record<string, unknown>>();
+        for (let count = 0; count < 6; count++) {
+          const reply = yield* Queue.take(replies);
+          byId.set(reply["id"] as number, reply);
+        }
+        expect(byId.get(3)).toEqual({
+          id: 3,
+          result: { sessionId: "MANUAL-FRAME-1" },
+          sessionId: browserSession,
+        });
+        for (const expectedId of [4, 5, 6, 7, 8]) {
+          expect(byId.get(expectedId)).toHaveProperty("error");
+        }
+        expect(tab1.methods).toEqual([]);
+        expect(tab2.methods).toEqual([]);
       }).pipe(Effect.scoped),
   );
 });

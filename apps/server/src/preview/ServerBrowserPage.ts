@@ -8,9 +8,12 @@ import {
   type PreviewAutomationDragInput,
   type PreviewAutomationEvaluateInput,
   type PreviewAutomationHoverInput,
+  type PreviewAutomationInspectInput,
+  type PreviewAutomationInspectResult,
   type PreviewAutomationNetworkEntry,
   type PreviewAutomationPressInput,
   type PreviewAutomationScrollInput,
+  type PreviewAutomationSecretFillResult,
   type PreviewAutomationSelectInput,
   type PreviewAutomationSelectResult,
   type PreviewAutomationSnapshot,
@@ -20,16 +23,31 @@ import {
   type PreviewAutomationUploadInput,
   type PreviewAutomationWaitForInput,
 } from "@t3tools/contracts";
+import {
+  collectLongTasks,
+  extractMarkdown,
+  inspectCssRules,
+  snapshotLayout,
+  snapshotStyle,
+  type TargetInput,
+} from "@kmcode/cua-browser-tools";
 import { constVoid } from "effect/Function";
 import * as Schema from "effect/Schema";
 import type { CDPSession, ConsoleMessage, Frame, Locator, Page } from "playwright-core";
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
-import { BrowserControlInterrupted } from "./SessionControl.ts";
+import {
+  BrowserControlInterrupted,
+  isBrowserSensitiveLockError,
+  SessionControl,
+  type SensitiveLockReason,
+  type SensitiveLockSnapshot,
+} from "./SessionControl.ts";
 
 const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
 
 const MAX_EVALUATION_BYTES = 64_000;
+const MAX_INSPECT_BYTES = 128_000;
 const MAX_VISIBLE_TEXT_LENGTH = 20_000;
 const MAX_SCREENSHOT_WIDTH = 1280;
 // Two attempts must fit in a snapshot's 10-second deadline.
@@ -55,6 +73,16 @@ export const toOperationError = (
   cause: unknown,
   timeoutMs?: number,
 ): ServerBrowserOperationError => {
+  if (isBrowserSensitiveLockError(cause))
+    return new ServerBrowserOperationError({
+      tag: "BrowserSensitiveLockError",
+      message: cause.message,
+      detail: {
+        reason: cause.reason,
+        sensitiveLock: true,
+        ...(cause.operation === undefined ? {} : { operation: cause.operation }),
+      },
+    });
   if (isBrowserControlInterrupted(cause))
     return new ServerBrowserOperationError({
       tag: "PreviewAutomationControlInterruptedError",
@@ -105,6 +133,163 @@ const TARGET_COUNT_MS = 250;
 const MAX_TARGET_CHARS = 200;
 
 const pageRefs = new WeakMap<Page, { generation: string; refs: Map<string, string> }>();
+const pageControls = new WeakMap<Page, SessionControl>();
+const cdpControls = new WeakMap<CDPSession, SessionControl>();
+const pageNavTracked = new WeakSet<Page>();
+const pageLastUrl = new WeakMap<Page, string>();
+/** Secrets blindly injected into the current document, scrubbed from snapshots even if lock is later cleared. */
+const pageTaintedSecrets = new WeakMap<Page, Set<string>>();
+
+const rememberTaintedSecret = (page: Page, secret: string) => {
+  if (secret.trim().length === 0) return;
+  let values = pageTaintedSecrets.get(page);
+  if (!values) {
+    values = new Set<string>();
+    pageTaintedSecrets.set(page, values);
+  }
+  values.add(secret);
+  const normalized = secret
+    .replace(/[\u200b\u00ad]/g, "")
+    .trim()
+    .replace(/\s+/g, " ");
+  if (normalized.length > 0) values.add(normalized);
+  const digits = secret.replace(/[\s-]+/g, "");
+  if (digits !== secret && /^\d{12,19}$/.test(digits)) values.add(digits);
+};
+
+const clearTaintedSecrets = (page: Page) => {
+  pageTaintedSecrets.get(page)?.clear();
+  pageTaintedSecrets.delete(page);
+};
+
+/**
+ * One-shot in-memory slot for blind secret handoff from MCP handlers to ServerBrowser.
+ * Plaintext secrets never enter PreviewAutomationRequest, broker logs, spans, or remote hosts.
+ */
+const blindSecretSlots = new Map<string, string>();
+export const BLIND_SECRET_SLOT_KEY = "__blindSecretSlot" as const;
+
+export const sealBlindSecret = (secret: string): string => {
+  const token = NodeCrypto.randomUUID();
+  blindSecretSlots.set(token, secret);
+  return token;
+};
+
+export const takeBlindSecret = (token: string): string | undefined => {
+  const secret = blindSecretSlots.get(token);
+  if (secret !== undefined) blindSecretSlots.delete(token);
+  return secret;
+};
+
+export const discardBlindSecret = (token: string): void => {
+  blindSecretSlots.delete(token);
+};
+
+const UNLOCKED_SENSITIVE_STATE: SensitiveLockSnapshot = {
+  active: false,
+  reasons: [],
+  primaryReason: null,
+  documentEpoch: 0,
+  taintedFields: [],
+};
+
+const stripHash = (url: string) => {
+  const hashIndex = url.indexOf("#");
+  return hashIndex === -1 ? url : url.slice(0, hashIndex);
+};
+
+export const isHashOnlyNavigation = (previousUrl: string | undefined, nextUrl: string): boolean => {
+  if (previousUrl === undefined || previousUrl === nextUrl) return false;
+  return stripHash(previousUrl) === stripHash(nextUrl);
+};
+
+const ensurePageNavigationTracking = (page: Page) => {
+  if (pageNavTracked.has(page)) return;
+  pageNavTracked.add(page);
+  if (typeof page.url === "function") pageLastUrl.set(page, page.url());
+  if (typeof page.on !== "function") return;
+  page.on("framenavigated", (frame) => {
+    if (typeof page.mainFrame !== "function" || frame !== page.mainFrame()) return;
+    const nextUrl =
+      typeof frame.url === "function"
+        ? frame.url()
+        : typeof page.url === "function"
+          ? page.url()
+          : "";
+    const previousUrl = pageLastUrl.get(page);
+    pageLastUrl.set(page, nextUrl);
+    if (!isHashOnlyNavigation(previousUrl, nextUrl)) {
+      clearTaintedSecrets(page);
+      pageControls.get(page)?.onDocumentNavigated();
+    }
+  });
+  page.on("close", () => clearTaintedSecrets(page));
+};
+
+export const bindSensitiveSession = (cdp: CDPSession, control: SessionControl) => {
+  cdpControls.set(cdp, control);
+};
+
+export const bindSensitiveControl = (page: Page, control: SessionControl, cdp?: CDPSession) => {
+  pageControls.set(page, control);
+  if (cdp !== undefined) cdpControls.set(cdp, control);
+  ensurePageNavigationTracking(page);
+};
+
+const ensurePageControl = (page: Page, cdp?: CDPSession) => {
+  let control = pageControls.get(page);
+  if (!control) {
+    control = new SessionControl(null, () => invalidateRefs(page));
+    bindSensitiveControl(page, control, cdp);
+  } else if (cdp !== undefined) {
+    bindSensitiveSession(cdp, control);
+  }
+  return control;
+};
+
+const controlForTarget = (target: Page | CDPSession): SessionControl | undefined =>
+  pageControls.get(target as Page) ?? cdpControls.get(target as CDPSession);
+
+export const getSensitiveLock = (target: Page | CDPSession): SensitiveLockSnapshot =>
+  controlForTarget(target)?.sensitiveLock ?? UNLOCKED_SENSITIVE_STATE;
+
+export const enterSensitiveInterval = (
+  page: Page,
+  options: {
+    readonly reason: SensitiveLockReason;
+    readonly cdp?: CDPSession;
+    readonly field?: string;
+  },
+) => {
+  const control = ensurePageControl(page, options.cdp);
+  if (typeof page.url === "function") pageLastUrl.set(page, page.url());
+  control.enterSensitiveInterval(
+    options.reason,
+    options.field === undefined ? undefined : { field: options.field },
+  );
+};
+
+export const markSecretTaint = (
+  page: Page,
+  options?: { readonly cdp?: CDPSession; readonly field?: string },
+) =>
+  enterSensitiveInterval(page, {
+    reason: "secretTaint",
+    ...(options?.cdp === undefined ? {} : { cdp: options.cdp }),
+    ...(options?.field === undefined ? {} : { field: options.field }),
+  });
+
+export const clearSensitiveLock = (page: Page, reason?: SensitiveLockReason) => {
+  pageControls.get(page)?.clearSensitiveLock(reason);
+};
+
+export const assertEgressAllowed = (target: Page | CDPSession, operation?: string) => {
+  controlForTarget(target)?.assertEgressAllowed(operation);
+};
+
+const isSensitiveLockedTarget = (target: Page | CDPSession) =>
+  controlForTarget(target)?.isSensitiveLocked === true;
+
 // A compact runtime namespace prevents old refs from aliasing after a server restart.
 const refNamespace = NodeCrypto.randomUUID().slice(0, 8);
 let snapshotSequence = 0;
@@ -255,19 +440,61 @@ const withoutTreeDataPayloads = (tree: string) =>
 const SNAPSHOT_TIMEOUT_MS = 10_000;
 const FRAME_ANSWER_MS = 1_000;
 
-// Include password and CSS-masked text in open shadow roots, normalized like accessible text.
+// Include password, payment card, OTP, and CSS-masked fields in open shadow roots, normalized like accessible text.
 const DOTTED_SCRIPT = `(() => {
   const values = [];
+  const NON_TEXT_INPUTS = new Set([
+    "button",
+    "checkbox",
+    "color",
+    "file",
+    "hidden",
+    "image",
+    "radio",
+    "range",
+    "reset",
+    "submit",
+  ]);
+  const SENSITIVE_AUTOCOMPLETE = new Set([
+    "current-password",
+    "new-password",
+    "cc-number",
+    "cc-csc",
+    "cc-exp",
+    "cc-exp-month",
+    "cc-exp-year",
+    "one-time-code",
+  ]);
+  const SENSITIVE_FIELD_PATTERN =
+    /(?:^|[^a-z0-9])(?:cc[-_\\s]?(?:number|num|csc|cvc2?|cvv2?|exp(?:iry|iration)?)|card[-_\\s]?(?:number|num|code|csc|cvc2?|cvv2?|exp(?:iry|iration)?)|credit[-_\\s]?card|security[-_\\s]?code|exp(?:iry|iration)?[-_\\s]?date|cvc2?|cvv2?|csc|one[-_\\s]?time[-_\\s]?(?:code|pass(?:word|code)?)|otp|totp|2fa|mfa[-_\\s]?code|passcode|verification[-_\\s]?code|auth(?:entication)?[-_\\s]?code)(?:$|[^a-z0-9])/i;
+  const isSensitiveControl = (element, field) => {
+    if (element.type === "password") return true;
+    const dots = getComputedStyle(element).getPropertyValue("-webkit-text-security");
+    if (dots !== "none" && dots !== "") return true;
+    const auto = (element.getAttribute?.("autocomplete") ?? "").toLowerCase().trim().split(/\\s+/);
+    if (auto.some((token) => SENSITIVE_AUTOCOMPLETE.has(token))) return true;
+    if (!field || NON_TEXT_INPUTS.has((element.type ?? "text").toLowerCase())) return false;
+    const meta = ["name", "id", "aria-label", "placeholder", "data-testid", "data-autocomplete"]
+      .map((attr) => element.getAttribute?.(attr) ?? "")
+      .join(" ")
+      .replace(/([a-z])([A-Z])/g, "$1 $2");
+    return SENSITIVE_FIELD_PATTERN.test(meta);
+  };
+  const pushValue = (value) => {
+    if (!value || !value.trim()) return;
+    values.push(value, value.replace(/[\\u200b\\u00ad]/g, "").trim().replace(/\\s+/g, " "));
+    const digits = value.replace(/[\\s-]+/g, "");
+    if (digits !== value && /^\\d{12,19}$/.test(digits)) values.push(digits);
+  };
   const visit = (root) => {
     for (const element of root.querySelectorAll("*")) {
       if (element.shadowRoot) visit(element.shadowRoot);
       const field = element.localName === "input" || element.localName === "textarea";
       if (!field && !element.isContentEditable) continue;
-      const dots = getComputedStyle(element).getPropertyValue("-webkit-text-security");
-      if (element.type !== "password" && (dots === "none" || dots === "")) continue;
+      if (!isSensitiveControl(element, field)) continue;
       // Raw as page text shows it, and normalized as the tree does.
       for (const value of field ? [element.value, element.defaultValue] : [element.textContent ?? ""])
-        values.push(value, value.replace(/[\\u200b\\u00ad]/g, "").trim().replace(/\\s+/g, " "));
+        pushValue(value);
     }
   };
   visit(document);
@@ -310,10 +537,88 @@ const frameUnanswered = () =>
 
 const isTimeout = (cause: unknown) => cause instanceof Error && cause.name === "TimeoutError";
 
-const VALUE_TOO_LONG = "A password field holds a value too long to hide, so no snapshot was taken.";
+const VALUE_TOO_LONG =
+  "A sensitive field holds a value too long to hide, so no snapshot was taken.";
 
-/** Reuse one CDP session per out-of-process frame across snapshots. */
+const SAME_PROCESS_FRAME = "does not have a separate CDP session";
+
+/** Reuse one CDP session per out-of-process frame across snapshots and isolated secret fills. */
 const frameSessions = new WeakMap<Frame, Promise<CDPSession>>();
+
+const getOrOpenFrameSession = (page: Page, frame: Frame): Promise<CDPSession> => {
+  const existing = frameSessions.get(frame);
+  if (existing) return existing;
+  const session = page
+    .context()
+    .newCDPSession(frame)
+    .then(
+      (resolved) => {
+        if (typeof resolved.once === "function") {
+          resolved.once("close", () => {
+            if (frameSessions.get(frame) === session) frameSessions.delete(frame);
+          });
+        }
+        return resolved;
+      },
+      (cause) => {
+        if (frameSessions.get(frame) === session) frameSessions.delete(frame);
+        throw cause;
+      },
+    );
+  frameSessions.set(frame, session);
+  return session;
+};
+
+export interface IsolatedFrameSession {
+  readonly session: CDPSession;
+  readonly frameId: string;
+}
+
+/**
+ * Resolve the owning CDP session and CDP frameId for any frame (main frame, same-process subframe,
+ * or cross-origin OOPIF). Fails closed rather than falling back to page-world evaluation.
+ */
+export const isolatedFrameSession = async (
+  page: Page,
+  cdp: CDPSession,
+  frame: Frame,
+): Promise<IsolatedFrameSession> => {
+  let ownerFrame: Frame = page.mainFrame();
+  let session: CDPSession = cdp;
+  let current: Frame | null = frame;
+  while (current && current !== page.mainFrame()) {
+    try {
+      session = await getOrOpenFrameSession(page, current);
+      ownerFrame = current;
+      break;
+    } catch (cause) {
+      if (String(cause).includes(SAME_PROCESS_FRAME)) {
+        current = current.parentFrame();
+        continue;
+      }
+      throw pageChanged();
+    }
+  }
+  const { frameTree } = await session.send("Page.getFrameTree");
+  if (frame === ownerFrame) {
+    return { session, frameId: frameTree.frame.id };
+  }
+  type FrameTreeNode = typeof frameTree;
+  const allNodes = (node: FrameTreeNode): Array<FrameTreeNode> => [
+    node,
+    ...(node.childFrames ?? []).flatMap(allNodes),
+  ];
+  const targetUrl = frame.url();
+  const targetName = frame.name();
+  const candidates = allNodes(frameTree).filter(
+    (node) => node !== frameTree && node.frame.url === targetUrl,
+  );
+  const matched =
+    candidates.length === 1
+      ? candidates[0]
+      : (candidates.find((node) => (node.frame.name ?? "") === targetName) ?? candidates[0]);
+  return { session, frameId: matched?.frame.id ?? frameTree.frame.id };
+};
 
 /** Returns undefined on failure or frame timeout. */
 const answered = <A>(promise: Promise<A>) => {
@@ -324,31 +629,29 @@ const answered = <A>(promise: Promise<A>) => {
   return Promise.race([promise.catch(() => undefined), late]).finally(() => clearTimeout(timer));
 };
 
-/** Isolated worlds prevent spoofing; desktop out-of-process frames use page worlds. Missing own-frame reads or changed frames fail; other missing reads return undefined. */
+/** Isolated worlds prevent spoofing across main frame and out-of-process frames. Missing own-frame reads or changed frames fail; other missing reads return undefined. */
 const openReaders = async (page: Page, cdp: CDPSession) => {
   const frames = page.frames();
-  const owners = new Map<Frame, CDPSession | null | undefined>(
+  const owners = new Map<Frame, CDPSession | undefined>(
     await Promise.all(
       frames.map(async (frame) => {
         if (frame === page.mainFrame()) return [frame, cdp] as const;
-        const session = frameSessions.get(frame) ?? page.context().newCDPSession(frame);
-        frameSessions.set(frame, session);
         try {
-          return [frame, await session] as const;
+          return [frame, await getOrOpenFrameSession(page, frame)] as const;
         } catch (cause) {
-          frameSessions.delete(frame);
-          // CdpRelay supports only the page; other refusals fall back to the parent session, failing if the frame is absent.
-          const desktop = String(cause).includes("Only this preview tab's page can be attached");
-          return [frame, desktop ? null : undefined] as const;
+          if (String(cause).includes(SAME_PROCESS_FRAME)) {
+            return [frame, undefined] as const;
+          }
+          throw pageChanged();
         }
       }),
     ),
   );
-  const ownerOf = (frame: Frame): CDPSession | null => {
+  const ownerOf = (frame: Frame): CDPSession => {
     const owner = owners.get(frame);
     if (owner !== undefined) return owner;
     const parent = frame.parentFrame();
-    return parent ? ownerOf(parent) : null;
+    return parent ? ownerOf(parent) : cdp;
   };
   const sessionReader = (frame: Frame, session: CDPSession) => {
     const owned = frames.filter((each) => ownerOf(each) === session);
@@ -402,9 +705,7 @@ const openReaders = async (page: Page, cdp: CDPSession) => {
     sessionReader(page.mainFrame(), cdp),
     ...frames.flatMap((frame) => {
       const owner = owners.get(frame);
-      if (owner) return owner === cdp ? [] : [sessionReader(frame, owner)];
-      const own = () => frame.evaluate(DOTTED_SCRIPT) as Promise<Array<string>>;
-      return ownerOf(frame) === null ? [{ frames: [frame], read: own }] : [];
+      return owner && owner !== cdp ? [sessionReader(frame, owner)] : [];
     }),
   ];
   return {
@@ -609,6 +910,9 @@ export const captureViewport = async (
     readonly timeoutMs?: number;
   },
 ) => {
+  const control = controlForTarget(cdp);
+  control?.assertEgressAllowed("screenshot");
+  const entryBefore = control?.sensitiveLockEntries ?? 0;
   const timeoutMs = options.timeoutMs ?? SCREENSHOT_TIMEOUT_MS;
   const deadline = performance.now() + timeoutMs;
   const capture = cdp.send("Page.captureScreenshot", {
@@ -632,6 +936,7 @@ export const captureViewport = async (
   // Hidden native guests can leave CDP captures pending forever. This deadline also
   // releases a viewer's still-capture lock, which an agent snapshot may be waiting for.
   const { data } = await Promise.race([capture, expired]).finally(() => clearTimeout(timer));
+  control?.assertEgressUninterrupted(entryBefore, "screenshot");
   if (
     options.format !== "jpeg" ||
     (options.maxWidth === undefined && options.maxHeight === undefined)
@@ -669,21 +974,27 @@ export const captureViewport = async (
         : Math.min(1, Math.max(0.01, options.quality / 100)),
     );
     shrunk.catch(constVoid);
-    return await Promise.race([
+    const result = await Promise.race([
       shrunk,
       new Promise<string>((resolve) => {
         shrinkTimer = setTimeout(() => resolve(data), shrinkBudgetMs);
       }),
     ]);
-  } catch {
+    control?.assertEgressUninterrupted(entryBefore, "screenshot");
+    return result;
+  } catch (cause) {
+    if (isBrowserSensitiveLockError(cause)) throw cause;
     return data;
   } finally {
     clearTimeout(shrinkTimer);
   }
 };
 
-export const captureFinalRecordingFrame = (cdp: CDPSession, quality: number) =>
-  answered(
+export const captureFinalRecordingFrame = (cdp: CDPSession, quality: number) => {
+  if (isSensitiveLockedTarget(cdp)) return Promise.resolve(undefined);
+  const control = controlForTarget(cdp);
+  const entryBefore = control?.sensitiveLockEntries ?? 0;
+  return answered(
     cdp
       .send("Runtime.evaluate", {
         // Capture the destination of finite transitions, not their initially transparent frame.
@@ -697,8 +1008,21 @@ export const captureFinalRecordingFrame = (cdp: CDPSession, quality: number) =>
         })()`,
         awaitPromise: true,
       })
-      .then(() => captureViewport(cdp, { format: "jpeg", quality })),
+      .then(() => {
+        if (
+          isSensitiveLockedTarget(cdp) ||
+          (control && control.sensitiveLockEntries !== entryBefore)
+        )
+          return undefined;
+        return captureViewport(cdp, { format: "jpeg", quality });
+      })
+      .then((frame) =>
+        isSensitiveLockedTarget(cdp) || (control && control.sensitiveLockEntries !== entryBefore)
+          ? undefined
+          : frame,
+      ),
   );
+};
 
 const shrinkPng = (cdp: CDPSession, png: string, scale: number) => {
   const size = pngSize(png);
@@ -745,6 +1069,12 @@ const capture = async (
   stages: SnapshotStages,
   metadataOnly: boolean,
 ) => {
+  const pageControl = controlForTarget(input.page);
+  const cdpControl = controlForTarget(input.cdp);
+  pageControl?.assertEgressAllowed("snapshot");
+  cdpControl?.assertEgressAllowed("snapshot");
+  const pageEntryBefore = pageControl?.sensitiveLockEntries ?? 0;
+  const cdpEntryBefore = cdpControl?.sensitiveLockEntries ?? 0;
   const { running } = stages;
   const track = async <A>(stage: SnapshotStage, operation: () => Promise<A>) => {
     running.set(stage, (running.get(stage) ?? 0) + 1);
@@ -809,7 +1139,8 @@ const capture = async (
   // A value that changed meanwhile may be in the tree under neither reading.
   if (after.some((values, i) => values && JSON.stringify(values) !== JSON.stringify(before[i])))
     throw pageChanged();
-  const dotted = dottedPattern(after.flatMap((values) => values ?? []));
+  const taintedSecrets = [...(pageTaintedSecrets.get(input.page) ?? [])];
+  const dotted = dottedPattern([...after.flatMap((values) => values ?? []), ...taintedSecrets]);
   // Unread frames can expose values only if their content appears in the tree.
   const unread = readers.flatMap((reader, i) => (after[i] ? [] : reader.frames));
   const filled = /^\s*- iframe (?:\[active\] )?\[ref=(\S+?)\].*:$/gm;
@@ -823,6 +1154,8 @@ const capture = async (
     if (frame && unread.includes(frame)) throw frameUnanswered();
   }
   const [page, { full, data }] = await pageAndScreenshot;
+  pageControl?.assertEgressUninterrupted(pageEntryBefore, "snapshot");
+  cdpControl?.assertEgressUninterrupted(cdpEntryBefore, "snapshot");
   if (state.generation !== generation) throw pageChanged();
   const mask = (text: string) => (dotted ? text.replace(dotted, MASKED_VALUE) : text);
   // Redacted before the cut, so a payload crossing it can't leave its start showing, and before
@@ -856,6 +1189,8 @@ const capture = async (
 const snapshotTurns = new WeakMap<Page, number>();
 
 const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
+  assertEgressAllowed(input.page, "snapshot");
+  assertEgressAllowed(input.cdp, "snapshot");
   const deadline = Date.now() + SNAPSHOT_TIMEOUT_MS;
   const stages: SnapshotStages = { running: new Map(), timedOut: new Set() };
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -868,6 +1203,7 @@ const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
   const captured = capture(input, deadline, stages, metadataOnly).catch((cause: unknown) =>
     Date.now() < deadline &&
     snapshotTurns.get(input.page) === turn &&
+    !isBrowserSensitiveLockError(cause) &&
     !(cause instanceof Error && cause.message === VALUE_TOO_LONG)
       ? capture(input, deadline, stages, metadataOnly)
       : Promise.reject(cause),
@@ -1079,6 +1415,13 @@ const typeKeys = async (page: Page, text: string, timeoutMs: number, deadline: n
 };
 
 export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
+  if (input.text === undefined) {
+    throw new ServerBrowserOperationError({
+      tag: "PreviewAutomationExecutionError",
+      message: "Plaintext type requires `text`; use blind secret injection for `secretRef` inputs.",
+    });
+  }
+  const text = input.text;
   // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
@@ -1088,12 +1431,12 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
     // Pickers and sliders take a value such as 2026-01-31 only from fill, and some reject an empty one.
     const timeout = remaining();
     if (await pageAnswer(locator.evaluate(valueOnlyInput, undefined, { timeout }), timeout)) {
-      await locator.fill(input.text, { timeout: remaining() });
+      await locator.fill(text, { timeout: remaining() });
       return;
     }
     // fill follows a label to its control and leaves that control focused for the keys.
     await locator.fill("", { timeout: remaining() });
-    await typeKeys(page, input.text, timeoutMs, deadline);
+    await typeKeys(page, text, timeoutMs, deadline);
     return;
   }
   const focused =
@@ -1111,7 +1454,200 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
     await page.keyboard.press("ControlOrMeta+A");
     await page.keyboard.press("Delete");
   }
-  await typeKeys(page, input.text, timeoutMs, deadline);
+  await typeKeys(page, text, timeoutMs, deadline);
+};
+
+// Serialized into the target frame's world with zero secret arguments.
+const resolveEditableSecretControl = (
+  target: FocusCandidate & {
+    closest?: (selector: string) => { readonly control?: FocusCandidate | null } | null;
+  },
+): FocusCandidate | null => {
+  let element: FocusCandidate = target;
+  if (element.tagName !== "INPUT" && element.tagName !== "TEXTAREA") {
+    const labelControl = target.closest?.("label")?.control;
+    if (labelControl) element = labelControl;
+  }
+  const nonText = [
+    "button",
+    "checkbox",
+    "color",
+    "file",
+    "hidden",
+    "image",
+    "radio",
+    "range",
+    "reset",
+    "submit",
+  ];
+  const textControl =
+    element.tagName === "TEXTAREA" ||
+    (element.tagName === "INPUT" && !nonText.includes(element.type ?? "text"));
+  if (!(textControl || element.isContentEditable) || element.disabled || element.readOnly) {
+    return null;
+  }
+  return element;
+};
+
+const ACTIVE_EDITABLE_IN_FRAME_SCRIPT = `(() => {
+  let element = document.activeElement;
+  while (element && element.shadowRoot && element.shadowRoot.activeElement) {
+    element = element.shadowRoot.activeElement;
+  }
+  if (!element || ["IFRAME", "FRAME", "FENCEDFRAME", "OBJECT", "EMBED"].includes(element.tagName)) {
+    return false;
+  }
+  const nonText = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
+  const textControl =
+    element.tagName === "TEXTAREA" ||
+    (element.tagName === "INPUT" && !nonText.includes(element.type || "text"));
+  return (textControl || element.isContentEditable) && !element.disabled && !element.readOnly;
+})()`;
+
+const scrubSecretFromText = (text: string, secret: string) =>
+  secret.length > 0 && text.includes(secret) ? text.replaceAll(secret, MASKED_VALUE) : text;
+
+export interface SecretTypeInput {
+  readonly secret: string;
+  readonly selector?: string | undefined;
+  readonly locator?: string | undefined;
+  readonly clear?: boolean | undefined;
+  readonly timeoutMs?: number | undefined;
+}
+
+/**
+ * Blindly injects a server-resolved secret into a text field (including cross-origin OOPIFs)
+ * via CDP `Input.insertText` without ever passing raw secrets into page-world evaluate args.
+ * Arms `markSecretTaint` before focusing, clearing, or injecting a single character.
+ */
+export const typeSecret = async (
+  page: Page,
+  cdp: CDPSession,
+  input: SecretTypeInput,
+): Promise<PreviewAutomationSecretFillResult> => {
+  const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
+  const remaining = () => Math.max(1, deadline - Date.now());
+  // Resolve aria-ref before markSecretTaint invalidates refs for subsequent calls.
+  const locator = targetLocator(page, input);
+  const field = input.locator ?? input.selector ?? "focused-element";
+  markSecretTaint(page, { cdp, field });
+  rememberTaintedSecret(page, input.secret);
+
+  try {
+    let targetSession: CDPSession = cdp;
+    if (locator !== null) {
+      await scrollIntoView(locator, remaining());
+      const handle = await locator.elementHandle({ timeout: remaining() });
+      if (!handle) {
+        throw new ServerBrowserOperationError({
+          tag: "PreviewAutomationTargetNotEditableError",
+          message: "The target is not an enabled text field, so no secret was entered.",
+        });
+      }
+      try {
+        const ownerFrame = await handle.ownerFrame();
+        const controlHandle = await pageAnswer(
+          handle.evaluateHandle(resolveEditableSecretControl),
+          remaining(),
+        );
+        const controlElement = controlHandle.asElement();
+        try {
+          if (!controlElement) {
+            throw new ServerBrowserOperationError({
+              tag: "PreviewAutomationTargetNotEditableError",
+              message: "The target is not an enabled text field, so no secret was entered.",
+            });
+          }
+          if (ownerFrame !== null) {
+            targetSession = (await isolatedFrameSession(page, cdp, ownerFrame)).session;
+          }
+          if (input.clear) {
+            await locator.fill("", { timeout: remaining() });
+          } else {
+            await controlElement.focus();
+          }
+          const focused = await pageAnswer(
+            (
+              controlElement as unknown as {
+                evaluate: (fn: typeof focusTextTarget) => Promise<boolean>;
+              }
+            ).evaluate(focusTextTarget),
+            remaining(),
+          );
+          if (focused !== true) {
+            throw new ServerBrowserOperationError({
+              tag: "PreviewAutomationTargetNotEditableError",
+              message: "The target is not an enabled text field, so no secret was entered.",
+            });
+          }
+        } finally {
+          void controlHandle.dispose().catch(constVoid);
+        }
+      } finally {
+        void handle.dispose().catch(constVoid);
+      }
+    } else {
+      const mainFocused = await pageAnswer(page.evaluate(focusTextTarget, null), remaining());
+      if (mainFocused !== true) {
+        let frameSession: CDPSession | undefined;
+        for (const frame of page.frames()) {
+          if (frame === page.mainFrame()) continue;
+          try {
+            const resolved = await isolatedFrameSession(page, cdp, frame);
+            const { executionContextId } = await resolved.session.send("Page.createIsolatedWorld", {
+              frameId: resolved.frameId,
+              worldName: "t3-preview",
+            });
+            const { result, exceptionDetails } = await resolved.session.send("Runtime.evaluate", {
+              contextId: executionContextId,
+              expression: ACTIVE_EDITABLE_IN_FRAME_SCRIPT,
+              returnByValue: true,
+            });
+            if (!exceptionDetails && result.value === true) {
+              frameSession = resolved.session;
+              break;
+            }
+          } catch {
+            // Keep scanning sibling frames until we find the focused editable control.
+          }
+        }
+        if (frameSession === undefined) {
+          throw new ServerBrowserOperationError({
+            tag: "PreviewAutomationTargetNotEditableError",
+            message: "The target is not an enabled text field, so no secret was entered.",
+          });
+        }
+        targetSession = frameSession;
+      }
+      if (input.clear) {
+        await page.keyboard.press("ControlOrMeta+A");
+        await page.keyboard.press("Delete");
+      }
+    }
+
+    for (const piece of input.secret.match(/[^]{1,256}/gu) ?? []) {
+      if (Date.now() >= deadline) {
+        throw new ServerBrowserOperationError({
+          tag: "PreviewAutomationTimeoutError",
+          message: "Secret entry timed out before completing.",
+          detail: { timeoutMs },
+        });
+      }
+      await targetSession.send("Input.insertText", { text: piece });
+    }
+    return { ok: true, secretFilled: true, sensitiveLocked: true };
+  } catch (cause) {
+    if (isBrowserSensitiveLockError(cause) || isBrowserControlInterrupted(cause)) {
+      throw cause;
+    }
+    const opError = toOperationError(cause, timeoutMs);
+    throw new ServerBrowserOperationError({
+      tag: opError.tag,
+      message: scrubSecretFromText(opError.message, input.secret),
+      ...(opError.detail === undefined ? {} : { detail: opError.detail }),
+    });
+  }
 };
 
 export const hover = async (
@@ -1244,6 +1780,9 @@ export const evaluate = async (
   input: PreviewAutomationEvaluateInput,
   timeoutMs: number,
 ) => {
+  const control = controlForTarget(cdp);
+  control?.assertEgressAllowed("evaluate");
+  const entryBefore = control?.sensitiveLockEntries ?? 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let timedOut = false;
   const expired = new Promise<never>((_, reject) => {
@@ -1279,6 +1818,7 @@ export const evaluate = async (
   });
   void evaluation.catch(constVoid);
   const result = await Promise.race([evaluation, expired]).finally(() => clearTimeout(timer));
+  control?.assertEgressUninterrupted(entryBefore, "evaluate");
   if (result.exceptionDetails) {
     throw new ServerBrowserOperationError({
       tag: "PreviewAutomationExecutionError",
@@ -1298,7 +1838,151 @@ export const evaluate = async (
   return value;
 };
 
+const scrubStringsWithPattern = (value: unknown, pattern: RegExp): unknown => {
+  if (typeof value === "string") return value.replace(pattern, MASKED_VALUE);
+  if (Array.isArray(value)) return value.map((item) => scrubStringsWithPattern(item, pattern));
+  if (typeof value === "object" && value !== null) {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      out[key] = scrubStringsWithPattern(entry, pattern);
+    }
+    return out;
+  }
+  return value;
+};
+
+/** Read-only browser inspection via `@kmcode/cua-browser-tools`, strictly gated by sensitive lock. */
+export const inspect = async (
+  page: Page,
+  cdp: CDPSession,
+  input: PreviewAutomationInspectInput,
+): Promise<PreviewAutomationInspectResult> => {
+  const pageControl = controlForTarget(page);
+  const cdpControl = controlForTarget(cdp);
+  pageControl?.assertEgressAllowed("inspect");
+  cdpControl?.assertEgressAllowed("inspect");
+  const pageEntryBefore = pageControl?.sensitiveLockEntries ?? 0;
+  const cdpEntryBefore = cdpControl?.sensitiveLockEntries ?? 0;
+
+  const resolveInspectTarget = (raw: string): TargetInput => ({
+    locator: targetLocator(page, { locator: raw })!,
+    target: raw,
+  });
+
+  const singleSelector = input.locator ?? input.selector;
+  const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  let data: unknown;
+
+  switch (input.kind) {
+    case "css_rules": {
+      if (singleSelector === undefined) {
+        throw new ServerBrowserOperationError({
+          tag: "PreviewAutomationInvalidSelectorError",
+          message: "css_rules requires locator or selector.",
+        });
+      }
+      data = await inspectCssRules(page, {
+        target: resolveInspectTarget(singleSelector),
+        pseudoState: input.pseudoState,
+        includeInherited: input.includeInherited,
+        includeUserAgent: input.includeUserAgent,
+        properties: input.properties,
+        timeoutMs,
+      });
+      break;
+    }
+    case "style": {
+      const rawTargets =
+        input.targets && input.targets.length > 0
+          ? input.targets
+          : singleSelector !== undefined
+            ? [singleSelector]
+            : [];
+      if (rawTargets.length === 0) {
+        throw new ServerBrowserOperationError({
+          tag: "PreviewAutomationInvalidSelectorError",
+          message: "style requires locator, selector, or targets.",
+        });
+      }
+      data = await snapshotStyle(page, {
+        targets: rawTargets.map(resolveInspectTarget),
+        properties: input.properties,
+        preset: input.preset,
+        includeLayout: input.includeLayout,
+        includeText: input.includeText,
+        timeoutMs,
+      });
+      break;
+    }
+    case "layout": {
+      const rawTargets =
+        input.targets && input.targets.length > 0
+          ? input.targets
+          : singleSelector !== undefined
+            ? [singleSelector]
+            : [];
+      if (rawTargets.length === 0) {
+        throw new ServerBrowserOperationError({
+          tag: "PreviewAutomationInvalidSelectorError",
+          message: "layout requires locator, selector, or targets.",
+        });
+      }
+      data = await snapshotLayout(page, {
+        targets: rawTargets.map(resolveInspectTarget),
+        includeText: input.includeText,
+        timeoutMs,
+      });
+      break;
+    }
+    case "markdown": {
+      const extracted = await extractMarkdown(page, {
+        target: singleSelector !== undefined ? resolveInspectTarget(singleSelector) : undefined,
+        onlyMainContent: input.onlyMainContent,
+        links: input.links,
+        includeImages: input.includeImages,
+        maxChars: input.maxChars,
+        offset: input.offset,
+        timeoutMs,
+      });
+      data = {
+        title: extracted.title,
+        url: withoutDataPayload(extracted.url),
+        formatted: extracted.formatted,
+        totalChars: extracted.totalChars,
+        offset: extracted.offset,
+        end: extracted.end,
+        truncated: extracted.truncated,
+        ...(extracted.nextOffset === undefined ? {} : { nextOffset: extracted.nextOffset }),
+      };
+      break;
+    }
+    case "perf": {
+      data = await collectLongTasks(page, { durationMs: input.durationMs });
+      break;
+    }
+  }
+
+  pageControl?.assertEgressUninterrupted(pageEntryBefore, "inspect");
+  cdpControl?.assertEgressUninterrupted(cdpEntryBefore, "inspect");
+
+  const taintedSecrets = [...(pageTaintedSecrets.get(page) ?? [])];
+  const dotted = dottedPattern(taintedSecrets);
+  const sanitized = dotted ? scrubStringsWithPattern(data, dotted) : data;
+  const actualBytes = Buffer.byteLength(JSON.stringify(sanitized ?? null), "utf8");
+  if (actualBytes > MAX_INSPECT_BYTES) {
+    throw new ServerBrowserOperationError({
+      tag: "PreviewAutomationResultTooLargeError",
+      message: `Inspect result is ${actualBytes} bytes; the limit is ${MAX_INSPECT_BYTES}.`,
+      detail: { maximumBytes: MAX_INSPECT_BYTES },
+    });
+  }
+  return { kind: input.kind, data: sanitized };
+};
+
 export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) => {
+  const control = controlForTarget(page);
+  control?.assertEgressAllowed("waitFor");
+  const entryBefore = control?.sensitiveLockEntries ?? 0;
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const locator = targetLocator(page, input);
   const { text, urlIncludes } = input;
@@ -1330,7 +2014,9 @@ export const waitFor = async (page: Page, input: PreviewAutomationWaitForInput) 
   });
   try {
     for (;;) {
+      control?.assertEgressUninterrupted(entryBefore, "waitFor");
       const results = await Promise.race([Promise.all(checks.map((check) => check())), expired]);
+      control?.assertEgressUninterrupted(entryBefore, "waitFor");
       if (results.every(Boolean)) return;
       await Promise.race([new Promise((resolve) => setTimeout(resolve, WAIT_POLL_MS)), expired]);
     }

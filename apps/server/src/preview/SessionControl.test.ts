@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
+import {
+  BrowserControlInterrupted,
+  BrowserSensitiveLockError,
+  SessionControl,
+} from "./SessionControl.ts";
 
 describe("SessionControl", () => {
   it.each(["human", "system", "modifiers"] as const)(
@@ -139,5 +143,95 @@ describe("SessionControl", () => {
     finish.resolve();
     await Promise.all([running, queued, disconnected, resumed]);
     expect(events).toEqual(["human finished", "agent resumed"]);
+  });
+
+  it("allows observe during ordinary takeover but blocks it during private sensitive takeover", async () => {
+    const control = new SessionControl("agent");
+    await control.take("viewer");
+    await expect(control.observe(async () => "visible", "snapshot")).resolves.toBe("visible");
+    const generationBeforePrivate = control.generation;
+
+    await control.take("viewer", { sensitive: true });
+    expect(control.generation).toBe(generationBeforePrivate);
+    expect(control.isSensitiveLocked).toBe(true);
+    expect(control.sensitiveLock).toMatchObject({
+      active: true,
+      reasons: ["privateTakeover"],
+      primaryReason: "privateTakeover",
+      documentEpoch: 0,
+    });
+    let ran = false;
+    await expect(
+      control.observe(async () => {
+        ran = true;
+        return "leaked";
+      }, "snapshot"),
+    ).rejects.toThrow(BrowserSensitiveLockError);
+    expect(ran).toBe(false);
+
+    // Document navigation during human private takeover advances documentEpoch without dropping privateTakeover.
+    control.onDocumentNavigated();
+    expect(control.currentDocumentEpoch).toBe(1);
+    expect(control.generation).toBe(generationBeforePrivate);
+    expect(control.isSensitiveLocked).toBe(true);
+
+    // Releasing private takeover drains human work before lifting the lock.
+    const handoff = Promise.withResolvers<void>();
+    control.trackUntilHandoff(handoff.promise);
+    const releasing = control.release("viewer");
+    await expect(control.observe(async () => "during-drain", "status")).rejects.toThrow(
+      BrowserSensitiveLockError,
+    );
+    handoff.resolve();
+    await releasing;
+    expect(control.isSensitiveLocked).toBe(false);
+    await expect(control.observe(async () => "restored", "snapshot")).resolves.toBe("restored");
+  });
+
+  it("tracks secret taint per document epoch without bumping controlGeneration and lifts on navigation or clear", async () => {
+    const notifications: Array<boolean> = [];
+    const control = new SessionControl(
+      "agent",
+      () => {},
+      (state) => notifications.push(state.active),
+    );
+    const initialGeneration = control.generation;
+    control.markSecretTaint("input[autocomplete='cc-number']");
+    expect(control.generation).toBe(initialGeneration);
+    expect(control.sensitiveLock).toEqual({
+      active: true,
+      reasons: ["secretTaint"],
+      primaryReason: "secretTaint",
+      documentEpoch: 0,
+      taintedFields: ["input[autocomplete='cc-number']"],
+    });
+    await expect(control.observe(async () => "leaked", "evaluate")).rejects.toThrow(
+      BrowserSensitiveLockError,
+    );
+
+    control.onDocumentNavigated();
+    expect(control.isSensitiveLocked).toBe(false);
+    expect(control.currentDocumentEpoch).toBe(1);
+    expect(control.sensitiveLock.taintedFields).toEqual([]);
+    expect(control.generation).toBe(initialGeneration);
+    await expect(control.observe(async () => "ok", "snapshot")).resolves.toBe("ok");
+
+    control.markSecretTaint("input[autocomplete='one-time-code']");
+    control.clearSensitiveLock();
+    expect(control.isSensitiveLocked).toBe(false);
+    expect(notifications).toEqual([true, false, true, false]);
+  });
+
+  it("rejects an in-flight observation if a sensitive interval begins mid-read", async () => {
+    const control = new SessionControl("agent");
+    const gate = Promise.withResolvers<void>();
+    const pending = control.observe(async () => {
+      await gate.promise;
+      return "secret-snapshot";
+    }, "snapshot");
+    control.enterSensitiveInterval("secretTaint", { field: "#otp" });
+    control.clearSensitiveLock();
+    gate.resolve();
+    await expect(pending).rejects.toThrow(BrowserSensitiveLockError);
   });
 });

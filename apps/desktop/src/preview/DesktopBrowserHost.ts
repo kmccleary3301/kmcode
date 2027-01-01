@@ -71,34 +71,6 @@ export interface DesktopBrowserTabDebugger {
 
 const keyOf = ({ threadId, tabId }: DesktopBrowserTabKey) => `${threadId}\u0000${tabId}`;
 
-const trackFrameSession = (
-  tab: {
-    readonly frameSessions: Map<string, string>;
-    readonly frameDetachListeners: Map<string, Set<() => void>>;
-  },
-  method: string,
-  params: unknown,
-) => {
-  if (method === "Target.attachedToTarget") {
-    const { sessionId, targetInfo } = params as {
-      readonly sessionId?: string;
-      readonly targetInfo?: { readonly targetId?: string; readonly type?: string };
-    };
-    if (targetInfo?.type === "iframe" && targetInfo.targetId && sessionId) {
-      tab.frameSessions.set(targetInfo.targetId, sessionId);
-    }
-  } else if (method === "Target.detachedFromTarget") {
-    const { sessionId } = params as { readonly sessionId?: string };
-    for (const [frameId, frameSession] of tab.frameSessions) {
-      if (frameSession === sessionId) tab.frameSessions.delete(frameId);
-    }
-    if (sessionId === undefined) return;
-    const listeners = tab.frameDetachListeners.get(sessionId);
-    tab.frameDetachListeners.delete(sessionId);
-    for (const listener of listeners ?? []) listener();
-  }
-};
-
 /**
  * A worker has no frame to wait on, and target bookkeeping never waits on one. Playwright sets up
  * every worker a page starts, and once a screenshot has taken Chromium's capture wake lock, each
@@ -106,11 +78,14 @@ const trackFrameSession = (
  */
 const mayWaitOnFrame = (
   frameSessions: ReadonlyMap<string, string>,
+  manualFrameSessions: ReadonlySet<string>,
   method: string,
   sessionId: string | undefined,
 ) =>
   !method.startsWith("Target.") &&
-  (sessionId === undefined || [...frameSessions.values()].includes(sessionId));
+  (sessionId === undefined ||
+    manualFrameSessions.has(sessionId) ||
+    [...frameSessions.values()].includes(sessionId));
 
 const watchFrameDetach =
   (tab: {
@@ -169,8 +144,10 @@ interface AttachedTab {
   readonly capturing: Set<object>;
   /** Each wait on the guest's next frame, as whether it still waits; the guest is prodded until none do. */
   readonly frameWaits: Set<() => boolean>;
-  /** Sessions of the guest's cross-site frames that Chromium attached, by frame id. */
+  /** Sessions of the guest's cross-site frames that Chromium auto-attached, by frame id. */
   readonly frameSessions: Map<string, string>;
+  /** Manual child iframe sessions opened via Target.attachToTarget, kept apart from frameSessions. */
+  readonly manualFrameSessions: Set<string>;
   /** Input sent to a frame session, waiting to learn if the frame detaches first. */
   readonly frameDetachListeners: Map<string, Set<() => void>>;
   nudging: Fiber.Fiber<void> | null;
@@ -531,8 +508,21 @@ export const make = Effect.gen(function* () {
     syncPainting(tab);
   };
 
+  const clearFrameSessions = (tab: AttachedTab) => {
+    // Input routed to a frame would wait for a detach event the tab no longer hears.
+    const listeners = [...tab.frameDetachListeners.values()].flatMap((set) => [...set]);
+    tab.frameDetachListeners.clear();
+    // A route resolved after this would find no session and go to the page.
+    tab.frameSessions.clear();
+    tab.manualFrameSessions.clear();
+    for (const listener of listeners) listener();
+  };
+
   const dropRelay = (tab: AttachedTab) => {
+    const relay = tab.relay;
+    relay?.dispose();
     tab.relay = null;
+    clearFrameSessions(tab);
     tab.downloadCompletions.clear();
     tab.screencasts.clear();
     tab.agentUsed = false;
@@ -654,6 +644,16 @@ export const make = Effect.gen(function* () {
     const relay: CdpRelayConnection = createCdpRelayConnection(
       {
         send: (method, params, sessionId, owner, received) => {
+          // Target bookkeeping never waits on focus emulation or page frames, and must still run during dispose().
+          if (method.startsWith("Target.")) {
+            if (
+              webContents.isDestroyed() ||
+              (typeof debuggee.isAttached === "function" && !debuggee.isAttached())
+            ) {
+              return Promise.resolve({});
+            }
+            return debuggee.sendCommand(method, params, sessionId);
+          }
           // A child session's screencast is not the page's, such as a late one on a detached session.
           const stream =
             sessionId === undefined && method === "Page.startScreencast"
@@ -733,13 +733,32 @@ export const make = Effect.gen(function* () {
                     throw cause;
                   },
                 )
-              : mayWaitOnFrame(tab.frameSessions, method, sessionId)
+              : mayWaitOnFrame(tab.frameSessions, tab.manualFrameSessions, method, sessionId)
                 ? holdFocus(tab, owner, sessionId, forward)
                 : forward();
         },
         sessionDetached: (owner) => {
           detachedOwners.add(owner);
           dropSessionHolds(tab, owner);
+        },
+        autoFrameAttached: (targetId, frameSessionId) => {
+          tab.frameSessions.set(targetId, frameSessionId);
+        },
+        autoFrameDetached: (frameSessionId) => {
+          for (const [frameId, existing] of tab.frameSessions) {
+            if (existing === frameSessionId) tab.frameSessions.delete(frameId);
+          }
+          const listeners = tab.frameDetachListeners.get(frameSessionId);
+          tab.frameDetachListeners.delete(frameSessionId);
+          for (const listener of listeners ?? []) listener();
+          dropTargetHolds(tab, frameSessionId);
+        },
+        manualFrameAttached: (frameSessionId) => {
+          tab.manualFrameSessions.add(frameSessionId);
+        },
+        manualFrameDetached: (frameSessionId) => {
+          tab.manualFrameSessions.delete(frameSessionId);
+          dropTargetHolds(tab, frameSessionId);
         },
         receivesScreencast: (owner) => tab.screencasts.has(owner),
         ackScreencastFrame: (frameId) =>
@@ -766,14 +785,6 @@ export const make = Effect.gen(function* () {
       // replay the same oversized event, so the tab stays detached.
       () => {
         if (tab.relay !== relay || tabs.get(keyOf(tab.key)) !== tab) return;
-        // Disabling auto-attach detaches child sessions and releases their debugger pauses.
-        void debuggee
-          .sendCommand("Target.setAutoAttach", {
-            autoAttach: false,
-            waitForDebuggerOnStart: false,
-            flatten: true,
-          })
-          .catch(() => {});
         if (tab.screencasts.size > 0) {
           void debuggee.sendCommand("Page.stopScreencast").catch(() => {});
         }
@@ -834,12 +845,7 @@ export const make = Effect.gen(function* () {
     tab.debuggee.webContents.off("did-navigate", tab.onNewDocument);
     tab.debuggee.webContents.off("will-prevent-unload", tab.onPreventUnload);
     tab.debuggee.webContents.off("did-start-navigation", tab.onNavigationStarted);
-    // Input routed to a frame would wait for a detach event the tab no longer hears.
-    const listeners = [...tab.frameDetachListeners.values()].flatMap((set) => [...set]);
-    tab.frameDetachListeners.clear();
-    // A route resolved after this would find no session and go to the page.
-    tab.frameSessions.clear();
-    for (const listener of listeners) listener();
+    clearFrameSessions(tab);
     syncPainting(tab);
     setViewerSize(tab, null);
     if (announced) emit({ type: "detached", ...key });
@@ -868,6 +874,7 @@ export const make = Effect.gen(function* () {
       capturing: new Set(),
       frameWaits: new Set(),
       frameSessions: new Map(),
+      manualFrameSessions: new Set(),
       frameDetachListeners: new Map(),
       nudging: null,
       frameStalled: false,
@@ -901,7 +908,6 @@ export const make = Effect.gen(function* () {
             return;
           }
         }
-        trackFrameSession(tab, method, params);
         if (method === "Target.detachedFromTarget") {
           const detached = (params as { readonly sessionId?: unknown } | undefined)?.sessionId;
           if (typeof detached === "string") dropTargetHolds(tab, detached);

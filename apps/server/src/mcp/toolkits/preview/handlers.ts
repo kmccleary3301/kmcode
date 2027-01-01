@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import {
@@ -12,14 +13,17 @@ import {
   OrchestratorMcpFailure,
   type ToolActivityIcon,
   type ThreadId,
+  type PreviewAutomationInspectResult,
   type PreviewAutomationOperation,
   type PreviewAutomationOpenInput,
   type PreviewAutomationRecordingStatus,
   type PreviewAutomationResizeResult,
+  type PreviewAutomationSecretFillResult,
   type PreviewAutomationSetColorSchemeResult,
   type PreviewAutomationSnapshot,
   type PreviewAutomationSnapshotMetadata,
   type PreviewAutomationStatus,
+  type PreviewAutomationTypeInput,
   type PreviewTabId,
 } from "@t3tools/contracts";
 
@@ -31,9 +35,12 @@ import {
 } from "../../../attachmentStore.ts";
 import { resolveAttachmentRelativePath } from "../../../attachmentPaths.ts";
 import * as ServerConfig from "../../../config.ts";
+import * as ServerBrowserPage from "../../../preview/ServerBrowserPage.ts";
+import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
+import { loadCaller } from "../../threadAccess.ts";
 import { PreviewSnapshotToolkit, PreviewStandardToolkit, PreviewToolkit } from "./tools.ts";
 
 /** Whether a preview the agent
@@ -189,111 +196,199 @@ export const claimPreviewRecording = Effect.fn("PreviewToolkit.claimRecording")(
   return { ...recording, id: finalId, path: finalPath };
 });
 
-const handlers = {
-  preview_dialog: McpToolAccess.actsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationStatus>("dialog", input),
-  ),
-  preview_status: McpToolAccess.readsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationStatus>("status", input ?? {}),
-  ),
-  // Models often pass a dev server as both `url` and `target`; the target knows the environment.
-  preview_open: McpToolAccess.actsAsCaller(({ target, url, ...input }) =>
-    Effect.gen(function* () {
-      const opened = yield* invokeTargeted<PreviewAutomationStatus>(
-        "open",
-        normalizePreviewOpenInput(
-          target === undefined && url !== undefined ? { ...input, url } : input,
-        ),
+const makeHandlers = (
+  capturedSecretRequests: Option.Option<SecretRequests.SecretRequests["Service"]>,
+) =>
+  ({
+    preview_dialog: McpToolAccess.actsAsCaller((input) =>
+      invokeTargeted<PreviewAutomationStatus>("dialog", input),
+    ),
+    preview_status: McpToolAccess.readsAsCaller((input) =>
+      invokeTargeted<PreviewAutomationStatus>("status", input ?? {}),
+    ),
+    // Models often pass a dev server as both `url` and `target`; the target knows the environment.
+    preview_open: McpToolAccess.actsAsCaller(({ target, url, ...input }) =>
+      Effect.gen(function* () {
+        const opened = yield* invokeTargeted<PreviewAutomationStatus>(
+          "open",
+          normalizePreviewOpenInput(
+            target === undefined && url !== undefined ? { ...input, url } : input,
+          ),
+        );
+        if (target === undefined || opened.tabId === null) return opened;
+        return yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
+          target,
+          tabId: opened.tabId,
+        });
+      }),
+    ),
+    preview_navigate: McpToolAccess.actsAsCaller((input) =>
+      invokeTargeted<PreviewAutomationStatus>("navigate", input, input.timeoutMs),
+    ),
+    preview_resize: McpToolAccess.actsAsCaller((input) =>
+      invokeTargeted<PreviewAutomationResizeResult>("resize", input, input.timeoutMs),
+    ),
+    preview_set_appearance: McpToolAccess.actsAsCaller((input) =>
+      invokeTargeted<PreviewAutomationSetColorSchemeResult>("setColorScheme", input),
+    ),
+    preview_snapshot: McpToolAccess.readsAsCaller((input) => {
+      const { includeImage, save, ...operationInput } = input ?? {};
+      // The saved file is for people, so it keeps the resolution the agent's image is capped below.
+      return invokeTargeted<PreviewAutomationSnapshot | PreviewAutomationSnapshotMetadata>(
+        "snapshot",
+        {
+          ...operationInput,
+          ...(save === true ? { fullScreenshot: true } : {}),
+          ...(includeImage === true || save === true ? {} : { pixelsRequired: false }),
+        },
       );
-      if (target === undefined || opened.tabId === null) return opened;
-      return yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
-        target,
-        tabId: opened.tabId,
-      });
     }),
-  ),
-  preview_navigate: McpToolAccess.actsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationStatus>("navigate", input, input.timeoutMs),
-  ),
-  preview_resize: McpToolAccess.actsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationResizeResult>("resize", input, input.timeoutMs),
-  ),
-  preview_set_appearance: McpToolAccess.actsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationSetColorSchemeResult>("setColorScheme", input),
-  ),
-  preview_snapshot: McpToolAccess.readsAsCaller((input) => {
-    const { includeImage, save, ...operationInput } = input ?? {};
-    // The saved file is for people, so it keeps the resolution the agent's image is capped below.
-    return invokeTargeted<PreviewAutomationSnapshot | PreviewAutomationSnapshotMetadata>(
-      "snapshot",
-      {
-        ...operationInput,
-        ...(save === true ? { fullScreenshot: true } : {}),
-        ...(includeImage === true || save === true ? {} : { pixelsRequired: false }),
-      },
-    );
-  }),
-  preview_act: McpToolAccess.actsAsCaller(({ action, ...input }) =>
-    // The flat schema offers modifiers to every action; decoding would silently drop them.
-    (input.modifiers !== undefined && !("modifiers" in PreviewAutomationActInputs[action].fields)
-      ? Effect.fail(
-          new OrchestratorMcpFailure({
+    preview_act: McpToolAccess.actsAsCaller(({ action, ...input }) =>
+      Effect.gen(function* () {
+        // The flat schema offers modifiers and secretRef to every action; decoding would silently drop them.
+        if (
+          input.modifiers !== undefined &&
+          !("modifiers" in PreviewAutomationActInputs[action].fields)
+        ) {
+          return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message: `${action} does not take modifiers; only press does.`,
-          }),
-        )
-      : decodeActInput[action](input).pipe(
+          });
+        }
+        if (
+          input.secretRef !== undefined &&
+          !("secretRef" in PreviewAutomationActInputs[action].fields)
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `${action} does not take secretRef; only type and fill do.`,
+          });
+        }
+        const decoded = yield* decodeActInput[action](input).pipe(
           Effect.mapError(
             (cause) =>
               new OrchestratorMcpFailure({ code: "invalid_request", message: cause.message }),
           ),
-        )
-    ).pipe(
-      Effect.flatMap((decoded) =>
-        invokeTargeted<object>(
-          action,
+        );
+
+        if (action === "type" || action === "fill") {
+          const textInput = decoded as PreviewAutomationTypeInput;
+          const clear = action === "fill" ? (textInput.clear ?? true) : textInput.clear;
+          if (textInput.secretRef !== undefined) {
+            const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
+            const { caller } = yield* loadCaller();
+            const projectId = caller?.projectId;
+            if (projectId === undefined) {
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "A `secretRef` can only be used from the thread that asked for it.",
+              });
+            }
+            const secretRequests = Option.orElse(
+              yield* Effect.serviceOption(SecretRequests.SecretRequests),
+              () => capturedSecretRequests,
+            );
+            if (Option.isNone(secretRequests)) {
+              return yield* new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: "Secret requests service is unavailable.",
+              });
+            }
+            const secret = yield* secretRequests.value
+              .consume({ ref: textInput.secretRef, projectId })
+              .pipe(
+                Effect.mapError(
+                  (error) =>
+                    new OrchestratorMcpFailure({
+                      code: "invalid_request",
+                      message: error.message,
+                    }),
+                ),
+              );
+            const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+            const slot = ServerBrowserPage.sealBlindSecret(secret);
+            const { tabId, secretRef: _secretRef, text: _text, ...rest } = textInput;
+            const dispatchInput = {
+              ...rest,
+              ...(clear === undefined ? {} : { clear }),
+              [ServerBrowserPage.BLIND_SECRET_SLOT_KEY]: slot,
+            };
+            const filled = yield* broker
+              .invoke<PreviewAutomationSecretFillResult | undefined>({
+                scope,
+                operation: "type",
+                input: dispatchInput,
+                ...(textInput.timeoutMs === undefined ? {} : { timeoutMs: textInput.timeoutMs }),
+                ...(tabId === undefined ? {} : { tabId }),
+              })
+              .pipe(Effect.ensuring(Effect.sync(() => ServerBrowserPage.discardBlindSecret(slot))));
+            return (
+              filled ?? {
+                ok: true as const,
+                secretFilled: true as const,
+                sensitiveLocked: true as const,
+              }
+            );
+          }
+          const operationInput = clear === undefined ? textInput : { ...textInput, clear };
+          return yield* invokeTargeted<object>("type", operationInput, textInput.timeoutMs);
+        }
+
+        return yield* invokeTargeted<object>(
+          action as PreviewAutomationOperation,
           decoded,
           "timeoutMs" in decoded ? decoded.timeoutMs : undefined,
-        ),
+        );
+      }),
+    ),
+    preview_evaluate: McpToolAccess.actsAsCaller(({ tabId, ...input }) =>
+      invoke<unknown>("evaluate", input, undefined, tabId).pipe(
+        Effect.map(({ result, toolIcon }) => ({
+          value: result ?? null,
+          ...(toolIcon ? { toolIcon } : {}),
+        })),
       ),
     ),
-  ),
-  preview_evaluate: McpToolAccess.actsAsCaller(({ tabId, ...input }) =>
-    invoke<unknown>("evaluate", input, undefined, tabId).pipe(
-      Effect.map(({ result, toolIcon }) => ({
-        value: result ?? null,
-        ...(toolIcon ? { toolIcon } : {}),
-      })),
+    preview_inspect: McpToolAccess.readsAsCaller((input) =>
+      invokeTargeted<PreviewAutomationInspectResult>(
+        "inspect",
+        input,
+        input.timeoutMs ?? (input.durationMs !== undefined ? input.durationMs + 5_000 : undefined),
+      ),
     ),
-  ),
-  preview_wait_for: McpToolAccess.readsAsCaller((input) =>
-    invokeTargeted<object>("waitFor", input, input.timeoutMs),
-  ),
-  preview_recording_start: McpToolAccess.actsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationRecordingStatus>("recordingStart", input ?? {}).pipe(
-      Effect.map((status) => ({ ...status, maxSizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES })),
+    preview_wait_for: McpToolAccess.readsAsCaller((input) =>
+      invokeTargeted<object>("waitFor", input, input.timeoutMs),
     ),
-  ),
-  preview_recording_stop: McpToolAccess.actsAsCaller((input) =>
-    Effect.gen(function* () {
-      const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
-      const { tabId, ...operationInput } = input;
-      const response = yield* invoke<unknown>(
-        "recordingStop",
-        { ...operationInput, transferToEnvironment: true },
-        PREVIEW_RECORDING_STOP_TIMEOUT_MS,
-        tabId,
-      );
-      const artifact = yield* claimPreviewRecording(scope.thread.threadId, response.result);
-      return { ...artifact, ...(response.toolIcon ? { toolIcon: response.toolIcon } : {}) };
-    }),
-  ),
-} satisfies McpToolAccess.Handlers<typeof PreviewToolkit.tools>;
+    preview_recording_start: McpToolAccess.actsAsCaller((input) =>
+      invokeTargeted<PreviewAutomationRecordingStatus>("recordingStart", input ?? {}).pipe(
+        Effect.map((status) => ({ ...status, maxSizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES })),
+      ),
+    ),
+    preview_recording_stop: McpToolAccess.actsAsCaller((input) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
+        const { tabId, ...operationInput } = input;
+        const response = yield* invoke<unknown>(
+          "recordingStop",
+          { ...operationInput, transferToEnvironment: true },
+          PREVIEW_RECORDING_STOP_TIMEOUT_MS,
+          tabId,
+        );
+        const artifact = yield* claimPreviewRecording(scope.thread.threadId, response.result);
+        return { ...artifact, ...(response.toolIcon ? { toolIcon: response.toolIcon } : {}) };
+      }),
+    ),
+  }) satisfies McpToolAccess.Handlers<typeof PreviewToolkit.tools>;
 
-const { preview_snapshot, ...standardHandlers } = handlers;
-
-export const layerStandard = McpToolAccess.toLayer(PreviewStandardToolkit, standardHandlers);
+export const layerStandard = McpToolAccess.toLayer(
+  PreviewStandardToolkit,
+  Effect.map(Effect.serviceOption(SecretRequests.SecretRequests), (secretRequests) => {
+    const { preview_snapshot: _previewSnapshot, ...standardHandlers } =
+      makeHandlers(secretRequests);
+    return standardHandlers;
+  }),
+);
 
 export const layerSnapshot = McpToolAccess.toLayer(PreviewSnapshotToolkit, {
-  preview_snapshot,
+  preview_snapshot: makeHandlers(Option.none()).preview_snapshot,
 });

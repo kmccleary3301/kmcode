@@ -190,6 +190,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       // as fast carries several unacked frames.
       const window = makePreviewFrameWindow();
       let streamPaused = paused;
+      let sensitiveLocked = false;
       let pending: Frame | null = null;
       // Chromium's ack for each unacked frame, or null once it has been released.
       const held: Array<Effect.Effect<void> | null> = [];
@@ -229,7 +230,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         Effect.flatMap(([output, now]) => {
           switch (output._tag) {
             case "frame": {
-              if (streamPaused) {
+              if (streamPaused || sensitiveLocked) {
                 return Effect.forkScoped(output.ack).pipe(Effect.asVoid);
               }
               // A waiting frame is older, so a newer one replaces it and never follows it.
@@ -242,9 +243,23 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
                 sending ? sendFrame(output, now) : Effect.void,
               );
             }
+            case "control": {
+              const nextLocked = output.sensitiveLock === true;
+              const dropped = nextLocked ? pending : null;
+              if (nextLocked) pending = null;
+              sensitiveLocked = nextLocked;
+              const { _tag: type, ...data } = output;
+              return Effect.andThen(
+                dropped ? Effect.forkScoped(dropped.ack) : Effect.void,
+                write(JSON.stringify({ type, ...data })),
+              );
+            }
+            case "clipboard": {
+              if (sensitiveLocked) return Effect.void;
+              const { _tag: type, ...data } = output;
+              return write(JSON.stringify({ type, ...data }));
+            }
             case "viewport":
-            case "control":
-            case "clipboard":
             case "download":
             case "cursor":
             case "fileChooser":
@@ -294,7 +309,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             : Effect.void;
         const now = yield* Clock.currentTimeMillis;
         const ack = window.acked(now) === "frame" ? held.shift() : null;
-        const next = !streamPaused && window.canSend(now) ? pending : null;
+        const next = !streamPaused && !sensitiveLocked && window.canSend(now) ? pending : null;
         if (next !== null) pending = null;
         // Forked: Chromium acks are paced and must not hold up input.
         return yield* Effect.andThen(

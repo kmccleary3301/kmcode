@@ -675,3 +675,116 @@ it.effect("pauses, resumes and resizes frame streaming over the wire for read-on
     expect(attachments).toHaveLength(1);
   }),
 );
+
+it.effect(
+  "suppresses frames and clipboard messages over the wire while sensitiveLock is active",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
+        const ackedFrames = yield* Queue.unbounded<number>();
+        const frame = (id: number): ServerBrowser.ServerBrowserViewerOutput => ({
+          _tag: "frame",
+          data: new Uint8Array([id]),
+          ack: Queue.offer(ackedFrames, id).pipe(Effect.asVoid),
+        });
+        const browser = ServerBrowser.ServerBrowser.of({
+          clearProfile: () => Effect.void,
+          profileReporter: Effect.succeed(() => Effect.void),
+          openDownload: () => Effect.succeedNone,
+          answerFileChooser: () => Effect.succeed(false),
+          attachViewer: () =>
+            Effect.succeed({
+              output,
+              setPaused: () => Effect.void,
+              setFrameCap: () => Effect.void,
+              input: () => Effect.void,
+            }),
+        });
+        const services = yield* Layer.build(
+          HttpRouter.serve(
+            routeLayer.pipe(
+              Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+              Layer.provide(platformLayer),
+            ),
+            { disableListenLog: true },
+          ).pipe(
+            Layer.provideMerge(NodeHttpServer.layerTest),
+            Layer.provideMerge(makeRealAuthLayer()),
+          ),
+        );
+        const server = Context.get(services, HttpServer.HttpServer);
+        const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+        const { ticket } = yield* issueMediaTicket(auth, [AuthOrchestrationReadScope]);
+        const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
+        const receivedFrames: number[] = [];
+        const receivedClipboard: string[] = [];
+        const signals = yield* Queue.unbounded<string>();
+        const socket = yield* Effect.acquireRelease(
+          Effect.sync(
+            () =>
+              new WebSocket(
+                `${origin}/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=${ticket}`,
+              ),
+          ),
+          (socket) => Effect.sync(() => socket.close()),
+        );
+        socket.binaryType = "arraybuffer";
+        const opened = Promise.withResolvers<void>();
+        socket.addEventListener("open", () => opened.resolve(), { once: true });
+        socket.addEventListener("message", (event) => {
+          if (typeof event.data === "string") {
+            const parsed = JSON.parse(event.data) as { type: string; text?: string };
+            if (parsed.type === "frameCapSupported") return;
+            if (parsed.type === "clipboard" && parsed.text) receivedClipboard.push(parsed.text);
+            Queue.offerUnsafe(signals, parsed.type);
+            return;
+          }
+          const data = new Uint8Array(event.data as ArrayBuffer);
+          socket.send(JSON.stringify({ type: "ack" }));
+          if (data.byteLength > 0) {
+            receivedFrames.push(data[0]!);
+            Queue.offerUnsafe(signals, `frame:${data[0]}`);
+          }
+        });
+
+        yield* Effect.promise(() => opened.promise);
+
+        // Activate sensitiveLock on the stream, then emit a frame, clipboard, and sentinel probe.
+        yield* Queue.offerAll(output, [
+          {
+            _tag: "control",
+            canOperate: true,
+            controller: "you",
+            generation: 1,
+            sensitiveLock: true,
+            dialog: null,
+          },
+          frame(1),
+          { _tag: "clipboard", text: "super-secret-cvc" },
+          { _tag: "probe", x: 1, y: 1, editable: false },
+        ]);
+        expect(yield* Queue.take(signals)).toBe("control");
+        expect(yield* Queue.take(signals)).toBe("probe");
+        expect(yield* Queue.take(ackedFrames)).toBe(1);
+        expect(receivedFrames).toEqual([]);
+        expect(receivedClipboard).toEqual([]);
+
+        // Clearing sensitiveLock resumes frame delivery cleanly.
+        yield* Queue.offerAll(output, [
+          {
+            _tag: "control",
+            canOperate: true,
+            controller: "agent",
+            generation: 2,
+            dialog: null,
+          },
+          frame(2),
+        ]);
+        expect(yield* Queue.take(signals)).toBe("control");
+        expect(yield* Queue.take(signals)).toBe("frame:2");
+        expect(yield* Queue.take(ackedFrames)).toBe(2);
+        expect(receivedFrames).toEqual([2]);
+      }),
+    ),
+);

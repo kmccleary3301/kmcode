@@ -24,6 +24,7 @@ import {
   type PreviewAutomationDragInput,
   type PreviewAutomationEvaluateInput,
   type PreviewAutomationHoverInput,
+  type PreviewAutomationInspectInput,
   type PreviewAutomationLoadError,
   type PreviewAutomationNavigateInput,
   type PreviewAutomationNetworkEntry,
@@ -89,6 +90,8 @@ import * as ServerConfig from "../config.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
@@ -96,7 +99,12 @@ import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
-import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
+import {
+  BrowserControlInterrupted,
+  SessionControl,
+  type SensitiveLockReason,
+  type SensitiveLockSnapshot,
+} from "./SessionControl.ts";
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
 
 type ServerBrowserContextsLike = Pick<
@@ -370,6 +378,7 @@ export type ServerBrowserViewerOutput =
       readonly canOperate: boolean;
       readonly controller: "agent" | "you" | "another-viewer" | "unclaimed";
       readonly generation: number;
+      readonly sensitiveLock?: boolean;
       readonly dialog: {
         readonly dialogId: string;
         readonly type: string;
@@ -469,6 +478,24 @@ export class ServerBrowser extends Context.Service<
     readonly clearProfile: (profileId: string) => Effect.Effect<void, PreviewClearProfileError>;
 
     readonly profileReporter: Effect.Effect<ProfileReporter, never, Scope.Scope>;
+
+    readonly enterSensitiveInterval?: (input: {
+      readonly threadId: string;
+      readonly tabId: string;
+      readonly reason: SensitiveLockReason;
+      readonly field?: string;
+    }) => Effect.Effect<void, ServerBrowserTabNotFoundError>;
+
+    readonly clearSensitiveLock?: (input: {
+      readonly threadId: string;
+      readonly tabId: string;
+      readonly reason?: SensitiveLockReason;
+    }) => Effect.Effect<void, ServerBrowserTabNotFoundError>;
+
+    readonly sensitiveLockState?: (input: {
+      readonly threadId: string;
+      readonly tabId: string;
+    }) => Effect.Effect<Option.Option<SensitiveLockSnapshot>>;
   }
 >()("t3/preview/ServerBrowser") {}
 
@@ -551,6 +578,7 @@ interface ServerTab {
   readonly networkEntries: Array<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
   readonly control: SessionControl;
+  sensitiveLocked: boolean;
   agentOperating: boolean;
   fileChooserIntercepted: boolean;
   readonly onFileChooser: (chooser: FileChooser) => void;
@@ -628,12 +656,33 @@ interface ServerDownload {
   readonly completedAt: string;
 }
 
-/** Read-only operations remain available during human control; evaluate requires control because scripts can mutate the page. */
+/** Read-only operations remain available during ordinary human control; private takeover or secret taint blocks them. */
 const READ_OPERATIONS: ReadonlySet<PreviewAutomationRequest["operation"]> = new Set([
   "status",
   "snapshot",
   "waitFor",
+  "inspect",
 ]);
+
+/** Operations that read, evaluate, or capture page state must pass the single engine-local egress gate. */
+const EGRESS_OPERATIONS: ReadonlySet<PreviewAutomationRequest["operation"]> = new Set([
+  "status",
+  "snapshot",
+  "waitFor",
+  "evaluate",
+  "inspect",
+  "recordingStart",
+  "recordingStop",
+]);
+
+const assertTabEgressAllowed = (
+  tab: ServerTab,
+  operation: PreviewAutomationRequest["operation"],
+) => {
+  if (EGRESS_OPERATIONS.has(operation)) {
+    tab.control.assertEgressAllowed(operation);
+  }
+};
 
 const AGENT_TAB_LIMIT = 8;
 const SERVER_TAB_LIMIT = 32;
@@ -806,6 +855,10 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const desktopChannel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
+  const secretRequests = yield* Effect.serviceOption(SecretRequests.SecretRequests);
+  const threadManagement = yield* Effect.serviceOption(
+    ThreadManagementService.ThreadManagementService,
+  );
   const agentTurns = yield* (yield* PreviewAgentActivity.PreviewAgentActivity).changes;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -943,6 +996,7 @@ const make = Effect.gen(function* () {
 
   const broadcastControl = (tab: ServerTab) => {
     updateFileChooserInterception(tab);
+    const sensitiveLock = tab.control.isSensitiveLocked;
     for (const viewer of tab.viewers)
       viewer.push({
         _tag: "control",
@@ -956,8 +1010,31 @@ const make = Effect.gen(function* () {
                 ? "agent"
                 : "unclaimed",
         generation: tab.control.generation,
+        ...(sensitiveLock ? { sensitiveLock: true } : {}),
         dialog: viewerDialogStatus(tab),
       });
+  };
+
+  const handleSensitiveLockChange = (tab: ServerTab, lock: SensitiveLockSnapshot) => {
+    if (lock.active) {
+      ServerBrowserPage.invalidateRefs(tab.page);
+      if (!tab.sensitiveLocked) {
+        tab.sensitiveLocked = true;
+        for (const viewer of tab.viewers) void viewer.pause().catch(constVoid);
+        if (tab.recording) void setRecordingScreencast(tab, tab.recording, true).catch(constVoid);
+        broadcastControl(tab);
+      }
+      return;
+    }
+    if (!tab.sensitiveLocked) return;
+    tab.sensitiveLocked = false;
+    broadcastControl(tab);
+    if (!tab.closing && tab.capturing === 0) {
+      for (const viewer of tab.viewers) {
+        if (!viewer.paused) void viewer.resume().catch(constVoid);
+      }
+      if (tab.recording) void setRecordingScreencast(tab, tab.recording, false).catch(constVoid);
+    }
   };
 
   const resolveDialog = async (tab: ServerTab, input: DialogResponse) => {
@@ -1466,11 +1543,16 @@ const make = Effect.gen(function* () {
     const cdp = await context.newCDPSession(page);
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
     page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
-    const control = new SessionControl(snapshot.automationOwner ?? null, () =>
-      ServerBrowserPage.invalidateRefs(page),
+    let tab!: ServerTab;
+    const control = new SessionControl(
+      snapshot.automationOwner ?? null,
+      () => ServerBrowserPage.invalidateRefs(page),
+      (lock) => {
+        if (tab) handleSensitiveLockChange(tab, lock);
+      },
     );
     let pendingFileChooserOffer = Promise.resolve();
-    const tab: ServerTab = {
+    tab = {
       threadId: ThreadId.make(snapshot.threadId),
       tabId: snapshot.tabId,
       page,
@@ -1486,6 +1568,7 @@ const make = Effect.gen(function* () {
       networkEntries: [],
       actionTimeline: [],
       control,
+      sensitiveLocked: false,
       agentOperating: false,
       fileChooserIntercepted: false,
       onFileChooser: (chooser) => {
@@ -1539,6 +1622,7 @@ const make = Effect.gen(function* () {
       captureLock: Promise.resolve(),
       capturing: 0,
     };
+    ServerBrowserPage.bindSensitiveControl(page, control, cdp);
     if (!desktop)
       cdp.on("Fetch.authRequired", (event) =>
         requestAuth(tab, event.requestId, event.authChallenge),
@@ -1646,7 +1730,10 @@ const make = Effect.gen(function* () {
     });
     // frameNavigated is cross-document only; a select's handle dies with its document.
     cdp.on("Page.frameNavigated", ({ frame }) => {
-      if (!frame.parentId) for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
+      if (!frame.parentId) {
+        tab.control.onDocumentNavigated();
+        for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
+      }
     });
     page.on("framenavigated", (frame) => {
       const open = tab.fileChooser;
@@ -1663,14 +1750,16 @@ const make = Effect.gen(function* () {
     if (adopted) for (const frame of page.frames()) void recordFrameCopies(tab, frame);
     page.on("requestfailed", (request) => {
       const errorText = request.failure()?.errorText ?? "";
-      pushBounded(tab.networkEntries, {
-        url: ServerBrowserPage.withoutDataPayload(request.url()),
-        method: request.method(),
-        status: null,
-        failed: true,
-        errorText,
-        timestamp: new Date().toISOString(),
-      });
+      if (!tab.control.isSensitiveLocked) {
+        pushBounded(tab.networkEntries, {
+          url: ServerBrowserPage.withoutDataPayload(request.url()),
+          method: request.method(),
+          status: null,
+          failed: true,
+          errorText,
+          timestamp: new Date().toISOString(),
+        });
+      }
       if (!isMainNavigation(request)) return;
       // Newer navigations own status; untracked initial popup requests yield to any tracked navigation.
       const generation = navigationGenerations.get(request) ?? 0;
@@ -1702,6 +1791,7 @@ const make = Effect.gen(function* () {
       report(tab, { _tag: "LoadFailed", url, title: "", code, description });
     });
     page.on("response", (response) => {
+      if (tab.control.isSensitiveLocked) return;
       pushBounded(tab.networkEntries, {
         url: ServerBrowserPage.withoutDataPayload(response.url()),
         method: response.request().method(),
@@ -1711,6 +1801,7 @@ const make = Effect.gen(function* () {
       });
     });
     page.on("console", (message) => {
+      if (tab.control.isSensitiveLocked) return;
       pushBounded(tab.consoleEntries, {
         level: message.type(),
         text: ServerBrowserPage.consoleText(message).slice(0, 2_000),
@@ -2496,14 +2587,15 @@ const make = Effect.gen(function* () {
         ...profileStatus(),
       };
     }
-    const loadError = loadErrorOf(tab);
-    const statusUrl = statusUrlOf(tab, loadError);
+    const locked = tab.control.isSensitiveLocked;
+    const loadError = locked ? undefined : loadErrorOf(tab);
+    const statusUrl = locked ? null : statusUrlOf(tab, loadError);
     const [viewport, title] = await Promise.all([
       // A late measurement still lands in desktopViewport for the next status.
       tab.desktop
         ? withinStatusDeadline(desktopStatusViewport(tab), () => tab.desktopViewport)
         : tab.page.viewportSize(),
-      statusUrl === null || tab.dialog
+      locked || statusUrl === null || tab.dialog
         ? null
         : withinStatusDeadline(
             tab.page.title().catch(() => ""),
@@ -2526,17 +2618,18 @@ const make = Effect.gen(function* () {
         ownedByCaller: tab.control.agentId === agentSessionId,
         generation: tab.control.generation,
       },
-      dialog: dialogStatus(tab),
-      fileChooser: tab.fileChooser
-        ? { multiple: tab.fileChooser.chooser.isMultiple(), accept: tab.fileChooser.accept }
-        : null,
+      dialog: locked ? null : dialogStatus(tab),
+      fileChooser:
+        locked || !tab.fileChooser
+          ? null
+          : { multiple: tab.fileChooser.chooser.isMultiple(), accept: tab.fileChooser.accept },
       viewportSetting: tab.setting,
       ...(viewport ? { viewport } : {}),
       tabs: [...tabs.values()]
         .filter((candidate) => candidate.threadId === tab.threadId)
         .map((candidate) => ({
           tabId: candidate.tabId,
-          url: statusUrlOf(candidate),
+          url: candidate.control.isSensitiveLocked ? null : statusUrlOf(candidate),
           ...(candidate.openerTabId === undefined ? {} : { openerTabId: candidate.openerTabId }),
           owner: tabOwner(candidate),
           ownedByCaller: candidate.control.agentId === agentSessionId,
@@ -2544,13 +2637,15 @@ const make = Effect.gen(function* () {
           ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
         })),
       ...profileStatus(),
-      downloads: tab.downloads.map(({ fileName, path, sizeBytes, url, completedAt }) => ({
-        fileName,
-        path,
-        sizeBytes,
-        url,
-        completedAt,
-      })),
+      downloads: locked
+        ? []
+        : tab.downloads.map(({ fileName, path, sizeBytes, url, completedAt }) => ({
+            fileName,
+            path,
+            sizeBytes,
+            url,
+            completedAt,
+          })),
     };
   };
 
@@ -2574,12 +2669,21 @@ const make = Effect.gen(function* () {
     timeout: number,
   ) => {
     tab.pendingInitialRequestUrl = null;
+    const urlBefore = tab.page.url();
+    const epochBefore = tab.control.currentDocumentEpoch;
     const startedAt = performance.now();
     const remaining = () => Math.max(1, timeout - (performance.now() - startedAt));
     await leaveBusyPage(tab, tab.cdp, timeout / 2);
     const navigation = settleOnAuth(tab, () =>
       tab.page.goto(url, { timeout: remaining(), waitUntil: "commit" }),
-    );
+    ).then(() => {
+      if (
+        tab.control.currentDocumentEpoch === epochBefore &&
+        !ServerBrowserPage.isHashOnlyNavigation(urlBefore, url)
+      ) {
+        tab.control.onDocumentNavigated();
+      }
+    });
     if (readiness === "none") {
       tab.control.track(navigation);
       return;
@@ -2650,6 +2754,7 @@ const make = Effect.gen(function* () {
 
   const startRecording = (tab: ServerTab): Promise<Recording> => {
     const started = withCaptureLock(tab, async () => {
+      tab.control.assertEgressAllowed("recordingStart");
       if (tab.recording) return tab.recording;
       const encoder = await contexts.scratchPage();
       let session: CDPSession | null = null;
@@ -2670,6 +2775,7 @@ const make = Effect.gen(function* () {
           );
         }
         const opened = await tab.page.context().newCDPSession(tab.page);
+        ServerBrowserPage.bindSensitiveSession(opened, tab.control);
         session = opened;
         const framesInFlight = new Set<Promise<void>>();
         // Chrome withholds frames while acks are outstanding, so ack on arrival and let a
@@ -2678,6 +2784,10 @@ const make = Effect.gen(function* () {
           null;
         const deliverPending = async () => {
           while (pendingFrame) {
+            if (tab.control.isSensitiveLocked) {
+              pendingFrame = null;
+              return;
+            }
             const next = pendingFrame;
             pendingFrame = null;
             let width = next.width;
@@ -2689,7 +2799,7 @@ const make = Effect.gen(function* () {
               if (next.changes !== tab.desktopViewportChanges) continue;
               width = recordingCssWidth(tab);
             }
-            if (width === undefined) continue;
+            if (width === undefined || tab.control.isSensitiveLocked) continue;
             const accepted = await encoder
               .evaluate(
                 ([data, width]) =>
@@ -2707,6 +2817,10 @@ const make = Effect.gen(function* () {
           void opened
             .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
             .catch(constVoid);
+          if (tab.control.isSensitiveLocked) {
+            pendingFrame = null;
+            return;
+          }
           const delivering = framesInFlight.size > 0;
           pendingFrame = {
             data: frame.data,
@@ -2719,6 +2833,7 @@ const make = Effect.gen(function* () {
           );
           framesInFlight.add(delivered);
         });
+        tab.control.assertEgressAllowed("recordingStart");
         await opened.send("Page.startScreencast", RECORDING_SCREENCAST);
         if (tab.closing) throw new Error("The tab closed while the recording started.");
         const recording: Recording = {
@@ -2746,7 +2861,11 @@ const make = Effect.gen(function* () {
   // after the snapshot stops waiting for that session.
   const setRecordingScreencast = (tab: ServerTab, recording: Recording, paused: boolean) => {
     recording.screencastParams = recording.screencastParams.then(async () => {
-      if (tab.recording !== recording || (!paused && tab.capturing > 0)) return;
+      if (
+        tab.recording !== recording ||
+        (!paused && (tab.capturing > 0 || tab.control.isSensitiveLocked))
+      )
+        return;
       await recording.session
         .send(
           paused ? "Page.stopScreencast" : "Page.startScreencast",
@@ -2794,6 +2913,7 @@ const make = Effect.gen(function* () {
 
   const stopRecording = (tab: ServerTab) =>
     withCaptureLock(tab, async () => {
+      tab.control.assertEgressAllowed("recordingStop");
       const recording = tab.recording;
       if (!recording) {
         throw new ServerBrowserPage.ServerBrowserOperationError({
@@ -2810,7 +2930,7 @@ const make = Effect.gen(function* () {
         }
         await Promise.all(recording.framesInFlight);
         // A screencast can miss the last paint when the page goes idle.
-        if (!tab.closing && !tab.dialog) {
+        if (!tab.closing && !tab.dialog && !tab.control.isSensitiveLocked) {
           const finalFrame = await captureRecordingFrame(tab, () =>
             ServerBrowserPage.captureFinalRecordingFrame(tab.cdp, RECORDING_SCREENCAST.quality),
           );
@@ -2824,6 +2944,7 @@ const make = Effect.gen(function* () {
               .catch(constVoid);
           }
         }
+        tab.control.assertEgressAllowed("recordingStop");
         const { mimeType, count, bytes } = await recording.encoder.evaluate(() =>
           (globalThis as unknown as EncoderWindow).__t3Recorder.stop(),
         );
@@ -2901,6 +3022,7 @@ const make = Effect.gen(function* () {
   const pointerFor =
     (tab: ServerTab): ServerBrowserPage.PointerReporter =>
     async ({ x, y }, phase) => {
+      if (tab.control.isSensitiveLocked) return;
       const encoder = tab.recording?.encoder;
       const hasActiveViewer = [...tab.viewers].some((viewer) => !viewer.paused);
 
@@ -3013,13 +3135,14 @@ const make = Effect.gen(function* () {
   ): Promise<unknown> => {
     const input = request.input;
     switch (request.operation) {
-      case "status":
-        return statusWithTitle(
+      case "status": {
+        const tab =
           request.tabId === undefined
             ? latestThreadTab(request.threadId, request.agentSessionId)
-            : tabs.get(tabKey(request.threadId, request.tabId)),
-          request.agentSessionId,
-        );
+            : tabs.get(tabKey(request.threadId, request.tabId));
+        if (!tab) return statusWithTitle(undefined, request.agentSessionId);
+        return tab.control.observe(() => statusWithTitle(tab, request.agentSessionId), "status");
+      }
       case "open": {
         if (!request.agentSessionId)
           throw new BrowserControlInterrupted({
@@ -3189,7 +3312,11 @@ const make = Effect.gen(function* () {
         }
         // A stop cannot act twice (a retry finds no recording);
         // dropping a late one would leave capture running.
-        return tab.control.agent(request.agentSessionId ?? "", () => stopRecording(tab));
+        assertTabEgressAllowed(tab, "recordingStop");
+        return tab.control.agent(request.agentSessionId ?? "", () => {
+          assertTabEgressAllowed(tab, "recordingStop");
+          return stopRecording(tab);
+        });
       }
     }
     const tab = await requireTab(request);
@@ -3227,6 +3354,7 @@ const make = Effect.gen(function* () {
       return statusWithTitle(tab, request.agentSessionId);
     }
     const agentSessionId = request.agentSessionId!;
+    assertTabEgressAllowed(tab, request.operation);
 
     if (READ_OPERATIONS.has(request.operation) && !tab.control.agentCanActNow(agentSessionId)) {
       return tab.control.observe(async () => {
@@ -3236,11 +3364,12 @@ const make = Effect.gen(function* () {
             reason: "dialogPending",
           });
         return executeTabOperation(tab, request, deadlineMs);
-      });
+      }, request.operation);
     }
     return tab.control.agent(
       agentSessionId,
       async () => {
+        assertTabEgressAllowed(tab, request.operation);
         if (tab.dialog)
           throw new BrowserControlInterrupted({
             message:
@@ -3248,10 +3377,15 @@ const make = Effect.gen(function* () {
             reason: "dialogPending",
           });
         const generation = tab.control.generation;
+        const sensitiveEntries = tab.control.sensitiveLockEntries;
         tab.agentOperating = !READ_OPERATIONS.has(request.operation);
         updateFileChooserInterception(tab);
         try {
-          return await executeTabOperation(tab, request, deadlineMs);
+          const result = await executeTabOperation(tab, request, deadlineMs);
+          if (EGRESS_OPERATIONS.has(request.operation)) {
+            tab.control.assertEgressUninterrupted(sensitiveEntries, request.operation);
+          }
+          return result;
         } finally {
           tab.agentOperating = false;
           updateFileChooserInterception(tab);
@@ -3403,9 +3537,68 @@ const make = Effect.gen(function* () {
         );
       case "type": {
         // As for click: typing stops at the broker's deadline instead of running on after the reply.
+        const rawInput = input as PreviewAutomationTypeInput & {
+          readonly [ServerBrowserPage.BLIND_SECRET_SLOT_KEY]?: string | undefined;
+        };
+        const timeoutMs = Math.max(1, Math.floor(deadlineMs - performance.now()));
+        const blindSlot = rawInput[ServerBrowserPage.BLIND_SECRET_SLOT_KEY];
+        if (blindSlot !== undefined || rawInput.secretRef !== undefined) {
+          let secret: string | undefined;
+          if (blindSlot !== undefined) {
+            secret = ServerBrowserPage.takeBlindSecret(blindSlot);
+            if (secret === undefined) {
+              throw new ServerBrowserPage.ServerBrowserOperationError({
+                tag: "PreviewAutomationExecutionError",
+                message:
+                  "That secretRef dispatch slot was already used or expired. Ask the user again with request_secret.",
+              });
+            }
+          } else if (rawInput.secretRef !== undefined) {
+            if (Option.isNone(secretRequests) || Option.isNone(threadManagement)) {
+              throw new ServerBrowserPage.ServerBrowserOperationError({
+                tag: "PreviewAutomationExecutionError",
+                message: "Secret ref consumption is unavailable on this server.",
+              });
+            }
+            const shell = await runPromise(
+              threadManagement.value
+                .getThreadShell(tab.threadId)
+                .pipe(Effect.orElseSucceed(() => null)),
+            );
+            if (shell === null || shell.deletedAt !== null) {
+              throw new ServerBrowserPage.ServerBrowserOperationError({
+                tag: "PreviewAutomationExecutionError",
+                message: "The calling thread could not be resolved for secretRef consumption.",
+              });
+            }
+            secret = await runPromise(
+              secretRequests.value
+                .consume({ ref: rawInput.secretRef, projectId: shell.projectId })
+                .pipe(
+                  Effect.mapError(
+                    (error) =>
+                      new ServerBrowserPage.ServerBrowserOperationError({
+                        tag: "PreviewAutomationExecutionError",
+                        message: error.message,
+                      }),
+                  ),
+                ),
+            );
+          }
+          const resolvedSecret = secret!;
+          return recordAction(tab, "type", () =>
+            ServerBrowserPage.typeSecret(tab.page, tab.cdp, {
+              secret: resolvedSecret,
+              ...(rawInput.locator === undefined ? {} : { locator: rawInput.locator }),
+              ...(rawInput.selector === undefined ? {} : { selector: rawInput.selector }),
+              ...(rawInput.clear === undefined ? {} : { clear: rawInput.clear }),
+              timeoutMs,
+            }),
+          );
+        }
         const typeInput = {
-          ...(input as PreviewAutomationTypeInput),
-          timeoutMs: Math.max(1, Math.floor(deadlineMs - performance.now())),
+          ...rawInput,
+          timeoutMs,
         };
         return recordAction(tab, "type", () => ServerBrowserPage.type(tab.page, typeInput));
       }
@@ -3423,6 +3616,8 @@ const make = Effect.gen(function* () {
           input as PreviewAutomationEvaluateInput,
           request.timeoutMs,
         );
+      case "inspect":
+        return ServerBrowserPage.inspect(tab.page, tab.cdp, input as PreviewAutomationInspectInput);
       case "waitFor":
         return ServerBrowserPage.waitFor(tab.page, input as PreviewAutomationWaitForInput);
       case "recordingStart": {
@@ -3702,13 +3897,15 @@ const make = Effect.gen(function* () {
           ),
         });
         viewer.pressedKeys.set(code || key, { key, code });
-        if (!copying) return;
+        if (!copying || tab.control.isSensitiveLocked) return;
         const until = Date.now();
         tab.copyKeyedUntil = until;
         // A busy frame answers late; its read must not hold later input.
         const read = tab.copyReads.then(async () => {
+          if (tab.control.isSensitiveLocked) return;
           const copied = await takeCopiedText(tab, since, until);
-          if (copied) viewer.push({ _tag: "clipboard", text: copied });
+          if (copied && !tab.control.isSensitiveLocked)
+            viewer.push({ _tag: "clipboard", text: copied });
         });
         tab.copyReads = read;
         return () => read;
@@ -3842,6 +4039,7 @@ const make = Effect.gen(function* () {
             .catch(constVoid),
         ),
     );
+    ServerBrowserPage.bindSensitiveSession(session, tab.control);
     const quality = Math.min(100, Math.max(1, Math.round(input.quality)));
     // Chromium may drop the final frame during a burst; send a still when it settles.
     let framesInFlight = 0;
@@ -3869,9 +4067,11 @@ const make = Effect.gen(function* () {
     const startScreencast = (scale: number) => {
       screencastScale = scale;
       screencastParams = screencastParams.then(async () => {
-        if (tab.capturing > 0 || streamPaused || viewerClosed) return;
+        if (tab.capturing > 0 || tab.control.isSensitiveLocked || streamPaused || viewerClosed)
+          return;
         await session.send("Page.stopScreencast").catch(constVoid);
-        if (tab.capturing > 0 || streamPaused || viewerClosed) return;
+        if (tab.capturing > 0 || tab.control.isSensitiveLocked || streamPaused || viewerClosed)
+          return;
         await session
           .send("Page.startScreencast", {
             format: "jpeg",
@@ -3884,6 +4084,10 @@ const make = Effect.gen(function* () {
       return screencastParams;
     };
     const pushFrame = (data: Buffer, ack: Effect.Effect<void>) => {
+      if (tab.control.isSensitiveLocked) {
+        runFork(ack);
+        return "dropped" as const;
+      }
       if (isDuplicateFrame(data)) {
         runFork(ack);
         return "duplicate" as const;
@@ -3896,11 +4100,17 @@ const make = Effect.gen(function* () {
       return "dropped" as const;
     };
     const scheduleSettle = () => {
-      if (viewerClosed || streamPaused) return;
+      if (viewerClosed || streamPaused || tab.control.isSensitiveLocked) return;
       if (settleTimer !== null) clearTimeout(settleTimer);
       settleTimer = setTimeout(() => {
         settleTimer = null;
-        if (viewerClosed || streamPaused || (!motion && !mayHaveDropped)) return;
+        if (
+          viewerClosed ||
+          streamPaused ||
+          tab.control.isSensitiveLocked ||
+          (!motion && !mayHaveDropped)
+        )
+          return;
         mayHaveDropped = false;
         if (motion) {
           motion = false;
@@ -3911,6 +4121,7 @@ const make = Effect.gen(function* () {
       }, SCREENCAST_SETTLE_MS);
     };
     const pushStill = async (crispRecovery: boolean) => {
+      if (tab.control.isSensitiveLocked) return;
       const requestedGeneration = liveFrameGeneration;
       const requestedStreamGeneration = streamGeneration;
       let captureGeneration = requestedGeneration;
@@ -3918,6 +4129,7 @@ const make = Effect.gen(function* () {
         if (
           viewerClosed ||
           streamPaused ||
+          tab.control.isSensitiveLocked ||
           streamGeneration !== requestedStreamGeneration ||
           (!crispRecovery && liveFrameGeneration !== requestedGeneration)
         ) {
@@ -3931,7 +4143,13 @@ const make = Effect.gen(function* () {
           ...(tab.dialog === null ? { maxWidth, maxHeight } : {}),
         });
       }).catch(() => null);
-      if (viewerClosed || streamPaused || streamGeneration !== requestedStreamGeneration || !data) {
+      if (
+        viewerClosed ||
+        streamPaused ||
+        tab.control.isSensitiveLocked ||
+        streamGeneration !== requestedStreamGeneration ||
+        !data
+      ) {
         return;
       }
       if (liveFrameGeneration !== captureGeneration) {
@@ -4019,11 +4237,11 @@ const make = Effect.gen(function* () {
       },
       resume: () => startScreencast(screencastScale),
       scheduleStill: () => {
-        if (viewerClosed || streamPaused) return;
+        if (viewerClosed || streamPaused || tab.control.isSensitiveLocked) return;
         if (settleTimer !== null) clearTimeout(settleTimer);
         settleTimer = setTimeout(() => {
           settleTimer = null;
-          if (viewerClosed || streamPaused) return;
+          if (viewerClosed || streamPaused || tab.control.isSensitiveLocked) return;
           void pushStill(true);
         }, SCREENCAST_SETTLE_MS);
       },
@@ -4079,7 +4297,7 @@ const make = Effect.gen(function* () {
       }),
     );
     session.on("Page.screencastFrame", (frame) => {
-      if (viewerClosed || streamPaused) {
+      if (viewerClosed || streamPaused || tab.control.isSensitiveLocked) {
         void session
           .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
           .catch(constVoid);
@@ -4125,12 +4343,17 @@ const make = Effect.gen(function* () {
       scheduleSettle();
     });
     void broadcastViewport(tab).catch(constVoid);
-    if (!streamPaused) {
+    if (!streamPaused && !tab.control.isSensitiveLocked) {
       const generationBeforeStart = liveFrameGeneration;
       yield* Effect.promise(() => startScreencast(1));
       // An idle page does not repaint for a new screencast, so the viewer
       // starts from a still unless a live frame beat it.
-      if (!viewerClosed && !streamPaused && liveFrameGeneration === generationBeforeStart) {
+      if (
+        !viewerClosed &&
+        !streamPaused &&
+        !tab.control.isSensitiveLocked &&
+        liveFrameGeneration === generationBeforeStart
+      ) {
         yield* Effect.forkScoped(Effect.promise(() => pushStill(false)));
       }
     }
@@ -4168,6 +4391,7 @@ const make = Effect.gen(function* () {
           if (
             !viewerClosed &&
             !streamPaused &&
+            !tab.control.isSensitiveLocked &&
             streamGeneration === currentStreamGeneration &&
             liveFrameGeneration === generationBeforeStart
           ) {
@@ -4183,13 +4407,14 @@ const make = Effect.gen(function* () {
           if (viewerClosed || (nextWidth === maxWidth && nextHeight === maxHeight)) return;
           maxWidth = nextWidth;
           maxHeight = nextHeight;
-          if (streamPaused) return;
+          if (streamPaused || tab.control.isSensitiveLocked) return;
           const currentStreamGeneration = streamGeneration;
           const generationBeforeStart = liveFrameGeneration;
           await startScreencast(screencastScale);
           if (
             !viewerClosed &&
             !streamPaused &&
+            !tab.control.isSensitiveLocked &&
             streamGeneration === currentStreamGeneration &&
             liveFrameGeneration === generationBeforeStart
           ) {
@@ -4208,8 +4433,13 @@ const make = Effect.gen(function* () {
           if (!message) return;
           try {
             if (message.type === "takeControl") {
-              const taking = tab.control.take(viewer.id);
-              broadcastControl(tab);
+              const sensitive = message.sensitive === true;
+              const wasLocked = tab.control.isSensitiveLocked;
+              const taking = tab.control.take(
+                viewer.id,
+                sensitive ? { sensitive: true } : undefined,
+              );
+              if (tab.control.isSensitiveLocked === wasLocked) broadcastControl(tab);
               await taking;
               pushFileChooser(tab);
             } else if (message.type === "releaseControl") {
@@ -4221,6 +4451,13 @@ const make = Effect.gen(function* () {
               });
               broadcastControl(tab);
               await releasing;
+            } else if (
+              message.type === "setSensitiveInterval" &&
+              tab.control.controller === viewer.id &&
+              typeof message.active === "boolean"
+            ) {
+              if (message.active) tab.control.enterSensitiveInterval("privateTakeover");
+              else tab.control.exitSensitiveInterval("privateTakeover");
             } else if (
               message.type === "dialog" &&
               tab.control.controller === viewer.id &&
@@ -4373,12 +4610,49 @@ const make = Effect.gen(function* () {
       catch: (cause) => new PreviewClearProfileError({ profileId, cause }),
     });
 
+  const enterSensitiveInterval: NonNullable<ServerBrowser["Service"]["enterSensitiveInterval"]> =
+    Effect.fn("ServerBrowser.enterSensitiveInterval")(function* (input) {
+      const tab = tabs.get(tabKey(input.threadId, input.tabId));
+      if (!tab) {
+        return yield* new ServerBrowserTabNotFoundError({
+          threadId: input.threadId,
+          tabId: input.tabId,
+        });
+      }
+      tab.control.enterSensitiveInterval(
+        input.reason,
+        input.field === undefined ? undefined : { field: input.field },
+      );
+    });
+
+  const clearSensitiveLock: NonNullable<ServerBrowser["Service"]["clearSensitiveLock"]> = Effect.fn(
+    "ServerBrowser.clearSensitiveLock",
+  )(function* (input) {
+    const tab = tabs.get(tabKey(input.threadId, input.tabId));
+    if (!tab) {
+      return yield* new ServerBrowserTabNotFoundError({
+        threadId: input.threadId,
+        tabId: input.tabId,
+      });
+    }
+    tab.control.clearSensitiveLock(input.reason);
+  });
+
+  const sensitiveLockState: NonNullable<ServerBrowser["Service"]["sensitiveLockState"]> = (input) =>
+    Effect.sync(() => {
+      const tab = tabs.get(tabKey(input.threadId, input.tabId));
+      return tab === undefined ? Option.none() : Option.some(tab.control.sensitiveLock);
+    });
+
   return ServerBrowser.of({
     attachViewer,
     clearProfile,
     profileReporter,
     openDownload,
     answerFileChooser,
+    enterSensitiveInterval,
+    clearSensitiveLock,
+    sensitiveLockState,
   });
 });
 

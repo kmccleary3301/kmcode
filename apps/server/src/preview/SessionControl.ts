@@ -2,6 +2,37 @@ import { PreviewAutomationControlReason } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+export const SensitiveLockReason = Schema.Literals(["privateTakeover", "secretTaint"]);
+export type SensitiveLockReason = typeof SensitiveLockReason.Type;
+
+export interface SensitiveLockSnapshot {
+  readonly active: boolean;
+  readonly reasons: ReadonlyArray<SensitiveLockReason>;
+  readonly primaryReason: SensitiveLockReason | null;
+  /** Monotonic main-frame document epoch; kept strictly separate from control generation. */
+  readonly documentEpoch: number;
+  readonly taintedFields: ReadonlyArray<string>;
+}
+
+export class BrowserSensitiveLockError extends Schema.TaggedError<BrowserSensitiveLockError>()(
+  "BrowserSensitiveLockError",
+  {
+    operation: Schema.optional(Schema.String),
+    reason: SensitiveLockReason,
+    message: Schema.String,
+  },
+) {}
+
+export const isBrowserSensitiveLockError = Schema.is(BrowserSensitiveLockError);
+
+const sensitiveLockMessage = (reason: SensitiveLockReason, operation?: string): string => {
+  const target = operation === undefined ? "Browser egress" : `Browser ${operation}`;
+  if (reason === "privateTakeover") {
+    return `${target} is blocked while a private sensitive takeover is active on this tab. Wait until the human exits the sensitive interval.`;
+  }
+  return `${target} is blocked while a sensitive interval or secret taint is active on this tab. Navigate to a new document or explicitly clear the sensitive lock first.`;
+};
+
 export class BrowserControlInterrupted extends Schema.TaggedError<BrowserControlInterrupted>()(
   "BrowserControlInterrupted",
   {
@@ -26,6 +57,7 @@ const settle = (work: Promise<unknown>) =>
 export class SessionControl {
   readonly agentId: string | null;
   private readonly onGenerationChange: () => void;
+  private readonly onSensitiveLockChange: (state: SensitiveLockSnapshot) => void;
   private tail: Promise<unknown> = Promise.resolve();
   private latestHuman: {
     entry: { viewerId: string; key: string; input: unknown; run: (input: never) => Promise<void> };
@@ -36,10 +68,21 @@ export class SessionControl {
   private owner: string | null = null;
   private epoch = 0;
   private closed = false;
+  private privateTakeover = false;
+  private secretTainted = false;
+  private documentEpoch = 0;
+  private readonly taintedFields = new Set<string>();
+  private sensitiveEntries = 0;
+  private lastSensitiveReason: SensitiveLockReason | null = null;
 
-  constructor(agentId: string | null, onGenerationChange: () => void = () => {}) {
+  constructor(
+    agentId: string | null,
+    onGenerationChange: () => void = () => {},
+    onSensitiveLockChange: (state: SensitiveLockSnapshot) => void = () => {},
+  ) {
     this.agentId = agentId;
     this.onGenerationChange = onGenerationChange;
+    this.onSensitiveLockChange = onSensitiveLockChange;
   }
 
   get controller() {
@@ -48,6 +91,118 @@ export class SessionControl {
 
   get generation() {
     return this.epoch;
+  }
+
+  get currentDocumentEpoch() {
+    return this.documentEpoch;
+  }
+
+  get sensitiveLockEntries() {
+    return this.sensitiveEntries;
+  }
+
+  private get primarySensitiveLockReason(): SensitiveLockReason | null {
+    if (this.privateTakeover) return "privateTakeover";
+    if (this.secretTainted) return "secretTaint";
+    return null;
+  }
+
+  get isSensitiveLocked() {
+    return this.privateTakeover || this.secretTainted;
+  }
+
+  get sensitiveLock(): SensitiveLockSnapshot {
+    const reasons: Array<SensitiveLockReason> = [];
+    if (this.privateTakeover) reasons.push("privateTakeover");
+    if (this.secretTainted) reasons.push("secretTaint");
+    return {
+      active: reasons.length > 0,
+      reasons,
+      primaryReason: this.primarySensitiveLockReason,
+      documentEpoch: this.documentEpoch,
+      taintedFields: [...this.taintedFields],
+    };
+  }
+
+  private notifySensitiveLockChange() {
+    this.onSensitiveLockChange(this.sensitiveLock);
+  }
+
+  enterSensitiveInterval(reason: SensitiveLockReason, options?: { readonly field?: string }) {
+    this.assertOpen();
+    let changed = false;
+    if (reason === "privateTakeover") {
+      if (!this.privateTakeover) {
+        this.privateTakeover = true;
+        changed = true;
+      }
+    } else {
+      if (!this.secretTainted) {
+        this.secretTainted = true;
+        changed = true;
+      }
+      if (options?.field !== undefined && !this.taintedFields.has(options.field)) {
+        this.taintedFields.add(options.field);
+        changed = true;
+      }
+    }
+    this.sensitiveEntries++;
+    this.lastSensitiveReason = reason;
+    if (changed) this.notifySensitiveLockChange();
+  }
+
+  exitSensitiveInterval(reason?: SensitiveLockReason) {
+    let changed = false;
+    if (reason === undefined || reason === "privateTakeover") {
+      if (this.privateTakeover) {
+        this.privateTakeover = false;
+        changed = true;
+      }
+    }
+    if (reason === undefined || reason === "secretTaint") {
+      if (this.secretTainted || this.taintedFields.size > 0) {
+        this.secretTainted = false;
+        this.taintedFields.clear();
+        changed = true;
+      }
+    }
+    if (changed) this.notifySensitiveLockChange();
+  }
+
+  markSecretTaint(field?: string) {
+    this.enterSensitiveInterval("secretTaint", field === undefined ? undefined : { field });
+  }
+
+  clearSensitiveLock(reason?: SensitiveLockReason) {
+    this.exitSensitiveInterval(reason);
+  }
+
+  /** Cross-document main-frame navigation lifts secret taint without dropping an active human private takeover. */
+  onDocumentNavigated() {
+    this.documentEpoch++;
+    this.exitSensitiveInterval("secretTaint");
+  }
+
+  assertEgressAllowed(operation?: string) {
+    this.assertOpen();
+    const reason = this.primarySensitiveLockReason;
+    if (reason === null) return;
+    throw new BrowserSensitiveLockError({
+      ...(operation === undefined ? {} : { operation }),
+      reason,
+      message: sensitiveLockMessage(reason, operation),
+    });
+  }
+
+  assertEgressUninterrupted(entryBefore: number, operation?: string) {
+    this.assertEgressAllowed(operation);
+    if (this.sensitiveEntries === entryBefore) return;
+    const reason = this.lastSensitiveReason ?? "privateTakeover";
+    throw new BrowserSensitiveLockError({
+      ...(operation === undefined ? {} : { operation }),
+      reason,
+      message: sensitiveLockMessage(reason, operation),
+    });
   }
 
   private enqueue<A>(run: () => Promise<A>): Promise<A> {
@@ -132,10 +287,13 @@ export class SessionControl {
     return this.agentMayAct(agentId) && this.owner === null;
   }
 
-  /** Read without control or queueing so agents can observe without delaying human input. */
-  observe<A>(run: () => Promise<A>) {
-    this.assertOpen();
-    return run();
+  /** Read without control or queueing during ordinary takeover; blocked under private takeover or secret taint. */
+  async observe<A>(run: () => Promise<A>, operation?: string): Promise<A> {
+    this.assertEgressAllowed(operation);
+    const entryBefore = this.sensitiveEntries;
+    const result = await run();
+    this.assertEgressUninterrupted(entryBefore, operation);
+    return result;
   }
 
   system<A>(run: () => Promise<A>) {
@@ -177,12 +335,17 @@ export class SessionControl {
     return result;
   }
 
-  async take(viewerId: string) {
+  async take(viewerId: string, options?: { readonly sensitive?: boolean }) {
     this.assertOpen();
     if (this.owner !== null && this.owner !== viewerId) {
       throw new BrowserControlInterrupted({ message: "Another viewer controls this browser tab." });
     }
     if (this.owner !== viewerId) this.changeOwner(viewerId);
+    if (options?.sensitive === true) {
+      this.enterSensitiveInterval("privateTakeover");
+    } else if (options?.sensitive === false) {
+      this.exitSensitiveInterval("privateTakeover");
+    }
     return this.human(viewerId, async () => {});
   }
 
@@ -195,8 +358,14 @@ export class SessionControl {
     }
     this.changeOwner(null);
     await this.enqueue(async () => {
-      await Promise.all(this.handoff);
-      await afterDrain();
+      try {
+        await Promise.all(this.handoff);
+        await afterDrain();
+      } finally {
+        if (this.owner === null || this.owner === viewerId) {
+          this.exitSensitiveInterval("privateTakeover");
+        }
+      }
     });
   }
 
@@ -207,6 +376,9 @@ export class SessionControl {
   async close() {
     if (!this.closed) {
       this.closed = true;
+      this.privateTakeover = false;
+      this.secretTainted = false;
+      this.taintedFields.clear();
       this.changeOwner(null);
     }
     await this.tail;

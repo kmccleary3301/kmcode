@@ -25,3 +25,38 @@ export const SecretReference = Schema.Struct({
   reference: SecretReferencePath,
 });
 export type SecretReference = typeof SecretReference.Type;
+
+export const KEYCHAIN_SECRET_PROVIDER_KIND = "keychain" as const;
+
+export const KeychainVaultEntryId = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(128),
+  Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]*$/),
+);
+export type KeychainVaultEntryId = typeof KeychainVaultEntryId.Type;
+
+export const KeychainVaultEntryKind = Schema.Literals(["login", "card", "otp", "secret"]);
+export type KeychainVaultEntryKind = typeof KeychainVaultEntryKind.Type;
+
+/** Metadata-only description of a Keychain Vault entry. Never includes raw secret values. */
+export const KeychainVaultEntryMetadata = Schema.Struct({
+  id: KeychainVaultEntryId,
+  label: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  kind: KeychainVaultEntryKind,
+  originHint: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
+  last4: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(8))),
+  fieldNames: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(64)))),
+  createdAt: Schema.Number,
+  updatedAt: Schema.Number,
+});
+export type KeychainVaultEntryMetadata = typeof KeychainVaultEntryMetadata.Type;
+
+export const KeychainSecretProviderConfig = Schema.Struct({
+  vaultDir: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(1024))),
+  vaultName: Schema.optionalKey(
+    TrimmedNonEmptyString.check(
+      Schema.isMaxLength(64),
+      Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]*$/),
+    ),
+  ),
+});
+export type KeychainSecretProviderConfig = typeof KeychainSecretProviderConfig.Type;

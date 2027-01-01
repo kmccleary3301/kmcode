@@ -16,10 +16,13 @@ import {
   vi,
 } from "vite-plus/test";
 
+import * as NodeEvents from "node:events";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Real loopback HTTP server for cross-origin OOPIF test.
+import * as NodeHttp from "node:http";
 import * as NodeVM from "node:vm";
 
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
-import { SessionControl } from "./SessionControl.ts";
+import { BrowserSensitiveLockError, SessionControl } from "./SessionControl.ts";
 
 describe("snapshot deadline diagnostics", () => {
   const never = () => new Promise<never>(() => {});
@@ -410,6 +413,305 @@ describe("server browser element refs", () => {
     );
     await expect(evaluation).rejects.toThrow("is not valid JSON");
     expect(posts).toBe(1);
+  });
+
+  it("masks credit-card and one-time-code inputs in snapshots while preserving non-sensitive fields", async () => {
+    await page.setContent(`
+      <input aria-label="Username" value="alice">
+      <input aria-label="Promo code" value="SAVE20">
+      <input autocomplete="section-billing cc-number" aria-label="Card number" value="4242 4242 4242 4242">
+      <input autocomplete="cc-csc" aria-label="CVC" value="739">
+      <input autocomplete="cc-exp" aria-label="Expiry" value="12/29">
+      <input autocomplete="one-time-code" aria-label="Verification" value="482910">
+      <input name="cardNumber" aria-label="Backup card" value="5555-4444-3333-2222">
+      <input placeholder="Security code" aria-label="Card pin" value="981">
+      <input name="otpCode" aria-label="OTP" value="654321">
+      <iframe srcdoc='<input autocomplete="one-time-code" aria-label="Frame OTP" value="771199">'></iframe>
+      <p>Mirror 4242424242424242 and 482910 and Order 17395</p>
+    `);
+    await page.frameLocator("iframe").getByRole("textbox").waitFor();
+    const result = await takeSnapshot();
+    const tree = String(result.accessibilityTree);
+    expect(tree).not.toMatch(
+      /4242 4242 4242 4242|4242424242424242|(?<!\d)739(?!\d)|12\/29|482910|5555-4444-3333-2222|5555444433332222|(?<!\d)981(?!\d)|654321|771199/,
+    );
+    expect(result.visibleText).not.toMatch(/4242424242424242|482910/);
+    expect(result.visibleText).toContain("Order 17395");
+    expect(tree).toMatch(/textbox "Username" [^\n]*: alice$/m);
+    expect(tree).toMatch(/textbox "Promo code" [^\n]*: SAVE20$/m);
+    const cardLine = tree.split("\n").find((line) => line.includes('textbox "Card number"'));
+    expect(cardLine).toMatch(/: •+$/);
+  });
+
+  it("hard-denies evaluate, screenshot, snapshot, and waitFor under sensitive lock and lifts on main-frame navigation or clear", async () => {
+    await page.goto(
+      "data:text/html,<script>window.__ran=0</script><input id='cc' autocomplete='cc-number' value='4242'><iframe srcdoc='<p>frame</p>'></iframe>",
+    );
+    ServerBrowserPage.markSecretTaint(page, { cdp, field: "#cc" });
+    expect(ServerBrowserPage.getSensitiveLock(page)).toMatchObject({
+      active: true,
+      primaryReason: "secretTaint",
+      taintedFields: ["#cc"],
+    });
+
+    const sendSpy = vi.spyOn(cdp, "send");
+    await expect(
+      ServerBrowserPage.evaluate(cdp, { expression: "window.__ran = 1; 'leaked'" }, 5_000),
+    ).rejects.toThrow(BrowserSensitiveLockError);
+    await expect(ServerBrowserPage.captureViewport(cdp, { format: "png" })).rejects.toThrow(
+      BrowserSensitiveLockError,
+    );
+    await expect(takeSnapshot()).rejects.toThrow(BrowserSensitiveLockError);
+    await expect(
+      ServerBrowserPage.snapshotMetadata({
+        page,
+        cdp,
+        renderScale: 1,
+        consoleEntries: [],
+        networkEntries: [],
+        actionTimeline: [],
+      }),
+    ).rejects.toThrow(BrowserSensitiveLockError);
+    await expect(ServerBrowserPage.waitFor(page, { text: "4242", timeoutMs: 500 })).rejects.toThrow(
+      BrowserSensitiveLockError,
+    );
+    expect(await ServerBrowserPage.captureFinalRecordingFrame(cdp, 80)).toBeUndefined();
+    expect(sendSpy).not.toHaveBeenCalled();
+    sendSpy.mockRestore();
+
+    // Verify no script executed in the page during the denied evaluate call.
+    expect(await page.evaluate("window.__ran")).toBe(0);
+
+    // Same-document hash change and iframe navigation must NOT lift secret taint.
+    await page.evaluate("location.hash = '#step2'");
+    expect(ServerBrowserPage.getSensitiveLock(page).active).toBe(true);
+    await page.locator("iframe").evaluate((iframe) => {
+      (iframe as unknown as { srcdoc: string }).srcdoc = "<p>updated-frame</p>";
+    });
+    expect(ServerBrowserPage.getSensitiveLock(page).active).toBe(true);
+
+    // Main-frame navigation to a new document lifts secret taint cleanly.
+    await page.goto("data:text/html,<title>Done</title><p>receipt</p>");
+    expect(ServerBrowserPage.getSensitiveLock(page).active).toBe(false);
+    expect(await ServerBrowserPage.evaluate(cdp, { expression: "document.title" }, 5_000)).toBe(
+      "Done",
+    );
+    const unlockedSnapshot = await takeSnapshot();
+    expect(unlockedSnapshot.visibleText).toContain("receipt");
+
+    // Re-entering lock and calling clearSensitiveLock also restores automation on the same page.
+    ServerBrowserPage.enterSensitiveInterval(page, { cdp, reason: "privateTakeover" });
+    await expect(
+      ServerBrowserPage.evaluate(cdp, { expression: "document.title" }, 5_000),
+    ).rejects.toThrow(BrowserSensitiveLockError);
+    ServerBrowserPage.clearSensitiveLock(page);
+    expect(await ServerBrowserPage.evaluate(cdp, { expression: "document.title" }, 5_000)).toBe(
+      "Done",
+    );
+  });
+
+  const startHtmlServer = async (host: string, html: () => string) => {
+    const server = NodeHttp.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(html());
+    });
+    await new Promise<void>((resolve) => server.listen(0, host, () => resolve()));
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      throw new Error("Expected numeric loopback address.");
+    }
+    return {
+      url: `http://${host}:${address.port}/`,
+      close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    };
+  };
+
+  it("reads cross-origin OOPIF secrets in an isolated world despite page-world prototype spoofing and fails closed when attach is refused", async () => {
+    const childServer = await startHtmlServer(
+      "localhost",
+      () => `
+        <input id="cvc" type="password" aria-label="Card CVC" value="987">
+        <script>
+          Object.defineProperty(HTMLInputElement.prototype, "value", { get: () => "" });
+        </script>
+      `,
+    );
+    const parentServer = await startHtmlServer(
+      "127.0.0.1",
+      () => `<p>Checkout</p><iframe src="${childServer.url}" width="320" height="120"></iframe>`,
+    );
+    try {
+      await page.goto(parentServer.url);
+      await page.frameLocator("iframe").getByLabel("Card CVC").waitFor();
+
+      const result = await takeSnapshot();
+      const tree = String(result.accessibilityTree);
+      expect(tree).toContain('textbox "Card CVC"');
+      expect(tree).not.toContain("987");
+      const cvcLine = tree.split("\n").find((line) => line.includes('textbox "Card CVC"'));
+      expect(cvcLine).toMatch(/: "?•+"?$/);
+      expect(locators(cvcLine)[0]).toMatch(/^aria-ref=t3-/);
+
+      // Simulate an OOPIF attach refusal: openReaders MUST fail closed (never fall back to frame.evaluate).
+      const childFrame = page.frames().find((frame) => frame !== page.mainFrame());
+      expect(childFrame).toBeDefined();
+      const fakeCdpEvents = new NodeEvents.EventEmitter();
+      const fakeCdp = Object.assign(fakeCdpEvents, {
+        send: vi.fn(async (method: string) => {
+          if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "oopif-1" } } };
+          if (method === "Page.createIsolatedWorld") return { executionContextId: 42 };
+          if (method === "Runtime.evaluate") return { result: { value: [] } };
+          return {};
+        }),
+        detach: vi.fn(async () => {}),
+      }) as unknown as CDPSession;
+
+      const freshFrame = {
+        parentFrame: () => page.mainFrame(),
+        url: () => childServer.url,
+        name: () => "",
+        evaluate: vi.fn(async () => ["spoofed"]),
+      };
+      let calls = 0;
+      const stubContext = {
+        newCDPSession: vi.fn(async () => {
+          calls += 1;
+          if (calls === 1) return fakeCdp;
+          throw new Error("Only this preview tab's page can be attached.");
+        }),
+      };
+      const stubPage = {
+        mainFrame: () => page.mainFrame(),
+        frames: () => [page.mainFrame(), freshFrame],
+        context: () => stubContext,
+        viewportSize: () => ({ width: 800, height: 600 }),
+        on: () => {},
+        url: () => parentServer.url,
+        evaluate: async () => ({
+          url: parentServer.url,
+          title: "Checkout",
+          loading: false,
+          visibleText: "Checkout",
+        }),
+        ariaSnapshot: async () => '- document "Checkout"',
+      } as unknown as Page;
+
+      // First call caches fakeCdp; emitting "close" proactively evicts it so the next call re-opens and fails closed.
+      const resolved = await ServerBrowserPage.isolatedFrameSession(
+        stubPage,
+        cdp,
+        freshFrame as unknown as import("playwright-core").Frame,
+      );
+      expect(resolved).toEqual({ session: fakeCdp, frameId: "oopif-1" });
+      expect(calls).toBe(1);
+      fakeCdpEvents.emit("close");
+
+      await expect(
+        ServerBrowserPage.snapshot({
+          page: stubPage,
+          cdp,
+          renderScale: 1,
+          consoleEntries: [],
+          networkEntries: [],
+          actionTimeline: [],
+        }),
+      ).rejects.toMatchObject({
+        tag: "PreviewAutomationExecutionError",
+        message: expect.stringContaining("page changed"),
+      });
+      expect(calls).toBeGreaterThanOrEqual(2);
+      expect(freshFrame.evaluate).not.toHaveBeenCalled();
+    } finally {
+      await parentServer.close();
+      await childServer.close();
+    }
+  });
+
+  it("blindly injects secrets into cross-origin OOPIF fields via CDP Input.insertText, arms taint lock before injection, and masks subsequent snapshots", async () => {
+    const secret = "s3cr3t-oopif-vault-8841";
+    const childServer = await startHtmlServer(
+      "localhost",
+      () => `
+        <input id="pw" type="password" aria-label="Vault Password" value="stale-value">
+        <input id="plain" type="text" aria-label="Plain Token" value="">
+      `,
+    );
+    const parentServer = await startHtmlServer(
+      "127.0.0.1",
+      () => `<p>Pay</p><iframe src="${childServer.url}" width="360" height="160"></iframe>`,
+    );
+    try {
+      await page.goto(parentServer.url);
+      await page.frameLocator("iframe").getByLabel("Vault Password").waitFor();
+
+      const initial = await takeSnapshot();
+      const pwLine = String(initial.accessibilityTree)
+        .split("\n")
+        .find((line) => line.includes('textbox "Vault Password"'));
+      const plainLine = String(initial.accessibilityTree)
+        .split("\n")
+        .find((line) => line.includes('textbox "Plain Token"'));
+      const pwRef = locators(pwLine)[0]!;
+      const plainRef = locators(plainLine)[0]!;
+
+      const pageEvalSpy = vi.spyOn(page, "evaluate");
+      const filled = await ServerBrowserPage.typeSecret(page, cdp, {
+        locator: pwRef,
+        secret,
+        clear: true,
+      });
+
+      expect(filled).toEqual({ ok: true, secretFilled: true, sensitiveLocked: true });
+      expect(JSON.stringify(filled)).not.toContain(secret);
+      expect(JSON.stringify(pageEvalSpy.mock.calls)).not.toContain(secret);
+      pageEvalSpy.mockRestore();
+
+      // Verify the secret actually landed inside the cross-origin OOPIF input.
+      expect(await page.frameLocator("iframe").locator("#pw").inputValue()).toBe(secret);
+
+      // Taint lock is armed immediately, blocking evaluate, screenshot, snapshot, and recording frames.
+      expect(ServerBrowserPage.getSensitiveLock(page)).toMatchObject({
+        active: true,
+        primaryReason: "secretTaint",
+      });
+      await expect(
+        ServerBrowserPage.evaluate(cdp, { expression: "document.title" }, 5_000),
+      ).rejects.toThrow(BrowserSensitiveLockError);
+      await expect(ServerBrowserPage.captureViewport(cdp, { format: "png" })).rejects.toThrow(
+        BrowserSensitiveLockError,
+      );
+      await expect(takeSnapshot()).rejects.toThrow(BrowserSensitiveLockError);
+      expect(await ServerBrowserPage.captureFinalRecordingFrame(cdp, 80)).toBeUndefined();
+
+      // Also inject into a non-password plain text input inside the OOPIF after unlocking, then check masking.
+      ServerBrowserPage.clearSensitiveLock(page);
+      const afterClear = await takeSnapshot();
+      expect(String(afterClear.accessibilityTree)).not.toContain(secret);
+      expect(afterClear.visibleText).not.toContain(secret);
+
+      const plainRefFresh = locators(
+        String(afterClear.accessibilityTree)
+          .split("\n")
+          .find((line) => line.includes('textbox "Plain Token"')),
+      )[0]!;
+      expect(plainRef).toBeDefined();
+      const plainSecret = "tok_plain_field_91234";
+      await ServerBrowserPage.typeSecret(page, cdp, {
+        locator: plainRefFresh,
+        secret: plainSecret,
+        clear: true,
+      });
+      expect(await page.frameLocator("iframe").locator("#plain").inputValue()).toBe(plainSecret);
+
+      // Even for a plain <input type="text">, clearing the lock still masks the injected secret in snapshots.
+      ServerBrowserPage.clearSensitiveLock(page);
+      const maskedSnapshot = await takeSnapshot();
+      expect(String(maskedSnapshot.accessibilityTree)).not.toContain(plainSecret);
+      expect(maskedSnapshot.visibleText).not.toContain(plainSecret);
+    } finally {
+      await parentServer.close();
+      await childServer.close();
+    }
   });
 });
 

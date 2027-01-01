@@ -45,6 +45,7 @@ const WorkspaceConfig = Schema.Struct({
   overrides: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   patchedDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   allowBuilds: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
+  minimumReleaseAgeExclude: Schema.optional(Schema.Array(Schema.String)),
 });
 const decodeWorkspaceConfig = Schema.decodeEffect(fromYaml(WorkspaceConfig));
 const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -58,6 +59,7 @@ const StageWorkspaceConfig = Schema.Struct({
   allowBuilds: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
   patchedDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   overrides: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  minimumReleaseAgeExclude: Schema.optional(Schema.Array(Schema.String)),
   nodeLinker: Schema.optional(Schema.Literals(["hoisted"])),
 });
 const encodeStageWorkspaceConfig = Schema.encodeEffect(fromYaml(StageWorkspaceConfig));
@@ -188,6 +190,9 @@ const stageRuntimeExternals = Effect.fn("stageRuntimeExternals")(function* (inpu
         ...(workspace.allowBuilds ? { allowBuilds: workspace.allowBuilds } : {}),
         patchedDependencies,
         overrides: resolveCatalogDependencies(workspace.overrides ?? {}, catalog, "apps/server"),
+        ...(workspace.minimumReleaseAgeExclude
+          ? { minimumReleaseAgeExclude: workspace.minimumReleaseAgeExclude }
+          : {}),
       }),
       nodeLinker: "hoisted",
     }),

@@ -127,6 +127,7 @@ import * as McpServerIcons from "./mcp/McpServerIcons.ts";
 import * as McpSignInNotices from "./mcp/McpSignInNotices.ts";
 import * as McpGatewayHttp from "./mcp/McpGatewayHttp.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
+import * as CuaService from "./cua/CuaService.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as PreviewManager from "./preview/Manager.ts";
@@ -1069,9 +1070,16 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(layerThreadIssueService),
   Layer.provide(layerIssueService),
   // The same activity instance RunExecutionService reports to, by layer memoization.
+  // CuaService shares ServerBrowser, PreviewAgentActivity, ServerSettings, and
+  // PreviewAutomationBroker with McpHttpServer and RunExecutionService via layer memoization.
   Layer.provide(
-    ServerBrowser.layer.pipe(
-      Layer.provide(Layer.merge(DesktopBrowserChannel.layer, PreviewAgentActivity.layer)),
+    CuaService.layer.pipe(
+      Layer.provide(PreviewAgentActivity.layer),
+      Layer.provideMerge(
+        ServerBrowser.layer.pipe(
+          Layer.provide(Layer.merge(DesktopBrowserChannel.layer, PreviewAgentActivity.layer)),
+        ),
+      ),
     ),
   ),
   Layer.provide(PreviewBrowser.layer),

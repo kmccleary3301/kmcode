@@ -32,6 +32,15 @@ const CuaDesktopActionSchema = Schema.Literals([
   "release",
 ]);
 
+const CuaChromeActionSchema = Schema.Literals([
+  "start",
+  "status",
+  "list_tabs",
+  "takeover",
+  "release",
+  "stop",
+]);
+
 const CuaBatchStepExpectInput = Schema.Struct({
   rootId: Schema.optional(Schema.String),
   controlGeneration: Schema.optional(Schema.Int),
@@ -93,8 +102,7 @@ export const CuaBatchStepInput = Schema.Struct({
 export type CuaBatchStepInput = typeof CuaBatchStepInput.Type;
 
 export const CuaStatusTool = Tool.make("cua_status", {
-  description:
-    "Return per-surface CUA status (browser, chrome, desktop, mobile, vault), read-only native permission diagnostics, active arbiter leases, and available cua_docs topics.",
+  description: "Per-surface CUA status, permissions, leases, and doc topics.",
   parameters: Schema.Struct({
     includeFamilyMap: Schema.optional(Schema.Boolean),
   }),
@@ -121,7 +129,7 @@ export const CuaStatusTool = Tool.make("cua_status", {
 
 export const CuaBatchTool = Tool.make("cua_batch", {
   description:
-    "Run an ordered declarative UI batch across browser, chrome, desktop, or mobile with per-step expect guards, 4-state receipts (delivered|partial|refused|unknown), blind secretRef fills, and optional anchored-diff final observation. Never auto-retry unknown outcomes.",
+    "Run a UI batch on browser/chrome/desktop/mobile with 4-state receipts and secretRef.",
   parameters: Schema.Struct({
     surface: CuaSurfaceSchema,
     steps: Schema.Array(CuaBatchStepInput),
@@ -171,7 +179,7 @@ export const CuaBatchTool = Tool.make("cua_batch", {
 
 export const CuaDesktopTool = Tool.make("cua_desktop", {
   description:
-    "Grouped native desktop control (permissions, health, list_apps, list_windows, observe, click, type, press, invoke_menu, takeover, release) gated by SessionInputArbiter, frame bounds, egress lock, and Link origin blocking.",
+    "Native desktop actions (permissions, observe, click, type, press, menu, takeover, release).",
   parameters: Schema.Struct({
     action: CuaDesktopActionSchema,
     pid: Schema.optional(Schema.Int),
@@ -222,9 +230,43 @@ export const CuaDesktopTool = Tool.make("cua_desktop", {
   })
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+export const CuaChromeTool = Tool.make("cua_chrome", {
+  description: "Chrome relay lifecycle (start, status, list_tabs, takeover, release, stop).",
+  parameters: Schema.Struct({
+    action: CuaChromeActionSchema,
+    sessionKey: Schema.optional(Schema.String),
+    clientName: Schema.optional(Schema.String),
+    allowBypassToken: Schema.optional(Schema.Boolean),
+    bypassToken: Schema.optional(Schema.String),
+    sensitive: Schema.optional(Schema.Boolean),
+    disposition: Schema.optional(Schema.Literals(["close", "retain", "handoff"])),
+  }),
+  success: Schema.Struct({
+    action: CuaChromeActionSchema,
+    sessionKey: Schema.String,
+    targetKey: Schema.String,
+    controlGeneration: Schema.Int,
+    observationRevision: Schema.Int,
+    outcome: Schema.Unknown,
+    sensitiveSuppressed: Schema.Boolean,
+    receipt: Schema.String,
+  }),
+  failure: OrchestratorMcpFailure,
+  dependencies: writeDependencies,
+})
+  .annotate(Tool.Title, "Chrome relay CUA")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(Tool.Meta, {
+    "anthropic/searchHint":
+      "computer use real Chrome extension relay lifecycle start status list_tabs takeover release stop CDP protocol v2",
+  })
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 export const CuaDocsTool = Tool.make("cua_docs", {
-  description:
-    "Return bounded Stage 4 progressive CUA topic documentation (<=3 KB) or the byte-stable Layer 0 Family Map (topic='index').",
+  description: "CUA topic docs (<=3 KB) or index.",
   parameters: Schema.Struct({
     topic: Schema.Literals([
       "index",
@@ -260,4 +302,10 @@ export const CuaDocsTool = Tool.make("cua_docs", {
   })
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-export const CuaToolkit = Toolkit.make(CuaStatusTool, CuaBatchTool, CuaDesktopTool, CuaDocsTool);
+export const CuaToolkit = Toolkit.make(
+  CuaStatusTool,
+  CuaBatchTool,
+  CuaDesktopTool,
+  CuaChromeTool,
+  CuaDocsTool,
+);

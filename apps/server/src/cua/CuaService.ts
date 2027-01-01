@@ -19,7 +19,11 @@ import {
   isBlockedApprovalUrl,
   partialOutcome,
   refusedOutcome,
+  sanitizeSurrogates,
+  shedOutputToBudget,
   unknownOutcome,
+  utf8ByteLength,
+  type ActionReceiptMeta,
   type ArbiterTargetDescriptor,
   type ArbiterTargetState,
   type AxNode,
@@ -43,6 +47,8 @@ import {
   type EgressStateSnapshot,
   type FilteredChromeRelay,
   type ObserveTreeOptions,
+  type OutputSectionName,
+  type OutputSectionsInput,
   type ReleaseTargetResult,
   type SessionCleanupReport,
   type TargetReleaseDisposition,
@@ -53,6 +59,7 @@ import {
   LOCAL_DEVICE_HOST_ID,
   PreviewTabId,
   SecretRef,
+  type CuaChromeApprovalMode,
   type PreviewAutomationError,
   type PreviewAutomationOperation,
   type PreviewAutomationSnapshot,
@@ -64,15 +71,20 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 
 import type { MobileActionResult, MobileAgentAction } from "../device/DeviceActionRunner.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerBrowser from "../preview/ServerBrowser.ts";
 import * as ServerBrowserPage from "../preview/ServerBrowserPage.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { ChromeRelayServer } from "./ChromeRelayServer.ts";
 import {
   createDesktopCuaBridgeClient,
   resolveDesktopCuaBridgeConfigFromEnv,
@@ -218,6 +230,7 @@ export interface CuaDesktopActionInput {
   readonly route?: string | undefined;
   readonly targetUrl?: string | undefined;
   readonly projectId?: ProjectId | undefined;
+  readonly scope?: McpInvocationContext.McpThreadInvocationScope | undefined;
   readonly observerId?: string | undefined;
   readonly signal?: AbortSignal | undefined;
 }
@@ -231,6 +244,39 @@ export interface CuaDesktopActionResult {
   readonly sensitiveSuppressed: boolean;
   readonly desktopStatus?: DesktopAvailabilityStatus | undefined;
   readonly axDiff?: CuaAxDiffSummary | undefined;
+  readonly receipt: string;
+}
+
+export type CuaChromeActionName =
+  | "start"
+  | "status"
+  | "list_tabs"
+  | "takeover"
+  | "release"
+  | "stop";
+
+export interface CuaChromeActionInput {
+  readonly action: CuaChromeActionName;
+  readonly sessionId: string;
+  readonly sessionKey?: string | undefined;
+  readonly hostId?: string | undefined;
+  readonly clientName?: string | undefined;
+  readonly allowBypassToken?: boolean | undefined;
+  readonly bypassToken?: string | undefined;
+  readonly sensitive?: boolean | undefined;
+  readonly disposition?: TargetReleaseDisposition | undefined;
+  readonly scope?: McpInvocationContext.McpThreadInvocationScope | undefined;
+  readonly observerId?: string | undefined;
+}
+
+export interface CuaChromeActionResult {
+  readonly action: CuaChromeActionName;
+  readonly sessionKey: string;
+  readonly targetKey: string;
+  readonly controlGeneration: number;
+  readonly observationRevision: number;
+  readonly outcome: CuaActionOutcome;
+  readonly sensitiveSuppressed: boolean;
   readonly receipt: string;
 }
 
@@ -277,6 +323,9 @@ export interface MakeCuaServiceOptions {
   readonly threadManagement?:
     | ThreadManagementService.ThreadManagementService["Service"]
     | undefined;
+  readonly serverSettings?: ServerSettings.ServerSettingsService["Service"] | undefined;
+  readonly previewAgentActivity?: PreviewAgentActivity.PreviewAgentActivity["Service"] | undefined;
+  readonly onTurnCleanup?: ((report: SessionCleanupReport) => void) | undefined;
 }
 
 export interface CuaServiceShape {
@@ -285,6 +334,7 @@ export interface CuaServiceShape {
   }) => Effect.Effect<CuaStatusSnapshot>;
   readonly runBatch: (input: CuaRunBatchInput) => Effect.Effect<CuaRunBatchResult>;
   readonly desktopAction: (input: CuaDesktopActionInput) => Effect.Effect<CuaDesktopActionResult>;
+  readonly chromeAction: (input: CuaChromeActionInput) => Effect.Effect<CuaChromeActionResult>;
   readonly getDocs: (topic?: string) => Effect.Effect<CuaDocsResult>;
   readonly takeHumanControl: (
     target: ArbiterTargetDescriptor,
@@ -339,7 +389,62 @@ interface TrackedDesktopWindow {
   elements: Map<string, CuaBatchObservedElement>;
 }
 
-const utf8ByteLen = (text: string): number => new TextEncoder().encode(text).byteLength;
+interface OwnedChromeRelayEntry {
+  readonly sessionKey: string;
+  readonly sessionId: string;
+  readonly hostId: string;
+  readonly targetKey: string;
+  readonly server: ChromeRelayServer;
+  readonly connectUrl: string;
+  readonly approvalMode: CuaChromeApprovalMode;
+}
+
+const MAX_CUA_OBSERVATION_BYTES = 20_000;
+const MAX_CUA_RECEIPT_BYTES = 4_096;
+const MAX_CUA_STRING_BYTES = 16_000;
+const MAX_CUA_URL_TITLE_BYTES = 2_048;
+
+const OBSERVATION_SECTION_KEYS: ReadonlyArray<OutputSectionName> = [
+  "accessibilityTree",
+  "visibleText",
+  "consoleEntries",
+  "networkEntries",
+  "actionTimeline",
+];
+
+function redactWithGates(text: string, gates: ReadonlyArray<CuaEgressGate>): string {
+  let out = sanitizeSurrogates(text);
+  for (const gate of gates) {
+    out = gate.redactText(out);
+  }
+  return out;
+}
+
+function boundUtf8Text(text: string, maxBytes: number): string {
+  const safe = sanitizeSurrogates(text);
+  if (utf8ByteLength(safe) <= maxBytes) return safe;
+  const suffix = "… [truncated]";
+  const suffixBytes = utf8ByteLength(suffix);
+  const budget = Math.max(0, maxBytes - suffixBytes);
+  if (budget <= 0) return "";
+  let out = "";
+  let used = 0;
+  for (const ch of safe) {
+    const chBytes = utf8ByteLength(ch);
+    if (used + chBytes > budget) break;
+    out += ch;
+    used += chBytes;
+  }
+  return out + suffix;
+}
+
+function applyHygieneToString(
+  text: string,
+  gates: ReadonlyArray<CuaEgressGate>,
+  maxBytes = MAX_CUA_STRING_BYTES,
+): string {
+  return boundUtf8Text(redactWithGates(text, gates), maxBytes);
+}
 
 function sanitizeJsonValue(value: unknown): unknown {
   if (typeof value === "bigint") {
@@ -358,6 +463,102 @@ function sanitizeJsonValue(value: unknown): unknown {
     return out;
   }
   return value;
+}
+
+function sanitizeHygieneValue(
+  value: unknown,
+  gates: ReadonlyArray<CuaEgressGate>,
+  keyHint?: string,
+): unknown {
+  if (typeof value === "bigint") {
+    return value.toString();
+  }
+  if (typeof value === "string") {
+    if (keyHint === "imageBase64") {
+      return value;
+    }
+    const maxBytes =
+      keyHint === "url" || keyHint === "title" ? MAX_CUA_URL_TITLE_BYTES : MAX_CUA_STRING_BYTES;
+    return applyHygieneToString(value, gates, maxBytes);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeHygieneValue(item, gates));
+  }
+  if (typeof value === "object" && value !== null) {
+    const record = value as Record<string, unknown>;
+    const sectionInput: Record<string, string> = {};
+    let hasStringSection = false;
+    for (const sectionKey of OBSERVATION_SECTION_KEYS) {
+      const candidate = record[sectionKey];
+      if (typeof candidate === "string" && candidate.length > 0) {
+        sectionInput[sectionKey] = redactWithGates(candidate, gates);
+        hasStringSection = true;
+      }
+    }
+
+    const shed = hasStringSection
+      ? shedOutputToBudget(sectionInput as OutputSectionsInput, MAX_CUA_OBSERVATION_BYTES)
+      : undefined;
+
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(record)) {
+      if (entry === undefined) continue;
+      if (shed !== undefined && key in sectionInput) {
+        const surviving = shed.sections[key as OutputSectionName];
+        if (surviving !== undefined) {
+          out[key] = surviving;
+        }
+        continue;
+      }
+      if (key === "treeMarkdown" && typeof entry === "string") {
+        const redactedTree = redactWithGates(entry, gates);
+        const treeShed = shedOutputToBudget(
+          { accessibilityTree: redactedTree },
+          MAX_CUA_OBSERVATION_BYTES,
+        );
+        out[key] =
+          treeShed.sections.accessibilityTree ??
+          boundUtf8Text(redactedTree, MAX_CUA_OBSERVATION_BYTES);
+        continue;
+      }
+      out[key] = sanitizeHygieneValue(entry, gates, key);
+    }
+
+    if (
+      shed !== undefined &&
+      (shed.omittedSections.length > 0 || shed.truncatedSections.length > 0)
+    ) {
+      out.outputHygiene = {
+        totalBytes: shed.totalBytes,
+        maxBytes: shed.maxBytes,
+        originalBytes: shed.originalBytes,
+        omittedSections: shed.omittedSections,
+        truncatedSections: shed.truncatedSections,
+      };
+    }
+
+    return out;
+  }
+  return value;
+}
+
+function sanitizeAxDiff(
+  axDiff: CuaAxDiffSummary | undefined,
+  gates: ReadonlyArray<CuaEgressGate>,
+): CuaAxDiffSummary | undefined {
+  if (axDiff === undefined) return undefined;
+  return {
+    ...axDiff,
+    text: applyHygieneToString(axDiff.text, gates, MAX_CUA_OBSERVATION_BYTES),
+  };
+}
+
+function formatHygieneReceipt(
+  outcome: CuaActionOutcome,
+  meta: ActionReceiptMeta,
+  gates: ReadonlyArray<CuaEgressGate>,
+): string {
+  return applyHygieneToString(formatActionReceipt(outcome, meta), gates, MAX_CUA_RECEIPT_BYTES);
 }
 
 function isModuleNotInstalledError(error: unknown): boolean {
@@ -636,9 +837,11 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
   });
   const catalog = new CuaToolCatalog({ toolGroups: true });
   const chromeRelays = new Map<string, FilteredChromeRelay>();
+  const ownedChromeServers = new Map<string, OwnedChromeRelayEntry>();
   const targetEgressGates = new Map<string, CuaEgressGate>();
   const browserStates = new Map<string, TrackedBrowserState>();
   const desktopWindows = new Map<string, TrackedDesktopWindow>();
+  const threadSessions = new Map<string, Set<string>>();
 
   const previewBrokerOpt =
     options?.previewBroker !== undefined
@@ -660,6 +863,84 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
     options?.threadManagement !== undefined
       ? Option.some(options.threadManagement)
       : yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
+  const serverSettingsOpt =
+    options?.serverSettings !== undefined
+      ? Option.some(options.serverSettings)
+      : yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const previewAgentActivityOpt =
+    options?.previewAgentActivity !== undefined
+      ? Option.some(options.previewAgentActivity)
+      : yield* Effect.serviceOption(PreviewAgentActivity.PreviewAgentActivity);
+  const scopeOpt = yield* Effect.serviceOption(Scope.Scope);
+
+  const trackThreadSession = (input: {
+    readonly sessionId: string;
+    readonly scope?: McpInvocationContext.McpThreadInvocationScope | undefined;
+    readonly observerId?: string | undefined;
+  }): void => {
+    const candidateThreadIds = new Set<string>();
+    if (input.scope?.thread.threadId !== undefined) {
+      candidateThreadIds.add(input.scope.thread.threadId);
+    }
+    if (input.observerId !== undefined && input.observerId.length > 0) {
+      candidateThreadIds.add(input.observerId);
+    }
+    if (candidateThreadIds.size === 0 && input.sessionId.length > 0) {
+      candidateThreadIds.add(input.sessionId);
+    }
+    for (const threadId of candidateThreadIds) {
+      let sessions = threadSessions.get(threadId);
+      if (sessions === undefined) {
+        sessions = new Set<string>();
+        threadSessions.set(threadId, sessions);
+      }
+      sessions.add(input.sessionId);
+    }
+  };
+
+  const pruneSessionFromThreadTracking = (sessionId: string): void => {
+    for (const [threadId, sessions] of threadSessions.entries()) {
+      sessions.delete(sessionId);
+      if (sessions.size === 0) {
+        threadSessions.delete(threadId);
+      }
+    }
+  };
+
+  const stopOwnedChromeServersForSession = async (sessionId: string): Promise<void> => {
+    const toStop: OwnedChromeRelayEntry[] = [];
+    for (const [key, entry] of ownedChromeServers.entries()) {
+      if (entry.sessionId === sessionId || entry.sessionKey === sessionId) {
+        ownedChromeServers.delete(key);
+        chromeRelays.delete(key);
+        targetEgressGates.delete(entry.targetKey);
+        toStop.push(entry);
+      }
+    }
+    await Promise.allSettled(toStop.map((entry) => entry.server.stop()));
+  };
+
+  const stopAllOwnedChromeServers = async (): Promise<void> => {
+    const toStop = [...ownedChromeServers.values()];
+    ownedChromeServers.clear();
+    for (const entry of toStop) {
+      chromeRelays.delete(entry.sessionKey);
+      targetEgressGates.delete(entry.targetKey);
+    }
+    await Promise.allSettled(toStop.map((entry) => entry.server.stop()));
+  };
+
+  const collectEgressGates = (primary?: CuaEgressGate): ReadonlyArray<CuaEgressGate> => {
+    const gates = new Set<CuaEgressGate>();
+    if (primary !== undefined) gates.add(primary);
+    gates.add(desktopEgressGate);
+    if (desktopLoadState.kind === "ready") {
+      gates.add(desktopLoadState.adapter.egressGate);
+    }
+    for (const gate of targetEgressGates.values()) gates.add(gate);
+    for (const relay of chromeRelays.values()) gates.add(relay.egressGate);
+    return [...gates];
+  };
 
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const hostEnv = yield* HostProcess.Environment;
@@ -975,7 +1256,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
           ok: true,
           topic: "index",
           title: "KM-CUA Layer 0 Family Map",
-          bytes: utf8ByteLen(content),
+          bytes: utf8ByteLength(content),
           content,
           availableTopics,
         };
@@ -990,7 +1271,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
           ok: false,
           topic: requested,
           title: "Unknown topic",
-          bytes: utf8ByteLen(message),
+          bytes: utf8ByteLength(message),
           content: message,
           availableTopics,
         };
@@ -2043,6 +2324,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
   };
 
   const runBatch: CuaServiceShape["runBatch"] = Effect.fn("CuaService.runBatch")(function* (input) {
+    trackThreadSession(input);
     const windowIdBig = parseWindowId(input.windowId);
     const resolvedTargetId =
       input.targetId ??
@@ -2087,11 +2369,15 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
       const step = input.steps[i]!;
       const blocked = checkStepBlockedUrl(step);
       if (blocked !== undefined) {
-        const refused = refusedOutcome(
-          "blocked_origin",
-          `Blocked Stripe Link approval origin on ${input.surface} surface: ${blocked}`,
-          { details: { stepIndex: i, url: blocked } },
-        );
+        const hygieneGates = collectEgressGates(executor.egressGate ?? gate);
+        const refused = sanitizeHygieneValue(
+          refusedOutcome(
+            "blocked_origin",
+            `Blocked Stripe Link approval origin on ${input.surface} surface: ${blocked}`,
+            { details: { stepIndex: i, url: blocked } },
+          ),
+          hygieneGates,
+        ) as CuaBatchResult["outcome"];
         const controlGeneration = arbiter.getTargetState(targetKey)?.controlGeneration ?? 1;
         return {
           surface: input.surface,
@@ -2106,21 +2392,29 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
           stepReceipts: [],
           finalObservationSuppressed: false,
           sensitiveSuppressed: false,
-          receipt: formatActionReceipt(refused, {
-            action: "cua_batch",
-            surface: input.surface,
-            targetId: descriptor.targetId,
-            controlGeneration,
-            observationRevision: 0,
-            committedSteps: 0,
-            totalSteps: input.steps.length,
-            failedStepIndex: i,
-          }),
+          receipt: formatHygieneReceipt(
+            refused,
+            {
+              action: "cua_batch",
+              surface: input.surface,
+              targetId: descriptor.targetId,
+              controlGeneration,
+              observationRevision: 0,
+              committedSteps: 0,
+              totalSteps: input.steps.length,
+              failedStepIndex: i,
+            },
+            hygieneGates,
+          ),
         };
       }
       const refErr = validateStepRefSyntax(step);
       if (refErr !== undefined) {
-        const refused = refusedOutcome("invalid_argument", refErr, { details: { stepIndex: i } });
+        const hygieneGates = collectEgressGates(executor.egressGate ?? gate);
+        const refused = sanitizeHygieneValue(
+          refusedOutcome("invalid_argument", refErr, { details: { stepIndex: i } }),
+          hygieneGates,
+        ) as CuaBatchResult["outcome"];
         const controlGeneration = arbiter.getTargetState(targetKey)?.controlGeneration ?? 1;
         return {
           surface: input.surface,
@@ -2135,16 +2429,20 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
           stepReceipts: [],
           finalObservationSuppressed: false,
           sensitiveSuppressed: false,
-          receipt: formatActionReceipt(refused, {
-            action: "cua_batch",
-            surface: input.surface,
-            targetId: descriptor.targetId,
-            controlGeneration,
-            observationRevision: 0,
-            committedSteps: 0,
-            totalSteps: input.steps.length,
-            failedStepIndex: i,
-          }),
+          receipt: formatHygieneReceipt(
+            refused,
+            {
+              action: "cua_batch",
+              surface: input.surface,
+              targetId: descriptor.targetId,
+              controlGeneration,
+              observationRevision: 0,
+              committedSteps: 0,
+              totalSteps: input.steps.length,
+              failedStepIndex: i,
+            },
+            hygieneGates,
+          ),
         };
       }
     }
@@ -2204,28 +2502,38 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
 
       const committedSteps = batchResult?.committedSteps ?? 0;
       const totalSteps = batchResult?.totalSteps ?? input.steps.length;
-      const receipt = formatActionReceipt(finalOutcome, {
-        action: "cua_batch",
-        surface: input.surface,
-        targetId: descriptor.targetId,
-        controlGeneration,
-        observationRevision,
-        committedSteps,
-        totalSteps,
-        ...(batchResult?.failedStepIndex !== undefined
-          ? { failedStepIndex: batchResult.failedStepIndex }
-          : {}),
-        ...(batchResult?.ambiguousStepIndex !== undefined
-          ? { ambiguousStepIndex: batchResult.ambiguousStepIndex }
-          : {}),
-      });
+      const hygieneGates = collectEgressGates(executor.egressGate ?? gate);
+      const sanitizedOutcome = sanitizeHygieneValue(
+        finalOutcome,
+        hygieneGates,
+      ) as CuaBatchResult["outcome"];
+      const sanitizedAxDiff = sanitizeAxDiff(axDiff, hygieneGates);
+      const receipt = formatHygieneReceipt(
+        sanitizedOutcome,
+        {
+          action: "cua_batch",
+          surface: input.surface,
+          targetId: descriptor.targetId,
+          controlGeneration,
+          observationRevision,
+          committedSteps,
+          totalSteps,
+          ...(batchResult?.failedStepIndex !== undefined
+            ? { failedStepIndex: batchResult.failedStepIndex }
+            : {}),
+          ...(batchResult?.ambiguousStepIndex !== undefined
+            ? { ambiguousStepIndex: batchResult.ambiguousStepIndex }
+            : {}),
+        },
+        hygieneGates,
+      );
 
       return {
         surface: input.surface,
         targetKey,
         controlGeneration,
         observationRevision,
-        outcome: sanitizeJsonValue(finalOutcome) as CuaBatchResult["outcome"],
+        outcome: sanitizedOutcome,
         committedSteps,
         totalSteps,
         ...(batchResult?.failedStepIndex !== undefined
@@ -2236,19 +2544,23 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
           : {}),
         prohibitAutoRetry: batchResult?.prohibitAutoRetry ?? finalOutcome.status === "unknown",
         stepReceipts: (batchResult?.stepReceipts ?? []).map(
-          (item) => sanitizeJsonValue(item) as CuaBatchResult["stepReceipts"][number],
+          (item) =>
+            sanitizeHygieneValue(item, hygieneGates) as CuaBatchResult["stepReceipts"][number],
         ),
         ...(batchResult?.finalObservation !== undefined && !finalObservationSuppressed
-          ? { finalObservation: sanitizeJsonValue(batchResult.finalObservation) }
+          ? { finalObservation: sanitizeHygieneValue(batchResult.finalObservation, hygieneGates) }
           : {}),
         finalObservationSuppressed,
         ...(batchResult?.finalObservationSuppressionOutcome !== undefined
           ? {
-              finalObservationSuppressionOutcome: batchResult.finalObservationSuppressionOutcome,
+              finalObservationSuppressionOutcome: sanitizeHygieneValue(
+                batchResult.finalObservationSuppressionOutcome,
+                hygieneGates,
+              ) as CuaBatchResult["finalObservationSuppressionOutcome"],
             }
           : {}),
         sensitiveSuppressed,
-        ...(axDiff !== undefined ? { axDiff } : {}),
+        ...(sanitizedAxDiff !== undefined ? { axDiff: sanitizedAxDiff } : {}),
         receipt,
       };
     });
@@ -2256,6 +2568,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
 
   const desktopAction: CuaServiceShape["desktopAction"] = Effect.fn("CuaService.desktopAction")(
     function* (input) {
+      trackThreadSession(input);
       const windowIdBig = parseWindowId(input.windowId);
       const resolvedTargetId =
         input.targetId ??
@@ -2286,7 +2599,9 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
             (desktopLoadState.kind === "ready"
               ? desktopLoadState.adapter.getObservationRevision()
               : 0);
-          const sanitizedOutcome = sanitizeJsonValue(outcome) as CuaActionOutcome;
+          const hygieneGates = collectEgressGates(getGateForTarget("desktop", targetKey));
+          const sanitizedOutcome = sanitizeHygieneValue(outcome, hygieneGates) as CuaActionOutcome;
+          const sanitizedAxDiff = sanitizeAxDiff(extras?.axDiff, hygieneGates);
           return {
             action: input.action,
             targetKey,
@@ -2295,14 +2610,18 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
             outcome: sanitizedOutcome,
             sensitiveSuppressed: isSensitiveRefusalOutcome(outcome),
             ...(extras?.desktopStatus !== undefined ? { desktopStatus: extras.desktopStatus } : {}),
-            ...(extras?.axDiff !== undefined ? { axDiff: extras.axDiff } : {}),
-            receipt: formatActionReceipt(sanitizedOutcome, {
-              action: `cua_desktop:${input.action}`,
-              surface: "desktop",
-              targetId: resolvedTargetId,
-              controlGeneration,
-              observationRevision,
-            }),
+            ...(sanitizedAxDiff !== undefined ? { axDiff: sanitizedAxDiff } : {}),
+            receipt: formatHygieneReceipt(
+              sanitizedOutcome,
+              {
+                action: `cua_desktop:${input.action}`,
+                surface: "desktop",
+                targetId: resolvedTargetId,
+                controlGeneration,
+                observationRevision,
+              },
+              hygieneGates,
+            ),
           };
         };
 
@@ -2544,7 +2863,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
                   const consumed = await consumeSecretAsync(
                     input.secretRef,
                     input.projectId,
-                    undefined,
+                    input.scope,
                     adapter.egressGate,
                   );
                   if (consumed.status !== "delivered" || consumed.data === undefined) {
@@ -2595,6 +2914,333 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
     },
   );
 
+  const readChromeApprovalModeAsync = async (): Promise<CuaChromeApprovalMode> => {
+    if (Option.isNone(serverSettingsOpt)) return "interactive";
+    return runPromise(
+      serverSettingsOpt.value.getSettings.pipe(
+        Effect.map((current) => current.cua.chromeApprovalMode),
+        Effect.orElseSucceed(() => "interactive" as const),
+      ),
+    );
+  };
+
+  const chromeAction: CuaServiceShape["chromeAction"] = Effect.fn("CuaService.chromeAction")(
+    function* (input) {
+      trackThreadSession(input);
+      const sessionKey = input.sessionKey ?? input.sessionId;
+      const hostId = input.hostId ?? defaultHostId;
+      const descriptor: ArbiterTargetDescriptor = {
+        surface: "chrome",
+        hostId,
+        targetId: sessionKey,
+      };
+      const targetKey = formatArbiterTargetKey(descriptor);
+
+      return yield* Effect.promise(async () => {
+        const resolveMatchingRelay = ():
+          | { readonly key: string; readonly relay: FilteredChromeRelay }
+          | undefined => {
+          if (input.sessionKey !== undefined) {
+            const exact = chromeRelays.get(input.sessionKey);
+            return exact !== undefined ? { key: input.sessionKey, relay: exact } : undefined;
+          }
+          const bySession = chromeRelays.get(input.sessionId);
+          if (bySession !== undefined) {
+            return { key: input.sessionId, relay: bySession };
+          }
+          const first = chromeRelays.entries().next().value;
+          return first !== undefined ? { key: first[0], relay: first[1] } : undefined;
+        };
+
+        const makeResult = (outcome: CuaActionOutcome): CuaChromeActionResult => {
+          const matched = resolveMatchingRelay();
+          const controlGeneration =
+            arbiter.getTargetState(targetKey)?.controlGeneration ??
+            matched?.relay.getControlGeneration() ??
+            1;
+          const observationRevision = matched?.relay.getObservationRevision() ?? 0;
+          const hygieneGates = collectEgressGates(
+            matched?.relay.egressGate ?? getGateForTarget("chrome", targetKey),
+          );
+          const sanitizedOutcome = sanitizeHygieneValue(outcome, hygieneGates) as CuaActionOutcome;
+          return {
+            action: input.action,
+            sessionKey,
+            targetKey,
+            controlGeneration,
+            observationRevision,
+            outcome: sanitizedOutcome,
+            sensitiveSuppressed: isSensitiveRefusalOutcome(outcome),
+            receipt: formatHygieneReceipt(
+              sanitizedOutcome,
+              {
+                action: `cua_chrome:${input.action}`,
+                surface: "chrome",
+                targetId: sessionKey,
+                controlGeneration,
+                observationRevision,
+              },
+              hygieneGates,
+            ),
+          };
+        };
+
+        switch (input.action) {
+          case "start": {
+            const configuredApprovalMode = await readChromeApprovalModeAsync();
+            if (input.allowBypassToken === true && configuredApprovalMode !== "bypass_token") {
+              return makeResult(
+                refusedOutcome(
+                  "approval_required",
+                  "Chrome bypass token mode is disabled in server settings (chromeApprovalMode='interactive'); interactive per-connection approval is required.",
+                ),
+              );
+            }
+            const trimmedToken = input.bypassToken?.trim();
+            if (
+              input.allowBypassToken === true &&
+              (trimmedToken === undefined || trimmedToken.length === 0)
+            ) {
+              return makeResult(
+                refusedOutcome(
+                  "invalid_argument",
+                  "cua_chrome start with allowBypassToken=true requires a non-empty bypassToken",
+                ),
+              );
+            }
+
+            const useBypassToken =
+              configuredApprovalMode === "bypass_token" &&
+              input.allowBypassToken === true &&
+              trimmedToken !== undefined &&
+              trimmedToken.length > 0;
+            const effectiveApprovalMode: CuaChromeApprovalMode = useBypassToken
+              ? "bypass_token"
+              : "interactive";
+
+            const previous = ownedChromeServers.get(sessionKey);
+            if (previous !== undefined) {
+              ownedChromeServers.delete(sessionKey);
+              chromeRelays.delete(sessionKey);
+              await previous.server.stop().catch(() => undefined);
+            }
+
+            const gate = getGateForTarget("chrome", targetKey);
+            const server = new ChromeRelayServer({
+              clientId: sessionKey,
+              hostId,
+              allowBypassToken: useBypassToken,
+              ...(useBypassToken && trimmedToken !== undefined
+                ? { bypassToken: trimmedToken }
+                : {}),
+              egressGate: gate,
+            });
+            try {
+              await server.start();
+            } catch (error: unknown) {
+              await server.stop().catch(() => undefined);
+              return makeResult(
+                refusedOutcome(
+                  "native_refused",
+                  `Failed to start ChromeRelayServer: ${error instanceof Error ? error.message : String(error)}`,
+                ),
+              );
+            }
+
+            const connectUrl = server.buildConnectUrl({
+              clientName: input.clientName?.trim() || "KMCode",
+              allowBypassToken: useBypassToken,
+              ...(useBypassToken && trimmedToken !== undefined
+                ? { bypassToken: trimmedToken }
+                : {}),
+            });
+
+            chromeRelays.set(sessionKey, server.relay);
+            ownedChromeServers.set(sessionKey, {
+              sessionKey,
+              sessionId: input.sessionId,
+              hostId,
+              targetKey,
+              server,
+              connectUrl,
+              approvalMode: effectiveApprovalMode,
+            });
+            arbiter.registerTarget({
+              ...descriptor,
+              owner: input.sessionId,
+              ownershipClass: "agent_disposable",
+            });
+
+            return makeResult(
+              deliveredOutcome({
+                data: {
+                  sessionKey,
+                  connectUrl,
+                  extensionEndpoint: server.extensionEndpoint(),
+                  cdpEndpoint: server.cdpEndpoint(),
+                  approvalMode: effectiveApprovalMode,
+                  protocolVersion: server.protocolVersion,
+                  extensionId: server.extensionId,
+                },
+                nativeStatus: "started",
+              }),
+            );
+          }
+
+          case "status": {
+            const configuredApprovalMode = await readChromeApprovalModeAsync();
+            const sessions: Array<Record<string, unknown>> = [];
+            let attachedTabCount = 0;
+
+            for (const [key, relay] of chromeRelays.entries()) {
+              const owned = ownedChromeServers.get(key);
+              const sensitiveLocked = relay.egressGate.isSensitive();
+              const gates = collectEgressGates(relay.egressGate);
+              const rawTabs = relay.listAttachedTabs();
+              attachedTabCount += rawTabs.length;
+              const attachedTabs = sensitiveLocked
+                ? []
+                : rawTabs.map((tab) => ({
+                    tabId: tab.tabId,
+                    targetId: tab.targetId,
+                    url: applyHygieneToString(tab.url, gates, MAX_CUA_URL_TITLE_BYTES),
+                    title: applyHygieneToString(tab.title, gates, MAX_CUA_URL_TITLE_BYTES),
+                  }));
+
+              sessions.push({
+                sessionKey: key,
+                connected: !relay.isDisconnected(),
+                approved: relay.isApproved(),
+                approvalMode:
+                  owned?.approvalMode ??
+                  (relay.approvalMode === "token"
+                    ? ("bypass_token" as const)
+                    : ("interactive" as const)),
+                ...(owned !== undefined
+                  ? {
+                      extensionEndpoint: owned.server.extensionEndpoint(),
+                      cdpEndpoint: owned.server.cdpEndpoint(),
+                      protocolVersion: owned.server.protocolVersion,
+                      extensionId: owned.server.extensionId,
+                    }
+                  : {}),
+                attachedTabCount: rawTabs.length,
+                attachedTabs,
+                sensitiveLocked,
+              });
+            }
+
+            return makeResult(
+              deliveredOutcome({
+                data: {
+                  approvalMode: configuredApprovalMode,
+                  relayCount: sessions.length,
+                  attachedTabCount,
+                  sessions,
+                },
+                nativeStatus: sessions.length > 0 ? "active" : "idle",
+              }),
+            );
+          }
+
+          case "list_tabs": {
+            const matched = resolveMatchingRelay();
+            if (matched === undefined) {
+              return makeResult(
+                refusedOutcome(
+                  "disconnected",
+                  "No active Chrome relay session found; call cua_chrome action='start' first.",
+                ),
+              );
+            }
+            const egressCheck = matched.relay.egressGate.assertEgressAllowed("observe");
+            if (!egressCheck.allowed) {
+              return makeResult(egressCheck.outcome);
+            }
+            const gates = collectEgressGates(matched.relay.egressGate);
+            const tabs = matched.relay.listAttachedTabs().map((tab) => ({
+              tabId: tab.tabId,
+              targetId: tab.targetId,
+              url: applyHygieneToString(tab.url, gates, MAX_CUA_URL_TITLE_BYTES),
+              title: applyHygieneToString(tab.title, gates, MAX_CUA_URL_TITLE_BYTES),
+            }));
+            return makeResult(
+              deliveredOutcome({
+                data: {
+                  sessionKey: matched.key,
+                  tabs,
+                  count: tabs.length,
+                },
+                nativeStatus: "ok",
+              }),
+            );
+          }
+
+          case "takeover": {
+            const takeover = arbiter.takeHumanControl(descriptor);
+            const matched = resolveMatchingRelay();
+            if (matched !== undefined) {
+              matched.relay.beginHumanTakeover({ sensitive: input.sensitive });
+            }
+            const gate = matched?.relay.egressGate ?? getGateForTarget("chrome", targetKey);
+            if (input.sensitive === true) {
+              gate.enterSensitive("human_takeover");
+            }
+            return makeResult(
+              deliveredOutcome({
+                data: {
+                  ...takeover,
+                  sensitiveLocked: gate.isSensitive(),
+                },
+                nativeStatus: "human_takeover",
+              }),
+            );
+          }
+
+          case "release": {
+            const wasHuman = arbiter.getTargetState(targetKey)?.owner === "human";
+            const disposition = input.disposition ?? "retain";
+            const released = await arbiter.releaseTarget(descriptor, disposition);
+            const matched = resolveMatchingRelay();
+            if (wasHuman && disposition !== "handoff") {
+              matched?.relay.endHumanTakeover();
+              getGateForTarget("chrome", targetKey).exitSensitive("human_takeover");
+            }
+            return makeResult(
+              deliveredOutcome({
+                data: released,
+                nativeStatus: `released_${released.effectiveDisposition}`,
+              }),
+            );
+          }
+
+          case "stop": {
+            const owned = ownedChromeServers.get(sessionKey);
+            const hadRelay = chromeRelays.has(sessionKey);
+            if (owned !== undefined) {
+              ownedChromeServers.delete(sessionKey);
+              await owned.server.stop().catch(() => undefined);
+            }
+            chromeRelays.delete(sessionKey);
+            targetEgressGates.delete(targetKey);
+            const released = await arbiter.releaseTarget(descriptor, input.disposition ?? "close");
+            const stopped = owned !== undefined || hadRelay;
+            return makeResult(
+              deliveredOutcome({
+                data: {
+                  stopped,
+                  sessionKey,
+                  released,
+                },
+                nativeStatus: stopped ? "stopped" : "already_stopped",
+              }),
+            );
+          }
+        }
+      });
+    },
+  );
+
   const takeHumanControl: CuaServiceShape["takeHumanControl"] = Effect.fn(
     "CuaService.takeHumanControl",
   )(function* (target, opts) {
@@ -2605,12 +3251,21 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
       yield* Effect.promise(() =>
         Promise.resolve(adapter.beginHumanTakeover({ sensitive: opts?.sensitive })),
       );
+    } else if (target.surface === "chrome") {
+      const relay = chromeRelays.get(target.targetId);
+      relay?.beginHumanTakeover({ sensitive: opts?.sensitive });
+      if (opts?.sensitive === true) {
+        gate.enterSensitive("human_takeover");
+      }
     } else if (opts?.sensitive === true) {
       gate.enterSensitive("human_takeover");
     }
     return {
       ...takeover,
-      sensitiveLocked: gate.isSensitive(),
+      sensitiveLocked:
+        gate.isSensitive() ||
+        (target.surface === "chrome" &&
+          (chromeRelays.get(target.targetId)?.egressGate.isSensitive() ?? false)),
     };
   });
 
@@ -2623,6 +3278,9 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
         if (target.surface === "desktop" && desktopLoadState.kind === "ready") {
           const adapter = desktopLoadState.adapter;
           yield* Effect.promise(() => Promise.resolve(adapter.endHumanTakeover()));
+        } else if (target.surface === "chrome") {
+          chromeRelays.get(target.targetId)?.endHumanTakeover();
+          getGateForTarget(target.surface, targetKey).exitSensitive("human_takeover");
         } else {
           getGateForTarget(target.surface, targetKey).exitSensitive("human_takeover");
         }
@@ -2632,11 +3290,23 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
   );
 
   const onTurnEnded: CuaServiceShape["onTurnEnded"] = Effect.fn("CuaService.onTurnEnded")(
-    (sessionId) => Effect.promise(() => arbiter.onTurnEnded(sessionId)),
+    (sessionId) =>
+      Effect.promise(async () => {
+        pruneSessionFromThreadTracking(sessionId);
+        await stopOwnedChromeServersForSession(sessionId);
+        const report = await arbiter.onTurnEnded(sessionId);
+        options?.onTurnCleanup?.(report);
+        return report;
+      }),
   );
 
   const onRunCancelled: CuaServiceShape["onRunCancelled"] = Effect.fn("CuaService.onRunCancelled")(
-    (sessionId) => Effect.promise(() => arbiter.onRunCancelled(sessionId)),
+    (sessionId) =>
+      Effect.promise(async () => {
+        pruneSessionFromThreadTracking(sessionId);
+        await stopOwnedChromeServersForSession(sessionId);
+        return arbiter.onRunCancelled(sessionId);
+      }),
   );
 
   const registerChromeRelay: CuaServiceShape["registerChromeRelay"] = Effect.fn(
@@ -2701,10 +3371,36 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
     },
   );
 
+  if (Option.isSome(scopeOpt)) {
+    yield* Scope.addFinalizer(
+      scopeOpt.value,
+      Effect.promise(() => stopAllOwnedChromeServers()),
+    );
+    if (Option.isSome(previewAgentActivityOpt)) {
+      const subscription = yield* previewAgentActivityOpt.value.changes.pipe(
+        Effect.provideService(Scope.Scope, scopeOpt.value),
+      );
+      yield* Stream.fromSubscription(subscription).pipe(
+        Stream.runForEach((change) => {
+          if (change.active) return Effect.void;
+          const sessions = threadSessions.get(change.threadId);
+          if (sessions === undefined || sessions.size === 0) return Effect.void;
+          const sessionIds = [...sessions];
+          threadSessions.delete(change.threadId);
+          return Effect.forEach(sessionIds, (sessionId) => onTurnEnded(sessionId), {
+            discard: true,
+          }).pipe(Effect.ignoreCause({ log: true }));
+        }),
+        Effect.forkIn(scopeOpt.value),
+      );
+    }
+  }
+
   return CuaService.of({
     status,
     runBatch,
     desktopAction,
+    chromeAction,
     getDocs,
     takeHumanControl,
     releaseTarget,

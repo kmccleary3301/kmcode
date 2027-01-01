@@ -13,6 +13,7 @@ describe("codex direct-only T3 tools", () => {
       "cua_status",
       "cua_batch",
       "cua_desktop",
+      "cua_chrome",
       "cua_docs",
     ]);
     for (const name of CODEX_DIRECT_ONLY_T3_TOOLS) {

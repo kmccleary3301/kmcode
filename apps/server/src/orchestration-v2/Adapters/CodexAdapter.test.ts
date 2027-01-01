@@ -41,6 +41,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
@@ -62,6 +63,7 @@ import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachme
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as CodexAdapter from "./CodexAdapter.ts";
 import {
@@ -1600,6 +1602,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           "cua_status",
           "cua_batch",
           "cua_desktop",
+          "cua_chrome",
           "cua_docs",
         ],
       });
@@ -1616,11 +1619,99 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           "cua_status",
           "cua_batch",
           "cua_desktop",
+          "cua_chrome",
           "cua_docs",
         ],
         omit_tools_from: ["code_mode", "deferred"],
       });
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    {
+      mode: "kmcode_primary" as const,
+      expectedDirectTools: [
+        "t3_thread_wait",
+        "delegate_task",
+        "cua_status",
+        "cua_batch",
+        "cua_desktop",
+        "cua_chrome",
+        "cua_docs",
+      ],
+    },
+    {
+      mode: "codex_primary" as const,
+      expectedDirectTools: ["t3_thread_wait", "delegate_task"],
+    },
+    {
+      mode: "both" as const,
+      expectedDirectTools: [
+        "t3_thread_wait",
+        "delegate_task",
+        "cua_status",
+        "cua_batch",
+        "cua_desktop",
+        "cua_chrome",
+        "cua_docs",
+      ],
+    },
+  ])(
+    "honors ServerSettings.cua.codexNativeCuaCoexistence=$mode on t3-code-direct",
+    ({ mode, expectedDirectTools }) =>
+      Effect.gen(function* () {
+        const scenario = `cua-coexistence-${mode}`;
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-codex-cua"),
+          threadId: ThreadId.make(`thread-${scenario}`),
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer secret-codex-token",
+          browserToolsAvailable: true,
+        });
+        const { controller } = yield* openCodexHarness({ scenario });
+        const startParams = controller
+          .requests()
+          .find((request) => request.method === "thread/start")?.params as {
+          readonly config?: Record<string, unknown>;
+        };
+        const config = startParams?.config ?? {};
+        assert.deepEqual(config["mcp_servers.t3-code"], {
+          url: "http://127.0.0.1:43123/mcp",
+          tool_timeout_sec: 3_900,
+          http_headers: { Authorization: "Bearer secret-codex-token" },
+          disabled_tools: [
+            "t3_thread_wait",
+            "delegate_task",
+            "cua_status",
+            "cua_batch",
+            "cua_desktop",
+            "cua_chrome",
+            "cua_docs",
+          ],
+        });
+        assert.deepEqual(config["mcp_servers.t3-code-direct"], {
+          url: "http://127.0.0.1:43123/mcp",
+          tool_timeout_sec: 3_900,
+          http_headers: {
+            Authorization: "Bearer secret-codex-token",
+            "t3-direct-tools": "1",
+          },
+          enabled_tools: expectedDirectTools,
+          omit_tools_from: ["code_mode", "deferred"],
+        });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.merge(
+            layerAdapterTest,
+            ServerSettings.ServerSettingsService.layerTest({
+              cua: { codexNativeCuaCoexistence: mode },
+            }).pipe(Layer.orDie),
+          ),
+        ),
+      ),
   );
 
   it.effect("waits for native start before interrupting an acknowledged queued turn", () =>

@@ -22,6 +22,7 @@ export const CODEX_DIRECT_ONLY_T3_TOOLS = [
   "cua_status",
   "cua_batch",
   "cua_desktop",
+  "cua_chrome",
   "cua_docs",
 ] as const;
 export const CODEX_DIRECT_ONLY_T3_TOOL_SET: ReadonlySet<string> = new Set(

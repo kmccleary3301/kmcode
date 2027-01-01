@@ -297,6 +297,7 @@ const handlers = {
         action: input.action,
         sessionId: sessionIdOf(scope),
         observerId: scope.thread.threadId,
+        scope,
         ...(projectId !== undefined ? { projectId } : {}),
         ...(input.pid !== undefined ? { pid: input.pid } : {}),
         ...(input.windowId !== undefined ? { windowId: input.windowId } : {}),
@@ -326,6 +327,30 @@ const handlers = {
         ...(input.disposition !== undefined ? { disposition: input.disposition } : {}),
         ...(input.route !== undefined ? { route: input.route } : {}),
         ...(input.targetUrl !== undefined ? { targetUrl: input.targetUrl } : {}),
+      });
+    }),
+  ),
+
+  cua_chrome: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext.pipe(
+        Effect.flatMap((current) => McpInvocationContext.requireThreadScope(current, "cua_chrome")),
+      );
+      const cua = yield* CuaService.CuaService;
+
+      return yield* cua.chromeAction({
+        action: input.action,
+        sessionId: sessionIdOf(scope),
+        observerId: scope.thread.threadId,
+        scope,
+        ...(input.sessionKey !== undefined ? { sessionKey: input.sessionKey } : {}),
+        ...(input.clientName !== undefined ? { clientName: input.clientName } : {}),
+        ...(input.allowBypassToken !== undefined
+          ? { allowBypassToken: input.allowBypassToken }
+          : {}),
+        ...(input.bypassToken !== undefined ? { bypassToken: input.bypassToken } : {}),
+        ...(input.sensitive !== undefined ? { sensitive: input.sensitive } : {}),
+        ...(input.disposition !== undefined ? { disposition: input.disposition } : {}),
       });
     }),
   ),

@@ -53,6 +53,7 @@ export interface ChromeAttachedTab {
   readonly tabId: number;
   readonly sessionId: string;
   readonly targetId: string;
+  readonly browserContextId?: string | undefined;
   readonly url: string;
   readonly title: string;
   readonly attachedGeneration: number;
@@ -409,7 +410,12 @@ export class FilteredChromeRelay {
         {},
       ]);
       const targetInfo = info["targetInfo"] as
-        | { readonly targetId?: string; readonly url?: string; readonly title?: string }
+        | {
+            readonly targetId?: string;
+            readonly browserContextId?: string;
+            readonly url?: string;
+            readonly title?: string;
+          }
         | undefined;
       const resolvedUrl = targetInfo?.url ?? tab.url;
 
@@ -439,6 +445,10 @@ export class FilteredChromeRelay {
         tabId,
         sessionId: `${this.clientId}:tab:${tabId}:gen:${this.controlGeneration}`,
         targetId: targetInfo?.targetId ?? `tab-${tabId}`,
+        ...(typeof targetInfo?.browserContextId === "string" &&
+        targetInfo.browserContextId.length > 0
+          ? { browserContextId: targetInfo.browserContextId }
+          : {}),
         url: resolvedUrl,
         title: targetInfo?.title ?? tab.title,
         attachedGeneration: this.controlGeneration,

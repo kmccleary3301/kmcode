@@ -210,7 +210,7 @@ function makeTestLayer(cuaOptions: CuaService.MakeCuaServiceOptions) {
 
 describe("CUA MCP Toolkit handlers", () => {
   it.effect(
-    "exposes all 4 CUA tools and executes status, docs, batch, and desktop end-to-end",
+    "exposes all 5 CUA tools and executes status, docs, batch, desktop, and chrome end-to-end",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -219,7 +219,13 @@ describe("CUA MCP Toolkit handlers", () => {
           yield* sessions.recoversToolResultImages(codexInstanceId);
 
           const names = server.tools.map(({ tool }) => tool.name).toSorted();
-          expect(names).toEqual(["cua_batch", "cua_desktop", "cua_docs", "cua_status"]);
+          expect(names).toEqual([
+            "cua_batch",
+            "cua_chrome",
+            "cua_desktop",
+            "cua_docs",
+            "cua_status",
+          ]);
 
           const callTool = (
             name: string,
@@ -409,11 +415,83 @@ describe("CUA MCP Toolkit handlers", () => {
           });
           expect(releaseRes.structuredContent).toMatchObject({ outcome: { status: "delivered" } });
 
+          // 5. cua_chrome full lifecycle: start (interactive), status, list_tabs, sensitive takeover, release, stop
+          const chromeStart = yield* callTool("cua_chrome", {
+            action: "start",
+            clientName: "MCP Test",
+          });
+          expect(chromeStart.isError).toBe(false);
+          expect(chromeStart.structuredContent).toMatchObject({
+            action: "start",
+            outcome: {
+              status: "delivered",
+              data: {
+                approvalMode: "interactive",
+                protocolVersion: 2,
+              },
+            },
+          });
+          const chromeStartData = (
+            chromeStart.structuredContent as {
+              readonly outcome: { readonly data: { readonly connectUrl: string } };
+            }
+          ).outcome.data;
+          expect(new URL(chromeStartData.connectUrl).searchParams.get("token")).toBeNull();
+
+          const chromeStatus = yield* callTool("cua_chrome", { action: "status" });
+          expect(chromeStatus.isError).toBe(false);
+          expect(chromeStatus.structuredContent).toMatchObject({
+            action: "status",
+            outcome: { status: "delivered", data: { relayCount: 1 } },
+          });
+
+          const chromeTabs = yield* callTool("cua_chrome", { action: "list_tabs" });
+          expect(chromeTabs.isError).toBe(false);
+          expect(chromeTabs.structuredContent).toMatchObject({
+            action: "list_tabs",
+            outcome: { status: "delivered", data: { tabs: [], count: 0 } },
+          });
+
+          const chromeTakeover = yield* callTool("cua_chrome", {
+            action: "takeover",
+            sensitive: true,
+          });
+          expect(chromeTakeover.structuredContent).toMatchObject({
+            action: "takeover",
+            outcome: { status: "delivered", data: { sensitiveLocked: true } },
+          });
+
+          const lockedChromeTabs = yield* callTool("cua_chrome", { action: "list_tabs" });
+          expect(lockedChromeTabs.isError).toBe(false);
+          expect(lockedChromeTabs.structuredContent).toMatchObject({
+            outcome: { status: "refused", refusalCode: "egress_blocked_sensitive" },
+            sensitiveSuppressed: true,
+          });
+
+          const chromeRelease = yield* callTool("cua_chrome", {
+            action: "release",
+            disposition: "retain",
+          });
+          expect(chromeRelease.structuredContent).toMatchObject({
+            action: "release",
+            outcome: { status: "delivered" },
+          });
+
+          const chromeStop = yield* callTool("cua_chrome", { action: "stop" });
+          expect(chromeStop.structuredContent).toMatchObject({
+            action: "stop",
+            outcome: { status: "delivered", data: { stopped: true } },
+          });
+
           // Outside read-only clients are hidden from thread-scoped CUA tools
           const outsideDenied = yield* Effect.exit(
             callTool("cua_status", {}, readOnlyOutsideScope),
           );
           expect(outsideDenied._tag).toBe("Failure");
+          const outsideChromeDenied = yield* Effect.exit(
+            callTool("cua_chrome", { action: "status" }, readOnlyOutsideScope),
+          );
+          expect(outsideChromeDenied._tag).toBe("Failure");
 
           // Invalid batch step arguments surface structured error
           const invalidStep = yield* callTool("cua_batch", {

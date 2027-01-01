@@ -2547,30 +2547,31 @@ it.effect(
         const direct = yield* session(directToken, { "t3-direct-tools": "1" });
         const standard = yield* session(standardToken);
 
-        // 1. Deferred-proxy tool_search advertises the exact cua_* family names and returns all 4 CUA tools.
+        // 1. Deferred-proxy tool_search advertises the exact cua_* family names and returns all 5 CUA tools.
         const proxyListed = yield* proxying.listTools;
         const toolSearchEntry = proxyListed.find((tool) => tool.name === "tool_search");
         expect(toolSearchEntry?.description).toContain(
-          "cua_* (cua_status, cua_batch, cua_desktop, cua_docs)",
+          "cua_* (cua_status, cua_batch, cua_desktop, cua_chrome, cua_docs)",
         );
         const cuaSearch = yield* proxying.call("tool_search", { query: "cua" });
         expect(
           (cuaSearch.result?.structuredContent?.tools ?? []).map((tool) => tool.name).toSorted(),
-        ).toEqual(["cua_batch", "cua_desktop", "cua_docs", "cua_status"]);
+        ).toEqual(["cua_batch", "cua_chrome", "cua_desktop", "cua_docs", "cua_status"]);
 
-        // 2. Standard listing exposes compact anthropic/searchHint metadata on all 4 CUA tools without alwaysLoad.
+        // 2. Standard listing exposes compact anthropic/searchHint metadata on all 5 CUA tools without alwaysLoad.
         const standardListed = yield* standard.listTools;
-        for (const name of ["cua_status", "cua_batch", "cua_desktop", "cua_docs"]) {
+        for (const name of ["cua_status", "cua_batch", "cua_desktop", "cua_chrome", "cua_docs"]) {
           const entry = standardListed.find((tool) => tool.name === name);
           expect(entry?._meta?.["anthropic/searchHint"]).toEqual(expect.any(String));
           expect(String(entry?._meta?.["anthropic/searchHint"]).length).toBeGreaterThan(10);
           expect(entry?._meta?.["anthropic/alwaysLoad"]).toBeUndefined();
         }
 
-        // 3. Codex t3-code-direct (t3-direct-tools: 1) lists wait/delegate + all 4 CUA tools and hides non-direct tools.
+        // 3. Codex t3-code-direct (t3-direct-tools: 1) lists wait/delegate + all 5 CUA tools and hides non-direct tools.
         const directListedNames = (yield* direct.listTools).map((tool) => tool.name).toSorted();
         expect(directListedNames).toEqual([
           "cua_batch",
+          "cua_chrome",
           "cua_desktop",
           "cua_docs",
           "cua_status",

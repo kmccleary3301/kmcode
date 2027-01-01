@@ -278,6 +278,7 @@ export class ChromeRelayServer {
   private cdpConnection: NodeWS.WebSocket | null = null;
   private autoAttach = false;
   private readonly announcedTabSessions = new Map<number, ChromeAttachedTab>();
+  private readonly cdpSessionQueues = new Map<string, Promise<void>>();
 
   private readySettled = false;
   private readonly readyDeferred = Promise.withResolvers<void>();
@@ -400,6 +401,7 @@ export class ChromeRelayServer {
 
     this.closeCdpConnection(1000, "Server stopped");
     this.closeExtensionConnection(1000, "Server stopped");
+    this.cdpSessionQueues.clear();
     this.rejectReady(new Error("ChromeRelayServer stopped"));
 
     for (const client of this.wss.clients) {
@@ -637,6 +639,7 @@ export class ChromeRelayServer {
         this.cdpConnection = null;
       }
       this.autoAttach = false;
+      this.cdpSessionQueues.clear();
       this.closeExtensionConnection(1000, "CDP client disconnected");
     });
     ws.on("error", () => {
@@ -660,7 +663,26 @@ export class ChromeRelayServer {
     }
 
     const { id, sessionId, method, params } = parsed;
+    const queueKey = sessionId ?? "__browser__";
+    const previous = this.cdpSessionQueues.get(queueKey) ?? Promise.resolve();
+    const run = previous.then(async () => {
+      await this.executeSerializedCdpCommand(id, method, params, sessionId);
+    });
+    const tracked = run.catch(() => undefined);
+    this.cdpSessionQueues.set(queueKey, tracked);
+    void tracked.finally(() => {
+      if (this.cdpSessionQueues.get(queueKey) === tracked) {
+        this.cdpSessionQueues.delete(queueKey);
+      }
+    });
+  }
 
+  private async executeSerializedCdpCommand(
+    id: number,
+    method: string,
+    params: Readonly<Record<string, unknown>> | undefined,
+    sessionId: string | undefined,
+  ): Promise<void> {
     try {
       await this.readyDeferred.promise;
     } catch (error: unknown) {
@@ -914,6 +936,7 @@ export class ChromeRelayServer {
             title: resolved.attached.title,
             url: resolved.attached.url,
             attached: true,
+            browserContextId: resolved.attached.browserContextId ?? "default-browser-context",
           },
         },
       };
@@ -936,6 +959,7 @@ export class ChromeRelayServer {
             title: attached.title,
             url: attached.url,
             attached: true,
+            browserContextId: attached.browserContextId ?? "default-browser-context",
           },
         },
       };
@@ -953,6 +977,7 @@ export class ChromeRelayServer {
                 title: first.title,
                 url: first.url,
                 attached: true,
+                browserContextId: first.browserContextId ?? "default-browser-context",
               }
             : {
                 targetId: "browser",
@@ -960,6 +985,7 @@ export class ChromeRelayServer {
                 title: "",
                 url: "",
                 attached: true,
+                browserContextId: "default-browser-context",
               },
       },
     };
@@ -993,6 +1019,7 @@ export class ChromeRelayServer {
           title: attached.title,
           url: attached.url,
           attached: true,
+          browserContextId: attached.browserContextId ?? "default-browser-context",
         },
         waitingForDebugger: false,
       },

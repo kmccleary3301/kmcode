@@ -26,15 +26,21 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Scope from "effect/Scope";
 
 import type { MobileActionResult } from "../device/DeviceActionRunner.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
+import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerBrowserPage from "../preview/ServerBrowserPage.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as CuaService from "./CuaService.ts";
 
 const projectId = ProjectId.make("project:cua-test");
@@ -1170,5 +1176,403 @@ describe("CuaService", () => {
         expect(badStatus.surfaces.desktop.status).toBe("error");
         expect(badStatus.surfaces.desktop.available).toBe(false);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "manages live chromeAction lifecycle (start/status/list_tabs/takeover/release/stop) and enforces interactive vs bypass_token approval policy",
+    () =>
+      Effect.gen(function* () {
+        // 1. Default interactive mode (no ServerSettings -> defaults strictly to interactive)
+        const cuaDefault = yield* CuaService.makeCuaService();
+
+        // Attempting allowBypassToken in default interactive mode MUST be refused!
+        const refusedBypass = yield* cuaDefault.chromeAction({
+          action: "start",
+          sessionId: "sess-chrome-live",
+          allowBypassToken: true,
+          bypassToken: "secret-launch-token-1",
+        });
+        expect(refusedBypass.outcome.status).toBe("refused");
+        if (refusedBypass.outcome.status === "refused") {
+          expect(refusedBypass.outcome.refusalCode).toBe("approval_required");
+        }
+
+        // Standard interactive start succeeds and NEVER emits a `token=` parameter
+        const started = yield* cuaDefault.chromeAction({
+          action: "start",
+          sessionId: "sess-chrome-live",
+          clientName: "KMCode Test",
+        });
+        expect(started.outcome.status).toBe("delivered");
+        const startData =
+          started.outcome.status === "delivered"
+            ? (started.outcome.data as Record<string, unknown>)
+            : {};
+        expect(startData.sessionKey).toBe("sess-chrome-live");
+        expect(startData.approvalMode).toBe("interactive");
+        expect(startData.protocolVersion).toBe(2);
+        expect(typeof startData.extensionId).toBe("string");
+        expect(String(startData.extensionEndpoint)).toMatch(
+          /^ws:\/\/127\.0\.0\.1:\d+\/extension\//u,
+        );
+        expect(String(startData.cdpEndpoint)).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/cdp\//u);
+        const parsedConnect = new URL(String(startData.connectUrl));
+        expect(parsedConnect.searchParams.get("token")).toBeNull();
+        expect(parsedConnect.searchParams.get("protocolVersion")).toBe("2");
+
+        // Status reports the active relay session
+        const chromeStatus = yield* cuaDefault.chromeAction({
+          action: "status",
+          sessionId: "sess-chrome-live",
+        });
+        expect(chromeStatus.outcome.status).toBe("delivered");
+        expect(
+          chromeStatus.outcome.status === "delivered" ? chromeStatus.outcome.data : undefined,
+        ).toMatchObject({
+          approvalMode: "interactive",
+          relayCount: 1,
+          attachedTabCount: 0,
+        });
+
+        const cuaStatus = yield* cuaDefault.status();
+        expect(cuaStatus.surfaces.chrome.available).toBe(true);
+        expect(cuaStatus.surfaces.chrome.relayCount).toBe(1);
+
+        // list_tabs works on active relay
+        const initialTabs = yield* cuaDefault.chromeAction({
+          action: "list_tabs",
+          sessionId: "sess-chrome-live",
+        });
+        expect(initialTabs.outcome.status).toBe("delivered");
+        expect(
+          initialTabs.outcome.status === "delivered" ? initialTabs.outcome.data : undefined,
+        ).toMatchObject({
+          sessionKey: "sess-chrome-live",
+          tabs: [],
+          count: 0,
+        });
+
+        // Sensitive human takeover suppresses list_tabs and engages arbiter lock
+        const takeover = yield* cuaDefault.chromeAction({
+          action: "takeover",
+          sessionId: "sess-chrome-live",
+          sensitive: true,
+        });
+        expect(takeover.outcome.status).toBe("delivered");
+        expect(
+          takeover.outcome.status === "delivered" ? takeover.outcome.data : undefined,
+        ).toMatchObject({
+          sensitiveLocked: true,
+        });
+
+        const blockedTabs = yield* cuaDefault.chromeAction({
+          action: "list_tabs",
+          sessionId: "sess-chrome-live",
+        });
+        expect(blockedTabs.outcome.status).toBe("refused");
+        expect(blockedTabs.sensitiveSuppressed).toBe(true);
+        if (blockedTabs.outcome.status === "refused") {
+          expect(blockedTabs.outcome.refusalCode).toBe("egress_blocked_sensitive");
+        }
+
+        // Release takeover restores list_tabs
+        const released = yield* cuaDefault.chromeAction({
+          action: "release",
+          sessionId: "sess-chrome-live",
+          disposition: "retain",
+        });
+        expect(released.outcome.status).toBe("delivered");
+
+        const resumedTabs = yield* cuaDefault.chromeAction({
+          action: "list_tabs",
+          sessionId: "sess-chrome-live",
+        });
+        expect(resumedTabs.outcome.status).toBe("delivered");
+
+        // Stop shuts down ChromeRelayServer, unregisters relay, and releases arbiter lease
+        const stopped = yield* cuaDefault.chromeAction({
+          action: "stop",
+          sessionId: "sess-chrome-live",
+        });
+        expect(stopped.outcome.status).toBe("delivered");
+        expect(
+          stopped.outcome.status === "delivered" ? stopped.outcome.data : undefined,
+        ).toMatchObject({
+          stopped: true,
+          sessionKey: "sess-chrome-live",
+        });
+        const afterStop = yield* cuaDefault.status();
+        expect(afterStop.surfaces.chrome.available).toBe(false);
+        expect(afterStop.surfaces.chrome.relayCount).toBe(0);
+        expect(afterStop.leases).toHaveLength(0);
+
+        // 2. ServerSettings with chromeApprovalMode="bypass_token":
+        //    - Omitting allowBypassToken STILL stays interactive without token
+        //    - Explicit allowBypassToken=true without bypassToken refuses with invalid_argument
+        //    - Explicit allowBypassToken=true + bypassToken emits token in connectUrl
+        const bypassSettings = yield* ServerSettings.ServerSettingsService.pipe(
+          Effect.provide(
+            ServerSettings.ServerSettingsService.layerTest({
+              cua: { chromeApprovalMode: "bypass_token" },
+            }).pipe(Layer.orDie),
+          ),
+        );
+        const cuaBypass = yield* CuaService.makeCuaService({ serverSettings: bypassSettings });
+
+        const stayInteractive = yield* cuaBypass.chromeAction({
+          action: "start",
+          sessionId: "sess-bypass-opt",
+        });
+        expect(stayInteractive.outcome.status).toBe("delivered");
+        const stayData =
+          stayInteractive.outcome.status === "delivered"
+            ? (stayInteractive.outcome.data as Record<string, unknown>)
+            : {};
+        expect(stayData.approvalMode).toBe("interactive");
+        expect(new URL(String(stayData.connectUrl)).searchParams.get("token")).toBeNull();
+
+        const missingToken = yield* cuaBypass.chromeAction({
+          action: "start",
+          sessionId: "sess-bypass-opt",
+          allowBypassToken: true,
+        });
+        expect(missingToken.outcome.status).toBe("refused");
+        if (missingToken.outcome.status === "refused") {
+          expect(missingToken.outcome.refusalCode).toBe("invalid_argument");
+        }
+
+        const withToken = yield* cuaBypass.chromeAction({
+          action: "start",
+          sessionId: "sess-bypass-opt",
+          allowBypassToken: true,
+          bypassToken: "explicit-bypass-token-42",
+        });
+        expect(withToken.outcome.status).toBe("delivered");
+        const tokenData =
+          withToken.outcome.status === "delivered"
+            ? (withToken.outcome.data as Record<string, unknown>)
+            : {};
+        expect(tokenData.approvalMode).toBe("bypass_token");
+        expect(new URL(String(tokenData.connectUrl)).searchParams.get("token")).toBe(
+          "explicit-bypass-token-42",
+        );
+
+        yield* cuaBypass.chromeAction({ action: "stop", sessionId: "sess-bypass-opt" });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "applies Stage 3 OutputHygiene redaction, lone-surrogate sanitization, and bounded truncation across cua_batch, cua_desktop, and cua_chrome",
+    () =>
+      Effect.gen(function* () {
+        const giantTree = Array.from(
+          { length: 1_500 },
+          (_, i) => `- button "Row ${i} sk_live_1234567890abcdef" [ref=e${i}]`,
+        ).join("\n");
+        const giantVisible = "A".repeat(30_000) + " otp=987654 \uD800";
+
+        const fakeDesktop = makeFakeDesktopDriver({
+          windowTitle: "Vault sk_live_abcdefgh12345678 \uD800",
+        });
+        const adapter = new NativeDesktopAdapter({ driver: fakeDesktop.driver, hostId: "local" });
+        const secretRef = SecretRef.make("secret-ref:fedcba9876543210fedcba9876543210");
+        const secrets = makeFakeSecretRequests({ [secretRef]: "my-tainted-vault-secret-777" });
+
+        const cua = yield* CuaService.makeCuaService({
+          desktopAdapter: adapter,
+          secretRequests: secrets,
+          browserBridge: {
+            executeStep: async (step, _ctx, meta) => {
+              if (step.kind === "fillSecretRef") {
+                const consumed = await meta.consumeSecret(step.secretRef);
+                if (consumed.status !== "delivered") return consumed;
+                return deliveredOutcome({
+                  message: `Filled ${consumed.data} with sk_live_9999888877776666`,
+                  nativeStatus: "secret_filled",
+                });
+              }
+              return deliveredOutcome({
+                message: `ok \uD800 ${"Z".repeat(8_000)}`,
+                nativeStatus: "ok",
+              });
+            },
+            observe: async () =>
+              deliveredOutcome({
+                data: {
+                  rootId: "r-big",
+                  accessibilityTree: giantTree,
+                  visibleText: giantVisible,
+                  consoleEntries: "log ".repeat(4_000),
+                  networkEntries: "net ".repeat(4_000),
+                  actionTimeline: "act ".repeat(4_000),
+                },
+                nativeStatus: "observed",
+              }),
+          },
+        });
+
+        // 1. Oversized observation + sensitive tokens + lone surrogates are shed, redacted, and well-formed
+        const bigBatch = yield* cua.runBatch({
+          surface: "browser",
+          sessionId: "sess-hygiene",
+          targetId: "tab-hygiene",
+          steps: [{ kind: "click", ref: "e1" }],
+          finalObserve: true,
+        });
+        expect(bigBatch.outcome.status).toBe("delivered");
+        expect(Buffer.byteLength(bigBatch.receipt, "utf8")).toBeLessThanOrEqual(4_096);
+        const serializedBig = JSON.stringify(bigBatch);
+        expect(serializedBig).not.toContain("sk_live_1234567890abcdef");
+        expect(serializedBig).not.toContain("987654");
+        expect(serializedBig).not.toContain("\\ud800");
+        expect((bigBatch.finalObservation as Record<string, unknown>)?.outputHygiene).toMatchObject(
+          {
+            maxBytes: 20_000,
+          },
+        );
+
+        // 2. Consumed vault secret is redacted from stepReceipts, outcome, and receipt
+        const secretBatch = yield* cua.runBatch({
+          surface: "browser",
+          sessionId: "sess-hygiene",
+          targetId: "tab-hygiene-secret",
+          scope: testScope,
+          projectId,
+          steps: [{ kind: "fillSecretRef", ref: "e1", secretRef }],
+        });
+        const serializedSecret = JSON.stringify(secretBatch);
+        expect(serializedSecret).not.toContain("my-tainted-vault-secret-777");
+        expect(serializedSecret).not.toContain("sk_live_9999888877776666");
+        expect(serializedSecret).toContain("[REDACTED]");
+
+        // 3. Desktop observation redacts Stripe key + scrubs lone surrogate in windowTitle
+        const desktopObs = yield* cua.desktopAction({
+          action: "observe",
+          sessionId: "sess-hygiene",
+          pid: 101,
+          windowId: "77",
+        });
+        const serializedDesktop = JSON.stringify(desktopObs);
+        expect(serializedDesktop).not.toContain("sk_live_abcdefgh12345678");
+        expect(serializedDesktop).not.toContain("\\ud800");
+        expect(serializedDesktop).toContain("[REDACTED]");
+
+        // 4. Chrome list_tabs redacts sensitive patterns & tainted secrets in tab title/url
+        const relay = new FilteredChromeRelay({
+          clientId: "sess-hygiene-chrome",
+          hostId: "local",
+          transport: {
+            async sendCommand(_clientId, method, params) {
+              if (
+                method === "chrome.debugger.sendCommand" &&
+                params[1] === "Target.getTargetInfo"
+              ) {
+                return {
+                  targetInfo: {
+                    targetId: "tab-target-5",
+                    url: "https://app.example.com/pay?token=lpt_1234567890abcdef",
+                    title: "Pay my-tainted-vault-secret-777 cvv: 412 \uD800",
+                  },
+                };
+              }
+              return { ok: true };
+            },
+          },
+        });
+        relay.approveInteractiveConnection();
+        relay.onExtensionEvent("chrome.tabs.onCreated", [
+          {
+            id: 5,
+            url: "https://app.example.com/pay?token=lpt_1234567890abcdef",
+            title: "Pay my-tainted-vault-secret-777 cvv: 412 \uD800",
+          },
+        ]);
+        yield* Effect.promise(() => relay.attachTab(5));
+        yield* cua.registerChromeRelay("sess-hygiene-chrome", relay);
+
+        const tabList = yield* cua.chromeAction({
+          action: "list_tabs",
+          sessionId: "sess-hygiene-chrome",
+        });
+        const serializedTabs = JSON.stringify(tabList);
+        expect(serializedTabs).not.toContain("my-tainted-vault-secret-777");
+        expect(serializedTabs).not.toContain("lpt_1234567890abcdef");
+        expect(serializedTabs).not.toContain("412");
+        expect(serializedTabs).not.toContain("\\ud800");
+        expect(serializedTabs).toContain("[REDACTED]");
+      }),
+  );
+
+  it.effect(
+    "cleans up arbiter leases and owned ChromeRelayServer automatically on PreviewAgentActivity turn end and Scope close",
+    () =>
+      Effect.gen(function* () {
+        const fakeDesktop = makeFakeDesktopDriver();
+        const adapter = new NativeDesktopAdapter({ driver: fakeDesktop.driver, hostId: "local" });
+        const activity = yield* PreviewAgentActivity.PreviewAgentActivity;
+        const turnCleanupDone = yield* Deferred.make<void>();
+        const cua = yield* CuaService.makeCuaService({
+          desktopAdapter: adapter,
+          previewAgentActivity: activity,
+          onTurnCleanup: (report) => {
+            if (report.sessionId === "sess-turn-cleanup") {
+              Deferred.doneUnsafe(turnCleanupDone, Exit.void);
+            }
+          },
+        });
+
+        const endTurn = yield* activity.begin(threadId);
+
+        // Acquire both a desktop arbiter lease and a live ChromeRelayServer tied to testScope.thread.threadId
+        yield* cua.desktopAction({
+          action: "observe",
+          sessionId: "sess-turn-cleanup",
+          scope: testScope,
+          pid: 101,
+          windowId: "77",
+        });
+        yield* cua.desktopAction({
+          action: "click",
+          sessionId: "sess-turn-cleanup",
+          scope: testScope,
+          pid: 101,
+          windowId: "77",
+          ref: "btn-submit",
+        });
+        const started = yield* cua.chromeAction({
+          action: "start",
+          sessionId: "sess-turn-cleanup",
+          scope: testScope,
+        });
+        expect(started.outcome.status).toBe("delivered");
+
+        const duringTurn = yield* cua.status();
+        expect(duringTurn.surfaces.chrome.relayCount).toBe(1);
+        expect(duringTurn.leases.some((l) => l.owner === "sess-turn-cleanup")).toBe(true);
+
+        // Ending the turn via PreviewAgentActivity must automatically invoke onTurnEnded(sessionId)
+        yield* endTurn;
+        yield* Deferred.await(turnCleanupDone);
+
+        const afterTurn = yield* cua.status();
+        expect(afterTurn.surfaces.chrome.relayCount).toBe(0);
+        expect(afterTurn.surfaces.chrome.available).toBe(false);
+        expect(afterTurn.leases.every((l) => l.owner !== "sess-turn-cleanup")).toBe(true);
+
+        // Also verify Effect Scope finalizer stops any owned ChromeRelayServer on scope close
+        const childScope = yield* Scope.make();
+        const scopedCua = yield* CuaService.makeCuaService().pipe(
+          Effect.provideService(Scope.Scope, childScope),
+        );
+        const scopedStart = yield* scopedCua.chromeAction({
+          action: "start",
+          sessionId: "sess-scope-close",
+        });
+        expect(scopedStart.outcome.status).toBe("delivered");
+        expect((yield* scopedCua.status()).surfaces.chrome.relayCount).toBe(1);
+
+        yield* Scope.close(childScope, Exit.void);
+        expect((yield* scopedCua.status()).surfaces.chrome.relayCount).toBe(0);
+      }).pipe(Effect.scoped, Effect.provide(PreviewAgentActivity.layer)),
   );
 });

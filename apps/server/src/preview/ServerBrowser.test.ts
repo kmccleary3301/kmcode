@@ -4523,3 +4523,74 @@ it.effect(
       }),
     ).pipe(Effect.provide(layer)),
 );
+
+it.effect(
+  "refuses preview_open and preview_navigate to blocked Stripe Link approval origins while allowing checkout.stripe.com and statics.link.com",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { broker, tabId } = yield* ready;
+        const manager = yield* Manager.PreviewManager;
+        const page = contexts[0]!.page;
+        page.goto.mockClear();
+
+        // preview_open refuses blocked Link approval origin BEFORE opening a tab or calling page.goto.
+        const openBlocked = yield* broker
+          .invoke<PreviewAutomationStatus>({
+            scope,
+            operation: "open",
+            input: {
+              url: "https://app.link.com/activity/approve/123",
+              reuseExistingTab: false,
+              show: false,
+            },
+          })
+          .pipe(Effect.flip);
+        expect(openBlocked._tag).toBe("PreviewAutomationExecutionError");
+        expect(openBlocked.message).toContain("blocked");
+        expect(contexts).toHaveLength(1);
+        expect(page.goto).not.toHaveBeenCalled();
+
+        // preview_navigate refuses blocked Link approval origins BEFORE navigating.
+        for (const blockedUrl of [
+          "https://app.link.com/activity/approve/123",
+          "https://login.link.com/signin",
+          "https://app.onelink.com/approve",
+          "https://checkout.link.com/session/123",
+        ]) {
+          const navBlocked = yield* broker
+            .invoke<PreviewAutomationStatus>({
+              scope,
+              tabId,
+              operation: "navigate",
+              input: { url: blockedUrl },
+            })
+            .pipe(Effect.flip);
+          expect(navBlocked._tag).toBe("PreviewAutomationExecutionError");
+          expect(navBlocked.message).toContain("blocked");
+        }
+        expect(page.goto).not.toHaveBeenCalled();
+
+        // Merchant Stripe Checkout and statics.link.com remain allowed.
+        const checkoutStatus = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "navigate",
+          input: { url: "https://checkout.stripe.com/pay/cs_test" },
+        });
+        expect(checkoutStatus.url).toBe("https://checkout.stripe.com/pay/cs_test");
+
+        const staticsStatus = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "navigate",
+          input: { url: "https://statics.link.com/js/sdk.js" },
+        });
+        expect(staticsStatus.url).toBe("https://statics.link.com/js/sdk.js");
+        expect(page.goto).toHaveBeenCalledTimes(2);
+
+        const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+        expect(sessions.map((session) => session.tabId)).toEqual([tabId]);
+      }),
+    ).pipe(Effect.provide(layer)),
+);

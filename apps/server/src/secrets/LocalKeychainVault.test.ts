@@ -112,6 +112,7 @@ describe("LocalKeychainVault", () => {
         expect(BUILT_IN_SECRET_PROVIDER_DRIVER_LIST.map((d) => d.kind)).toEqual([
           SecretProviderKind.make("one_password"),
           SecretProviderKind.make("keychain"),
+          SecretProviderKind.make("stripe_link"),
         ]);
 
         const providerId = SecretProviderId.make("local-keychain");

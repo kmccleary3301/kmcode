@@ -51,6 +51,7 @@ import {
   PREVIEW_TITLE_MAX_LENGTH,
   truncatePreviewTitle,
 } from "@t3tools/contracts";
+import { isBlockedApprovalUrl } from "@kmcode/cua-core/contract";
 import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -2662,12 +2663,23 @@ const make = Effect.gen(function* () {
   const leaveBusyPage = (tab: ServerTab, cdp: CDPSession, budgetMs?: number) =>
     tab.dialog ? Promise.resolve() : ServerBrowserPage.stopUnresponsiveScript(cdp, budgetMs);
 
+  const assertAllowedAutomationNavigationUrl = (url: string) => {
+    if (isBlockedApprovalUrl(url, { subresource: true })) {
+      throw new ServerBrowserPage.ServerBrowserOperationError({
+        tag: "PreviewAutomationExecutionError",
+        message: `Navigation to ${url} is blocked: Stripe Link approval origins must be completed out of band by the user.`,
+        detail: { refusalCode: "blocked_origin", url },
+      });
+    }
+  };
+
   const navigate = async (
     tab: ServerTab,
     url: string,
     readiness: "load" | "domContentLoaded" | "none",
     timeout: number,
   ) => {
+    assertAllowedAutomationNavigationUrl(url);
     tab.pendingInitialRequestUrl = null;
     const urlBefore = tab.page.url();
     const epochBefore = tab.control.currentDocumentEpoch;
@@ -3150,6 +3162,7 @@ const make = Effect.gen(function* () {
           });
         const open = input as PreviewAutomationOpenInput;
         const url = open.url === undefined ? undefined : normalizePreviewUrl(open.url);
+        if (url !== undefined) assertAllowedAutomationNavigationUrl(url);
         const reuse = open.reuseExistingTab ?? true;
         if (
           reuse &&
@@ -3405,10 +3418,12 @@ const make = Effect.gen(function* () {
     switch (request.operation) {
       case "navigate": {
         const navigateInput = input as PreviewAutomationNavigateInput;
+        const url = resolveNavigationUrl(navigateInput);
+        assertAllowedAutomationNavigationUrl(url);
         await recordAction(tab, "navigate", () =>
           navigate(
             tab,
-            resolveNavigationUrl(navigateInput),
+            url,
             navigateInput.readiness ?? "load",
             navigateInput.timeoutMs ?? request.timeoutMs,
           ),

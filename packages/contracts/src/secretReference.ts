@@ -60,3 +60,39 @@ export const KeychainSecretProviderConfig = Schema.Struct({
   ),
 });
 export type KeychainSecretProviderConfig = typeof KeychainSecretProviderConfig.Type;
+
+export const STRIPE_LINK_SECRET_PROVIDER_KIND = "stripe_link" as const;
+
+export const StripeLinkSpendRequestId = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(128),
+  Schema.isPattern(/^lsrq_[A-Za-z0-9_-]{4,64}$/),
+);
+export type StripeLinkSpendRequestId = typeof StripeLinkSpendRequestId.Type;
+
+export const StripeLinkSecretField = Schema.Literals([
+  "card_number",
+  "exp_month",
+  "exp_year",
+  "cvc",
+  "link_pay_token",
+  "shared_payment_token",
+]);
+export type StripeLinkSecretField = typeof StripeLinkSecretField.Type;
+
+export const StripeLinkSecretProviderConfig = Schema.Struct({
+  strictZeroBuffer: Schema.optionalKey(Schema.Boolean),
+  clientId: Schema.optionalKey(
+    TrimmedNonEmptyString.check(
+      Schema.isMaxLength(128),
+      Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_-]*$/),
+    ),
+  ),
+  profileName: Schema.optionalKey(
+    TrimmedNonEmptyString.check(
+      Schema.isMaxLength(64),
+      Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]*$/),
+    ),
+  ),
+  testMode: Schema.optionalKey(Schema.Boolean),
+});
+export type StripeLinkSecretProviderConfig = typeof StripeLinkSecretProviderConfig.Type;

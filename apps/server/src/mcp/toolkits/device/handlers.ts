@@ -15,6 +15,10 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import {
+  decodeMobileAgentAction,
+  type MobileActionResult,
+} from "../../../device/DeviceActionRunner.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
@@ -289,6 +293,39 @@ const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
 
 const toolError = (error: DeviceError | DeviceToolUnavailableError) => error;
 
+const resolveOpenSession = Effect.fn("handlers.resolveOpenSession")(function* (
+  threadId: ThreadId,
+  input: {
+    readonly deviceId?: DeviceId | undefined;
+    readonly hostId?: DeviceHostId | undefined;
+  },
+) {
+  const devices = yield* DeviceService.DeviceService;
+  const hostId =
+    input.hostId === undefined
+      ? undefined
+      : yield* resolveHostId((yield* devices.state).hosts, input.hostId);
+  const target =
+    input.deviceId === undefined
+      ? (yield* devices.sessionsForThread(threadId)).findLast(
+          (session) => hostId === undefined || session.hostId === hostId,
+        )
+      : Option.getOrUndefined(
+          yield* devices
+            .locateSession({ threadId, deviceId: input.deviceId, hostId })
+            .pipe(mapLocateErrors),
+        );
+  if (!target) {
+    return yield* new DeviceToolUnavailableError({
+      reason:
+        input.deviceId === undefined
+          ? "No device is open in this thread. Call device_open first."
+          : `Device ${input.deviceId} is not open in this thread. Call device_open first.`,
+    });
+  }
+  return target;
+});
+
 const handlers = {
   device_list: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
@@ -418,31 +455,104 @@ const handlers = {
       };
     }).pipe(Effect.mapError(toolError)),
   ),
+  device_snapshot: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* requireDeviceAccess;
+      const devices = yield* DeviceService.DeviceService;
+      if (!devices.runAgentAction) {
+        return yield* new DeviceToolUnavailableError({
+          reason: "In-server mobile action runner is unavailable in this device service.",
+        });
+      }
+      const target = yield* resolveOpenSession(scope.thread.threadId, input);
+      return yield* devices.runAgentAction({
+        threadId: scope.thread.threadId,
+        hostId: target.hostId,
+        deviceId: target.deviceId,
+        expectedControlGeneration: input.controlGeneration,
+        timeoutMs: input.timeoutMs,
+        action: {
+          type: "snapshot",
+          interactiveOnly: input.interactiveOnly,
+          diff: input.diff,
+          depth: input.depth,
+          scope: input.scope,
+          raw: input.raw,
+          actions: input.actions,
+          observeOnly: input.observeOnly,
+          forceFull: input.forceFull,
+          timeoutMs: input.timeoutMs,
+        },
+      });
+    }).pipe(Effect.mapError(toolError)),
+  ),
+  device_act: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* requireDeviceAccess;
+      const devices = yield* DeviceService.DeviceService;
+      if (!devices.runAgentAction) {
+        return yield* new DeviceToolUnavailableError({
+          reason: "In-server mobile action runner is unavailable in this device service.",
+        });
+      }
+      const target = yield* resolveOpenSession(scope.thread.threadId, input);
+      const decoded = decodeMobileAgentAction(input);
+      if (!decoded.ok) {
+        const currentState = devices.deviceTargetState
+          ? yield* devices.deviceTargetState({
+              hostId: target.hostId,
+              deviceId: target.deviceId,
+            })
+          : {
+              hostId: target.hostId,
+              deviceId: target.deviceId,
+              controlGeneration: 1,
+              observationRevision: 0,
+              sensitiveLocked: false,
+            };
+        return {
+          outcome: "refused",
+          action: input.action,
+          target: {
+            surface: "mobile",
+            hostId: target.hostId,
+            deviceId: target.deviceId,
+            controlGeneration: currentState.controlGeneration,
+            observationRevision: currentState.observationRevision,
+            ...(currentState.refsGeneration !== undefined
+              ? { refsGeneration: currentState.refsGeneration }
+              : {}),
+          },
+          refusalReason: decoded.refusalReason,
+          message: decoded.message,
+        } satisfies MobileActionResult;
+      }
+      return yield* devices.runAgentAction({
+        threadId: scope.thread.threadId,
+        hostId: target.hostId,
+        deviceId: target.deviceId,
+        action: decoded.action,
+        expectedControlGeneration: input.controlGeneration,
+        expectedObservationRevision: input.observationRevision,
+        timeoutMs: input.timeoutMs,
+      });
+    }).pipe(Effect.mapError(toolError)),
+  ),
   device_screenshot: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* requireDeviceAccess;
       const devices = yield* DeviceService.DeviceService;
-      const threadId = scope.thread.threadId;
-      const hostId =
-        input.hostId === undefined
-          ? undefined
-          : yield* resolveHostId((yield* devices.state).hosts, input.hostId);
-      const target =
-        input.deviceId === undefined
-          ? (yield* devices.sessionsForThread(threadId)).findLast(
-              (session) => hostId === undefined || session.hostId === hostId,
-            )
-          : Option.getOrUndefined(
-              yield* devices
-                .locateSession({ threadId, deviceId: input.deviceId, hostId })
-                .pipe(mapLocateErrors),
-            );
-      if (!target) {
+      const target = yield* resolveOpenSession(scope.thread.threadId, input);
+      if (
+        devices.isSensitiveLocked &&
+        (yield* devices.isSensitiveLocked({
+          hostId: target.hostId,
+          deviceId: target.deviceId,
+        }))
+      ) {
         return yield* new DeviceToolUnavailableError({
           reason:
-            input.deviceId === undefined
-              ? "No device is open in this thread. Call device_open first."
-              : `Device ${input.deviceId} is not open in this thread. Call device_open first.`,
+            "Screenshot egress is suppressed while a sensitive interval is active on this device.",
         });
       }
       const shot = yield* devices.screenshot(target);

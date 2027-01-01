@@ -15,6 +15,11 @@ import * as ServerConfig from "../../../config.ts";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import {
+  DeviceToolActInput,
+  DeviceToolSnapshotInput,
+  MobileActionResult,
+} from "../../../device/DeviceActionRunner.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
@@ -72,7 +77,7 @@ const DeviceOpenTool = Tool.make("device_open", {
 
 export const DeviceScreenshotTool = Tool.make("device_screenshot", {
   description:
-    "Get a PNG of an open device's screen. For taps and text, use the `agent-device` CLI.",
+    "Get a PNG of an open device's screen. For taps and text, use `device_act` or the `agent-device` CLI.",
   parameters: DeviceToolTargetInput,
   success: DeviceToolScreenshotResult,
   failure: DeviceToolFailure,
@@ -82,6 +87,36 @@ export const DeviceScreenshotTool = Tool.make("device_screenshot", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+export const DeviceSnapshotTool = Tool.make("device_snapshot", {
+  description:
+    "Capture the accessibility tree and `@eN` refs of an open simulator or emulator directly through KMCode's server (local and SSH hosts, works from network-sandboxed shells). Returns `controlGeneration`, `observationRevision`, 4-state outcome, and raw snapshot evidence; refused while sensitive egress is locked.",
+  parameters: DeviceToolSnapshotInput,
+  success: MobileActionResult,
+  failure: DeviceToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Snapshot device")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+export const DeviceActTool = Tool.make("device_act", {
+  description:
+    "Run a typed mobile action directly inside KMCode's server over the bound `agent-device` session (local and SSH hosts, works from network-sandboxed shells): `openApp`, `snapshot`, `tap`, `type`, `press`, `key`, `scroll`, `swipe`, `back`, `home`, `alert`, `deepLink`, or `wait`. Returns structured 4-state outcomes (`delivered | partial | refused | unknown`) scoped to `(surface, hostId, deviceId, controlGeneration, observationRevision)`.",
+  parameters: DeviceToolActInput,
+  success: MobileActionResult,
+  failure: DeviceToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Act on device")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
@@ -100,13 +135,21 @@ const DeviceCloseTool = Tool.make("device_close", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-export const DeviceStandardToolkit = Toolkit.make(DeviceListTool, DeviceOpenTool, DeviceCloseTool);
+export const DeviceStandardToolkit = Toolkit.make(
+  DeviceListTool,
+  DeviceOpenTool,
+  DeviceSnapshotTool,
+  DeviceActTool,
+  DeviceCloseTool,
+);
 
 export const DeviceScreenshotToolkit = Toolkit.make(DeviceScreenshotTool);
 
 export const DeviceToolkit = Toolkit.make(
   DeviceListTool,
   DeviceOpenTool,
+  DeviceSnapshotTool,
+  DeviceActTool,
   DeviceScreenshotTool,
   DeviceCloseTool,
 );

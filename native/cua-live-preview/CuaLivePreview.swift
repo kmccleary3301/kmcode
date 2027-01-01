@@ -60,7 +60,7 @@ private struct StoppedPayload: Encodable {
   let reason: String
 }
 
-private final class LineWriter: @unchecked Sendable {
+final class LineWriter: @unchecked Sendable {
   private let queue = DispatchQueue(label: "kmcode.cua-live-preview.stdout")
   private let encoder = JSONEncoder()
 
@@ -240,6 +240,11 @@ struct CuaLivePreviewMain {
     // SCContentFilter aborts in a command-line process that has no window server connection yet.
     _ = CGMainDisplayID()
     let writer = LineWriter()
+
+    let argv = CommandLine.arguments
+    if argv.count == 3, argv[1] == "--outline-window", let windowId = UInt32(argv[2]) {
+      WindowOutline.run(windowId: windowId, writer: writer)
+    }
 
     guard let args = parseArguments() else {
       writer.write(

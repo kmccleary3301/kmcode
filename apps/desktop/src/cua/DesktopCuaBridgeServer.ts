@@ -32,6 +32,7 @@ import {
   type DesktopCuaHostClickInput,
   type DesktopCuaHostOptions,
 } from "./DesktopCuaHost.ts";
+import { createMacosWindowWatch, createPollingWindowWatch } from "./DesktopCuaWindowWatch.ts";
 import {
   createDesktopLivePreviewStreamController,
   type DesktopLivePreviewStreamController,
@@ -877,11 +878,26 @@ export const make = Effect.fn("DesktopCuaBridge.make")(function* (
         })
       : undefined);
 
+  const macosHelperPath = Option.isSome(contextEnvironment)
+    ? resolveMacosCuaLivePreviewBinaryPath({
+        platform: contextEnvironment.value.platform,
+        isPackaged: contextEnvironment.value.isPackaged,
+        resourcesPath: contextEnvironment.value.resourcesPath,
+        rootDir: contextEnvironment.value.rootDir,
+        arch: contextEnvironment.value.processArch,
+      })
+    : undefined;
+
   if (disclosurePlatform !== undefined) {
+    const polling = createPollingWindowWatch(handle.host);
     yield* Effect.acquireRelease(
       Effect.sync(() =>
         createDesktopCuaDisclosureController(handle.host, {
           platform: disclosurePlatform,
+          watchWindow:
+            macosHelperPath !== undefined
+              ? createMacosWindowWatch(macosHelperPath, polling)
+              : polling,
         }),
       ),
       (controller) => Effect.sync(() => controller.dispose()),
@@ -890,19 +906,8 @@ export const make = Effect.fn("DesktopCuaBridge.make")(function* (
 
   const resolvedLivePreviewTransport: DesktopLivePreviewTransport | undefined =
     options?.livePreviewTransport ??
-    (options?.disableLivePreview !== true && Option.isSome(contextEnvironment)
-      ? (() => {
-          const binaryPath = resolveMacosCuaLivePreviewBinaryPath({
-            platform: contextEnvironment.value.platform,
-            isPackaged: contextEnvironment.value.isPackaged,
-            resourcesPath: contextEnvironment.value.resourcesPath,
-            rootDir: contextEnvironment.value.rootDir,
-            arch: contextEnvironment.value.processArch,
-          });
-          return binaryPath !== undefined
-            ? createMacosScreenCaptureKitTransport({ binaryPath })
-            : undefined;
-        })()
+    (options?.disableLivePreview !== true && macosHelperPath !== undefined
+      ? createMacosScreenCaptureKitTransport({ binaryPath: macosHelperPath })
       : undefined);
 
   if (resolvedLivePreviewTransport !== undefined) {

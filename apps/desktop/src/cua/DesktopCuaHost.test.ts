@@ -250,7 +250,7 @@ const fakeDriver = {
           automationId: shifted ? "calc-digit-1" : "calc-digit-2",
           label: shifted ? "\\u200EDigit 1" : "\\u200EDigit 2",
           enabled: true,
-          frame: { x: 200, y: 150, width: 40, height: 30 },
+          frame: { x: 200, y: 150, w: 40, h: 30 },
         },
         {
           elementIndex: 19n,
@@ -260,7 +260,7 @@ const fakeDriver = {
           automationId: "calc-equals",
           label: "Equals",
           enabled: true,
-          frame: { x: 300, y: 200, width: 50, height: 30 },
+          frame: { x: 300, y: 200, w: 50, h: 30 },
         },
       ],
     };
@@ -1208,7 +1208,7 @@ describe("DesktopCuaHost & DesktopCuaProcess", () => {
     expect(applyWindowsDisplayScaleToCoordinateSpace(winCalcSpace, 1, "win32")).toBe(winCalcSpace);
   });
 
-  it("follows the disclosed window and ends the disclosure once it closes", async () => {
+  it("finds windows in DIPs and sends logical clicks to the worker as pixels on Windows", async () => {
     const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "desktop-cua-follow-"));
     const workerScript = NodePath.join(tmpDir, "mock-worker.cjs");
     NodeFS.writeFileSync(
@@ -1218,13 +1218,13 @@ const listings = [
   [],
   [{ windowId: "7", pid: 42, appName: "Notes", title: "Notes", bounds: { x: 250, y: 125, width: 500, height: 375 }, isOnScreen: true }],
   [{ windowId: "7", pid: 42, appName: "Notes", title: "Notes", bounds: { x: 250, y: 125, width: 500, height: 375 }, isOnScreen: false, minimized: true }],
-  [],
 ];
 process.on("message", (msg) => {
   if (!msg || msg.type !== "request") return;
   const { id, method, params } = msg;
   const reply = (result) => process.send({ type: "response", id, ok: true, result });
   if (method === "listWindows") return reply({ status: "delivered", data: listings.shift() });
+  if (method === "click") return reply({ status: "delivered", data: params });
   if (method === "observeWindow") {
     const ref = { surface: "desktop", hostId: "desktop-local", targetId: "window:" + params.pid + ":" + params.windowId, controlGeneration: 1, observationRevision: 1, rootId: "s1" };
     return reply({
@@ -1236,7 +1236,7 @@ process.on("message", (msg) => {
         rootId: "s1",
         appName: "Notes",
         elements: [],
-        coordinateSpace: { imageId: "s1", pixelWidth: 500, pixelHeight: 375, logicalOriginX: 0, logicalOriginY: 0, logicalWidth: 500, logicalHeight: 375, scale: 1, scrollX: 0, scrollY: 0, unit: "pixel" },
+        coordinateSpace: { imageId: "s1", pixelWidth: 500, pixelHeight: 375, logicalOriginX: 250, logicalOriginY: 125, logicalWidth: 500, logicalHeight: 375, scale: 1, scrollX: 0, scrollY: 0, unit: "pixel" },
         evidence: ref,
       },
     });
@@ -1255,27 +1255,27 @@ process.send("ready");
     });
 
     try {
-      await host.observeWindow(42, "7", { includeScreenshot: true });
-      const phases: Array<string> = [];
-      host.subscribeDisclosure((state) => phases.push(state.phase));
+      expect(await host.locateWindow(42, "7")).toEqual({ status: "unknown" });
+      const observed = await host.observeWindow(42, "7", { includeScreenshot: true });
+      if (observed.status !== "delivered" || observed.data === undefined) {
+        throw new Error(`Observation was ${observed.status}`);
+      }
+      const { targetRef } = observed.data;
 
-      // A window the list never showed has not closed.
-      expect((await host.refreshDisclosureTarget()).phase).toBe("seeing");
-      expect((await host.refreshDisclosureTarget()).target).toMatchObject({
+      expect(
+        await host.click({ targetRef, point: { x: 240, y: 140 }, unit: "logical" }),
+      ).toMatchObject({ data: { point: { x: 50, y: 50 }, unit: "pixel" } });
+      expect(
+        await host.click({ targetRef, point: { x: 199, y: 140 }, unit: "logical" }),
+      ).toMatchObject({ status: "refused", refusalCode: "out_of_bounds" });
+
+      expect(await host.locateWindow(42, "7")).toEqual({ status: "missing" });
+      expect(await host.locateWindow(42, "7")).toEqual({
+        status: "found",
         bounds: { x: 200, y: 100, width: 400, height: 300 },
         onScreen: true,
       });
-      expect((await host.refreshDisclosureTarget()).target?.onScreen).toBe(false);
-      expect(phases).toEqual([]);
-
-      const closed = await host.refreshDisclosureTarget();
-      expect(closed).toMatchObject({
-        phase: "stopped",
-        active: false,
-        lastReason: "target_closed",
-      });
-      expect(closed.target).toBeUndefined();
-      expect(phases).toEqual(["stopped"]);
+      expect(await host.locateWindow(42, "7")).toMatchObject({ status: "found", onScreen: false });
     } finally {
       await host.dispose();
       NodeFS.rmSync(tmpDir, { recursive: true, force: true });

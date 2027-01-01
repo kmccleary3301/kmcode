@@ -160,7 +160,8 @@ function makeFakeDesktopCuaHost() {
       });
       return disclosureState;
     },
-    refreshDisclosureTarget: async () => disclosureState,
+    locateWindow: async () => ({ status: "unknown" }),
+    setDisclosureTargetActive: () => undefined,
 
     preflight: async () => {
       calls.push({ method: "preflight", args: {} });

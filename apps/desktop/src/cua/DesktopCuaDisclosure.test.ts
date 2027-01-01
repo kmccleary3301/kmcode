@@ -1,18 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
-  DESKTOP_CUA_OVERLAY_PADDING_PX,
   DESKTOP_CUA_TRAY_TEMPLATE_PNG_DATA_URL,
-  computeOverlayBounds,
   createDesktopCuaDisclosureController,
-  type DesktopCuaDisclosureBounds,
   type DesktopCuaDisclosurePlatform,
   type DesktopCuaHudAction,
   type DesktopCuaHudRenderPayload,
   type DesktopCuaOverlayRenderPayload,
   type DesktopCuaTrayRenderPayload,
 } from "./DesktopCuaDisclosure.ts";
-import type { DesktopCuaDisclosureState, DesktopCuaHost } from "./DesktopCuaHost.ts";
+import type {
+  DesktopCuaDisclosureBounds,
+  DesktopCuaDisclosureState,
+  DesktopCuaHost,
+  DesktopCuaWindowLocation,
+} from "./DesktopCuaHost.ts";
+import type { DesktopCuaOutlineLook, DesktopCuaWindowFrame } from "./DesktopCuaWindowWatch.ts";
 
 function createFakeDisclosureHost(initial?: Partial<DesktopCuaDisclosureState>) {
   let state: DesktopCuaDisclosureState = {
@@ -29,6 +32,8 @@ function createFakeDisclosureHost(initial?: Partial<DesktopCuaDisclosureState>) 
     readonly sensitive?: boolean | undefined;
   }> = [];
   const endLeaseCalls: Array<string | undefined> = [];
+  const targetActiveCalls: Array<boolean> = [];
+  let location: DesktopCuaWindowLocation = { status: "unknown" };
 
   const emit = (next: DesktopCuaDisclosureState) => {
     state = next;
@@ -86,18 +91,21 @@ function createFakeDisclosureHost(initial?: Partial<DesktopCuaDisclosureState>) 
       });
       return state;
     },
-    refreshDisclosureTarget: async () => state,
+    locateWindow: async () => location,
+    setDisclosureTargetActive: (active: boolean) => {
+      targetActiveCalls.push(active);
+    },
   } as unknown as DesktopCuaHost;
 
   return {
     host,
     emit,
-    // The real host reports a move only through its return value, never to subscribers.
-    moveTarget: (patch: Partial<NonNullable<DesktopCuaDisclosureState["target"]>>) => {
-      if (state.target !== undefined) state = { ...state, target: { ...state.target, ...patch } };
+    setLocation: (next: DesktopCuaWindowLocation) => {
+      location = next;
     },
     takeoverCalls,
     endLeaseCalls,
+    targetActiveCalls,
     listenerCount: () => listeners.size,
   };
 }
@@ -264,7 +272,7 @@ describe("DesktopCuaDisclosure", () => {
       overlayVisible: true,
       lastOverlayPayload: {
         phase: "reading_controls",
-        bounds: computeOverlayBounds(calcBounds, DESKTOP_CUA_OVERLAY_PADDING_PX),
+        bounds: calcBounds,
         borderColor: "rgba(59, 130, 246, 0.92)",
       },
       trayCreated: 1,
@@ -276,12 +284,6 @@ describe("DesktopCuaDisclosure", () => {
         tooltip: "KMCode CUA: Reading controls: Calculator",
         canTakeOver: true,
       },
-    });
-    expect(mock.snapshot().lastOverlayPayload?.bounds).toEqual({
-      x: 96,
-      y: 76,
-      width: 408,
-      height: 508,
     });
 
     // 2. Seeing -> exact phase label and tray tooltip.
@@ -325,8 +327,8 @@ describe("DesktopCuaDisclosure", () => {
       phase: "acting",
       borderColor: "rgba(99, 102, 241, 0.95)",
       cursor: {
-        x: 250 - 96,
-        y: 310 - 76,
+        x: 250 - 100,
+        y: 310 - 80,
         kind: "click",
         timestampMs: 1_003,
       },
@@ -442,7 +444,7 @@ describe("DesktopCuaDisclosure", () => {
     });
   });
 
-  it("hides the outline while its window moves or is off screen, then shows it in place", async () => {
+  it("without a native tracker, hides the outline while its window moves or is off screen", async () => {
     vi.useFakeTimers();
     const fakeHost = createFakeDisclosureHost();
     const mock = createMockDisclosurePlatform();
@@ -452,7 +454,6 @@ describe("DesktopCuaDisclosure", () => {
     const tick = () => vi.advanceTimersByTimeAsync(250);
     const bounds = { x: 100, y: 80, width: 400, height: 500 };
     const movedBounds = { ...bounds, x: 300 };
-    const movedOutline = computeOverlayBounds(movedBounds, DESKTOP_CUA_OVERLAY_PADDING_PX);
 
     fakeHost.emit({
       phase: "seeing",
@@ -467,25 +468,114 @@ describe("DesktopCuaDisclosure", () => {
       lastOverlayPayload: { windowId: "101" },
     });
 
-    fakeHost.moveTarget({ bounds: movedBounds });
+    // A window the list never showed has not closed.
+    fakeHost.setLocation({ status: "missing" });
+    await tick();
+    expect(mock.snapshot().overlayVisible).toBe(true);
+
+    fakeHost.setLocation({ status: "found", bounds: movedBounds, onScreen: true });
     await tick();
     expect(mock.snapshot().overlayVisible).toBe(false);
     await tick();
     expect(mock.snapshot()).toMatchObject({
       overlayVisible: true,
-      lastOverlayPayload: { bounds: movedOutline },
+      lastOverlayPayload: { bounds: movedBounds },
     });
 
-    fakeHost.moveTarget({ onScreen: false });
+    fakeHost.setLocation({ status: "found", bounds: movedBounds, onScreen: false });
     await tick();
     expect(mock.snapshot()).toMatchObject({ overlayVisible: false, hudVisible: true });
-    fakeHost.moveTarget({ onScreen: true });
+    fakeHost.setLocation({ status: "found", bounds: movedBounds, onScreen: true });
     await tick();
     expect(mock.snapshot().overlayVisible).toBe(true);
 
-    fakeHost.host.endLease("turn_ended");
+    fakeHost.setLocation({ status: "missing" });
+    await tick();
+    expect(fakeHost.endLeaseCalls).toEqual(["target_closed"]);
     expect(vi.getTimerCount()).toBe(0);
     expect(mock.snapshot()).toMatchObject({ overlayVisible: false, hudVisible: false });
+    controller.dispose();
+  });
+
+  it("lets the watch draw the outline and keeps the HUD and Escape out of the user's other apps", () => {
+    const fakeHost = createFakeDisclosureHost();
+    const mock = createMockDisclosurePlatform();
+    const watches: Array<{
+      readonly onFrame: (frame: DesktopCuaWindowFrame | undefined) => void;
+      readonly looks: Array<DesktopCuaOutlineLook>;
+      canDraw: boolean;
+      stopped: boolean;
+    }> = [];
+    const controller = createDesktopCuaDisclosureController(fakeHost.host, {
+      platform: mock.platform,
+      watchWindow: (_target, onFrame) => {
+        const watch = {
+          onFrame,
+          looks: new Array<DesktopCuaOutlineLook>(),
+          canDraw: true,
+          stopped: false,
+        };
+        watches.push(watch);
+        return {
+          stop: () => {
+            watch.stopped = true;
+          },
+          draw: (look) => {
+            if (watch.canDraw) watch.looks.push(look);
+            return watch.canDraw;
+          },
+        };
+      },
+    });
+    const observed = { x: 100, y: 80, width: 400, height: 500 };
+    const state: DesktopCuaDisclosureState = {
+      phase: "seeing",
+      active: true,
+      target: { pid: 4001, windowId: "101", appName: "Calculator", bounds: observed },
+      controlGeneration: 1,
+      sensitiveReasons: [],
+      updatedAtMs: 1_001,
+    };
+
+    fakeHost.emit(state);
+    expect(watches[0]!.looks).toHaveLength(1);
+    expect(mock.snapshot()).toMatchObject({ hudVisible: false, trayActive: true });
+
+    const moved = { ...observed, x: 300.4 };
+    watches[0]!.onFrame({ bounds: moved, onScreen: true, active: false });
+    // The host still has the bounds from its last observation, which also placed the cursor.
+    fakeHost.emit({
+      ...state,
+      phase: "acting",
+      cursor: { x: 150, y: 90, kind: "click", timestampMs: 1_002 },
+    });
+    expect(watches).toHaveLength(1);
+    expect(watches[0]!.looks.at(-1)).toMatchObject({
+      borderColor: "rgba(99, 102, 241, 0.95)",
+      cursor: { x: 50, y: 10, kind: "click" },
+    });
+    expect(mock.snapshot()).toMatchObject({ overlayCreated: 0, hudVisible: false });
+
+    watches[0]!.onFrame({ bounds: moved, onScreen: true, active: true });
+    expect(mock.snapshot().hudVisible).toBe(true);
+    expect(fakeHost.targetActiveCalls).toEqual([false, true]);
+
+    watches[0]!.canDraw = false;
+    watches[0]!.onFrame({ bounds: moved, onScreen: true, active: true });
+    expect(mock.snapshot()).toMatchObject({
+      overlayVisible: true,
+      lastOverlayPayload: { bounds: { ...observed, x: 300 } },
+    });
+
+    fakeHost.emit({ ...state, target: { pid: 4001, windowId: "102", bounds: observed } });
+    expect(watches.map((watch) => watch.stopped)).toEqual([true, false]);
+    expect(mock.snapshot().overlayVisible).toBe(false);
+
+    watches[0]!.onFrame(undefined);
+    expect(fakeHost.endLeaseCalls).toEqual([]);
+    watches[1]!.onFrame(undefined);
+    expect(fakeHost.endLeaseCalls).toEqual(["target_closed"]);
+    expect(watches[1]!.stopped).toBe(true);
     controller.dispose();
   });
 

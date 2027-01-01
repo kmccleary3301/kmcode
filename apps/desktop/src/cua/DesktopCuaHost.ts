@@ -131,21 +131,27 @@ export type DesktopCuaDisclosurePhase =
   | "paused_sensitive"
   | "stopped";
 
+export interface DesktopCuaDisclosureBounds {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export type DesktopCuaWindowLocation =
+  | {
+      readonly status: "found";
+      readonly bounds: DesktopCuaDisclosureBounds;
+      readonly onScreen: boolean;
+    }
+  | { readonly status: "missing" | "unknown" };
+
 export interface DesktopCuaDisclosureTarget {
   readonly pid: number;
   readonly windowId: string;
   readonly appName?: string | undefined;
   readonly windowTitle?: string | undefined;
-  readonly bounds?:
-    | {
-        readonly x: number;
-        readonly y: number;
-        readonly width: number;
-        readonly height: number;
-      }
-    | undefined;
-  /** False while the window is minimized, hidden, or on another Space. */
-  readonly onScreen?: boolean | undefined;
+  readonly bounds?: DesktopCuaDisclosureBounds | undefined;
 }
 
 export interface DesktopCuaCursorEvent {
@@ -201,11 +207,10 @@ export interface DesktopCuaHost {
     listener: (state: DesktopCuaDisclosureState) => void,
   ) => () => void;
   readonly endLease: (reason?: string) => DesktopCuaDisclosureState;
-  /**
-   * Re-reads where the disclosed window is. Subscribers hear nothing about a move,
-   * but the disclosure stops once the window is gone.
-   */
-  readonly refreshDisclosureTarget: () => Promise<DesktopCuaDisclosureState>;
+  /** Finds a window in the OS window list, in the same logical units as observations. */
+  readonly locateWindow: (pid: number, windowId: string) => Promise<DesktopCuaWindowLocation>;
+  /** Escape only interrupts the agent while the user is in the app it controls. */
+  readonly setDisclosureTargetActive: (active: boolean) => void;
   readonly preflight: (options?: DesktopCuaCallOptions) => Promise<DesktopCuaPreflightResult>;
   readonly health: (options?: DesktopCuaCallOptions) => Promise<DesktopCuaHealthResult>;
   readonly listApps: (
@@ -453,9 +458,8 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
   let disclosureUpdatedAtMs = now();
   const disclosureListeners = new Set<(state: DesktopCuaDisclosureState) => void>();
   const trackedTargets = new Map<string, TrackedTargetDisclosureMeta>();
-  // Some observable windows never appear in the window list, so only one seen there can go missing.
-  let listedTargetKey: string | undefined;
 
+  let disclosureTargetActive = true;
   let escapeShortcutRegistered = false;
   let agentEscapeInFlight = 0;
 
@@ -475,6 +479,7 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
     !pausedForHumanTakeover &&
     sensitiveReasons.size === 0 &&
     agentEscapeInFlight === 0 &&
+    disclosureTargetActive &&
     isActiveControlPhase(disclosurePhase);
 
   const syncEscapeShortcut = () => {
@@ -526,9 +531,7 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
     return emitDisclosure();
   };
 
-  const toLogicalWindowBounds = (
-    bounds: CuaDriverWindowBounds,
-  ): NonNullable<DesktopCuaDisclosureTarget["bounds"]> => {
+  const toLogicalWindowBounds = (bounds: CuaDriverWindowBounds): DesktopCuaDisclosureBounds => {
     const scale = platform === "win32" ? options?.resolveDisplayScale?.(bounds) : undefined;
     if (scale === undefined || !Number.isFinite(scale) || scale <= 0) return bounds;
     return {
@@ -1004,57 +1007,25 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
         setLastReason: true,
       }),
 
-    refreshDisclosureTarget: async () => {
-      const target = disclosureTarget;
-      if (
-        disposed ||
-        target === undefined ||
-        sensitiveReasons.size > 0 ||
-        activeProcess?.alive !== true
-      ) {
-        return buildDisclosureState();
+    locateWindow: async (pid, windowId) => {
+      if (disposed || activeProcess?.alive !== true) return { status: "unknown" };
+      const outcome = await runRead("listWindows", { pid });
+      if (outcome.status !== "delivered" || outcome.data === undefined) {
+        return { status: "unknown" };
       }
-      const outcome = await runRead("listWindows", { pid: target.pid });
-      const current = disclosureTarget;
-      if (
-        outcome.status !== "delivered" ||
-        outcome.data === undefined ||
-        current === undefined ||
-        current.pid !== target.pid ||
-        current.windowId !== target.windowId
-      ) {
-        return buildDisclosureState();
-      }
-
-      const targetKey = `window:${current.pid}:${current.windowId}`;
-      const listed = outcome.data.find((window) => window.windowId === current.windowId);
-      if (listed === undefined) {
-        if (listedTargetKey !== targetKey || !isActiveControlPhase(disclosurePhase)) {
-          return buildDisclosureState();
-        }
-        trackedTargets.delete(targetKey);
-        return updateDisclosure({
-          phase: "stopped",
-          target: undefined,
-          setTarget: true,
-          cursor: undefined,
-          setCursor: true,
-          lastReason: "target_closed",
-          setLastReason: true,
-        });
-      }
-
-      listedTargetKey = targetKey;
-      disclosureTarget = {
-        ...current,
-        bounds: toLogicalWindowBounds(listed.bounds),
-        onScreen: listed.isOnScreen && listed.minimized !== true && listed.onCurrentSpace !== false,
+      const window = outcome.data.find((candidate) => candidate.windowId === windowId);
+      if (window === undefined) return { status: "missing" };
+      return {
+        status: "found",
+        bounds: toLogicalWindowBounds(window.bounds),
+        onScreen: window.isOnScreen && window.minimized !== true && window.onCurrentSpace !== false,
       };
-      const tracked = trackedTargets.get(targetKey);
-      if (tracked !== undefined) {
-        trackedTargets.set(targetKey, { ...tracked, target: disclosureTarget });
-      }
-      return buildDisclosureState();
+    },
+
+    setDisclosureTargetActive: (active) => {
+      if (disclosureTargetActive === active) return;
+      disclosureTargetActive = active;
+      syncEscapeShortcut();
     },
 
     preflight: async (callOptions) => {
@@ -1374,14 +1345,22 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
       return outcome;
     },
 
-    click: (input, callOptions) => {
+    click: async (input, callOptions) => {
+      let at = input.point !== undefined ? { point: input.point, unit: input.unit } : undefined;
+      const space = trackedTargets.get(input.targetRef.targetId)?.coordinateSpace;
+      if (at?.unit === "logical" && space !== undefined) {
+        // The worker's logical units are physical pixels on Windows, so only pixels cross over.
+        const pixel = transformCoordinatePoint(space, at.point, "logical", "pixel");
+        if (!pixel.ok) return pixel.outcome;
+        at = { point: pixel.point, unit: "pixel" };
+      }
       const params: DesktopCuaClickParams =
         input.point !== undefined
           ? {
               mode: "coordinates",
               targetRef: input.targetRef,
-              point: input.point,
-              ...(input.unit !== undefined ? { unit: input.unit } : {}),
+              point: at?.point ?? input.point,
+              ...(at?.unit !== undefined ? { unit: at.unit } : {}),
               expectedControlGeneration: input.targetRef.controlGeneration,
               expectedObservationRevision: input.targetRef.observationRevision,
               ...(input.deliveryMode !== undefined ? { deliveryMode: input.deliveryMode } : {}),

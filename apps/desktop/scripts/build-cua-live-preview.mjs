@@ -23,7 +23,9 @@ if (hostPlatform !== "darwin") {
   ];
   if (targets === undefined) throw new Error(`Unsupported macOS architecture: ${values.arch}`);
   const root = NodeURL.fileURLToPath(new URL("../../../native/cua-live-preview/", import.meta.url));
-  const sources = ["CuaLivePreview.swift"].map((file) => NodePath.resolve(root, file));
+  const sources = ["CuaLivePreview.swift", "WindowOutline.swift"].map((file) =>
+    NodePath.resolve(root, file),
+  );
   const output =
     values.output ?? NodePath.resolve(root, "build", values.arch, "t3-cua-live-preview");
   let current = false;

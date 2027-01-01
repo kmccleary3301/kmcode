@@ -9,12 +9,19 @@ import * as Electron from "electron";
 
 import { CUA_HUD_ACTION_CHANNEL, CUA_HUD_STATE_CHANNEL } from "../ipc/channels.ts";
 import type {
-  DesktopCuaCursorEvent,
+  DesktopCuaDisclosureBounds,
   DesktopCuaDisclosurePhase,
   DesktopCuaDisclosureState,
   DesktopCuaDisclosureTarget,
   DesktopCuaHost,
 } from "./DesktopCuaHost.ts";
+import {
+  createPollingWindowWatch,
+  type DesktopCuaOutlineLook,
+  type DesktopCuaWindowFrame,
+  type DesktopCuaWindowWatch,
+  type DesktopCuaWindowWatchHandle,
+} from "./DesktopCuaWindowWatch.ts";
 
 /**
  * Self-contained 16×16 RGBA monochrome template PNG data URL for the dynamic
@@ -23,21 +30,12 @@ import type {
 export const DESKTOP_CUA_TRAY_TEMPLATE_PNG_DATA_URL =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAM0lEQVR42mNgGGzgP5EYr2ZiLcEqQYpL6WPAfzziBAXxBRx9DKDYCwMTCxQlJIqT8sAAAAVDN8la+6CCAAAAAElFTkSuQmCC";
 
-export const DESKTOP_CUA_OVERLAY_PADDING_PX = 4;
 const HUD_WIDTH_PX = 420;
 const HUD_HEIGHT_PX = 48;
 const HUD_TOP_MARGIN_PX = 12;
-const TARGET_TRACK_INTERVAL_MS = 250;
 
 export type DesktopCuaHudAction = "takeover" | "stop";
 export type DesktopCuaActionSource = "hud" | "tray";
-
-export interface DesktopCuaDisclosureBounds {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-}
 
 export interface DesktopCuaHudRenderPayload {
   readonly phase: DesktopCuaDisclosurePhase;
@@ -51,21 +49,12 @@ export interface DesktopCuaHudRenderPayload {
 
 export type DesktopCuaOverlayPhase = "reading_controls" | "seeing" | "acting" | "paused_human";
 
-export interface DesktopCuaOverlayRenderPayload {
+export interface DesktopCuaOverlayRenderPayload extends DesktopCuaOutlineLook {
   readonly phase: DesktopCuaOverlayPhase;
   /** The outlined window. The overlay stacks directly above it, under whatever covers it. */
   readonly windowId: string;
+  /** Exactly the window's own frame, so the outline is covered wherever the window's edge is. */
   readonly bounds: DesktopCuaDisclosureBounds;
-  readonly borderColor: string;
-  readonly glowColor: string;
-  readonly cursor?:
-    | {
-        readonly x: number;
-        readonly y: number;
-        readonly kind: DesktopCuaCursorEvent["kind"];
-        readonly timestampMs: number;
-      }
-    | undefined;
 }
 
 export interface DesktopCuaTrayRenderPayload {
@@ -114,6 +103,7 @@ export interface DesktopCuaDisclosureControllerOptions {
   readonly platform?: DesktopCuaDisclosurePlatform | undefined;
   readonly hudPreloadPath?: string | undefined;
   readonly stoppedHoldMs?: number | undefined;
+  readonly watchWindow?: DesktopCuaWindowWatch | undefined;
 }
 
 export interface DesktopCuaDisclosureController {
@@ -199,18 +189,6 @@ function overlayColors(phase: DesktopCuaOverlayPhase): {
         glowColor: "rgba(245, 158, 11, 0.32)",
       };
   }
-}
-
-export function computeOverlayBounds(
-  targetBounds: DesktopCuaDisclosureBounds,
-  paddingPx = DESKTOP_CUA_OVERLAY_PADDING_PX,
-): DesktopCuaDisclosureBounds {
-  return {
-    x: Math.round(targetBounds.x - paddingPx),
-    y: Math.round(targetBounds.y - paddingPx),
-    width: Math.max(1, Math.round(targetBounds.width + paddingPx * 2)),
-    height: Math.max(1, Math.round(targetBounds.height + paddingPx * 2)),
-  };
 }
 
 function buildTrayTooltip(
@@ -359,7 +337,7 @@ function buildHudHtml(): string {
 </html>`;
 }
 
-function buildOverlayHtml(): string {
+function buildOverlayHtml(cornerRadiusPx: number): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -377,10 +355,9 @@ function buildOverlayHtml(): string {
   }
   #border {
     position: fixed;
-    inset: 2px;
-    border-radius: 10px;
+    inset: 0;
+    border-radius: ${cornerRadiusPx}px;
     border: 2.5px solid rgba(59, 130, 246, 0.92);
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 0 14px rgba(59, 130, 246, 0.35), inset 0 0 10px rgba(59, 130, 246, 0.18);
     transition: border-color 180ms ease, box-shadow 180ms ease;
     pointer-events: none;
   }
@@ -434,8 +411,7 @@ function buildOverlayHtml(): string {
     window.updateCuaOverlay = (payload) => {
       if (!payload) return;
       borderEl.style.borderColor = payload.borderColor;
-      borderEl.style.boxShadow =
-        "0 0 0 1px rgba(255,255,255,0.14), 0 0 14px " + payload.glowColor + ", inset 0 0 10px " + payload.glowColor;
+      borderEl.style.boxShadow = "inset 0 0 10px " + payload.glowColor;
       if (payload.cursor) {
         const x = Math.round(payload.cursor.x);
         const y = Math.round(payload.cursor.y);
@@ -495,6 +471,8 @@ export function createElectronDisclosurePlatform(
       const initialBounds = positionHudBounds();
       const window = new Electron.BrowserWindow({
         ...initialBounds,
+        // A panel takes clicks without making KM Code the active app.
+        ...(platform === "darwin" ? { type: "panel" } : {}),
         alwaysOnTop: true,
         backgroundColor: "#00000000",
         focusable: false,
@@ -646,7 +624,8 @@ export function createElectronDisclosurePlatform(
 
       const flush = () => {
         if (!loaded || window.isDestroyed() || pendingPayload === undefined) return;
-        const payload = JSON.stringify(pendingPayload);
+        const { bounds: _bounds, windowId, ...drawn } = pendingPayload;
+        const payload = JSON.stringify(drawn);
         if (payload !== renderedPayload) {
           renderedPayload = payload;
           void window.webContents
@@ -657,7 +636,7 @@ export function createElectronDisclosurePlatform(
           // Elsewhere moveAbove also shows the window, without it first appearing over everything.
           if (!shown && platform === "linux") window.showInactive();
           shown = true;
-          window.moveAbove(`window:${pendingPayload.windowId}:0`);
+          window.moveAbove(`window:${windowId}:0`);
         } catch {
           // The target is gone, or the platform cannot stack against another app's window.
           hideWindow();
@@ -670,7 +649,9 @@ export function createElectronDisclosurePlatform(
       });
 
       void window
-        .loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(buildOverlayHtml())}`)
+        .loadURL(
+          `data:text/html;charset=utf-8,${encodeURIComponent(buildOverlayHtml(platform === "win32" ? 8 : 10))}`,
+        )
         .catch(() => undefined);
 
       return {
@@ -717,7 +698,7 @@ export function createElectronDisclosurePlatform(
               { label: statusTitle, enabled: false },
               { type: "separator" },
               {
-                label: "Take over (Esc)",
+                label: "Take over",
                 enabled: payload.canTakeOver,
                 click: () => onAction("takeover"),
               },
@@ -738,12 +719,13 @@ export function createElectronDisclosurePlatform(
   };
 }
 
-function sameBounds(
-  a: DesktopCuaDisclosureBounds | undefined,
-  b: DesktopCuaDisclosureBounds | undefined,
-): boolean {
-  if (a === undefined || b === undefined) return a === b;
-  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+function roundBounds(bounds: DesktopCuaDisclosureBounds): DesktopCuaDisclosureBounds {
+  return {
+    x: Math.round(bounds.x),
+    y: Math.round(bounds.y),
+    width: Math.max(1, Math.round(bounds.width)),
+    height: Math.max(1, Math.round(bounds.height)),
+  };
 }
 
 export function createDesktopCuaDisclosureController(
@@ -756,6 +738,7 @@ export function createDesktopCuaDisclosureController(
       hudPreloadPath: options?.hudPreloadPath,
     });
   const stoppedHoldMs = Math.max(0, options?.stoppedHoldMs ?? 0);
+  const watchWindow = options?.watchWindow ?? createPollingWindowWatch(host);
 
   let hud: DesktopCuaDisclosureHudHandle | undefined;
   let overlay: DesktopCuaDisclosureOverlayHandle | undefined;
@@ -763,8 +746,14 @@ export function createDesktopCuaDisclosureController(
   let disposed = false;
   let hadDisclosedPhase = false;
   let stoppedHoldTimer: ReturnType<typeof setTimeout> | undefined;
-  let trackTimer: ReturnType<typeof setTimeout> | undefined;
-  let tracking = false;
+  let watch:
+    | {
+        readonly pid: number;
+        readonly windowId: string;
+        frame: DesktopCuaWindowFrame | undefined;
+        handle: DesktopCuaWindowWatchHandle | undefined;
+      }
+    | undefined;
   let lastState = host.getDisclosureState();
 
   const clearStoppedTimer = () => {
@@ -798,69 +787,97 @@ export function createDesktopCuaDisclosureController(
     host.endLease(reason);
   };
 
-  const syncOverlay = (state: DesktopCuaDisclosureState) => {
+  const syncOutline = (state: DesktopCuaDisclosureState) => {
     const target = state.target;
-    if (
-      state.phase === "paused_sensitive" ||
-      target?.bounds === undefined ||
-      target.onScreen === false
-    ) {
+    if (target === undefined || watch === undefined) {
       overlay?.hide();
       return;
     }
 
-    const overlayPhase = state.phase as DesktopCuaOverlayPhase;
-    const overlayBounds = computeOverlayBounds(target.bounds);
-    const colors = overlayColors(overlayPhase);
-    const relativeCursor =
-      overlayPhase !== "paused_human" && state.cursor !== undefined
+    const phase = state.phase as DesktopCuaOverlayPhase;
+    // The cursor was placed against the window as observed, which may have moved since.
+    const observedAt = target.bounds ?? watch.frame?.bounds;
+    const look: DesktopCuaOutlineLook = {
+      ...overlayColors(phase),
+      ...(phase !== "paused_human" && state.cursor !== undefined && observedAt !== undefined
         ? {
-            x: state.cursor.x - overlayBounds.x,
-            y: state.cursor.y - overlayBounds.y,
-            kind: state.cursor.kind,
-            timestampMs: state.cursor.timestampMs,
+            cursor: {
+              ...state.cursor,
+              x: state.cursor.x - observedAt.x,
+              y: state.cursor.y - observedAt.y,
+            },
           }
-        : undefined;
+        : {}),
+    };
+    if (watch.handle?.draw?.(look) === true || watch.frame?.onScreen !== true) {
+      overlay?.hide();
+      return;
+    }
 
     overlay ??= platform.createOverlay();
     overlay.update({
-      phase: overlayPhase,
+      phase,
       windowId: target.windowId,
-      bounds: overlayBounds,
-      borderColor: colors.borderColor,
-      glowColor: colors.glowColor,
-      ...(relativeCursor !== undefined ? { cursor: relativeCursor } : {}),
+      bounds: roundBounds(watch.frame.bounds),
+      ...look,
     });
   };
 
-  const stopTracking = () => {
-    tracking = false;
-    if (trackTimer !== undefined) {
-      clearTimeout(trackTimer);
-      trackTimer = undefined;
+  const syncHud = (state: DesktopCuaDisclosureState) => {
+    // Over other apps the HUD would sit on the user's own work. The tray keeps both controls.
+    if (watch !== undefined && watch.frame?.active !== true) {
+      hud?.hide();
+      return;
     }
+    const isSensitive = state.phase === "paused_sensitive";
+    const targetLabel = isSensitive ? undefined : formatDisclosureTargetLabel(state.target);
+    hud ??= platform.createHud((action) => handleAction(action, "hud"));
+    hud.update(
+      {
+        phase: state.phase,
+        label: formatDisclosurePhaseLabel(state.phase),
+        ...(targetLabel !== undefined ? { target: targetLabel } : {}),
+        color: phaseDotColor(state.phase),
+        pulsing: state.active,
+        canTakeOver: state.active,
+        canStop: true,
+      },
+      isSensitive ? undefined : (watch?.frame?.bounds ?? state.target?.bounds),
+    );
   };
 
-  // Neither the target moving nor another window covering it reaches the host as an event.
-  const trackTarget = async () => {
-    trackTimer = undefined;
-    const previous = lastState.target;
-    const state = await host.refreshDisclosureTarget();
-    if (!tracking) return;
-    lastState = state;
-    const moved =
-      previous?.windowId === state.target?.windowId &&
-      !sameBounds(previous?.bounds, state.target?.bounds);
-    // A trailing outline looks detached, so it stays hidden until the window settles.
-    if (moved) overlay?.hide();
-    else syncOverlay(state);
-    scheduleTracking();
+  const stopWatching = () => {
+    const stopped = watch;
+    watch = undefined;
+    stopped?.handle?.stop();
   };
 
-  const scheduleTracking = () => {
-    if (trackTimer !== undefined) return;
-    trackTimer = setTimeout(() => void trackTarget(), TARGET_TRACK_INTERVAL_MS);
-    trackTimer.unref?.();
+  const watchTarget = (target: DesktopCuaDisclosureTarget) => {
+    if (watch?.pid === target.pid && watch.windowId === target.windowId) return;
+    stopWatching();
+    const current: NonNullable<typeof watch> = {
+      pid: target.pid,
+      windowId: target.windowId,
+      frame: undefined,
+      handle: undefined,
+    };
+    watch = current;
+    const handle = watchWindow(target, (frame) => {
+      if (watch !== current) return;
+      if (frame === undefined) {
+        host.endLease("target_closed");
+        return;
+      }
+      const activeChanged = current.frame?.active !== frame.active;
+      current.frame = frame;
+      host.setDisclosureTargetActive(frame.active);
+      // A frame reported while the watch starts is drawn by the caller.
+      if (current.handle === undefined) return;
+      if (activeChanged) syncHud(lastState);
+      syncOutline(lastState);
+    });
+    if (watch === current) current.handle = handle;
+    else handle.stop();
   };
 
   const applyState = (state: DesktopCuaDisclosureState) => {
@@ -874,7 +891,7 @@ export function createDesktopCuaDisclosureController(
       (state.phase === "paused_sensitive" || state.phase === "paused_human");
 
     if (!isDisclosedPhase(state.phase) || isIdleBackgroundPause) {
-      stopTracking();
+      stopWatching();
       overlay?.hide();
       destroyTray();
       if (state.phase === "stopped" && stoppedHoldMs > 0 && hadDisclosedPhase) {
@@ -904,21 +921,6 @@ export function createDesktopCuaDisclosureController(
     const label = formatDisclosurePhaseLabel(state.phase);
     const isSensitive = state.phase === "paused_sensitive";
     const targetLabel = isSensitive ? undefined : formatDisclosureTargetLabel(state.target);
-    const canTakeOver = state.active;
-
-    hud ??= platform.createHud((action) => handleAction(action, "hud"));
-    hud.update(
-      {
-        phase: state.phase,
-        label,
-        ...(targetLabel !== undefined ? { target: targetLabel } : {}),
-        color: phaseDotColor(state.phase),
-        pulsing: state.active,
-        canTakeOver,
-        canStop: true,
-      },
-      isSensitive ? undefined : state.target?.bounds,
-    );
 
     tray ??= platform.createTray((action) => handleAction(action, "tray"));
     tray.update({
@@ -926,16 +928,13 @@ export function createDesktopCuaDisclosureController(
       label,
       ...(targetLabel !== undefined ? { target: targetLabel } : {}),
       tooltip: buildTrayTooltip(state.phase, label, targetLabel),
-      canTakeOver,
+      canTakeOver: state.active,
     });
 
-    syncOverlay(state);
-    if (isSensitive || state.target === undefined) {
-      stopTracking();
-    } else if (!tracking) {
-      tracking = true;
-      scheduleTracking();
-    }
+    if (isSensitive || state.target === undefined) stopWatching();
+    else watchTarget(state.target);
+    syncHud(state);
+    syncOutline(state);
   };
 
   const unsubscribe = host.subscribeDisclosure(applyState);
@@ -949,7 +948,7 @@ export function createDesktopCuaDisclosureController(
       if (disposed) return;
       disposed = true;
       clearStoppedTimer();
-      stopTracking();
+      stopWatching();
       unsubscribe();
       const hudToDestroy = hud;
       const overlayToDestroy = overlay;

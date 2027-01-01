@@ -1612,6 +1612,153 @@ describe("NativeDesktopAdapter (Stage 1 Native Desktop)", () => {
     expect(inside.status).toBe("delivered");
     expect(driverClickCalls).toBe(1);
   });
+
+  it("turns logical screen points into the screenshot pixels the driver clicks", async () => {
+    const state = createInitialFixtureState();
+    const baseDriver = createMockCuaDriverForFixture(state);
+    const adapter = new NativeDesktopAdapter({
+      driver: {
+        ...baseDriver,
+        // A 640x360 window at (300, 200) on a 2x display.
+        getWindowState: async (input) => ({
+          ...(await baseDriver.getWindowState(input)),
+          screenshotScale: 2,
+          windowBounds: { x: 300, y: 200, width: 640, height: 360 },
+        }),
+      },
+    });
+    const observed = await adapter.observeWindow(4242, 9001n);
+    if (observed.status !== "delivered" || observed.data === undefined) {
+      throw new Error(`Observation was ${observed.status}`);
+    }
+    const ref = observed.data.targetRef;
+    const ctx = { expectedControlGeneration: ref.controlGeneration };
+
+    await adapter.clickCoordinates(ref, { x: 350, y: 260 }, ctx, { unit: "logical" });
+    await adapter.clickCoordinates(ref, { x: 350, y: 260 }, ctx);
+    const outside = await adapter.clickCoordinates(ref, { x: 100, y: 120 }, ctx, {
+      unit: "logical",
+    });
+
+    expect(state.mutationLog).toEqual(["point:100,120", "point:350,260"]);
+    expect(outside).toMatchObject({ status: "refused", refusalCode: "out_of_bounds" });
+  });
+
+  it("presses a web field and types when the driver refuses to insert text into it", async () => {
+    const state = createInitialFixtureState();
+    const baseDriver = createMockCuaDriverForFixture(state);
+    const calls: Array<unknown> = [];
+    const refusals = new Map<string, string>();
+    const adapter = new NativeDesktopAdapter({
+      driver: {
+        ...baseDriver,
+        async callTool(name, argumentsJson) {
+          const input = JSON.parse(argumentsJson);
+          calls.push([name, input]);
+          const refusal = "element_token" in input ? refusals.get(name) : undefined;
+          return refusal !== undefined
+            ? { text: refusal, isError: true, errorCode: refusal }
+            : { text: "ok", action: { effect: 0, summary: "ok" } };
+        },
+      },
+    });
+    const observed = await adapter.observeWindow(4242, 9001n);
+    const element = observed.status === "delivered" ? observed.data?.elements[0] : undefined;
+    if (observed.status !== "delivered" || observed.data === undefined || element === undefined) {
+      throw new Error("Expected an observed element");
+    }
+    const ref = {
+      ...observed.data.targetRef,
+      opaqueRef: element.opaqueRef,
+      fingerprint: element.fingerprint,
+    };
+    const type = () =>
+      adapter.typeText(ref, "hi", { expectedControlGeneration: ref.controlGeneration });
+    const token = { pid: 4242, element_token: element.opaqueRef };
+    const insert = ["type_text", { text: "hi", ...token }];
+    const press = ["click", { window_id: 9001, ...token }];
+
+    refusals.set("type_text", "background_unavailable");
+    expect((await type()).status).toBe("delivered");
+    expect(calls.splice(0)).toEqual([
+      insert,
+      press,
+      ["type_text", { text: "hi", pid: 4242, window_id: 9001 }],
+    ]);
+
+    // Without the press the text would land in whichever field has the focus.
+    refusals.set("click", "stale_element_token");
+    expect((await type()).status).toBe("refused");
+    expect(calls.splice(0)).toEqual([insert, press]);
+
+    // After any other refusal some of the text may have arrived, so it is not sent twice.
+    refusals.set("type_text", "invalid_element_token");
+    expect((await type()).status).toBe("refused");
+    expect(calls).toEqual([insert]);
+  });
+
+  it("reports element frames as width and height", async () => {
+    const baseDriver = createMockCuaDriverForFixture(createInitialFixtureState());
+    const adapter = new NativeDesktopAdapter({
+      driver: {
+        ...baseDriver,
+        getWindowState: async (input) => {
+          const base = await baseDriver.getWindowState(input);
+          return {
+            ...base,
+            elements: base.elements?.map((el) => ({ ...el, frame: { x: 1, y: 2, w: 3, h: 4 } })),
+          };
+        },
+      },
+    });
+    const observed = await adapter.observeWindow(4242, 9001n);
+    expect(observed.status === "delivered" && observed.data?.elements[0]?.frame).toEqual({
+      x: 1,
+      y: 2,
+      width: 3,
+      height: 4,
+    });
+  });
+
+  it("sends keyboard input to the element a ref names, and refuses one it has not seen", async () => {
+    const state = createInitialFixtureState();
+    const baseDriver = createMockCuaDriverForFixture(state);
+    const calls: Array<{ readonly name: string; readonly input: unknown }> = [];
+    const adapter = new NativeDesktopAdapter({
+      driver: {
+        ...baseDriver,
+        async callTool(name, argumentsJson) {
+          calls.push({ name, input: JSON.parse(argumentsJson) });
+          return { text: "ok", action: { effect: 0, summary: "ok" } };
+        },
+      },
+    });
+    const observed = await adapter.observeWindow(4242, 9001n);
+    const element = observed.status === "delivered" ? observed.data?.elements[0] : undefined;
+    if (observed.status !== "delivered" || observed.data === undefined || element === undefined) {
+      throw new Error("Expected an observed element");
+    }
+    const windowRef = observed.data.targetRef;
+    const ctx = { expectedControlGeneration: windowRef.controlGeneration };
+    const elementRef = {
+      ...windowRef,
+      opaqueRef: element.opaqueRef,
+      fingerprint: element.fingerprint,
+    };
+
+    expect((await adapter.typeText(elementRef, "hi", ctx)).status).toBe("delivered");
+    expect((await adapter.pressKey(elementRef, "a", ctx, ["cmd"])).status).toBe("delivered");
+    const target = { pid: 4242, element_token: element.opaqueRef };
+    expect(calls).toEqual([
+      { name: "type_text", input: { text: "hi", ...target } },
+      { name: "press_key", input: { key: "a", modifiers: ["cmd"], ...target } },
+    ]);
+    expect(state.mutationLog).toEqual([]);
+
+    const unseen = await adapter.typeText({ ...windowRef, opaqueRef: "s0000ffff:9" }, "hi", ctx);
+    expect(unseen).toMatchObject({ status: "refused", refusalCode: "stale_observation_revision" });
+    expect(calls).toHaveLength(2);
+  });
 });
 
 describe("StripeLinkAdapter (In-Process Link Agent Wallet)", () => {

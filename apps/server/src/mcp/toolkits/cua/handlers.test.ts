@@ -118,7 +118,7 @@ function makeFakeDriver(): CuaDriverLike {
             elementToken: "btn-open",
             label: "Open",
             enabled: true,
-            frame: { x: 10, y: 10, width: 80, height: 24 },
+            frame: { x: 10, y: 10, w: 80, h: 24 },
           },
         ],
       };

@@ -13,7 +13,7 @@ import {
   partialOutcome,
   refusedOutcome,
   unknownOutcome,
-  validateCoordinatePoint,
+  transformCoordinatePoint,
   validateTargetRef,
   type CuaActionOutcome,
   type CuaCoordinateSpace,
@@ -126,6 +126,13 @@ export interface CuaDriverWindowInfo {
   readonly elevated?: boolean | undefined;
 }
 
+export interface CuaDriverElementFrame {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
 export interface CuaDriverWindowElement {
   readonly elementIndex: bigint;
   readonly role: string;
@@ -137,7 +144,7 @@ export interface CuaDriverWindowElement {
   readonly enabled?: boolean | undefined;
   readonly isPassword?: boolean | undefined;
   readonly url?: string | undefined;
-  readonly frame?: CuaDriverWindowBounds | undefined;
+  readonly frame?: CuaDriverElementFrame | undefined;
 }
 
 export interface CuaDriverWindowStateOutput {
@@ -1224,7 +1231,9 @@ export class NativeDesktopAdapter {
         },
         isPassword: el.isPassword === true,
         ...(el.url !== undefined ? { url: el.url } : {}),
-        ...(el.frame !== undefined ? { frame: el.frame } : {}),
+        ...(el.frame !== undefined
+          ? { frame: { x: el.frame.x, y: el.frame.y, width: el.frame.w, height: el.frame.h } }
+          : {}),
       };
       elements.push(observed);
       elementsByRef.set(opaqueRef, observed);
@@ -1555,9 +1564,15 @@ export class NativeDesktopAdapter {
       );
     }
 
-    const pointCheck = validateCoordinatePoint(coordinateSpace, point, options?.unit);
-    if (!pointCheck.ok) {
-      return pointCheck.outcome;
+    // The driver reads coordinates as pixels of the last screenshot.
+    const pixel = transformCoordinatePoint(
+      coordinateSpace,
+      point,
+      options?.unit ?? coordinateSpace.unit,
+      "pixel",
+    );
+    if (!pixel.ok) {
+      return pixel.outcome;
     }
 
     const validation = validateTargetRef(ref, {
@@ -1585,7 +1600,7 @@ export class NativeDesktopAdapter {
               target: isDesktop
                 ? this.buildDesktopTarget()
                 : this.buildWindowTarget(tracked!.pid, tracked!.windowId),
-              position: this.buildCoordinatePosition(point),
+              position: this.buildCoordinatePosition(pixel.point),
               deliveryMode: options?.deliveryMode === "foreground" ? 1 : 0,
               ...(this.session !== undefined ? { session: this.session } : {}),
             },
@@ -1604,6 +1619,78 @@ export class NativeDesktopAdapter {
           throw error;
         }
       },
+    );
+  }
+
+  /** Checks a ref for keyboard input, including the element it names, if any. */
+  private validateInputRef(
+    ref: CuaTargetRef,
+    tracked: TrackedWindowState,
+  ): CuaRefusedOutcome | undefined {
+    const element =
+      ref.opaqueRef !== undefined ? tracked.elementsByRef.get(ref.opaqueRef) : undefined;
+    const validation = validateTargetRef(ref, {
+      surface: "desktop",
+      hostId: this.hostId,
+      targetId: tracked.targetId,
+      controlGeneration: this.controlGeneration,
+      observationRevision: tracked.observationRevision,
+      rootId: tracked.rootId,
+      ...(element !== undefined ? { fingerprint: element.fingerprint } : {}),
+    });
+    if (!validation.ok) return validation.outcome;
+    if (ref.opaqueRef !== undefined && element === undefined) {
+      return refusedOutcome(
+        "stale_observation_revision",
+        `Element ref "${ref.opaqueRef}" is not in the last observation; re-observe first`,
+        { nativeStatus: "stale_element_token" },
+      );
+    }
+    return undefined;
+  }
+
+  /** Only the driver's JSON tools can send keyboard input to one element instead of the focus. */
+  private callInputTool(
+    name: "click" | "type_text" | "press_key",
+    tracked: TrackedWindowState,
+    input: Readonly<Record<string, unknown>>,
+    signal: AbortSignal | undefined,
+  ): Promise<CuaDriverToolResult> {
+    return this.driver.callTool(
+      name,
+      JSON.stringify({
+        ...input,
+        pid: tracked.pid,
+        ...(this.session !== undefined ? { session: this.session } : {}),
+      }),
+      signal !== undefined ? { signal } : undefined,
+    );
+  }
+
+  /**
+   * The driver refuses to insert text straight into a field in some web pages, before typing
+   * anything. Pressing the field and then typing into the window works there.
+   */
+  private async typeIntoElement(
+    opaqueRef: string,
+    tracked: TrackedWindowState,
+    text: string,
+    signal: AbortSignal | undefined,
+  ): Promise<CuaActionOutcome<CuaDriverToolResult>> {
+    const element = { element_token: opaqueRef };
+    const direct = this.mapToolResult(
+      await this.callInputTool("type_text", tracked, { text, ...element }, signal),
+    );
+    if (direct.status !== "refused" || direct.refusalCode !== "background_unavailable") {
+      return direct;
+    }
+    const window = { window_id: Number(tracked.windowId) };
+    const pressed = this.mapToolResult(
+      await this.callInputTool("click", tracked, { ...window, ...element }, signal),
+    );
+    if (pressed.status === "refused") return pressed;
+    return this.mapToolResult(
+      await this.callInputTool("type_text", tracked, { text, ...window }, signal),
     );
   }
 
@@ -1627,15 +1714,8 @@ export class NativeDesktopAdapter {
     });
     if (forbidden !== undefined) return forbidden;
 
-    const validation = validateTargetRef(ref, {
-      surface: "desktop",
-      hostId: this.hostId,
-      targetId: tracked.targetId,
-      controlGeneration: this.controlGeneration,
-      observationRevision: tracked.observationRevision,
-      rootId: tracked.rootId,
-    });
-    if (!validation.ok) return validation.outcome;
+    const invalid = this.validateInputRef(ref, tracked);
+    if (invalid !== undefined) return invalid;
 
     if (options?.isSecret === true) {
       this.egressGate.markSecretTaint([text]);
@@ -1649,6 +1729,9 @@ export class NativeDesktopAdapter {
       }),
       async () => {
         try {
+          if (ref.opaqueRef !== undefined) {
+            return await this.typeIntoElement(ref.opaqueRef, tracked, text, ctx.signal);
+          }
           const result = await this.driver.typeText(
             {
               text,
@@ -1687,15 +1770,8 @@ export class NativeDesktopAdapter {
     });
     if (forbidden !== undefined) return forbidden;
 
-    const validation = validateTargetRef(ref, {
-      surface: "desktop",
-      hostId: this.hostId,
-      targetId: tracked.targetId,
-      controlGeneration: this.controlGeneration,
-      observationRevision: tracked.observationRevision,
-      rootId: tracked.rootId,
-    });
-    if (!validation.ok) return validation.outcome;
+    const invalid = this.validateInputRef(ref, tracked);
+    if (invalid !== undefined) return invalid;
 
     return dispatchWithAbortGuard(
       ctx,
@@ -1705,15 +1781,23 @@ export class NativeDesktopAdapter {
       }),
       async () => {
         try {
-          const result = await this.driver.pressKey(
-            {
-              key,
-              target: this.buildWindowTarget(tracked.pid, tracked.windowId),
-              ...(modifiers !== undefined ? { modifiers: [...modifiers] } : {}),
-              ...(this.session !== undefined ? { session: this.session } : {}),
-            },
-            ctx.signal !== undefined ? { signal: ctx.signal } : undefined,
-          );
+          const input = { key, ...(modifiers !== undefined ? { modifiers: [...modifiers] } : {}) };
+          const result =
+            ref.opaqueRef !== undefined
+              ? await this.callInputTool(
+                  "press_key",
+                  tracked,
+                  { ...input, element_token: ref.opaqueRef },
+                  ctx.signal,
+                )
+              : await this.driver.pressKey(
+                  {
+                    ...input,
+                    target: this.buildWindowTarget(tracked.pid, tracked.windowId),
+                    ...(this.session !== undefined ? { session: this.session } : {}),
+                  },
+                  ctx.signal !== undefined ? { signal: ctx.signal } : undefined,
+                );
           return this.mapToolResult(result);
         } catch (error) {
           const mapped = mapThrownDriverToolError<CuaDriverToolResult>(error);

@@ -84,7 +84,7 @@ function makeFakeDesktopDriver(options?: {
       elementToken: "btn-submit",
       label: "Submit",
       enabled: true,
-      frame: { x: 40, y: 80, width: 120, height: 32 },
+      frame: { x: 40, y: 80, w: 120, h: 32 },
     },
     {
       elementIndex: 2n,
@@ -93,7 +93,7 @@ function makeFakeDesktopDriver(options?: {
       elementToken: "input-email",
       label: "Email",
       enabled: true,
-      frame: { x: 40, y: 20, width: 240, height: 32 },
+      frame: { x: 40, y: 20, w: 240, h: 32 },
     },
   ];
 

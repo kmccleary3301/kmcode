@@ -9,6 +9,7 @@ import {
   CUSTOM_THEMES_STORAGE_KEY,
   invalidateCustomThemes,
   canonicalThemePreference,
+  getThemeDefinition,
   isKnownThemePreference,
   getThemePreferenceMode,
   getThemePreviewAppearance,
@@ -306,14 +307,29 @@ export function syncBrowserChromeTheme() {
 
 function applyTheme(theme: Theme, { suppressTransitions = false, preservePreview = true } = {}) {
   if (typeof document === "undefined" || typeof window === "undefined") return;
-  if (preservePreview && document.documentElement.dataset?.themeId === THEME_PREVIEW_ID) {
+  const root = document.documentElement;
+  if (preservePreview && root.dataset?.themeId === THEME_PREVIEW_ID) {
     return;
   }
   const appearanceMode = readAppearanceModePreference(theme);
   const followSystem = appearanceMode === "system";
   const systemDark = followSystem ? getSystemDark() : false;
   const themeHalves = readStoredThemeHalves();
+  const resolvedAppearance = resolveThemeAppearance(
+    theme,
+    systemDark,
+    followSystem,
+    appearanceMode,
+    themeHalves,
+  );
+  const effectiveTheme = resolveThemeHalf(theme, themeHalves, resolvedAppearance);
+  const expectedPaletteId = getThemeDefinition(effectiveTheme)?.id ?? null;
+  const domInSync =
+    root.classList.contains("dark") === (resolvedAppearance === "dark") &&
+    (!root.style || root.style.colorScheme === resolvedAppearance) &&
+    (root.dataset?.themeId ?? null) === expectedPaletteId;
   if (
+    domInSync &&
     lastAppliedTheme?.theme === theme &&
     lastAppliedTheme.systemDark === systemDark &&
     lastAppliedTheme.followSystem === followSystem &&
@@ -325,18 +341,12 @@ function applyTheme(theme: Theme, { suppressTransitions = false, preservePreview
   }
 
   if (suppressTransitions) {
-    document.documentElement.classList.add("no-transitions");
+    root.classList.add("no-transitions");
   }
-  const resolvedAppearance = resolveThemeAppearance(
-    theme,
-    systemDark,
-    followSystem,
-    appearanceMode,
-    themeHalves,
-  );
   const changing = lastAppliedTheme !== null;
-  applyThemePalette(resolveThemeHalf(theme, themeHalves, resolvedAppearance), resolvedAppearance);
-  document.documentElement.classList.toggle("dark", resolvedAppearance === "dark");
+  applyThemePalette(effectiveTheme, resolvedAppearance);
+  root.classList.toggle("dark", resolvedAppearance === "dark");
+  if (root.style) root.style.colorScheme = resolvedAppearance;
   lastAppliedTheme = { theme, systemDark, followSystem, appearanceMode, themeHalves };
   syncBrowserChromeTheme();
   syncDesktopTheme(theme, followSystem, appearanceMode);
@@ -346,9 +356,9 @@ function applyTheme(theme: Theme, { suppressTransitions = false, preservePreview
   }
   if (suppressTransitions) {
     // Force a reflow so the no-transitions class takes effect before removal
-    void document.documentElement.offsetHeight;
+    void root.offsetHeight;
     requestAnimationFrame(() => {
-      document.documentElement.classList.remove("no-transitions");
+      root.classList.remove("no-transitions");
     });
   }
 }

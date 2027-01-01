@@ -41,28 +41,17 @@ if (isElectron) {
   }
 }
 
-const appearanceStartup =
-  typeof document === "undefined" || !("documentElement" in document)
-    ? Promise.resolve()
-    : import("./appearanceRuntime").then((appearanceRuntime) =>
-        appearanceRuntime
-          .initializeAppearanceStartup()
-          .then(() => {
-            if (isElectron) window.postMessage("t3code:appearance-startup-ready", "*");
-          })
-          .catch((error: unknown) => {
-            appearanceRuntime.applyBuiltinAppearanceForStartup();
-            appearanceRuntime.revealAppearanceStartup();
-            if (isElectron) window.postMessage("t3code:appearance-startup-failed", "*");
-            console.error("Appearance bootstrap failed unexpectedly.", error);
-          }),
-      );
+// Theme variables and html.dark are applied synchronously by useTheme.ts + index.html;
+// signal readiness directly so DesktopWindow reveals without replaying legacy appearance state.
+if (typeof document !== "undefined" && "documentElement" in document) {
+  document.documentElement.dataset.appearanceStartup = "ready";
+  if (isElectron) window.postMessage("t3code:appearance-startup-ready", "*");
+}
 
 export const startup = Promise.all([
   managedAuthShellModule?.then((module) => module.default) ?? null,
   // Chained so settings have usually hydrated; English resolves without a chunk load.
   initialRouteLoad.then(whenLocaleReady),
-  appearanceStartup,
 ])
   .then(([ManagedAuthShell]) => {
     // Route chunk failures resolve router.load() and surface later through the error boundary.

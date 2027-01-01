@@ -53,7 +53,6 @@ import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
 import { ThinkingIconRow } from "./ThinkingIconRow";
-import { AppearanceCustomizationManager } from "./AppearanceCustomizationManager";
 
 import { DiffColorsSettingsRow } from "./SettingsPanels";
 import { LoaderGallery } from "../chat/LoaderGallery";
@@ -360,7 +359,6 @@ export function AppearanceSettingsPanel() {
             onImportOpenChange={setIsImportThemeOpen}
           />
         </div>
-        <AppearanceCustomizationManager />
       </SettingsSection>
 
       <SettingsSection id="appearance-interface" title={gt`Interface`}>

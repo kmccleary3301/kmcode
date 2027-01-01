@@ -37,7 +37,116 @@ interface FenceSource {
   readonly body: string;
 }
 
-function inspectFenceSource(source: string): FenceSource {
+function parseOpeningContainerPrefix(prefix: string): {
+  readonly quoteDepth: number;
+  readonly indentColumns: number;
+} {
+  let quoteDepth = 0;
+  let col = 0;
+  let i = 0;
+  while (i < prefix.length) {
+    const ch = prefix[i]!;
+    if (ch === ">") {
+      quoteDepth += 1;
+      col = 0;
+      i += 1;
+      if (prefix[i] === " ") {
+        i += 1;
+      } else if (prefix[i] === "\t") {
+        col = 3;
+        i += 1;
+      }
+    } else if (ch === "\t") {
+      col += 4 - (col % 4);
+      i += 1;
+    } else {
+      col += 1;
+      i += 1;
+    }
+  }
+  return { quoteDepth, indentColumns: col };
+}
+
+function stripFenceContainerPrefixLine(
+  line: string,
+  quoteDepth: number,
+  indentColumns: number,
+): string {
+  let i = 0;
+  let carrySpaces = 0;
+  for (let q = 0; q < quoteDepth; q += 1) {
+    let leadingSpaces = 0;
+    let cursor = i;
+    while (cursor < line.length && leadingSpaces < 3 && line[cursor] === " ") {
+      leadingSpaces += 1;
+      cursor += 1;
+    }
+    if (line[cursor] !== ">") break;
+    i = cursor + 1;
+    if (line[i] === " ") {
+      i += 1;
+    } else if (line[i] === "\t") {
+      carrySpaces = 3;
+      i += 1;
+    }
+  }
+
+  let strippedColumns = 0;
+  if (carrySpaces > 0) {
+    const take = Math.min(carrySpaces, indentColumns);
+    strippedColumns += take;
+    carrySpaces -= take;
+  }
+
+  while (i < line.length && strippedColumns < indentColumns) {
+    const ch = line[i]!;
+    if (ch === " ") {
+      strippedColumns += 1;
+      i += 1;
+    } else if (ch === "\t") {
+      const nextCol = strippedColumns + (4 - (strippedColumns % 4));
+      if (nextCol > indentColumns) {
+        carrySpaces += nextCol - indentColumns;
+        strippedColumns = indentColumns;
+        i += 1;
+        break;
+      }
+      strippedColumns = nextCol;
+      i += 1;
+    } else {
+      break;
+    }
+  }
+
+  return carrySpaces > 0 ? " ".repeat(carrySpaces) + line.slice(i) : line.slice(i);
+}
+
+function stripFenceContainerPrefix(
+  body: string,
+  quoteDepth: number,
+  indentColumns: number,
+): string {
+  if (quoteDepth === 0 && indentColumns === 0) return body;
+  if (body.length === 0) return body;
+  let out = "";
+  let pos = 0;
+  while (pos < body.length) {
+    const nl = body.indexOf("\n", pos);
+    const hasLf = nl >= 0;
+    const rawLineEnd = hasLf ? nl : body.length;
+    const hasCr = rawLineEnd > pos && body[rawLineEnd - 1] === "\r";
+    const lineEnd = hasCr ? rawLineEnd - 1 : rawLineEnd;
+    const line = body.slice(pos, lineEnd);
+    out += stripFenceContainerPrefixLine(line, quoteDepth, indentColumns);
+    if (hasCr) out += "\r";
+    if (hasLf) out += "\n";
+    if (!hasLf) break;
+    pos = nl + 1;
+  }
+  return out;
+}
+
+export function inspectFenceSource(source: string, openingLinePrefix = ""): FenceSource {
   if (/^\s*<svg(?:\s|>)/iu.test(source)) {
     return {
       info: "svg",
@@ -46,10 +155,13 @@ function inspectFenceSource(source: string): FenceSource {
       body: source,
     };
   }
-  const opening = /^(?:[ \t]*>[ \t]?)*[ \t]*(`{3,}|~{3,})([^\r\n]*)/u.exec(source);
-  if (!opening?.[1]) return { info: "", isClosed: false, body: source };
-  const fence = opening[1];
-  const info = opening[2]?.trim() ?? "";
+  const opening = /^((?:[ \t]*>[ \t]?)*[ \t]*)(`{3,}|~{3,})([^\r\n]*)/u.exec(source);
+  if (!opening?.[2]) return { info: "", isClosed: false, body: source };
+  const { quoteDepth, indentColumns } = parseOpeningContainerPrefix(
+    openingLinePrefix + (opening[1] ?? ""),
+  );
+  const fence = opening[2];
+  const info = opening[3]?.trim() ?? "";
   const afterOpening = opening[0].length;
   const firstLineEnd = source.indexOf("\n", afterOpening);
   const bodyStart = firstLineEnd < 0 ? source.length : firstLineEnd + 1;
@@ -64,12 +176,24 @@ function inspectFenceSource(source: string): FenceSource {
     const lineEnd = lineFeed < 0 ? source.length : lineFeed;
     const line = source.slice(lineStart, lineEnd).replace(/\r$/u, "");
     if (closingLine.test(line)) {
-      return { info, isClosed: true, body: source.slice(bodyStart, lineStart) };
+      return {
+        info,
+        isClosed: true,
+        body: stripFenceContainerPrefix(
+          source.slice(bodyStart, lineStart),
+          quoteDepth,
+          indentColumns,
+        ),
+      };
     }
     if (lineFeed < 0) break;
     lineStart = lineFeed + 1;
   }
-  return { info, isClosed: false, body: source.slice(bodyStart) };
+  return {
+    info,
+    isClosed: false,
+    body: stripFenceContainerPrefix(source.slice(bodyStart), quoteDepth, indentColumns),
+  };
 }
 
 function fenceMeta(info: string): string {
@@ -465,10 +589,12 @@ export function MarkdownCodeBlockPresentation({ children, metadata }: NodeViewPr
     codeSourceOffset === undefined
       ? undefined
       : (wrapped: boolean) => state.setCodeWrapOverride(codeSourceOffset, wrapped);
+  const openingLineStart = sourceRange ? state.text.lastIndexOf("\n", sourceRange.from - 1) + 1 : 0;
+  const openingLinePrefix = sourceRange ? state.text.slice(openingLineStart, sourceRange.from) : "";
   const authoredSource = sourceRange ? state.text.slice(sourceRange.from, sourceRange.to) : "";
   const fullSource = sourceRange ? state.text.slice(sourceRange.from) : state.text;
-  const rangedFence = inspectFenceSource(authoredSource);
-  const tailFence = inspectFenceSource(fullSource);
+  const rangedFence = inspectFenceSource(authoredSource, openingLinePrefix);
+  const tailFence = inspectFenceSource(fullSource, openingLinePrefix);
   // Raw SVG ends at the block range. The tail can also contain later prose or graphics.
   const fence =
     rangedFence.rawSvg || (!tailFence.info && rangedFence.info) ? rangedFence : tailFence;

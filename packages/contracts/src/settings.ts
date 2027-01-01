@@ -398,7 +398,7 @@ export const LoadBalancingWeights = Schema.Record(
 );
 
 export const DiffColorScheme = Schema.Literals(["red-green", "blue-orange"]);
-const CodeTheme = Schema.Literals(["app", "vscode-default-high-contrast"]);
+const CodeTheme = Schema.Literals(["app", "dark", "vscode-default-high-contrast"]);
 const DEFAULT_CODE_THEME = "app" satisfies typeof CodeTheme.Type;
 
 export const TranscriptStyle = Schema.Literals(["km", "terminal", "minimal", "minimal-plus"]);

@@ -28,6 +28,10 @@ it("highlights TypeScript with VS Code's high-contrast palette without replacing
     expect(token?.color?.toLowerCase(), source).toBe(color);
   }
   expect(override.themeType).toBe("dark");
+  expect(codeThemeOverride("dark")).toEqual({
+    theme: resolveDiffThemeName("dark"),
+    themeType: "dark",
+  });
   expect(codeThemeOverride("app")).toBeUndefined();
   expect(resolveDiffThemeName("light")).toBe(appTheme);
 });

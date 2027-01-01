@@ -5,10 +5,10 @@ import * as NodeURL from "node:url";
 import * as NodeVM from "node:vm";
 
 import { APP_THEME_CATALOG } from "@t3tools/shared/themeCatalog";
-import { RESERVED_THEME_IDS } from "@t3tools/shared/themePalettes";
+import { RESERVED_THEME_IDS, T3_CODE_DARK_THEME_COLORS } from "@t3tools/shared/themePalettes";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { getThemeDefinition } from "./themePalette";
+import { getThemeDefinition, toCanonicalThemeColor } from "./themePalette";
 
 const srcDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const webDir = NodePath.resolve(srcDir, "..");
@@ -208,7 +208,7 @@ describe("single-source-of-truth theme wiring", () => {
   });
 });
 
-describe("useTheme runtime DOM parity", () => {
+describe("useTheme runtime DOM parity and dark code surface tokens", () => {
   const originalWindow = globalThis.window;
   const originalDocument = globalThis.document;
   const originalGetComputedStyle = globalThis.getComputedStyle;
@@ -221,7 +221,7 @@ describe("useTheme runtime DOM parity", () => {
     globalThis.requestAnimationFrame = originalRequestAnimationFrame;
   });
 
-  it("keeps html.dark, colorScheme, and themeId locked to useTheme and self-heals DOM drift", async () => {
+  it("keeps html.dark, colorScheme, themeId, and dark code tokens locked to useTheme and self-heals DOM drift", async () => {
     const store = new Map<string, string>();
     const classes = new Set<string>();
     const dataset: Record<string, string | undefined> = {};
@@ -311,6 +311,9 @@ describe("useTheme runtime DOM parity", () => {
     expect(root.style.colorScheme).toBe("light");
     expect(root.dataset.themeId).toBe("parchment");
     expect(props.get("--app-theme-canvas")).toBe(parchment.colors.canvas);
+    expect(props.get("--app-theme-dark-code-background")).toBe(
+      parchment.variants!.dark!.codeBackground,
+    );
 
     // Simulate external DOM drift (e.g., stale dark flag) and verify re-asserting "light" heals it.
     root.classList.toggle("dark", true);
@@ -320,9 +323,13 @@ describe("useTheme runtime DOM parity", () => {
     expect(root.style.colorScheme).toBe("light");
     expect(props.get("--app-theme-canvas")).toBe(parchment.colors.canvas);
 
-    // Stock theme clears themeId and --app-theme-canvas (never falls back to t3-chat).
+    // Stock theme clears themeId and --app-theme-canvas (never falls back to t3-chat),
+    // while keeping standard dark code surface tokens populated for codeTheme="dark".
     expect(setTheme("system")).toBe(true);
     expect(root.dataset.themeId).toBeUndefined();
     expect(props.get("--app-theme-canvas")).toBeUndefined();
+    expect(props.get("--app-theme-dark-code-background")).toBe(
+      toCanonicalThemeColor(T3_CODE_DARK_THEME_COLORS.codeBackground),
+    );
   });
 });

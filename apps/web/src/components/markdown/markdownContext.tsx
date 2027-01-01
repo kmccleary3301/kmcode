@@ -61,6 +61,7 @@ import {
 } from "../../editorPreferences";
 import { openInEditorMenuLabel } from "../../editorLabels";
 import { resolveDiffThemeName, type DiffThemeName } from "../../lib/diffRendering";
+import { useCodeThemeOverride } from "../../hooks/useCodeThemeOverride";
 import { chatMarkdownClipboardPayload } from "../../markdown-clipboard";
 import {
   resolveInlineCodeFileLinkMeta,
@@ -511,7 +512,8 @@ export function useChatMarkdownState({
       input: { cwd: filePath, editor: "file-manager", reveal: true },
     });
   };
-  const diffThemeName = resolveDiffThemeName(resolvedTheme);
+  const codeTheme = useCodeThemeOverride();
+  const diffThemeName = codeTheme?.theme ?? resolveDiffThemeName(resolvedTheme);
   const markdownFileLinkMetaByHref = new Map<string, MarkdownFileLinkMeta>();
   for (const href of extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(text))) {
     if (parseComposerContextHref(href)) continue;

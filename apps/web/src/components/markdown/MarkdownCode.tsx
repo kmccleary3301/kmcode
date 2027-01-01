@@ -9,6 +9,7 @@ import { useGT } from "gt-react";
 import type { InlineNodeViewProps, NodeViewProps } from "@stream-mdx/react";
 import { resolveInlineCodeFileLinkMeta } from "../../markdown-links";
 import { useClientSettings } from "../../hooks/useSettings";
+import { useCodeThemeOverride } from "../../hooks/useCodeThemeOverride";
 import { cn } from "../../lib/utils";
 import ChatMarkdownStream from "../ChatMarkdownStream";
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
@@ -581,6 +582,7 @@ export function MarkdownCodeBlockPresentation({ children, metadata }: NodeViewPr
   const diagramRef = useRef<HTMLDivElement>(null);
   const gt = useGT();
   const state = useChatMarkdownRendererState();
+  const codeBlockTheme = useCodeThemeOverride()?.themeType ?? state.resolvedTheme;
   const sourceRange = metadata.sourceRange;
   const codeSourceOffset = sourceRange?.from;
   const wrappedOverride =
@@ -613,7 +615,7 @@ export function MarkdownCodeBlockPresentation({ children, metadata }: NodeViewPr
         code={code.replace(/\r?\n$/u, "")}
         language={language}
         fenceTitle={fenceTitle}
-        theme={state.resolvedTheme}
+        theme={codeBlockTheme}
         isStreaming={state.isStreaming}
         markdownState={state}
         wrappedOverride={wrappedOverride}
@@ -658,7 +660,7 @@ export function MarkdownCodeBlockPresentation({ children, metadata }: NodeViewPr
         code={code}
         language={language}
         fenceTitle={fenceTitle}
-        theme={state.resolvedTheme}
+        theme={codeBlockTheme}
         onRunShellCommand={fence.isClosed ? state.onRunShellCommand : undefined}
         reportMarkdownActionFailure={state.reportMarkdownActionFailure}
         isStreaming={state.isStreaming}
@@ -725,7 +727,7 @@ export function MarkdownCodeBlockPresentation({ children, metadata }: NodeViewPr
       code={code}
       language={language}
       fenceTitle={fenceTitle}
-      theme={state.resolvedTheme}
+      theme={codeBlockTheme}
       onRunShellCommand={fence.isClosed ? state.onRunShellCommand : undefined}
       reportMarkdownActionFailure={state.reportMarkdownActionFailure}
       isStreaming={state.isStreaming}

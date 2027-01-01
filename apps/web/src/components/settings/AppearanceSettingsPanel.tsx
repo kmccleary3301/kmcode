@@ -513,7 +513,11 @@ export function AppearanceSettingsPanel() {
             <Select
               value={settings.codeTheme}
               onValueChange={(value) => {
-                if (value === "app" || value === "vscode-default-high-contrast") {
+                if (
+                  value === "app" ||
+                  value === "dark" ||
+                  value === "vscode-default-high-contrast"
+                ) {
                   updateSettings({ codeTheme: value });
                 }
               }}
@@ -522,11 +526,14 @@ export function AppearanceSettingsPanel() {
                 <SelectValue>
                   {settings.codeTheme === "app"
                     ? gt`Follow app theme`
-                    : gt`VS Code Default High Contrast`}
+                    : settings.codeTheme === "dark"
+                      ? gt`Always dark`
+                      : gt`VS Code Default High Contrast`}
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
                 <SelectItem value="app">{gt`Follow app theme`}</SelectItem>
+                <SelectItem value="dark">{gt`Always dark`}</SelectItem>
                 <SelectItem value="vscode-default-high-contrast">
                   {gt`VS Code Default High Contrast`}
                 </SelectItem>

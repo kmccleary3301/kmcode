@@ -17,7 +17,11 @@ import {
 import vscodeHighContrast from "../../../../assets/themes-buffet/vscode-default-high-contrast.tmTheme.json" with { type: "json" };
 
 import { appearanceSyntaxPalette, parseVsCodeThemeFile } from "../vscodeThemeImport";
-import { DIFF_THEME_NAMES, setActiveAppearanceDiffTheme } from "./diffRendering";
+import {
+  DIFF_THEME_NAMES,
+  resolveDiffThemeName,
+  setActiveAppearanceDiffTheme,
+} from "./diffRendering";
 
 const highContrastThemeName = "vscode-default-high-contrast";
 export const VS_CODE_HIGH_CONTRAST: typeof vscodeHighContrast & {
@@ -77,9 +81,17 @@ function registerHighContrastCodeTheme(): void {
 
 /** Register the code-only palette once; "app" keeps the appearance theme behavior unchanged. */
 export function codeThemeOverride(preference: ClientSettings["codeTheme"]) {
-  if (preference !== highContrastThemeName) return undefined;
-  registerHighContrastCodeTheme();
-  return highContrastOptions;
+  if (preference === highContrastThemeName) {
+    registerHighContrastCodeTheme();
+    return highContrastOptions;
+  }
+  if (preference === "dark") {
+    return {
+      theme: resolveDiffThemeName("dark"),
+      themeType: "dark" as const,
+    };
+  }
+  return undefined;
 }
 
 function syntaxThemeRegistration(name: string, variant: NormalizedAppearanceVariant) {

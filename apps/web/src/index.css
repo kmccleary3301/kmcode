@@ -3211,6 +3211,63 @@ body[data-keyboard-action]
     background-color: #000;
     color: #fff;
   }
+
+  /* Keep code surfaces dark even when the surrounding app uses a light theme,
+     preferring the active theme's own dark code palette when it ships one. */
+  html[data-code-theme="dark"]
+    :is(
+      .diff-render-surface,
+      .file-preview-virtualizer,
+      [data-large-source-preview],
+      :is(.diff-render-surface, .file-preview-virtualizer) diffs-container,
+      .code-font-preview > div
+    ) {
+    color-scheme: dark;
+    --code-background: var(--app-theme-dark-code-background);
+    --code-foreground: var(--app-theme-dark-code-foreground);
+    --diffs-bg: var(--code-background);
+    --diffs-fg: var(--code-foreground);
+    --diffs-fg-number: var(--app-theme-dark-code-muted);
+    --diffs-fg-gutter: var(--app-theme-dark-code-muted);
+    --diffs-fg-hunk: var(--app-theme-dark-code-muted);
+    --diffs-bg-context: var(--code-background);
+    --diffs-bg-context-gutter: var(--code-background);
+    --diffs-bg-separator: var(--app-theme-dark-code-surface);
+    --diffs-header-bg: var(--app-theme-dark-code-surface);
+    --diffs-header-fg: var(--code-foreground);
+    background-color: var(--code-background);
+    color: var(--code-foreground);
+  }
+
+  html[data-code-theme="dark"] [data-large-source-preview] {
+    --background: var(--code-background);
+    --muted-foreground: var(--app-theme-dark-code-muted);
+    --border: var(--app-theme-dark-code-border);
+  }
+
+  html[data-code-theme="dark"] :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock {
+    color-scheme: dark;
+    --code-background: var(--app-theme-dark-code-background);
+    --code-foreground: var(--app-theme-dark-code-foreground);
+    --foreground: var(--code-foreground);
+    --muted-foreground: var(--app-theme-dark-code-muted);
+    --icon-muted: var(--app-theme-dark-code-muted);
+    --secondary: var(--app-theme-dark-code-surface);
+    --secondary-foreground: var(--code-foreground);
+    --accent: var(--app-theme-dark-code-surface);
+    --accent-foreground: var(--code-foreground);
+    --border: var(--app-theme-dark-code-border);
+    --contrast-border: var(--app-theme-dark-code-border);
+    background-color: var(--code-background);
+    border-color: var(--app-theme-dark-code-border);
+    color: var(--code-foreground);
+  }
+
+  html[data-code-theme="dark"]
+    :is(.chat-markdown, .composer-tiptap)
+    .chat-markdown-codeblock-header {
+    color: color-mix(in srgb, var(--app-theme-dark-code-foreground) 72%, transparent);
+  }
 }
 
 .diff-render-surface diffs-container {

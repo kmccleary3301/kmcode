@@ -3,6 +3,7 @@ import type { DiffsStreamTokenizer, ThemedToken } from "@pierre/diffs";
 import type { FileReadExcerpt } from "@t3tools/client-runtime/work-log/item-detail";
 import { startTransition, useState } from "react";
 
+import { useCodeThemeOverride } from "../../hooks/useCodeThemeOverride";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { useDiffThemeName } from "../../lib/diffRendering";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
@@ -18,7 +19,9 @@ interface FileReadHighlight {
 }
 
 export function useFileReadHighlighting(excerpt: FileReadExcerpt) {
-  const theme = useDiffThemeName(useRenderedAppearance());
+  const codeTheme = useCodeThemeOverride();
+  const appearanceTheme = useDiffThemeName(useRenderedAppearance());
+  const theme = codeTheme?.theme ?? appearanceTheme;
   const [highlight, setHighlight] = useState<FileReadHighlight>();
 
   function attachViewport(root: HTMLDivElement | null) {

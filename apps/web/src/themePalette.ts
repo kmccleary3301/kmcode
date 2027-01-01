@@ -1783,6 +1783,22 @@ export function getThemeColorVariable(role: ThemeColorRole): string {
   return APP_THEME_VARIABLES[role];
 }
 
+const APP_THEME_DARK_CODE_VARIABLES = {
+  background: "--app-theme-dark-code-background",
+  foreground: "--app-theme-dark-code-foreground",
+  muted: "--app-theme-dark-code-muted",
+  border: "--app-theme-dark-code-border",
+  surface: "--app-theme-dark-code-surface",
+} as const;
+
+function applyDarkCodeSurfaceVariables(root: HTMLElement, colors: ThemeColors): void {
+  root.style.setProperty(APP_THEME_DARK_CODE_VARIABLES.background, colors.codeBackground);
+  root.style.setProperty(APP_THEME_DARK_CODE_VARIABLES.foreground, colors.codeForeground);
+  root.style.setProperty(APP_THEME_DARK_CODE_VARIABLES.muted, colors.mutedForeground);
+  root.style.setProperty(APP_THEME_DARK_CODE_VARIABLES.border, colors.border);
+  root.style.setProperty(APP_THEME_DARK_CODE_VARIABLES.surface, colors.surfaceRaised);
+}
+
 export const THEME_PREVIEW_ID = "__preview";
 
 /** Callers must restore the stored theme with refreshTheme when the draft closes. */
@@ -1798,9 +1814,14 @@ export function applyThemeColorPreview(
 
   root.dataset.themeId = THEME_PREVIEW_ID;
   root.classList.toggle("dark", appearance === "dark");
+  root.style.colorScheme = appearance;
   for (const [role, value] of Object.entries(colors) as Array<[ThemeColorRole, string]>) {
     if (isThemeColor(value)) root.style.setProperty(APP_THEME_VARIABLES[role], value);
   }
+  applyDarkCodeSurfaceVariables(
+    root,
+    appearance === "dark" ? colors : getStandardPaintedThemeColors("dark"),
+  );
   applyContextChipVariables(root, colors);
   applyThemeCss(css);
   // A draft has no published wallpaper, so the stored theme's must not show under it.
@@ -1828,6 +1849,9 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
     for (const [role, value] of Object.entries(colors) as Array<[ThemeColorRole, string]>) {
       root.style.setProperty(APP_THEME_VARIABLES[role], value);
     }
+    const darkColors =
+      getThemeColorsForMode(palette, "dark") ?? getStandardPaintedThemeColors("dark");
+    applyDarkCodeSurfaceVariables(root, darkColors);
     applyContextChipVariables(root, colors);
     return;
   }
@@ -1836,6 +1860,7 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
   for (const variable of Object.values(APP_THEME_VARIABLES)) {
     root.style.removeProperty(variable);
   }
+  applyDarkCodeSurfaceVariables(root, getStandardPaintedThemeColors("dark"));
   applyContextChipVariables(root, getStandardPaintedThemeColors(appearance ?? "light"));
 }
 

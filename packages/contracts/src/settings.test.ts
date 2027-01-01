@@ -601,6 +601,9 @@ describe("client appearance settings", () => {
       fontSizeText: 18,
     };
     expect(encodeClientSettings(decodeClientSettings(selected))).toMatchObject(selected);
+    expect(encodeClientSettings(decodeClientSettings({ codeTheme: "dark" }))).toMatchObject({
+      codeTheme: "dark",
+    });
   });
 });
 

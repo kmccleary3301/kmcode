@@ -3,6 +3,7 @@ import type { FileOptions } from "@pierre/diffs/react";
 import { type ClipboardEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 import { StyledDiffCodeView } from "~/components/diffs/StyledDiffCodeView";
+import { useCodeThemeOverride } from "~/hooks/useCodeThemeOverride";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { useDiffThemeName } from "~/lib/diffRendering";
@@ -65,6 +66,7 @@ export default function ReadOnlySourcePreview(props: {
   readonly onQuoteSelection?: (selection: ReadOnlySourceQuoteSelection) => void;
 }) {
   const resolvedTheme = useRenderedAppearance();
+  const codeTheme = useCodeThemeOverride();
   const diffThemeName = useDiffThemeName(resolvedTheme);
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const wordWrap = props.wordWrap ?? defaultWordWrap;
@@ -204,7 +206,7 @@ export default function ReadOnlySourcePreview(props: {
     >
       <div
         // Not keyed on the text: a file that grows or finishes downloading keeps its scroll position.
-        key={`${props.name}:${resolvedTheme}`}
+        key={`${props.name}:${codeTheme?.themeType ?? resolvedTheme}`}
         className="contents"
       >
         <StyledDiffCodeView<unknown>

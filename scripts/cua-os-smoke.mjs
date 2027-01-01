@@ -132,7 +132,6 @@ async function main() {
 
     // 5. Out-of-bounds desktop coordinate validation guard ((5000, 5000) on 1280x720)
     const oobValidation = validateCoordinatePoint(
-      { x: 5000, y: 5000, unit: "logical" },
       {
         imageId: "smoke-frame",
         pixelWidth: 1280,
@@ -142,11 +141,15 @@ async function main() {
         logicalWidth: 1280,
         logicalHeight: 720,
         scale: 1,
+        scrollX: 0,
+        scrollY: 0,
         unit: "logical",
       },
+      { x: 5000, y: 5000 },
+      "logical",
     );
     report.checks.outOfBoundsRefusal = {
-      pass: oobValidation.ok === false,
+      pass: oobValidation.ok === false && oobValidation.outcome.refusalCode === "out_of_bounds",
       result: oobValidation,
     };
 
@@ -162,7 +165,7 @@ async function main() {
 
     // 7. Sensitive egress lock check
     adapter.egressGate.enterSensitive("smoke-test");
-    const lockedObserve = await adapter.observeWindow({ pid: 1, windowId: 1 });
+    const lockedObserve = await adapter.observeWindow(1, 1n);
     adapter.egressGate.exitSensitive("smoke-test");
     report.checks.sensitiveEgressGate = {
       pass:
@@ -171,7 +174,7 @@ async function main() {
       outcome: lockedObserve,
     };
 
-    // 7. Optional live app observation when --live-app <Name> is passed and permissions are granted
+    // 8. Optional live app observation when --live-app <Name> is passed and permissions are granted
     if (liveApp && windows.status === "delivered") {
       const match = (windows.data ?? []).find(
         (w) =>
@@ -184,16 +187,32 @@ async function main() {
           reason: `No running window matched --live-app "${liveApp}"`,
         };
       } else {
-        const obs = await adapter.observeWindow({
-          pid: match.pid,
-          windowId: Number(match.windowId),
+        const obs = await adapter.observeWindow(match.pid, BigInt(match.windowId), {
+          includeAccessibilityTree: true,
+          includeScreenshot: true,
         });
+        const data = obs.status === "delivered" ? obs.data : undefined;
         report.checks.liveAppObservation = {
           pass: obs.status === "delivered",
-          target: { pid: match.pid, windowId: String(match.windowId), appName: match.appName },
+          target: {
+            pid: match.pid,
+            windowId: String(match.windowId),
+            appName: match.appName,
+            title: match.title,
+          },
           status: obs.status,
-          degraded: obs.status === "delivered" ? Boolean(obs.data?.degraded) : null,
+          rootId: data?.rootId ?? null,
+          elementCount: data?.elements.length ?? 0,
+          sampleElements: (data?.elements ?? []).slice(0, 5).map((el) => ({
+            ref: el.opaqueRef,
+            role: el.fingerprint.role,
+            name: el.fingerprint.name ?? null,
+          })),
+          hasScreenshot: Boolean(data?.evidence.imageBase64),
+          screenshotBase64Chars: data?.evidence.imageBase64?.length ?? 0,
+          coordinateSpace: data?.coordinateSpace ?? null,
           refusalCode: obs.status === "refused" ? obs.refusalCode : null,
+          message: obs.status === "refused" ? obs.message : null,
         };
       }
     }

@@ -113,6 +113,10 @@ export const CuaStatusTool = Tool.make("cua_status", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
+  .annotate(Tool.Meta, {
+    "anthropic/searchHint":
+      "computer use CUA status, surfaces browser chrome extension desktop mobile vault, permissions, leases",
+  })
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 export const CuaBatchTool = Tool.make("cua_batch", {
@@ -159,6 +163,10 @@ export const CuaBatchTool = Tool.make("cua_batch", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true)
+  .annotate(Tool.Meta, {
+    "anthropic/searchHint":
+      "computer use batch actions, multi-step UI click type press scroll drag, browser chrome extension desktop mobile, blind fillSecretRef",
+  })
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 export const CuaDesktopTool = Tool.make("cua_desktop", {
@@ -208,6 +216,10 @@ export const CuaDesktopTool = Tool.make("cua_desktop", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true)
+  .annotate(Tool.Meta, {
+    "anthropic/searchHint":
+      "computer use native desktop click type press menu, macOS window accessibility tree AX permissions takeover",
+  })
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 export const CuaDocsTool = Tool.make("cua_docs", {
@@ -242,6 +254,10 @@ export const CuaDocsTool = Tool.make("cua_docs", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
+  .annotate(Tool.Meta, {
+    "anthropic/searchHint":
+      "computer use CUA docs guide topics: index batch refs diffs desktop mobile chrome extension vault errors",
+  })
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 export const CuaToolkit = Toolkit.make(CuaStatusTool, CuaBatchTool, CuaDesktopTool, CuaDocsTool);

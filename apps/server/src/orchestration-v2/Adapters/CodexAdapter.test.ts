@@ -1594,7 +1594,14 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         url: "http://127.0.0.1:43123/mcp",
         tool_timeout_sec: 3_900,
         http_headers: { Authorization: "Bearer secret-codex-token" },
-        disabled_tools: ["t3_thread_wait", "delegate_task"],
+        disabled_tools: [
+          "t3_thread_wait",
+          "delegate_task",
+          "cua_status",
+          "cua_batch",
+          "cua_desktop",
+          "cua_docs",
+        ],
       });
       assert.deepEqual(config["mcp_servers.t3-code-direct"], {
         url: "http://127.0.0.1:43123/mcp",
@@ -1603,7 +1610,14 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           Authorization: "Bearer secret-codex-token",
           "t3-direct-tools": "1",
         },
-        enabled_tools: ["t3_thread_wait", "delegate_task"],
+        enabled_tools: [
+          "t3_thread_wait",
+          "delegate_task",
+          "cua_status",
+          "cua_batch",
+          "cua_desktop",
+          "cua_docs",
+        ],
         omit_tools_from: ["code_mode", "deferred"],
       });
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),

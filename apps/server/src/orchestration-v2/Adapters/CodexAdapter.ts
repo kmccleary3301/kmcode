@@ -1944,8 +1944,9 @@ function codexThreadRuntimeParams(input: {
             ...t3Server,
             disabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS,
           },
-          // Code Mode runs a blocking wait or delegate wait as a nested call, and the model
-          // keeps polling it. A second, direct-only registration makes it a plain tool call.
+          // Code Mode runs a blocking wait, delegate wait, or CUA call as a nested call.
+          // A second, direct-only registration exposes them as plain tool calls without
+          // double-indirection through Code Mode or deferred loading.
           [`mcp_servers.${CODEX_T3_DIRECT_MCP_SERVER}`]: {
             ...t3Server,
             http_headers: {

@@ -2414,3 +2414,169 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+it.effect(
+  "advertises CUA searchHints, deferred-proxy tool_search hints, and Codex direct-tools listing",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const registryContext = yield* Layer.build(layerSessionRegistry);
+        const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
+        const issueFor = (name: string) =>
+          registry
+            .issue({
+              threadId: ThreadId.make(`thread-cua-discovery-${name}`),
+              providerInstanceId: ProviderInstanceId.make("codex"),
+              capabilities: new Set(["orchestration", "preview", "device"]),
+            })
+            .pipe(
+              Effect.map((issued) => issued.config.authorizationHeader.slice("Bearer ".length)),
+            );
+        const proxyToken = yield* issueFor("proxy");
+        const directToken = yield* issueFor("direct");
+        const standardToken = yield* issueFor("standard");
+
+        const stub = (name: string, description: string) =>
+          Tool.make(name, {
+            description,
+            success: Schema.Struct({ ok: Schema.Boolean }),
+            failure: OrchestratorMcpFailure,
+            failureMode: "return",
+          });
+        const StubToolkit = Toolkit.make(
+          stub("delegate_task", "Delegates a task."),
+          stub("t3_thread_wait", "Waits for a thread."),
+          stub("preview_open", "Opens a browser preview."),
+        );
+        const reads = McpToolAccess.reads(() => Effect.succeed({ ok: true }));
+
+        const serverLayer = McpHttpServer.layerMcpTransport(
+          Layer.mergeAll(
+            McpHttpServer.toolkitRegistration(
+              StubToolkit,
+              McpToolAccess.toLayer(StubToolkit, {
+                delegate_task: reads,
+                t3_thread_wait: reads,
+                preview_open: reads,
+              }),
+            ),
+            McpHttpServer.layerCuaToolkit,
+            McpHttpServer.layerToolSearch,
+          ),
+        ).pipe(
+          Layer.provide(layerLiveThreadShell),
+          Layer.provide(makeLayerMcpSupport("t3-mcp-cua-discovery-test-")),
+          Layer.provide(Layer.succeedContext(registryContext)),
+        );
+        yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+          Layer.build,
+        );
+        const httpClient = yield* HttpClient.HttpClient;
+
+        const session = (token: string, extraHeaders: Readonly<Record<string, string>> = {}) =>
+          Effect.gen(function* () {
+            const headers = {
+              accept: "application/json, text/event-stream",
+              authorization: `Bearer ${token}`,
+              ...extraHeaders,
+            };
+            const initialize = yield* httpClient.post("/mcp", {
+              headers,
+              body: HttpBody.text(
+                `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+                "application/json",
+              ),
+            });
+            const rpc = (method: string, params: object) =>
+              httpClient
+                .post("/mcp", {
+                  headers: {
+                    ...headers,
+                    "mcp-session-id": initialize.headers["mcp-session-id"]!,
+                    "mcp-protocol-version": "2025-06-18",
+                  },
+                  body: HttpBody.text(
+                    JSON.stringify({ jsonrpc: "2.0", id: 2, method, params }),
+                    "application/json",
+                  ),
+                })
+                .pipe(
+                  Effect.flatMap((response) => response.text),
+                  Effect.map((text): unknown =>
+                    text
+                      .split("\n")
+                      .filter((line) => line.startsWith("data: ") || line.startsWith("{"))
+                      .map((line) => JSON.parse(line.replace(/^data: /u, "")) as { id?: number })
+                      .find((message) => message.id === 2),
+                  ),
+                );
+            return {
+              listTools: rpc("tools/list", {}).pipe(
+                Effect.map(
+                  (body) =>
+                    (
+                      body as {
+                        result: {
+                          tools: ReadonlyArray<{
+                            readonly name: string;
+                            readonly description?: string;
+                            readonly _meta?: Readonly<Record<string, unknown>>;
+                          }>;
+                        };
+                      }
+                    ).result.tools,
+                ),
+              ),
+              call: (name: string, args: object) =>
+                rpc("tools/call", { name, arguments: args }).pipe(
+                  Effect.map(
+                    (body) =>
+                      body as {
+                        readonly result?: {
+                          readonly structuredContent?: {
+                            readonly tools?: ReadonlyArray<{ readonly name: string }>;
+                          };
+                        };
+                      },
+                  ),
+                ),
+            };
+          });
+
+        const proxying = yield* session(proxyToken, { "t3-tool-exposure": "deferred-proxy" });
+        const direct = yield* session(directToken, { "t3-direct-tools": "1" });
+        const standard = yield* session(standardToken);
+
+        // 1. Deferred-proxy tool_search advertises the exact cua_* family names and returns all 4 CUA tools.
+        const proxyListed = yield* proxying.listTools;
+        const toolSearchEntry = proxyListed.find((tool) => tool.name === "tool_search");
+        expect(toolSearchEntry?.description).toContain(
+          "cua_* (cua_status, cua_batch, cua_desktop, cua_docs)",
+        );
+        const cuaSearch = yield* proxying.call("tool_search", { query: "cua" });
+        expect(
+          (cuaSearch.result?.structuredContent?.tools ?? []).map((tool) => tool.name).toSorted(),
+        ).toEqual(["cua_batch", "cua_desktop", "cua_docs", "cua_status"]);
+
+        // 2. Standard listing exposes compact anthropic/searchHint metadata on all 4 CUA tools without alwaysLoad.
+        const standardListed = yield* standard.listTools;
+        for (const name of ["cua_status", "cua_batch", "cua_desktop", "cua_docs"]) {
+          const entry = standardListed.find((tool) => tool.name === name);
+          expect(entry?._meta?.["anthropic/searchHint"]).toEqual(expect.any(String));
+          expect(String(entry?._meta?.["anthropic/searchHint"]).length).toBeGreaterThan(10);
+          expect(entry?._meta?.["anthropic/alwaysLoad"]).toBeUndefined();
+        }
+
+        // 3. Codex t3-code-direct (t3-direct-tools: 1) lists wait/delegate + all 4 CUA tools and hides non-direct tools.
+        const directListedNames = (yield* direct.listTools).map((tool) => tool.name).toSorted();
+        expect(directListedNames).toEqual([
+          "cua_batch",
+          "cua_desktop",
+          "cua_docs",
+          "cua_status",
+          "delegate_task",
+          "t3_thread_wait",
+        ]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);

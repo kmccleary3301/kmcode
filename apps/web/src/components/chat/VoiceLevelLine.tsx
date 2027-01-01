@@ -6,11 +6,10 @@ import { cn } from "~/lib/utils";
 const BAR_WIDTH = 2;
 const BAR_PITCH = 5;
 const MIN_BAR_HEIGHT = 2;
-// The worklet already applies 4× gain and attack/release smoothing. A soft knee keeps
-// loud speech from turning into a rectangle, while room noise stays on the baseline.
+// Leave headroom for stressed syllables while lifting quiet speech above the baseline.
 function meterHeight(level: number) {
-  const signal = Math.max(0, level - 0.012);
-  return (signal * 2.5) / (1 + signal * 1.5);
+  const signal = Math.max(0, level - 0.01);
+  return (signal * 1.65) / (1 + signal * 0.65);
 }
 // Fractions of the row over which bars fade in from the oldest end and out at the newest.
 const OLD_EDGE_FADE = 0.28;

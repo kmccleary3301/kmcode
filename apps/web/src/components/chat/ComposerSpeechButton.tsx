@@ -135,6 +135,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
 
   return (
     <SharedTooltipTrigger
+      side={idle ? "top" : "left"}
       render={
         <Button
           type="button"

@@ -52,7 +52,8 @@ it("meters microphone-only capture like transcription without emitting PCM", asy
   expect(measured[0]).toBeGreaterThan(0);
   expect(measured[0]).toBeLessThan(0.4);
   expect(measured.at(-1)).toBeGreaterThan(0);
-  expect(measured.at(-1)).toBeLessThan(measured.at(-2)!);
+  // A brief consonant gap must remain visible between loud vowels.
+  expect(measured.at(-1)).toBeLessThan(measured.at(-2)! / 2);
   expect(
     transcription.port.postMessage.mock.calls.some(([data]) => data instanceof Float32Array),
   ).toBe(true);

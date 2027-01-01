@@ -85,11 +85,10 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
       this.levelEnergy += sample * sample;
       this.levelSamples++;
       if (this.levelSamples >= this.levelInterval) {
-        const target = Math.min(1, Math.sqrt(this.levelEnergy / this.levelSamples) * 4);
-        // Soften brief peaks without delaying meter updates or transcription.
-        const timeConstant = target > this.level ? 0.075 : 0.2;
-        const decay = Math.exp(-this.levelSamples / sampleRate / timeConstant);
-        this.level = target + (this.level - target) * decay;
+        const target = Math.min(1, Math.sqrt(this.levelEnergy / this.levelSamples) * 3);
+        // Each RMS window already spans 50 ms. Release within a syllable gap instead of
+        // holding the last vowel across the next few bars.
+        this.level += (target - this.level) * (target > this.level ? 0.8 : 0.65);
         this.port.postMessage(this.level, []);
         this.levelEnergy = 0;
         this.levelSamples = 0;

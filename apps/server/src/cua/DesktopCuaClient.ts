@@ -224,6 +224,8 @@ export interface DesktopCuaAdapterLike {
   endHumanTakeover(): number | Promise<number>;
   setSensitiveLock?(reason?: string): Promise<void>;
   clearSensitiveLock?(reason?: string): Promise<void>;
+  endDesktopLease?(reason?: string, signal?: AbortSignal): Promise<void>;
+  getDisclosureState?(signal?: AbortSignal): Promise<Readonly<Record<string, unknown>> | undefined>;
 }
 
 export interface DesktopCuaBridgeClient extends DesktopCuaAdapterLike {
@@ -1163,6 +1165,50 @@ export function createDesktopCuaBridgeClient(
         syncControlGeneration(result.controlGeneration);
       } catch {
         // Local egress gate updated; bridge clear is best-effort when disconnected.
+      }
+    },
+
+    endDesktopLease: async (reason, signal) => {
+      try {
+        const result = await rpc<unknown>(
+          "endDesktopLease",
+          reason !== undefined ? { reason } : {},
+          signal,
+        );
+        if (isObjectRecord(result)) {
+          syncControlGeneration(result.controlGeneration);
+        }
+      } catch (error) {
+        if (
+          isDesktopCuaBridgeClientError(error) &&
+          (error.statusCode === 400 ||
+            error.code === "service_unavailable" ||
+            error.code === "transport_error")
+        ) {
+          return;
+        }
+        throw error;
+      }
+    },
+
+    getDisclosureState: async (signal) => {
+      try {
+        const result = await rpc<unknown>("getDisclosureState", {}, signal);
+        if (!isObjectRecord(result)) return undefined;
+        syncControlGeneration(result.controlGeneration);
+        return result;
+      } catch (error) {
+        if (
+          isDesktopCuaBridgeClientError(error) &&
+          (error.statusCode === 400 ||
+            error.code === "service_unavailable" ||
+            error.code === "transport_error" ||
+            error.code === "timeout" ||
+            error.code === "response_error")
+        ) {
+          return undefined;
+        }
+        throw error;
       }
     },
   };

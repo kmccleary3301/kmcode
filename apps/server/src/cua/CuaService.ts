@@ -76,7 +76,7 @@ import * as Stream from "effect/Stream";
 
 import type { MobileActionResult, MobileAgentAction } from "../device/DeviceActionRunner.ts";
 import * as DeviceService from "../device/DeviceService.ts";
-import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
@@ -100,6 +100,31 @@ export interface CuaDesktopSurfaceStatus {
   readonly hostId: string;
   readonly permissions?: DesktopPermissionPreflight | undefined;
   readonly detail?: string | undefined;
+}
+
+export interface CuaTurnTargetActivity {
+  readonly surface: CuaSurface;
+  readonly targetId: string;
+  readonly label: string;
+  readonly viewed: boolean;
+  readonly controlled: boolean;
+  readonly observations: number;
+  readonly actions: number;
+}
+
+export interface CuaTurnActivitySummary {
+  readonly sessionId: string;
+  readonly targets: ReadonlyArray<CuaTurnTargetActivity>;
+  readonly totalObservations: number;
+  readonly totalActions: number;
+  readonly humanTakeovers: number;
+  readonly sensitivePauses: number;
+  readonly receipt: string;
+}
+
+export interface CuaSessionCleanupReport extends SessionCleanupReport {
+  readonly turnActivity?: CuaTurnActivitySummary | undefined;
+  readonly turnReceipt?: string | undefined;
 }
 
 export interface CuaStatusSnapshot {
@@ -127,6 +152,7 @@ export interface CuaStatusSnapshot {
   readonly leases: ReadonlyArray<ArbiterTargetState>;
   readonly docTopics: ReadonlyArray<CuaTopicName>;
   readonly familyMap?: string | undefined;
+  readonly lastTurnReceipt?: CuaTurnActivitySummary | undefined;
 }
 
 export interface CuaDocsResult {
@@ -325,12 +351,13 @@ export interface MakeCuaServiceOptions {
     | undefined;
   readonly serverSettings?: ServerSettings.ServerSettingsService["Service"] | undefined;
   readonly previewAgentActivity?: PreviewAgentActivity.PreviewAgentActivity["Service"] | undefined;
-  readonly onTurnCleanup?: ((report: SessionCleanupReport) => void) | undefined;
+  readonly onTurnCleanup?: ((report: CuaSessionCleanupReport) => void) | undefined;
 }
 
 export interface CuaServiceShape {
   readonly status: (options?: {
     readonly includeFamilyMap?: boolean | undefined;
+    readonly sessionId?: string | undefined;
   }) => Effect.Effect<CuaStatusSnapshot>;
   readonly runBatch: (input: CuaRunBatchInput) => Effect.Effect<CuaRunBatchResult>;
   readonly desktopAction: (input: CuaDesktopActionInput) => Effect.Effect<CuaDesktopActionResult>;
@@ -338,14 +365,20 @@ export interface CuaServiceShape {
   readonly getDocs: (topic?: string) => Effect.Effect<CuaDocsResult>;
   readonly takeHumanControl: (
     target: ArbiterTargetDescriptor,
-    options?: { readonly sensitive?: boolean | undefined },
+    options?: {
+      readonly sensitive?: boolean | undefined;
+      readonly sessionId?: string | undefined;
+    },
   ) => Effect.Effect<CuaTakeoverResult>;
   readonly releaseTarget: (
     target: ArbiterTargetDescriptor,
     disposition: TargetReleaseDisposition,
   ) => Effect.Effect<ReleaseTargetResult>;
-  readonly onTurnEnded: (sessionId: string) => Effect.Effect<SessionCleanupReport>;
-  readonly onRunCancelled: (sessionId: string) => Effect.Effect<SessionCleanupReport>;
+  readonly onTurnEnded: (sessionId: string) => Effect.Effect<CuaSessionCleanupReport>;
+  readonly onRunCancelled: (sessionId: string) => Effect.Effect<CuaSessionCleanupReport>;
+  readonly getLastTurnReceipt: (
+    sessionId: string,
+  ) => Effect.Effect<CuaTurnActivitySummary | undefined>;
   readonly registerChromeRelay: (
     sessionKey: string,
     relay: FilteredChromeRelay,
@@ -356,7 +389,11 @@ export interface CuaServiceShape {
     observerId: string,
     options?: ObserveTreeOptions,
   ) => Effect.Effect<AxTreeObservationResult>;
-  readonly enterSensitive: (reason?: string, targetKey?: string) => Effect.Effect<void>;
+  readonly enterSensitive: (
+    reason?: string,
+    targetKey?: string,
+    sessionId?: string,
+  ) => Effect.Effect<void>;
   readonly exitSensitive: (reason?: string, targetKey?: string) => Effect.Effect<void>;
 }
 
@@ -383,10 +420,28 @@ interface TrackedDesktopWindow {
   readonly pid: number;
   readonly windowId: bigint;
   readonly targetId: string;
+  readonly appName?: string | undefined;
   observationRevision: number;
   rootId: string;
   url?: string | undefined;
   elements: Map<string, CuaBatchObservedElement>;
+}
+
+interface MutableTurnTargetActivity {
+  readonly surface: CuaSurface;
+  readonly targetId: string;
+  label: string;
+  viewed: boolean;
+  controlled: boolean;
+  observations: number;
+  actions: number;
+}
+
+interface MutableSessionTurnLedger {
+  readonly targets: Map<string, MutableTurnTargetActivity>;
+  humanTakeovers: number;
+  sensitivePauses: number;
+  touchedDesktop: boolean;
 }
 
 interface OwnedChromeRelayEntry {
@@ -403,6 +458,170 @@ const MAX_CUA_OBSERVATION_BYTES = 20_000;
 const MAX_CUA_RECEIPT_BYTES = 4_096;
 const MAX_CUA_STRING_BYTES = 16_000;
 const MAX_CUA_URL_TITLE_BYTES = 2_048;
+const MAX_LAST_TURN_RECEIPTS = 64;
+const MAX_DESKTOP_WINDOW_LABELS = 256;
+const MAX_RECEIPT_TARGET_LABEL_CHARS = 64;
+const MAX_RECEIPT_TARGETS_LISTED = 4;
+const DEFAULT_RECEIPT_REDACTION_GATE = new CuaEgressGate();
+
+function defaultTargetLabelForSurface(surface: CuaSurface): string {
+  switch (surface) {
+    case "desktop":
+      return "Desktop";
+    case "chrome":
+      return "Chrome";
+    case "browser":
+      return "Preview browser";
+    case "mobile":
+      return "Mobile device";
+  }
+}
+
+function isGenericSurfaceLabel(label: string, surface: CuaSurface): boolean {
+  return label === defaultTargetLabelForSurface(surface);
+}
+
+function sanitizeTurnTargetLabel(
+  rawLabel: string,
+  surface: CuaSurface,
+  gates?: ReadonlyArray<CuaEgressGate>,
+): string {
+  let clean = sanitizeSurrogates(rawLabel);
+  clean = DEFAULT_RECEIPT_REDACTION_GATE.redactText(clean);
+  if (gates !== undefined) {
+    for (const gate of gates) {
+      clean = gate.redactText(clean);
+    }
+  }
+  clean = clean
+    // Never include URLs (paths, query strings, auth params) in human turn receipts.
+    .replace(/\b(?:https?|file|chrome-extension|chrome):\/\/\S+|\b(?:about|data):\S+/giu, "")
+    // Strip bearer tokens or explicit credential key/value pairs.
+    .replace(/\bBearer\s+\S+/giu, "")
+    .replace(/\b(?:password|passwd|secret|token|api[-_]?key)\s*[:=]\s*\S+/giu, "")
+    // Strip any redacted fragments left behind by egress redaction.
+    .replace(/\b[A-Za-z0-9_-]+:\s*\[REDACTED\]/gu, "")
+    .replace(/\[REDACTED\]/gu, "")
+    // Remove control characters and empty parentheses left after stripping URLs/secrets.
+    .replace(/[\u0000-\u001F\u007F]/gu, " ")
+    .replace(/\(\s*\)/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+
+  if (clean.length === 0) {
+    return defaultTargetLabelForSurface(surface);
+  }
+  if (clean.length > MAX_RECEIPT_TARGET_LABEL_CHARS) {
+    return `${clean.slice(0, MAX_RECEIPT_TARGET_LABEL_CHARS - 1).trimEnd()}…`;
+  }
+  return clean;
+}
+
+function formatTargetLabelForSurface(
+  surface: CuaSurface,
+  targetId: string,
+  preferredLabel?: string | undefined,
+  gates?: ReadonlyArray<CuaEgressGate>,
+): string {
+  if (preferredLabel !== undefined && preferredLabel.trim().length > 0) {
+    return sanitizeTurnTargetLabel(preferredLabel, surface, gates);
+  }
+  switch (surface) {
+    case "desktop":
+      return "Desktop";
+    case "chrome": {
+      const tabMatch = /^(?:tab[:-]?)?(\d+)$/iu.exec(targetId.trim());
+      if (tabMatch !== null) {
+        return `Chrome tab ${tabMatch[1]}`;
+      }
+      return "Chrome";
+    }
+    case "browser": {
+      const trimmed = targetId.trim();
+      if (trimmed.length === 0 || trimmed === "default") {
+        return "Preview browser";
+      }
+      const tabMatch = /^tab[:-]?([A-Za-z0-9_-]+)$/iu.exec(trimmed);
+      if (tabMatch !== null) {
+        return sanitizeTurnTargetLabel(`Browser tab ${tabMatch[1]}`, surface, gates);
+      }
+      return sanitizeTurnTargetLabel(`Browser ${trimmed}`, surface, gates);
+    }
+    case "mobile": {
+      const trimmed = targetId.trim();
+      if (trimmed.length === 0 || trimmed === "default") {
+        return "Mobile device";
+      }
+      return sanitizeTurnTargetLabel(`Mobile device (${trimmed})`, surface, gates);
+    }
+  }
+}
+
+export function formatCuaTurnReceipt(summary: Omit<CuaTurnActivitySummary, "receipt">): string {
+  const activeTargets = summary.targets.filter((target) => target.viewed || target.controlled);
+  if (activeTargets.length === 0) {
+    return "";
+  }
+
+  const anyViewed = activeTargets.some((target) => target.viewed);
+  const anyControlled = activeTargets.some((target) => target.controlled);
+  const verb =
+    anyViewed && anyControlled ? "viewed and controlled" : anyViewed ? "viewed" : "controlled";
+
+  const labels: string[] = [];
+  const seenLabels = new Set<string>();
+  for (const target of activeTargets) {
+    const label = sanitizeTurnTargetLabel(target.label, target.surface);
+    if (!seenLabels.has(label)) {
+      seenLabels.add(label);
+      labels.push(label);
+    }
+  }
+
+  const targetList =
+    labels.length <= MAX_RECEIPT_TARGETS_LISTED
+      ? labels.join(", ")
+      : `${labels.slice(0, MAX_RECEIPT_TARGETS_LISTED - 1).join(", ")} and ${labels.length - (MAX_RECEIPT_TARGETS_LISTED - 1)} more`;
+
+  const countParts: string[] = [];
+  if (summary.totalObservations > 0) {
+    countParts.push(
+      `${summary.totalObservations} ${summary.totalObservations === 1 ? "observation" : "observations"}`,
+    );
+  }
+  if (summary.totalActions > 0) {
+    countParts.push(`${summary.totalActions} ${summary.totalActions === 1 ? "action" : "actions"}`);
+  }
+
+  const pauseParts: string[] = [];
+  if (summary.humanTakeovers > 0) {
+    pauseParts.push(
+      summary.humanTakeovers === 1
+        ? "paused for human takeover"
+        : `paused for human takeover (${summary.humanTakeovers} times)`,
+    );
+  }
+  if (summary.sensitivePauses > 0) {
+    pauseParts.push(
+      summary.sensitivePauses === 1
+        ? "paused for sensitive input"
+        : `paused for sensitive input (${summary.sensitivePauses} times)`,
+    );
+  }
+
+  const detailSections: string[] = [];
+  if (countParts.length > 0) {
+    detailSections.push(countParts.join(", "));
+  }
+  if (pauseParts.length > 0) {
+    detailSections.push(pauseParts.join(", "));
+  }
+
+  if (detailSections.length === 0) {
+    return `KMCode ${verb} ${targetList}`;
+  }
+  return `KMCode ${verb} ${targetList} (${detailSections.join("; ")})`;
+}
 
 const OBSERVATION_SECTION_KEYS: ReadonlyArray<OutputSectionName> = [
   "accessibilityTree",
@@ -841,7 +1060,223 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
   const targetEgressGates = new Map<string, CuaEgressGate>();
   const browserStates = new Map<string, TrackedBrowserState>();
   const desktopWindows = new Map<string, TrackedDesktopWindow>();
+  const desktopWindowLabels = new Map<string, string>();
   const threadSessions = new Map<string, Set<string>>();
+  const lastSessionByTargetKey = new Map<string, string>();
+  const turnActivityBySession = new Map<string, MutableSessionTurnLedger>();
+  const sessionTurnEpochs = new Map<string, number>();
+  const lastTurnReceipts = new Map<string, CuaTurnActivitySummary>();
+
+  const cacheDesktopWindowLabel = (targetId: string, appName: string | undefined): void => {
+    if (appName === undefined) return;
+    const trimmed = appName.trim();
+    if (trimmed.length === 0) return;
+    desktopWindowLabels.delete(targetId);
+    desktopWindowLabels.set(targetId, trimmed);
+    while (desktopWindowLabels.size > MAX_DESKTOP_WINDOW_LABELS) {
+      const oldestKey = desktopWindowLabels.keys().next().value;
+      if (oldestKey === undefined) break;
+      desktopWindowLabels.delete(oldestKey);
+    }
+  };
+
+  const getTurnEpoch = (sessionId: string): number => sessionTurnEpochs.get(sessionId) ?? 0;
+
+  const getOrCreateTurnLedger = (sessionId: string): MutableSessionTurnLedger | undefined => {
+    if (sessionId.trim().length === 0) return undefined;
+    let ledger = turnActivityBySession.get(sessionId);
+    if (ledger === undefined) {
+      ledger = {
+        targets: new Map(),
+        humanTakeovers: 0,
+        sensitivePauses: 0,
+        touchedDesktop: false,
+      };
+      turnActivityBySession.set(sessionId, ledger);
+    }
+    return ledger;
+  };
+
+  const markSessionTouchedDesktop = (sessionId: string, expectedEpoch?: number): void => {
+    if (expectedEpoch !== undefined && getTurnEpoch(sessionId) !== expectedEpoch) return;
+    const ledger = getOrCreateTurnLedger(sessionId);
+    if (ledger !== undefined) {
+      ledger.touchedDesktop = true;
+    }
+  };
+
+  const recordTargetTurnActivity = (input: {
+    readonly sessionId: string;
+    readonly surface: CuaSurface;
+    readonly targetId: string;
+    readonly preferredLabel?: string | undefined;
+    readonly observations?: number | undefined;
+    readonly actions?: number | undefined;
+    readonly targetKey?: string | undefined;
+    readonly expectedEpoch?: number | undefined;
+    readonly gates?: ReadonlyArray<CuaEgressGate> | undefined;
+  }): void => {
+    if (
+      input.expectedEpoch !== undefined &&
+      getTurnEpoch(input.sessionId) !== input.expectedEpoch
+    ) {
+      return;
+    }
+    const observations = input.observations ?? 0;
+    const actions = input.actions ?? 0;
+    if (observations <= 0 && actions <= 0) return;
+    const ledger = getOrCreateTurnLedger(input.sessionId);
+    if (ledger === undefined) return;
+    if (input.surface === "desktop") {
+      ledger.touchedDesktop = true;
+    }
+    if (input.targetKey !== undefined) {
+      lastSessionByTargetKey.set(input.targetKey, input.sessionId);
+    }
+    const entryKey = `${input.surface}:${input.targetId}`;
+    const resolvedLabel = formatTargetLabelForSurface(
+      input.surface,
+      input.targetId,
+      input.preferredLabel,
+      input.gates,
+    );
+    const existing = ledger.targets.get(entryKey);
+    if (existing !== undefined) {
+      if (observations > 0) {
+        existing.viewed = true;
+        existing.observations += observations;
+      }
+      if (actions > 0) {
+        existing.controlled = true;
+        existing.actions += actions;
+      }
+      if (
+        isGenericSurfaceLabel(existing.label, input.surface) &&
+        !isGenericSurfaceLabel(resolvedLabel, input.surface)
+      ) {
+        existing.label = resolvedLabel;
+      }
+      return;
+    }
+    ledger.targets.set(entryKey, {
+      surface: input.surface,
+      targetId: input.targetId,
+      label: resolvedLabel,
+      viewed: observations > 0,
+      controlled: actions > 0,
+      observations,
+      actions,
+    });
+  };
+
+  const recordSessionHumanTakeover = (
+    sessionId: string,
+    options?: {
+      readonly sensitive?: boolean | undefined;
+      readonly expectedEpoch?: number | undefined;
+    },
+  ): void => {
+    if (options?.expectedEpoch !== undefined && getTurnEpoch(sessionId) !== options.expectedEpoch) {
+      return;
+    }
+    const ledger = getOrCreateTurnLedger(sessionId);
+    if (ledger === undefined) return;
+    ledger.humanTakeovers += 1;
+    if (options?.sensitive === true) {
+      ledger.sensitivePauses += 1;
+    }
+  };
+
+  const recordSessionSensitivePause = (
+    sessionId: string,
+    count = 1,
+    expectedEpoch?: number,
+  ): void => {
+    if (count <= 0) return;
+    if (expectedEpoch !== undefined && getTurnEpoch(sessionId) !== expectedEpoch) return;
+    const ledger = getOrCreateTurnLedger(sessionId);
+    if (ledger === undefined) return;
+    ledger.sensitivePauses += count;
+  };
+
+  const storeLastTurnReceipt = (sessionId: string, summary: CuaTurnActivitySummary): void => {
+    lastTurnReceipts.delete(sessionId);
+    lastTurnReceipts.set(sessionId, summary);
+    while (lastTurnReceipts.size > MAX_LAST_TURN_RECEIPTS) {
+      const oldestKey = lastTurnReceipts.keys().next().value;
+      if (oldestKey === undefined) break;
+      lastTurnReceipts.delete(oldestKey);
+    }
+  };
+
+  const getStoredLastTurnReceipt = (sessionId: string): CuaTurnActivitySummary | undefined => {
+    const existing = lastTurnReceipts.get(sessionId);
+    if (existing === undefined) return undefined;
+    lastTurnReceipts.delete(sessionId);
+    lastTurnReceipts.set(sessionId, existing);
+    return existing;
+  };
+
+  const consumeSessionTurnActivity = (
+    sessionId: string,
+  ): {
+    readonly summary: CuaTurnActivitySummary | undefined;
+    readonly touchedDesktop: boolean;
+  } => {
+    sessionTurnEpochs.set(sessionId, getTurnEpoch(sessionId) + 1);
+    const ledger = turnActivityBySession.get(sessionId);
+    turnActivityBySession.delete(sessionId);
+    if (ledger === undefined) {
+      return { summary: undefined, touchedDesktop: false };
+    }
+    const targets: CuaTurnTargetActivity[] = [];
+    let totalObservations = 0;
+    let totalActions = 0;
+    for (const target of ledger.targets.values()) {
+      if (!target.viewed && !target.controlled) continue;
+      targets.push({
+        surface: target.surface,
+        targetId: target.targetId,
+        label: target.label,
+        viewed: target.viewed,
+        controlled: target.controlled,
+        observations: target.observations,
+        actions: target.actions,
+      });
+      totalObservations += target.observations;
+      totalActions += target.actions;
+    }
+    if (targets.length === 0) {
+      return { summary: undefined, touchedDesktop: ledger.touchedDesktop };
+    }
+    const baseSummary: Omit<CuaTurnActivitySummary, "receipt"> = {
+      sessionId,
+      targets,
+      totalObservations,
+      totalActions,
+      humanTakeovers: ledger.humanTakeovers,
+      sensitivePauses: ledger.sensitivePauses,
+    };
+    const receipt = formatCuaTurnReceipt(baseSummary);
+    if (receipt.length === 0) {
+      return { summary: undefined, touchedDesktop: ledger.touchedDesktop };
+    }
+    return {
+      summary: {
+        ...baseSummary,
+        receipt,
+      },
+      touchedDesktop: ledger.touchedDesktop,
+    };
+  };
+
+  const pruneLastSessionTargets = (sessionId: string): void => {
+    for (const [targetKey, ownerSessionId] of lastSessionByTargetKey.entries()) {
+      if (ownerSessionId === sessionId) {
+        lastSessionByTargetKey.delete(targetKey);
+      }
+    }
+  };
 
   const previewBrokerOpt =
     options?.previewBroker !== undefined
@@ -1209,6 +1644,15 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
     if (mobileAvailable) enabledSurfaces.push("mobile");
     if (vaultAvailable) enabledSurfaces.push("vault");
 
+    const invocationOpt = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+    const callerSessionId =
+      opts?.sessionId ??
+      (Option.isSome(invocationOpt) && invocationOpt.value.thread !== undefined
+        ? `${invocationOpt.value.thread.providerSessionId}:${invocationOpt.value.thread.threadId}`
+        : undefined);
+    const lastTurnReceipt =
+      callerSessionId !== undefined ? getStoredLastTurnReceipt(callerSessionId) : undefined;
+
     return {
       surfaces: {
         browser: {
@@ -1240,6 +1684,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
             }),
           }
         : {}),
+      ...(lastTurnReceipt !== undefined ? { lastTurnReceipt } : {}),
     };
   });
 
@@ -2167,6 +2612,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
           pid: input.pid,
           windowId: windowIdBig,
           targetId: obs.data.targetRef.targetId,
+          ...(obs.data.appName !== undefined ? { appName: obs.data.appName } : {}),
           observationRevision: obs.data.targetRef.observationRevision,
           rootId: obs.data.rootId,
           elements: new Map(
@@ -2188,6 +2634,8 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
         };
         desktopWindows.set(descriptor.targetId, trackedWin);
         desktopWindows.set(obs.data.targetRef.targetId, trackedWin);
+        cacheDesktopWindowLabel(descriptor.targetId, obs.data.appName);
+        cacheDesktopWindowLabel(obs.data.targetRef.targetId, obs.data.appName);
         onAxSnapshot(desktopWindowToAxSnapshot(obs.data));
         return deliveredOutcome({
           data: sanitizeJsonValue(obs.data),
@@ -2449,6 +2897,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
 
     return yield* Effect.promise(async (fiberSignal) => {
       const effectiveSignal = input.signal ?? fiberSignal;
+      const startEpoch = getTurnEpoch(input.sessionId);
       let batchResult: CuaBatchResult | undefined;
 
       const leaseOutcome = await arbiter.execute(
@@ -2461,6 +2910,10 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
           signal: effectiveSignal,
         },
         async (leaseCtx) => {
+          lastSessionByTargetKey.set(targetKey, input.sessionId);
+          if (input.surface === "desktop" && desktopLoadState.kind === "ready") {
+            markSessionTouchedDesktop(input.sessionId, startEpoch);
+          }
           batchResult = await runner.run({
             steps: input.steps,
             ...(input.targetRef !== undefined ? { targetRef: input.targetRef } : {}),
@@ -2503,6 +2956,73 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
       const committedSteps = batchResult?.committedSteps ?? 0;
       const totalSteps = batchResult?.totalSteps ?? input.steps.length;
       const hygieneGates = collectEgressGates(executor.egressGate ?? gate);
+
+      let batchObservations = 0;
+      let batchActions = 0;
+      let batchSensitivePauses = 0;
+      if (batchResult !== undefined) {
+        for (const stepReceipt of batchResult.stepReceipts) {
+          if (stepReceipt.kind === "observe") {
+            if (stepReceipt.outcome.status === "delivered") {
+              batchObservations += 1;
+            } else if (isSensitiveRefusalOutcome(stepReceipt.outcome)) {
+              batchSensitivePauses += 1;
+            }
+          } else if (
+            stepReceipt.outcome.status === "delivered" ||
+            stepReceipt.outcome.status === "partial" ||
+            stepReceipt.outcome.status === "unknown"
+          ) {
+            batchActions += 1;
+          } else if (isSensitiveRefusalOutcome(stepReceipt.outcome)) {
+            batchSensitivePauses += 1;
+          }
+        }
+        if (batchResult.finalObservation !== undefined && !finalObservationSuppressed) {
+          batchObservations += 1;
+        }
+        if (finalObservationSuppressed) {
+          batchSensitivePauses += 1;
+        }
+      } else if (isSensitiveRefusalOutcome(finalOutcome)) {
+        batchSensitivePauses += 1;
+      }
+
+      let activityTargetId = descriptor.targetId;
+      let preferredLabel: string | undefined;
+      if (input.surface === "desktop") {
+        preferredLabel =
+          desktopWindows.get(descriptor.targetId)?.appName ??
+          desktopWindowLabels.get(descriptor.targetId);
+      } else if (input.surface === "chrome") {
+        const resolvedTabId =
+          typeof input.tabId === "number"
+            ? input.tabId
+            : typeof input.tabId === "string" && /^\d+$/u.test(input.tabId)
+              ? Number.parseInt(input.tabId, 10)
+              : resolveChromeRelay(input.sessionId, input.targetId)?.listAttachedTabs()[0]?.tabId;
+        if (resolvedTabId !== undefined) {
+          activityTargetId = String(resolvedTabId);
+          preferredLabel = `Chrome tab ${resolvedTabId}`;
+        }
+      }
+
+      if (batchObservations > 0 || batchActions > 0) {
+        recordTargetTurnActivity({
+          sessionId: input.sessionId,
+          surface: input.surface,
+          targetId: activityTargetId,
+          preferredLabel,
+          observations: batchObservations,
+          actions: batchActions,
+          targetKey,
+          expectedEpoch: startEpoch,
+          gates: hygieneGates,
+        });
+      }
+      if (batchSensitivePauses > 0) {
+        recordSessionSensitivePause(input.sessionId, batchSensitivePauses, startEpoch);
+      }
       const sanitizedOutcome = sanitizeHygieneValue(
         finalOutcome,
         hygieneGates,
@@ -2586,6 +3106,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
 
       return yield* Effect.promise(async (fiberSignal) => {
         const effectiveSignal = input.signal ?? fiberSignal;
+        const startEpoch = getTurnEpoch(input.sessionId);
         const makeResult = (
           outcome: CuaActionOutcome,
           extras?: {
@@ -2658,6 +3179,10 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
           } else if (input.sensitive === true) {
             desktopEgressGate.enterSensitive("human_takeover");
           }
+          recordSessionHumanTakeover(input.sessionId, {
+            sensitive: input.sensitive,
+            expectedEpoch: startEpoch,
+          });
           return makeResult(
             deliveredOutcome({
               data: {
@@ -2742,11 +3267,26 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
 
         if (input.action === "list_apps") {
           const apps = await adapter.listApps(effectiveSignal);
+          if (isSensitiveRefusalOutcome(apps)) {
+            recordSessionSensitivePause(input.sessionId, 1, startEpoch);
+          }
           return makeResult(apps, { desktopStatus: "ready" });
         }
 
         if (input.action === "list_windows") {
           const windows = await adapter.listWindows({ pid: input.pid, signal: effectiveSignal });
+          if (windows.status === "delivered" && windows.data !== undefined) {
+            for (const win of windows.data) {
+              if (win.pid !== undefined) {
+                cacheDesktopWindowLabel(
+                  `window:${win.pid}:${win.windowId.toString()}`,
+                  win.appName,
+                );
+              }
+            }
+          } else if (isSensitiveRefusalOutcome(windows)) {
+            recordSessionSensitivePause(input.sessionId, 1, startEpoch);
+          }
           return makeResult(windows, { desktopStatus: "ready" });
         }
 
@@ -2758,12 +3298,16 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
               signal: effectiveSignal,
             });
             if (obs.status !== "delivered" || obs.data === undefined) {
+              if (isSensitiveRefusalOutcome(obs)) {
+                recordSessionSensitivePause(input.sessionId, 1, startEpoch);
+              }
               return makeResult(obs, { desktopStatus: "ready" });
             }
             const trackedWin: TrackedDesktopWindow = {
               pid: input.pid,
               windowId: windowIdBig,
               targetId: obs.data.targetRef.targetId,
+              ...(obs.data.appName !== undefined ? { appName: obs.data.appName } : {}),
               observationRevision: obs.data.targetRef.observationRevision,
               rootId: obs.data.rootId,
               elements: new Map(
@@ -2782,6 +3326,18 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
             };
             desktopWindows.set(resolvedTargetId, trackedWin);
             desktopWindows.set(obs.data.targetRef.targetId, trackedWin);
+            cacheDesktopWindowLabel(resolvedTargetId, obs.data.appName);
+            cacheDesktopWindowLabel(obs.data.targetRef.targetId, obs.data.appName);
+            recordTargetTurnActivity({
+              sessionId: input.sessionId,
+              surface: "desktop",
+              targetId: resolvedTargetId,
+              preferredLabel: obs.data.appName ?? desktopWindowLabels.get(resolvedTargetId),
+              observations: 1,
+              targetKey,
+              expectedEpoch: startEpoch,
+              gates: collectEgressGates(adapter.egressGate),
+            });
             const diffResult = axDiffStore.recordAndObserve(
               desktopWindowToAxSnapshot(obs.data),
               observerId,
@@ -2793,6 +3349,19 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
             });
           }
           const desktopObs = await adapter.observeDesktop({ signal: effectiveSignal });
+          if (desktopObs.status === "delivered") {
+            recordTargetTurnActivity({
+              sessionId: input.sessionId,
+              surface: "desktop",
+              targetId: resolvedTargetId,
+              observations: 1,
+              targetKey,
+              expectedEpoch: startEpoch,
+              gates: collectEgressGates(adapter.egressGate),
+            });
+          } else if (isSensitiveRefusalOutcome(desktopObs)) {
+            recordSessionSensitivePause(input.sessionId, 1, startEpoch);
+          }
           return makeResult(desktopObs, { desktopStatus: "ready" });
         }
 
@@ -2807,6 +3376,8 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
             signal: effectiveSignal,
           },
           async (leaseCtx): Promise<CuaActionOutcome> => {
+            lastSessionByTargetKey.set(targetKey, input.sessionId);
+            markSessionTouchedDesktop(input.sessionId, startEpoch);
             const trackedWin = desktopWindows.get(resolvedTargetId);
             const targetRef: CuaTargetRef = {
               surface: "desktop",
@@ -2909,6 +3480,27 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
           },
         );
 
+        if (
+          outcome.status === "delivered" ||
+          outcome.status === "partial" ||
+          outcome.status === "unknown"
+        ) {
+          recordTargetTurnActivity({
+            sessionId: input.sessionId,
+            surface: "desktop",
+            targetId: resolvedTargetId,
+            preferredLabel:
+              desktopWindows.get(resolvedTargetId)?.appName ??
+              desktopWindowLabels.get(resolvedTargetId),
+            actions: 1,
+            targetKey,
+            expectedEpoch: startEpoch,
+            gates: collectEgressGates(adapter.egressGate),
+          });
+        } else if (isSensitiveRefusalOutcome(outcome)) {
+          recordSessionSensitivePause(input.sessionId, 1, startEpoch);
+        }
+
         return makeResult(outcome, { desktopStatus: "ready" });
       });
     },
@@ -2937,6 +3529,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
       const targetKey = formatArbiterTargetKey(descriptor);
 
       return yield* Effect.promise(async () => {
+        const startEpoch = getTurnEpoch(input.sessionId);
         const resolveMatchingRelay = ():
           | { readonly key: string; readonly relay: FilteredChromeRelay }
           | undefined => {
@@ -3155,6 +3748,9 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
             }
             const egressCheck = matched.relay.egressGate.assertEgressAllowed("observe");
             if (!egressCheck.allowed) {
+              if (isSensitiveRefusalOutcome(egressCheck.outcome)) {
+                recordSessionSensitivePause(input.sessionId, 1, startEpoch);
+              }
               return makeResult(egressCheck.outcome);
             }
             const gates = collectEgressGates(matched.relay.egressGate);
@@ -3164,6 +3760,16 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
               url: applyHygieneToString(tab.url, gates, MAX_CUA_URL_TITLE_BYTES),
               title: applyHygieneToString(tab.title, gates, MAX_CUA_URL_TITLE_BYTES),
             }));
+            recordTargetTurnActivity({
+              sessionId: input.sessionId,
+              surface: "chrome",
+              targetId: matched.key,
+              preferredLabel: "Chrome",
+              observations: 1,
+              targetKey,
+              expectedEpoch: startEpoch,
+              gates,
+            });
             return makeResult(
               deliveredOutcome({
                 data: {
@@ -3186,6 +3792,10 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
             if (input.sensitive === true) {
               gate.enterSensitive("human_takeover");
             }
+            recordSessionHumanTakeover(input.sessionId, {
+              sensitive: input.sensitive,
+              expectedEpoch: startEpoch,
+            });
             return makeResult(
               deliveredOutcome({
                 data: {
@@ -3244,7 +3854,18 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
   const takeHumanControl: CuaServiceShape["takeHumanControl"] = Effect.fn(
     "CuaService.takeHumanControl",
   )(function* (target, opts) {
+    const targetKey = formatArbiterTargetKey(target);
+    const previousOwner = arbiter.getTargetState(targetKey)?.owner;
+    const affectedSessionId =
+      opts?.sessionId ??
+      (typeof previousOwner === "string" && previousOwner !== "human"
+        ? previousOwner
+        : lastSessionByTargetKey.get(targetKey));
+
     const takeover = arbiter.takeHumanControl(target);
+    if (affectedSessionId !== undefined) {
+      recordSessionHumanTakeover(affectedSessionId, { sensitive: opts?.sensitive });
+    }
     const gate = getGateForTarget(target.surface, takeover.targetKey);
     if (target.surface === "desktop" && desktopLoadState.kind === "ready") {
       const adapter = desktopLoadState.adapter;
@@ -3289,25 +3910,65 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
     },
   );
 
+  const finalizeSessionTurnAsync = async (
+    sessionId: string,
+    reason: "turn_ended" | "run_cancelled",
+  ): Promise<CuaSessionCleanupReport> => {
+    pruneSessionFromThreadTracking(sessionId);
+    pruneLastSessionTargets(sessionId);
+    await stopOwnedChromeServersForSession(sessionId);
+    const baseReport =
+      reason === "turn_ended"
+        ? await arbiter.onTurnEnded(sessionId)
+        : await arbiter.onRunCancelled(sessionId);
+
+    const { summary, touchedDesktop } = consumeSessionTurnActivity(sessionId);
+    if (summary !== undefined) {
+      storeLastTurnReceipt(sessionId, summary);
+    } else {
+      lastTurnReceipts.delete(sessionId);
+    }
+
+    const releasedDesktopTarget =
+      baseReport.closedTargetKeys.some((key) => key.startsWith("desktop:")) ||
+      baseReport.retainedTargetKeys.some((key) => key.startsWith("desktop:"));
+
+    if (
+      (touchedDesktop || releasedDesktopTarget) &&
+      desktopLoadState.kind === "ready" &&
+      desktopLoadState.adapter.endDesktopLease !== undefined
+    ) {
+      try {
+        await desktopLoadState.adapter.endDesktopLease(reason);
+      } catch {
+        // Desktop lease teardown is best-effort and must never fail turn cleanup.
+      }
+    }
+
+    const enrichedReport: CuaSessionCleanupReport =
+      summary !== undefined
+        ? {
+            ...baseReport,
+            turnActivity: summary,
+            turnReceipt: summary.receipt,
+          }
+        : baseReport;
+
+    options?.onTurnCleanup?.(enrichedReport);
+    return enrichedReport;
+  };
+
   const onTurnEnded: CuaServiceShape["onTurnEnded"] = Effect.fn("CuaService.onTurnEnded")(
-    (sessionId) =>
-      Effect.promise(async () => {
-        pruneSessionFromThreadTracking(sessionId);
-        await stopOwnedChromeServersForSession(sessionId);
-        const report = await arbiter.onTurnEnded(sessionId);
-        options?.onTurnCleanup?.(report);
-        return report;
-      }),
+    (sessionId) => Effect.promise(() => finalizeSessionTurnAsync(sessionId, "turn_ended")),
   );
 
   const onRunCancelled: CuaServiceShape["onRunCancelled"] = Effect.fn("CuaService.onRunCancelled")(
-    (sessionId) =>
-      Effect.promise(async () => {
-        pruneSessionFromThreadTracking(sessionId);
-        await stopOwnedChromeServersForSession(sessionId);
-        return arbiter.onRunCancelled(sessionId);
-      }),
+    (sessionId) => Effect.promise(() => finalizeSessionTurnAsync(sessionId, "run_cancelled")),
   );
+
+  const getLastTurnReceipt: CuaServiceShape["getLastTurnReceipt"] = Effect.fn(
+    "CuaService.getLastTurnReceipt",
+  )((sessionId) => Effect.sync(() => getStoredLastTurnReceipt(sessionId)));
 
   const registerChromeRelay: CuaServiceShape["registerChromeRelay"] = Effect.fn(
     "CuaService.registerChromeRelay",
@@ -3331,7 +3992,24 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
   );
 
   const enterSensitive: CuaServiceShape["enterSensitive"] = Effect.fn("CuaService.enterSensitive")(
-    function* (reason, targetKey) {
+    function* (reason, targetKey, sessionId) {
+      if (sessionId !== undefined) {
+        recordSessionSensitivePause(sessionId);
+      } else if (targetKey !== undefined) {
+        const owner = arbiter.getTargetState(targetKey)?.owner;
+        const affected =
+          typeof owner === "string" && owner !== "human"
+            ? owner
+            : lastSessionByTargetKey.get(targetKey);
+        if (affected !== undefined) {
+          recordSessionSensitivePause(affected);
+        }
+      } else {
+        for (const activeSessionId of turnActivityBySession.keys()) {
+          recordSessionSensitivePause(activeSessionId);
+        }
+      }
+
       if (targetKey !== undefined) {
         let gate = targetEgressGates.get(targetKey);
         if (gate === undefined) {
@@ -3406,6 +4084,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
     releaseTarget,
     onTurnEnded,
     onRunCancelled,
+    getLastTurnReceipt,
     registerChromeRelay,
     unregisterChromeRelay,
     observeAxDiff,

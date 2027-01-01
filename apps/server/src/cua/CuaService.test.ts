@@ -35,13 +35,14 @@ import * as Scope from "effect/Scope";
 
 import type { MobileActionResult } from "../device/DeviceActionRunner.ts";
 import * as DeviceService from "../device/DeviceService.ts";
-import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerBrowserPage from "../preview/ServerBrowserPage.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CuaService from "./CuaService.ts";
+import { createDesktopCuaBridgeClient, type DesktopCuaAdapterLike } from "./DesktopCuaClient.ts";
 
 const projectId = ProjectId.make("project:cua-test");
 const threadId = ThreadId.make("thread:cua-test");
@@ -63,11 +64,13 @@ const testScope: McpInvocationContext.McpThreadInvocationScope = {
 function makeFakeDesktopDriver(options?: {
   readonly accessibility?: boolean;
   readonly screenRecording?: boolean;
+  readonly appName?: string;
   readonly windowTitle?: string;
   readonly windowUrl?: string;
   readonly elements?: ReadonlyArray<CuaDriverWindowElement>;
   readonly onClickGate?: (() => Promise<void>) | undefined;
 }) {
+  const appName = options?.appName ?? "Notes";
   const clicks: Array<Record<string, unknown>> = [];
   const typed: Array<Record<string, unknown>> = [];
   const pressed: Array<Record<string, unknown>> = [];
@@ -118,7 +121,7 @@ function makeFakeDesktopDriver(options?: {
         apps: [
           {
             pid: 101,
-            name: "Notes",
+            name: appName,
             running: true,
             active: true,
             bundleId: "com.apple.Notes",
@@ -132,7 +135,7 @@ function makeFakeDesktopDriver(options?: {
           {
             windowId: 77n,
             pid: 101,
-            appName: "Notes",
+            appName,
             title: options?.windowTitle ?? "Sprint Plan",
             bounds: { x: 0, y: 0, width: 1280, height: 720 },
             isOnScreen: true,
@@ -147,7 +150,7 @@ function makeFakeDesktopDriver(options?: {
         pid: input.pid,
         windowId: input.windowId,
         rootId: "win-root-1",
-        appName: "Notes",
+        appName,
         bundleId: "com.apple.Notes",
         windowTitle: options?.windowTitle ?? "Sprint Plan",
         ...(options?.windowUrl !== undefined ? { url: options.windowUrl } : {}),
@@ -1574,5 +1577,607 @@ describe("CuaService", () => {
         yield* Scope.close(childScope, Exit.void);
         expect((yield* scopedCua.status()).surfaces.chrome.relayCount).toBe(0);
       }).pipe(Effect.scoped, Effect.provide(PreviewAgentActivity.layer)),
+  );
+
+  it("formats post-turn CUA receipts cleanly across single, multi-target, pause, sanitized, and empty cases", () => {
+    // Empty targets -> empty receipt
+    expect(
+      CuaService.formatCuaTurnReceipt({
+        sessionId: "sess-empty",
+        targets: [],
+        totalObservations: 0,
+        totalActions: 0,
+        humanTakeovers: 0,
+        sensitivePauses: 0,
+      }),
+    ).toBe("");
+
+    // Targets with neither viewed nor controlled -> empty receipt
+    expect(
+      CuaService.formatCuaTurnReceipt({
+        sessionId: "sess-idle",
+        targets: [
+          {
+            surface: "desktop",
+            targetId: "window:1:2",
+            label: "Calculator",
+            viewed: false,
+            controlled: false,
+            observations: 0,
+            actions: 0,
+          },
+        ],
+        totalObservations: 0,
+        totalActions: 0,
+        humanTakeovers: 1,
+        sensitivePauses: 1,
+      }),
+    ).toBe("");
+
+    // Viewed-only singular
+    expect(
+      CuaService.formatCuaTurnReceipt({
+        sessionId: "sess-view",
+        targets: [
+          {
+            surface: "desktop",
+            targetId: "window:1:2",
+            label: "Calculator",
+            viewed: true,
+            controlled: false,
+            observations: 1,
+            actions: 0,
+          },
+        ],
+        totalObservations: 1,
+        totalActions: 0,
+        humanTakeovers: 0,
+        sensitivePauses: 0,
+      }),
+    ).toBe("KMCode viewed Calculator (1 observation)");
+
+    // Controlled-only with human takeover
+    expect(
+      CuaService.formatCuaTurnReceipt({
+        sessionId: "sess-ctrl",
+        targets: [
+          {
+            surface: "desktop",
+            targetId: "window:1:2",
+            label: "Calculator",
+            viewed: false,
+            controlled: true,
+            observations: 0,
+            actions: 1,
+          },
+        ],
+        totalObservations: 0,
+        totalActions: 1,
+        humanTakeovers: 1,
+        sensitivePauses: 0,
+      }),
+    ).toBe("KMCode controlled Calculator (1 action; paused for human takeover)");
+
+    // Viewed and controlled
+    expect(
+      CuaService.formatCuaTurnReceipt({
+        sessionId: "sess-both",
+        targets: [
+          {
+            surface: "desktop",
+            targetId: "window:1:2",
+            label: "Calculator",
+            viewed: true,
+            controlled: true,
+            observations: 2,
+            actions: 3,
+          },
+        ],
+        totalObservations: 2,
+        totalActions: 3,
+        humanTakeovers: 0,
+        sensitivePauses: 0,
+      }),
+    ).toBe("KMCode viewed and controlled Calculator (2 observations, 3 actions)");
+
+    // Multi-target
+    expect(
+      CuaService.formatCuaTurnReceipt({
+        sessionId: "sess-multi",
+        targets: [
+          {
+            surface: "desktop",
+            targetId: "window:1:2",
+            label: "Calculator",
+            viewed: true,
+            controlled: true,
+            observations: 2,
+            actions: 2,
+          },
+          {
+            surface: "chrome",
+            targetId: "12",
+            label: "Chrome tab 12",
+            viewed: true,
+            controlled: true,
+            observations: 1,
+            actions: 2,
+          },
+        ],
+        totalObservations: 3,
+        totalActions: 4,
+        humanTakeovers: 0,
+        sensitivePauses: 0,
+      }),
+    ).toBe("KMCode viewed and controlled Calculator, Chrome tab 12 (3 observations, 4 actions)");
+
+    // Sensitive pause + human takeover
+    expect(
+      CuaService.formatCuaTurnReceipt({
+        sessionId: "sess-sensitive",
+        targets: [
+          {
+            surface: "desktop",
+            targetId: "window:1:2",
+            label: "Calculator",
+            viewed: true,
+            controlled: true,
+            observations: 1,
+            actions: 2,
+          },
+        ],
+        totalObservations: 1,
+        totalActions: 2,
+        humanTakeovers: 1,
+        sensitivePauses: 1,
+      }),
+    ).toBe(
+      "KMCode viewed and controlled Calculator (1 observation, 2 actions; paused for human takeover, paused for sensitive input)",
+    );
+
+    // Strips secrets and sensitive URLs from target labels
+    const sanitized = CuaService.formatCuaTurnReceipt({
+      sessionId: "sess-secret",
+      targets: [
+        {
+          surface: "desktop",
+          targetId: "window:1:2",
+          label: "Vault sk_live_1234567890abcdef otp=987654",
+          viewed: true,
+          controlled: false,
+          observations: 1,
+          actions: 0,
+        },
+        {
+          surface: "browser",
+          targetId: "tab-1",
+          label: "https://bank.example.com/auth?token=secret_abc123",
+          viewed: true,
+          controlled: false,
+          observations: 1,
+          actions: 0,
+        },
+      ],
+      totalObservations: 2,
+      totalActions: 0,
+      humanTakeovers: 0,
+      sensitivePauses: 0,
+    });
+    expect(sanitized).toBe("KMCode viewed Vault, Preview browser (2 observations)");
+    expect(sanitized).not.toContain("sk_live_");
+    expect(sanitized).not.toContain("987654");
+    expect(sanitized).not.toContain("bank.example.com");
+    expect(sanitized).not.toContain("secret_abc123");
+  });
+
+  it.effect(
+    "tracks desktop turn receipts, calls endDesktopLease on turn end and run cancel, exposes lastTurnReceipt, and skips lease cleanup for unused sessions",
+    () =>
+      Effect.gen(function* () {
+        const fakeDesktop = makeFakeDesktopDriver({ appName: "Calculator" });
+        const baseAdapter = new NativeDesktopAdapter({
+          driver: fakeDesktop.driver,
+          hostId: "local",
+        });
+        const leaseEndReasons: Array<string | undefined> = [];
+        let failNextLeaseEnd = false;
+        const desktopAdapter: DesktopCuaAdapterLike = Object.assign(
+          Object.create(Object.getPrototypeOf(baseAdapter)) as NativeDesktopAdapter,
+          baseAdapter,
+          {
+            endDesktopLease: async (reason?: string) => {
+              leaseEndReasons.push(reason);
+              if (failNextLeaseEnd) {
+                failNextLeaseEnd = false;
+                throw new Error("Simulated bridge disconnect during lease cleanup");
+              }
+            },
+          },
+        );
+
+        const observedCleanups: Array<CuaService.CuaSessionCleanupReport> = [];
+        const cua = yield* CuaService.makeCuaService({
+          desktopAdapter,
+          onTurnCleanup: (report) => {
+            observedCleanups.push(report);
+          },
+        });
+
+        // 1. Desktop observe + click followed by onTurnEnded
+        const sessionId = `${testScope.thread.providerSessionId}:${testScope.thread.threadId}`;
+        yield* cua.desktopAction({
+          action: "observe",
+          sessionId,
+          scope: testScope,
+          pid: 101,
+          windowId: "77",
+        });
+        yield* cua.desktopAction({
+          action: "click",
+          sessionId,
+          scope: testScope,
+          pid: 101,
+          windowId: "77",
+          ref: "btn-submit",
+        });
+
+        const turnEndReport = yield* cua.onTurnEnded(sessionId);
+        expect(turnEndReport.turnReceipt).toBe(
+          "KMCode viewed and controlled Calculator (1 observation, 1 action)",
+        );
+        expect(turnEndReport.turnActivity).toEqual({
+          sessionId,
+          targets: [
+            {
+              surface: "desktop",
+              targetId: "window:101:77",
+              label: "Calculator",
+              viewed: true,
+              controlled: true,
+              observations: 1,
+              actions: 1,
+            },
+          ],
+          totalObservations: 1,
+          totalActions: 1,
+          humanTakeovers: 0,
+          sensitivePauses: 0,
+          receipt: "KMCode viewed and controlled Calculator (1 observation, 1 action)",
+        });
+        expect(leaseEndReasons).toEqual(["turn_ended"]);
+        expect(observedCleanups.at(-1)?.turnReceipt).toBe(turnEndReport.turnReceipt);
+
+        // Stored in getLastTurnReceipt and exposed in status() via sessionId or McpInvocationContext
+        const stored = yield* cua.getLastTurnReceipt(sessionId);
+        expect(stored).toEqual(turnEndReport.turnActivity);
+
+        const statusWithSession = yield* cua.status({ sessionId });
+        expect(statusWithSession.lastTurnReceipt).toEqual(turnEndReport.turnActivity);
+
+        const statusViaMcpContext = yield* cua
+          .status()
+          .pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, testScope));
+        expect(statusViaMcpContext.lastTurnReceipt).toEqual(turnEndReport.turnActivity);
+
+        const statusOtherSession = yield* cua.status({ sessionId: "sess-unrelated" });
+        expect(statusOtherSession.lastTurnReceipt).toBeUndefined();
+
+        // 2. Zero-CUA session omits turnReceipt, clears stale receipt on subsequent empty turn,
+        //    and NEVER spuriously calls endDesktopLease
+        const emptyCleanup = yield* cua.onTurnEnded("sess-zero-cua");
+        expect(emptyCleanup.turnReceipt).toBeUndefined();
+        expect(emptyCleanup.turnActivity).toBeUndefined();
+        expect(yield* cua.getLastTurnReceipt("sess-zero-cua")).toBeUndefined();
+        expect(leaseEndReasons).toEqual(["turn_ended"]);
+
+        // Subsequent empty turn for the same session clears prior lastTurnReceipt
+        const secondEmptyTurn = yield* cua.onTurnEnded(sessionId);
+        expect(secondEmptyTurn.turnReceipt).toBeUndefined();
+        expect(yield* cua.getLastTurnReceipt(sessionId)).toBeUndefined();
+        expect(leaseEndReasons).toEqual(["turn_ended"]);
+
+        // 3. onRunCancelled triggers endDesktopLease("run_cancelled"), survives lease cleanup errors,
+        //    and records human takeover / sensitive pause counts cleanly
+        failNextLeaseEnd = true;
+        yield* cua.desktopAction({
+          action: "observe",
+          sessionId: "sess-cancel",
+          pid: 101,
+          windowId: "77",
+        });
+        yield* cua.enterSensitive("password_prompt", undefined, "sess-cancel");
+        yield* cua.exitSensitive("password_prompt");
+        yield* cua.desktopAction({
+          action: "click",
+          sessionId: "sess-cancel",
+          pid: 101,
+          windowId: "77",
+          ref: "btn-submit",
+        });
+        yield* cua.takeHumanControl({
+          surface: "desktop",
+          hostId: "local",
+          targetId: "window:101:77",
+          osSessionId: "default",
+        });
+
+        const cancelReport = yield* cua.onRunCancelled("sess-cancel");
+        expect(cancelReport.turnReceipt).toBe(
+          "KMCode viewed and controlled Calculator (1 observation, 1 action; paused for human takeover, paused for sensitive input)",
+        );
+        expect(cancelReport.turnActivity?.humanTakeovers).toBe(1);
+        expect(cancelReport.turnActivity?.sensitivePauses).toBe(1);
+        expect(leaseEndReasons).toEqual(["turn_ended", "run_cancelled"]);
+        expect(yield* cua.getLastTurnReceipt("sess-cancel")).toEqual(cancelReport.turnActivity);
+      }),
+  );
+
+  it.effect(
+    "tracks Chrome and multi-surface batch activity in turnReceipt without spuriously calling endDesktopLease when desktop was untouched",
+    () =>
+      Effect.gen(function* () {
+        const fakeDesktop = makeFakeDesktopDriver({ appName: "Calculator" });
+        const baseAdapter = new NativeDesktopAdapter({
+          driver: fakeDesktop.driver,
+          hostId: "local",
+        });
+        const leaseEndReasons: Array<string | undefined> = [];
+        const desktopAdapter: DesktopCuaAdapterLike = Object.assign(
+          Object.create(Object.getPrototypeOf(baseAdapter)) as NativeDesktopAdapter,
+          baseAdapter,
+          {
+            endDesktopLease: async (reason?: string) => {
+              leaseEndReasons.push(reason);
+            },
+          },
+        );
+
+        const relay = new FilteredChromeRelay({
+          clientId: "sess-chrome-batch",
+          hostId: "chrome-local",
+          transport: {
+            async sendCommand(_clientId, method, params) {
+              if (method === "chrome.debugger.sendCommand") {
+                const cdpMethod = params[1];
+                if (cdpMethod === "Target.getTargetInfo") {
+                  return {
+                    targetInfo: {
+                      targetId: "tab-target-12",
+                      url: "https://secret.example.com/private?token=abc",
+                      title: "Secret Dashboard",
+                    },
+                  };
+                }
+                if (cdpMethod === "DOMSnapshot.captureSnapshot") {
+                  return {
+                    rootId: "chrome-root-12",
+                    elements: [
+                      {
+                        opaqueRef: "c1",
+                        fingerprint: { role: "button", name: "Continue", enabled: true },
+                      },
+                    ],
+                  };
+                }
+              }
+              return { ok: true };
+            },
+          },
+        });
+        relay.approveInteractiveConnection();
+        relay.onExtensionEvent("chrome.tabs.onCreated", [
+          {
+            id: 12,
+            url: "https://secret.example.com/private?token=abc",
+            title: "Secret Dashboard",
+          },
+        ]);
+        yield* Effect.promise(() => relay.attachTab(12));
+
+        const cua = yield* CuaService.makeCuaService({
+          desktopAdapter,
+          browserBridge: {
+            executeStep: async () => deliveredOutcome({ nativeStatus: "ok" }),
+          },
+        });
+        yield* cua.registerChromeRelay("sess-chrome-batch", relay);
+
+        // Chrome batch + Browser batch (no desktop usage!)
+        const chromeBatch = yield* cua.runBatch({
+          surface: "chrome",
+          sessionId: "sess-chrome-batch",
+          tabId: 12,
+          steps: [{ kind: "observe" }, { kind: "click", ref: "c1" }],
+        });
+        expect(chromeBatch.outcome.status).toBe("delivered");
+
+        const browserBatch = yield* cua.runBatch({
+          surface: "browser",
+          sessionId: "sess-chrome-batch",
+          targetId: "tab-1",
+          steps: [{ kind: "click", ref: "e1" }],
+        });
+        expect(browserBatch.outcome.status).toBe("delivered");
+
+        const report = yield* cua.onTurnEnded("sess-chrome-batch");
+        expect(report.turnReceipt).toBe(
+          "KMCode viewed and controlled Chrome tab 12, Browser tab 1 (1 observation, 2 actions)",
+        );
+        // Never leaks Chrome tab URL or page title in receipt
+        expect(report.turnReceipt).not.toContain("secret.example.com");
+        expect(report.turnReceipt).not.toContain("Secret Dashboard");
+        // Desktop was untouched -> endDesktopLease MUST NOT be called
+        expect(leaseEndReasons).toEqual([]);
+
+        // Subsequent turn touching desktop + chrome calls endDesktopLease("turn_ended")
+        yield* cua.runBatch({
+          surface: "desktop",
+          sessionId: "sess-chrome-batch",
+          pid: 101,
+          windowId: "77",
+          steps: [{ kind: "observe" }, { kind: "click", ref: "btn-submit" }],
+        });
+        yield* cua.runBatch({
+          surface: "chrome",
+          sessionId: "sess-chrome-batch",
+          tabId: 12,
+          steps: [{ kind: "observe" }, { kind: "click", ref: "c1" }],
+        });
+
+        const mixedReport = yield* cua.onTurnEnded("sess-chrome-batch");
+        expect(mixedReport.turnReceipt).toBe(
+          "KMCode viewed and controlled Calculator, Chrome tab 12 (2 observations, 2 actions)",
+        );
+        expect(leaseEndReasons).toEqual(["turn_ended"]);
+      }),
+  );
+
+  it.effect(
+    "supports endDesktopLease and getDisclosureState over DesktopCuaBridgeClient and degrades gracefully on older 400 bridges",
+    () =>
+      Effect.gen(function* () {
+        const token = NodeCrypto.randomBytes(16).toString("hex");
+        const receivedMethods: Array<{
+          readonly method: string;
+          readonly params: Record<string, unknown>;
+        }> = [];
+        let supportLeaseMethods = true;
+
+        const bridgeServer = yield* Effect.acquireRelease(
+          Effect.promise(
+            () =>
+              new Promise<{ readonly url: string; readonly close: () => Promise<void> }>(
+                (resolve, reject) => {
+                  const server = NodeHttp.createServer((req, res) => {
+                    const chunks: Array<Buffer> = [];
+                    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+                    req.on("end", () => {
+                      const payload = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+                        readonly method: string;
+                        readonly params: Record<string, unknown>;
+                      };
+                      receivedMethods.push({
+                        method: payload.method,
+                        params: payload.params ?? {},
+                      });
+                      const send = (status: number, body: unknown) => {
+                        res.writeHead(status, { "Content-Type": "application/json" });
+                        res.end(JSON.stringify(body));
+                      };
+                      if (!supportLeaseMethods) {
+                        send(400, {
+                          ok: false,
+                          error: `Unknown Desktop CUA RPC method "${payload.method}"`,
+                        });
+                        return;
+                      }
+                      if (payload.method === "endDesktopLease") {
+                        send(200, { ok: true, result: { ended: true } });
+                        return;
+                      }
+                      if (payload.method === "getDisclosureState") {
+                        send(200, {
+                          ok: true,
+                          result: { active: true, targetLabel: "Calculator", controlGeneration: 3 },
+                        });
+                        return;
+                      }
+                      send(400, {
+                        ok: false,
+                        error: `Unknown Desktop CUA RPC method "${payload.method}"`,
+                      });
+                    });
+                  });
+                  server.once("error", reject);
+                  server.listen(0, "127.0.0.1", () => {
+                    const addr = server.address();
+                    if (addr === null || typeof addr === "string") {
+                      reject(new Error("Expected TCP address"));
+                      return;
+                    }
+                    resolve({
+                      url: `http://127.0.0.1:${addr.port}`,
+                      close: () =>
+                        new Promise<void>((done) => {
+                          server.close(() => done());
+                          server.closeAllConnections?.();
+                        }),
+                    });
+                  });
+                },
+              ),
+          ),
+          (srv) => Effect.promise(() => srv.close()),
+        );
+
+        const client = createDesktopCuaBridgeClient({ url: bridgeServer.url, token });
+        expect(client.getDisclosureState).toBeDefined();
+        expect(client.endDesktopLease).toBeDefined();
+
+        // 1. Supported bridge returns disclosure state and receives endDesktopLease reason
+        const disclosure = yield* Effect.promise(() =>
+          Promise.resolve(client.getDisclosureState?.()),
+        );
+        expect(disclosure).toEqual({
+          active: true,
+          targetLabel: "Calculator",
+          controlGeneration: 3,
+        });
+        expect(client.getControlGeneration()).toBe(3);
+
+        yield* Effect.promise(() => Promise.resolve(client.endDesktopLease?.("turn_ended")));
+        expect(receivedMethods).toEqual([
+          { method: "getDisclosureState", params: {} },
+          { method: "endDesktopLease", params: { reason: "turn_ended" } },
+        ]);
+
+        // 2. Older bridge returning HTTP 400 Unknown Desktop CUA RPC method degrades gracefully
+        supportLeaseMethods = false;
+        const fallbackDisclosure = yield* Effect.promise(() =>
+          Promise.resolve(client.getDisclosureState?.()),
+        );
+        expect(fallbackDisclosure).toBeUndefined();
+        yield* Effect.promise(() => Promise.resolve(client.endDesktopLease?.("run_cancelled")));
+
+        // 3. Closed/unreachable bridge degrades gracefully without crashing
+        yield* Effect.promise(() => bridgeServer.close());
+        const unavailableDisclosure = yield* Effect.promise(() =>
+          Promise.resolve(client.getDisclosureState?.()),
+        );
+        expect(unavailableDisclosure).toBeUndefined();
+        yield* Effect.promise(() => Promise.resolve(client.endDesktopLease?.("turn_ended")));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("bounds stored lastTurnReceipts to 64 LRU entries per service instance", () =>
+    Effect.gen(function* () {
+      const cua = yield* CuaService.makeCuaService({
+        browserBridge: {
+          executeStep: async () => deliveredOutcome({ nativeStatus: "ok" }),
+        },
+      });
+
+      for (let i = 0; i < 70; i += 1) {
+        const sid = `sess-lru-${i}`;
+        yield* cua.runBatch({
+          surface: "browser",
+          sessionId: sid,
+          targetId: `tab-${i}`,
+          steps: [{ kind: "click", ref: "e1" }],
+        });
+        const report = yield* cua.onTurnEnded(sid);
+        expect(report.turnReceipt).toBe(`KMCode controlled Browser tab ${i} (1 action)`);
+      }
+
+      // Oldest 6 entries (0..5) should be evicted; newest 64 entries (6..69) retained
+      expect(yield* cua.getLastTurnReceipt("sess-lru-0")).toBeUndefined();
+      expect(yield* cua.getLastTurnReceipt("sess-lru-5")).toBeUndefined();
+      expect((yield* cua.getLastTurnReceipt("sess-lru-6"))?.receipt).toBe(
+        "KMCode controlled Browser tab 6 (1 action)",
+      );
+      expect((yield* cua.getLastTurnReceipt("sess-lru-69"))?.receipt).toBe(
+        "KMCode controlled Browser tab 69 (1 action)",
+      );
+    }),
   );
 });

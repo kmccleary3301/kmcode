@@ -27,6 +27,7 @@ import {
 import {
   createDesktopCuaHost,
   type DesktopCuaCallOptions,
+  type DesktopCuaDisclosureTarget,
   type DesktopCuaGlobalShortcutAdapter,
   type DesktopCuaHost,
   type DesktopCuaHostClickInput,
@@ -339,6 +340,7 @@ async function dispatchRpcMethod(
         ...(typeof params.includeScreenshot === "boolean"
           ? { includeScreenshot: params.includeScreenshot }
           : {}),
+        ...(typeof params.threadId === "string" ? { threadId: params.threadId } : {}),
       });
     }
 
@@ -929,20 +931,21 @@ export const make = Effect.fn("DesktopCuaBridge.make")(function* (
     const controller = yield* Effect.acquireRelease(
       Effect.sync(() => {
         let lastBroadcastStatus: string | undefined;
+        let streamedTarget: DesktopCuaDisclosureTarget | undefined;
         const created = createDesktopLivePreviewStreamController(handle.host, {
           transport: resolvedLivePreviewTransport,
           onFrame: (frame, session) => {
             lastBroadcastStatus = "streaming";
-            const disclosure = handle.host.getDisclosureState();
-            const target =
-              disclosure.target !== undefined &&
-              disclosure.target.pid === session.pid &&
-              disclosure.target.windowId === session.windowId
-                ? disclosure.target
-                : undefined;
+            // An agent can read a second window while this one streams, so keep this one's details.
+            const target = [handle.host.getDisclosureState().target, streamedTarget].find(
+              (candidate) =>
+                candidate?.pid === session.pid && candidate.windowId === session.windowId,
+            );
+            streamedTarget = target;
             emitLivePreviewEvent({
               type: "frame",
               leaseId: session.leaseId,
+              ...(target?.threadId !== undefined ? { threadId: target.threadId } : {}),
               pid: session.pid,
               windowId: session.windowId,
               ...(target?.appName !== undefined ? { appName: target.appName } : {}),
@@ -951,6 +954,7 @@ export const make = Effect.fn("DesktopCuaBridge.make")(function* (
               dataBase64: frame.dataBase64,
               width: frame.width,
               height: frame.height,
+              ...(frame.cornerRadius !== undefined ? { cornerRadius: frame.cornerRadius } : {}),
               timestampMs: frame.timestampMs,
               sequence: frame.sequence,
             });

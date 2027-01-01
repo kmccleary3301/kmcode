@@ -44,6 +44,8 @@ private struct FramePayload: Encodable {
   let dataBase64: String
   let width: Int
   let height: Int
+  /// The window's own corner radius in frame pixels. JPEG has no alpha, so the viewer clips to it.
+  let cornerRadius: Double?
   let timestampMs: Int64
   let sequence: Int
 }
@@ -78,14 +80,21 @@ private final class StreamHandler: NSObject, SCStreamOutput, SCStreamDelegate, @
   private let writer: LineWriter
   private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
   private let jpegQuality: Double
+  private let cornerRadius: Double?
   private let onTerminalStop: @Sendable () -> Void
   private let lock = NSLock()
   private var stopped = false
   private var sequence = 0
 
-  init(writer: LineWriter, jpegQuality: Double, onTerminalStop: @escaping @Sendable () -> Void) {
+  init(
+    writer: LineWriter,
+    jpegQuality: Double,
+    cornerRadius: Double?,
+    onTerminalStop: @escaping @Sendable () -> Void
+  ) {
     self.writer = writer
     self.jpegQuality = jpegQuality
+    self.cornerRadius = cornerRadius
     self.onTerminalStop = onTerminalStop
   }
 
@@ -140,8 +149,10 @@ private final class StreamHandler: NSObject, SCStreamOutput, SCStreamDelegate, @
         nil
       )
     else { return }
+    // The default backdrop is white, which shows as a pale fringe on a dark window's corners.
     let options: [CFString: Any] = [
-      kCGImageDestinationLossyCompressionQuality: jpegQuality
+      kCGImageDestinationLossyCompressionQuality: jpegQuality,
+      kCGImageDestinationBackgroundColor: CGColor(gray: 0, alpha: 1),
     ]
     CGImageDestinationAddImage(destination, cgImage, options as CFDictionary)
     guard CGImageDestinationFinalize(destination) else { return }
@@ -157,6 +168,7 @@ private final class StreamHandler: NSObject, SCStreamOutput, SCStreamDelegate, @
         dataBase64: (jpegData as Data).base64EncodedString(),
         width: width,
         height: height,
+        cornerRadius: cornerRadius,
         timestampMs: timestampMs,
         sequence: currentSequence
       )
@@ -278,13 +290,14 @@ struct CuaLivePreviewMain {
         exit(1)
       }
 
+      let filter = SCContentFilter(desktopIndependentWindow: window)
       let rawWidth = max(1, Int(window.frame.width.rounded()))
       let rawHeight = max(1, Int(window.frame.height.rounded()))
-      let scale = rawWidth > args.maxWidth ? Double(args.maxWidth) / Double(rawWidth) : 1.0
+      var displayScale = 1.0
+      if #available(macOS 14.0, *) { displayScale = Double(filter.pointPixelScale) }
+      let scale = min(displayScale, Double(args.maxWidth) / Double(rawWidth))
       let targetWidth = max(2, Int((Double(rawWidth) * scale).rounded()) & ~1)
       let targetHeight = max(2, Int((Double(rawHeight) * scale).rounded()) & ~1)
-
-      let filter = SCContentFilter(desktopIndependentWindow: window)
       let config = SCStreamConfiguration()
       config.width = targetWidth
       config.height = targetHeight
@@ -303,6 +316,7 @@ struct CuaLivePreviewMain {
       let handler = StreamHandler(
         writer: writer,
         jpegQuality: args.jpegQuality,
+        cornerRadius: windowCornerRadius(window.windowID).map { $0 * scale },
         onTerminalStop: signalShutdown
       )
       let stream = SCStream(filter: filter, configuration: config, delegate: handler)

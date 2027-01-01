@@ -28,6 +28,10 @@ private struct OutlineLook: Decodable {
   let cursor: Cursor?
 }
 
+func windowCornerRadius(_ windowId: UInt32) -> Double? {
+  SkyLight.cornerRadius(of: windowId)
+}
+
 /// The window server facts AppKit does not expose: when another app's window changes, its corner
 /// radius, and its Space. Each is optional, so a macOS update that drops one only loses that part.
 private enum SkyLight {

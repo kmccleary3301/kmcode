@@ -797,6 +797,7 @@ describe("CuaService", () => {
 
         const token = NodeCrypto.randomBytes(32).toString("hex");
         const rpcMethods: Array<string> = [];
+        const observingThreads: Array<unknown> = [];
         let pausedForHumanTakeover = false;
         let authHeaderObserved = false;
 
@@ -899,6 +900,7 @@ describe("CuaService", () => {
                             });
                             return;
                           case "observeWindow":
+                            observingThreads.push(params.threadId);
                             sendJson(200, {
                               ok: true,
                               result: await hostAdapter.observeWindow(
@@ -1084,11 +1086,13 @@ describe("CuaService", () => {
         const observed = yield* cua.desktopAction({
           action: "observe",
           sessionId: "sess-bridge",
+          scope: testScope,
           pid: 101,
           windowId: "77",
         });
         expect(observed.outcome.status).toBe("delivered");
         expect(observed.axDiff?.mode).toBe("full");
+        expect(observingThreads).toEqual([threadId]);
 
         const clicked = yield* cua.desktopAction({
           action: "click",

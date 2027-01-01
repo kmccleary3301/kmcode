@@ -252,6 +252,7 @@ function makeFakeDesktopCuaHost() {
           appName: "Calculator",
           windowTitle: "Calculator",
           bounds: { x: 0, y: 0, width: 800, height: 600 },
+          threadId: opts?.threadId,
         },
       });
       const targetRef: CuaTargetRef = {
@@ -1191,7 +1192,7 @@ describe("DesktopCuaBridgeServer", () => {
             headers: { Authorization: `Bearer ${bridge.token}` },
             body: JSON.stringify({
               method: "observeWindow",
-              params: { pid: 101, windowId: "77", includeScreenshot: true },
+              params: { pid: 101, windowId: "77", includeScreenshot: true, threadId: "thread-a" },
             }),
           }),
         );
@@ -1211,7 +1212,38 @@ describe("DesktopCuaBridgeServer", () => {
           timestampMs: 1000,
           sequence: 1,
         });
-        expect(events.some((e) => e.type === "frame" && e.dataBase64 === "AQID")).toBe(true);
+        expect(events.at(-1)).toMatchObject({
+          type: "frame",
+          dataBase64: "AQID",
+          threadId: "thread-a",
+        });
+
+        // Another thread reading another window does not take this stream's thread or name away.
+        yield* Effect.promise(() =>
+          sendHttpRequest({
+            url: bridge.url,
+            headers: { Authorization: `Bearer ${bridge.token}` },
+            body: JSON.stringify({
+              method: "observeWindow",
+              params: { pid: 303, windowId: "99", includeScreenshot: false, threadId: "thread-b" },
+            }),
+          }),
+        );
+        activeCallbacks?.onFrame({
+          mimeType: "image/jpeg",
+          dataBase64: "BAUG",
+          width: 400,
+          height: 300,
+          timestampMs: 1250,
+          sequence: 2,
+        });
+        expect(events.at(-1)).toMatchObject({
+          type: "frame",
+          dataBase64: "BAUG",
+          windowId: "77",
+          appName: "Calculator",
+          threadId: "thread-a",
+        });
 
         // User dismissing preview stops stream without revoking lease and prevents immediate reopen.
         const closeRes = yield* Effect.promise(() =>

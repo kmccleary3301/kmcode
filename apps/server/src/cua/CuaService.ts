@@ -2602,6 +2602,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
         const obs = await adapter.observeWindow(input.pid, windowIdBig, {
           includeAccessibilityTree: observeOptions.includeAccessibilityTree ?? true,
           includeScreenshot: observeOptions.includeScreenshot ?? false,
+          threadId: input.scope?.thread.threadId,
           signal,
         });
         if (obs.status !== "delivered" || obs.data === undefined) {
@@ -3352,6 +3353,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
             const obs = await adapter.observeWindow(input.pid, windowIdBig, {
               includeAccessibilityTree: true,
               includeScreenshot: input.includeScreenshot ?? false,
+              threadId: input.scope?.thread.threadId,
               signal: effectiveSignal,
             });
             if (obs.status !== "delivered" || obs.data === undefined) {

@@ -52,6 +52,8 @@ export interface DesktopCuaListWindowsOptions extends DesktopCuaCallOptions {
 export interface DesktopCuaObserveWindowOptions extends DesktopCuaCallOptions {
   readonly includeAccessibilityTree?: boolean | undefined;
   readonly includeScreenshot?: boolean | undefined;
+  /** The thread whose agent is looking. */
+  readonly threadId?: string | undefined;
 }
 
 export type DesktopCuaHostClickInput =
@@ -152,6 +154,8 @@ export interface DesktopCuaDisclosureTarget {
   readonly appName?: string | undefined;
   readonly windowTitle?: string | undefined;
   readonly bounds?: DesktopCuaDisclosureBounds | undefined;
+  /** The thread whose agent last observed the window. */
+  readonly threadId?: string | undefined;
 }
 
 export interface DesktopCuaCursorEvent {
@@ -1221,8 +1225,10 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
           prevTarget !== undefined &&
           prevTarget.pid === pid &&
           prevTarget.windowId === normalizedWindowId;
-        const provisionalTarget: DesktopCuaDisclosureTarget =
-          cachedTarget ?? (sameTarget ? prevTarget : { pid, windowId: normalizedWindowId });
+        const provisionalTarget: DesktopCuaDisclosureTarget = {
+          ...(cachedTarget ?? (sameTarget ? prevTarget : { pid, windowId: normalizedWindowId })),
+          threadId: callOptions?.threadId,
+        };
         updateDisclosure({
           phase: nextPhase,
           target: provisionalTarget,
@@ -1296,6 +1302,7 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
           ...(obs.appName !== undefined ? { appName: obs.appName } : {}),
           ...(obs.windowTitle !== undefined ? { windowTitle: obs.windowTitle } : {}),
           ...(bounds !== undefined ? { bounds } : {}),
+          ...(callOptions?.threadId !== undefined ? { threadId: callOptions.threadId } : {}),
         };
         trackedTargets.set(obs.targetRef.targetId, {
           target: enrichedTarget,

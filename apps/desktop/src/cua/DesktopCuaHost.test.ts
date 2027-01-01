@@ -1046,12 +1046,18 @@ describe("DesktopCuaHost & DesktopCuaProcess", () => {
     expect(shortcutEvents).toEqual(["register:Escape"]);
 
     // 2. observeWindow with screenshot -> seeing.
-    const seeingObs = await host.observeWindow(4001, 101n, { includeScreenshot: true });
+    const seeingObs = await host.observeWindow(4001, 101n, {
+      includeScreenshot: true,
+      threadId: "thread-a",
+    });
     expect(seeingObs.status).toBe("delivered");
     if (seeingObs.status !== "delivered" || seeingObs.data === undefined) {
       throw new Error("Expected seeing observation");
     }
-    expect(host.getDisclosureState().phase).toBe("seeing");
+    expect(host.getDisclosureState()).toMatchObject({
+      phase: "seeing",
+      target: { threadId: "thread-a" },
+    });
 
     // 3. Coordinate click on 2x retina frame (origin 100,50; pixel 200,100 -> logical 200,100).
     const coordClick = await host.click({

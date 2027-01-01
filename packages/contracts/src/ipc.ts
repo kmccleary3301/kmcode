@@ -1224,6 +1224,10 @@ export type DesktopCuaLivePreviewStatus = typeof DesktopCuaLivePreviewStatusSche
 export const DesktopCuaLivePreviewFrameEventSchema = Schema.Struct({
   type: Schema.Literal("frame"),
   leaseId: Schema.String,
+  /** The thread whose agent last observed the window; only that thread shows the preview. */
+  threadId: Schema.optionalKey(Schema.String),
+  /** The window's own corner radius in frame pixels. */
+  cornerRadius: Schema.optionalKey(Schema.Number),
   pid: Schema.Number,
   windowId: Schema.String,
   appName: Schema.optionalKey(Schema.String),

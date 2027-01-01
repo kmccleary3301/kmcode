@@ -32,6 +32,8 @@ export interface DesktopLivePreviewFrame {
   readonly dataBase64: string;
   readonly width: number;
   readonly height: number;
+  /** The window's own corner radius in frame pixels, when the system reports it. */
+  readonly cornerRadius?: number | undefined;
   readonly timestampMs: number;
   readonly sequence: number;
 }

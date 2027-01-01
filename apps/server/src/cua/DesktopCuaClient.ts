@@ -181,6 +181,8 @@ export interface DesktopCuaAdapterLike {
     options?: {
       readonly includeAccessibilityTree?: boolean | undefined;
       readonly includeScreenshot?: boolean | undefined;
+      /** The thread whose agent is looking, so only it shows the live preview. */
+      readonly threadId?: string | undefined;
       readonly signal?: AbortSignal | undefined;
     },
   ): Promise<CuaActionOutcome<DesktopWindowObservation>>;
@@ -1015,6 +1017,9 @@ export function createDesktopCuaBridgeClient(
                 : {}),
               ...(observeOptions?.includeScreenshot !== undefined
                 ? { includeScreenshot: observeOptions.includeScreenshot }
+                : {}),
+              ...(observeOptions?.threadId !== undefined
+                ? { threadId: observeOptions.threadId }
                 : {}),
             },
             observeOptions?.signal,

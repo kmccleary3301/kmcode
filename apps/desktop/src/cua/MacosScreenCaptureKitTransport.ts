@@ -92,6 +92,7 @@ interface ParsedFrameEvent {
   readonly dataBase64: string;
   readonly width: number;
   readonly height: number;
+  readonly cornerRadius?: number | undefined;
   readonly timestampMs: number;
   readonly sequence: number;
 }
@@ -166,6 +167,7 @@ function parseHelperLine(rawLine: string): ParsedHelperEvent | undefined {
       dataBase64: parsed.dataBase64,
       width: parsed.width,
       height: parsed.height,
+      ...(typeof parsed.cornerRadius === "number" ? { cornerRadius: parsed.cornerRadius } : {}),
       timestampMs: parsed.timestampMs,
       sequence: parsed.sequence,
     };
@@ -353,6 +355,7 @@ export function createMacosScreenCaptureKitTransport(
               dataBase64: event.dataBase64,
               width: event.width,
               height: event.height,
+              ...(event.cornerRadius !== undefined ? { cornerRadius: event.cornerRadius } : {}),
               timestampMs: event.timestampMs,
               sequence: event.sequence,
             };

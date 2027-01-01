@@ -974,6 +974,7 @@ export default function ChatView(props: ChatViewProps) {
   // Focusing the composer without a tap raises the on-screen keyboard on touch devices.
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const [workspaceLayoutElement, setWorkspaceLayoutElement] = useState<HTMLDivElement | null>(null);
+  const [floatingLayer, setFloatingLayer] = useState<HTMLDivElement | null>(null);
   const threadPanelPopoverAnchorRef = useRef<HTMLElement | null>(null);
   const [terminalUiLaunchContext, setTerminalUiLaunchContext] =
     useState<TerminalLaunchContext | null>(null);
@@ -4895,6 +4896,7 @@ export default function ChatView(props: ChatViewProps) {
                 )}
                 composerHeight={composerReservedHeight}
                 detailsOpen={threadPanelInlineOpen}
+                layer={floatingLayer}
                 open={onExpandTimelineImageStable}
               />
             ) : null}
@@ -5120,6 +5122,10 @@ export default function ChatView(props: ChatViewProps) {
         threadKey={routeThreadKey}
         onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
       />
+      {/* Last, so a preview over a title bar cuts its own hole in the window drag region. */}
+      {embedded ? null : (
+        <div ref={setFloatingLayer} className="pointer-events-none absolute inset-0 z-[46]" />
+      )}
     </div>
   );
   return (

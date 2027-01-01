@@ -4,13 +4,23 @@ import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
   ScopedThreadRef,
+  ThreadId,
 } from "@t3tools/contracts";
 import { computerUseFrame } from "@t3tools/shared/toolOutput";
 import { useGT } from "gt-react";
 import { Layers2Icon, Maximize2Icon, XIcon } from "lucide-react";
-import { useRef, useState, useSyncExternalStore, type PointerEvent } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type PointerEvent,
+} from "react";
+import { createPortal } from "react-dom";
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { useClientSettings } from "~/hooks/useSettings";
+import { observeResize } from "~/lib/observeResize";
 import type { PreviewMiniPlayerSize } from "~/previewMiniPlayerStore";
 import { useChatCanvas } from "../chat/ChatCanvasContext";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
@@ -82,6 +92,8 @@ interface PreviewProps {
   frames: readonly ComputerFrame[];
   composerHeight: number;
   detailsOpen: boolean;
+  /** Covers the whole chat pane, so the preview can be dragged anywhere in it. */
+  layer: HTMLElement | null;
   open: (image: ExpandedImagePreview) => void;
 }
 
@@ -136,20 +148,48 @@ function subscribeDisabledLiveDesktopFrame(listener: () => void): () => void {
   };
 }
 
-const getLiveDesktopFrame = () => latestLiveDesktopFrame;
 const getNullLiveDesktopFrame = () => null;
 
-function useLiveDesktopPreviewFrame(enabled: boolean): DesktopCuaLivePreviewFrameEvent | null {
+/** The stream reaches every open chat, so each one shows only its own thread's window. */
+function useLiveDesktopPreviewFrame(
+  enabled: boolean,
+  threadId: ThreadId,
+): DesktopCuaLivePreviewFrameEvent | null {
   return useSyncExternalStore(
     enabled ? subscribeLiveDesktopFrame : subscribeDisabledLiveDesktopFrame,
-    enabled ? getLiveDesktopFrame : getNullLiveDesktopFrame,
+    () =>
+      enabled && latestLiveDesktopFrame?.threadId === threadId ? latestLiveDesktopFrame : null,
     getNullLiveDesktopFrame,
   );
 }
 
+/** The layer's size, and where the chat canvas starts inside it. */
+function useCanvasInLayer(layer: HTMLElement | null, canvas: HTMLElement | null) {
+  const [pane, setPane] = useState<PreviewMiniPlayerFrame | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the floating layer and the canvas inside it after layout
+  useLayoutEffect(() => {
+    if (!layer || !canvas) return;
+    const measure = () => {
+      const outer = layer.getBoundingClientRect();
+      const inner = canvas.getBoundingClientRect();
+      setPane({
+        x: inner.left - outer.left,
+        y: inner.top - outer.top,
+        width: outer.width,
+        height: outer.height,
+      });
+    };
+    measure();
+    return observeResize([layer, canvas], measure);
+  }, [layer, canvas]);
+  return pane;
+}
+
 export function ComputerUsePreview(props: PreviewProps) {
+  const [canvasElement, setCanvasElement] = useState<HTMLElement | null>(null);
+  const pane = useCanvasInLayer(props.layer, canvasElement);
   const enabled = useClientSettings((settings) => settings.browserAutoShowFloatingPreview);
-  const liveFrame = useLiveDesktopPreviewFrame(enabled);
+  const liveFrame = useLiveDesktopPreviewFrame(enabled, props.thread.threadId);
   const [closed, setClosed] = useState(false);
   const [dismissedLiveLeaseId, setDismissedLiveLeaseId] = useState<string | null>(null);
   const canvas = useChatCanvas();
@@ -165,7 +205,8 @@ export function ComputerUsePreview(props: PreviewProps) {
   const details = props.detailsOpen ? canvas.detailsCardPlacement : null;
   const width = details?.x ?? canvas.container.width;
   const height = canvas.container.height - top - props.composerHeight;
-  if (width < 240 || height < 160) return null;
+  const home =
+    pane && width >= 240 && height >= 160 ? { x: pane.x, y: pane.y + top, width, height } : null;
 
   const handleClose = () => {
     setClosed(true);
@@ -176,16 +217,27 @@ export function ComputerUsePreview(props: PreviewProps) {
   };
 
   return (
-    <div className="pointer-events-none absolute left-0 z-[46]" style={{ top, width, height }}>
-      <ComputerFrameAssets
-        {...props}
-        frames={hasSnapshotFrames ? props.frames : []}
-        liveFrame={activeLiveFrame}
-        container={{ width, height }}
-        obstacle={canvas.layout.frame}
-        close={handleClose}
+    <>
+      <div
+        ref={setCanvasElement}
+        aria-hidden
+        className="pointer-events-none invisible absolute inset-0"
       />
-    </div>
+      {props.layer && pane
+        ? createPortal(
+            <ComputerFrameAssets
+              {...props}
+              frames={hasSnapshotFrames ? props.frames : []}
+              liveFrame={activeLiveFrame}
+              container={pane}
+              home={home}
+              obstacle={canvas.layout.frame}
+              close={handleClose}
+            />,
+            props.layer,
+          )
+        : null}
+    </>
   );
 }
 
@@ -194,12 +246,15 @@ interface FrameImage {
   readonly src: string;
   readonly dimensions: PreviewMiniPlayerSize | undefined;
   readonly liveLabel?: string | undefined;
+  /** In the image's own pixels, for a window captured without transparent corners. */
+  readonly cornerRadius?: number | undefined;
 }
 
 function ComputerFrameAssets(
   props: PreviewProps & {
     liveFrame: DesktopCuaLivePreviewFrameEvent | null;
     container: PreviewMiniPlayerSize;
+    home: PreviewMiniPlayerFrame | null;
     obstacle: PreviewMiniPlayerFrame | null;
     close: () => void;
   },
@@ -219,6 +274,7 @@ function ComputerFrameAssets(
           ? { width: props.liveFrame.width, height: props.liveFrame.height }
           : undefined,
       liveLabel: label ? `${liveWord} · ${label}` : liveWord,
+      cornerRadius: props.liveFrame.cornerRadius,
     });
   }
   for (const [index, asset] of [first, second].entries()) {
@@ -235,6 +291,7 @@ function ComputerFrameAssets(
     <ComputerPreviewStack
       images={images}
       container={props.container}
+      home={props.home}
       obstacle={props.obstacle}
       open={props.open}
       close={props.close}
@@ -245,40 +302,62 @@ function ComputerFrameAssets(
 const corners = ["southwest", "southeast", "northwest", "northeast"] as const;
 const defaultSource = { width: 16, height: 10 };
 
+/** Where the user last left the preview, which unmounts between turns. */
+let lastPlacement: PreviewMiniPlayerFrame | undefined;
+function rememberPlacement(frame: PreviewMiniPlayerFrame) {
+  lastPlacement = frame;
+  return frame;
+}
+
+/** Starts at the top right of `home`, clear of the browser preview, in the container's coordinates. */
+function homeFrame(
+  home: PreviewMiniPlayerFrame,
+  source: PreviewMiniPlayerSize,
+  obstacle: PreviewMiniPlayerFrame | null,
+): PreviewMiniPlayerFrame {
+  const frame = resolvePreviewMiniPlayerFrame({
+    position: null,
+    width: Math.min(272, (288 * source.width) / source.height),
+    source,
+    container: home,
+  });
+  const x =
+    obstacle && obstacle.x < frame.x + frame.width && obstacle.y < frame.y + frame.height + 24
+      ? Math.max(12, obstacle.x - frame.width - 12)
+      : frame.x;
+  return { ...frame, x: home.x + x, y: home.y + frame.y };
+}
+
 export function ComputerPreviewStack({
   images,
   container,
+  home,
   obstacle,
   open,
   close,
 }: {
   images: readonly FrameImage[];
+  /** Everywhere the preview can be dragged. */
   container: PreviewMiniPlayerSize;
+  /** The part of the container it starts in; null while that is too small to show it. */
+  home: PreviewMiniPlayerFrame | null;
+  /** The browser preview, in the same coordinates as `home`'s contents. */
   obstacle: PreviewMiniPlayerFrame | null;
   open: PreviewProps["open"];
   close: () => void;
 }) {
   const gt = useGT();
   const [selected, select] = useState<string>();
-  const [placed, place] = useState<PreviewMiniPlayerFrame>();
+  const [placed, place] = useState(() => lastPlacement);
   const gesture = useRef<PreviewMiniPlayerGesture | null>(null);
   const dragged = useRef(false);
   const front = images.find((image) => image.targetKey === selected) ?? images[0];
   if (!front) return null;
   const source = front.dimensions ?? defaultSource;
-  const preferred = resolvePreviewMiniPlayerFrame({
-    position: placed ?? null,
-    width: placed?.width ?? Math.min(272, (288 * source.width) / source.height),
-    source,
-    container,
-  });
-  const frame =
-    !placed &&
-    obstacle &&
-    obstacle.x < preferred.x + preferred.width &&
-    obstacle.y < preferred.y + preferred.height + 24
-      ? { ...preferred, x: Math.max(12, obstacle.x - preferred.width - 12) }
-      : preferred;
+  const frame = placed
+    ? resolvePreviewMiniPlayerFrame({ position: placed, width: placed.width, source, container })
+    : home && homeFrame(home, source, obstacle);
+  if (!frame) return null;
   const begin = (
     event: PointerEvent<HTMLElement>,
     direction: PreviewMiniPlayerGesture["direction"],
@@ -308,7 +387,11 @@ export function ComputerPreviewStack({
     }
     dragged.current = true;
     if (!current.moved) gesture.current = { ...current, moved: true };
-    place(step.kind === "resize" ? step.frame : { ...current.frame, ...step.position });
+    place(
+      rememberPlacement(
+        step.kind === "resize" ? step.frame : { ...current.frame, ...step.position },
+      ),
+    );
   };
   const end = (event: PointerEvent<HTMLElement>) => {
     if (gesture.current?.pointerId === event.pointerId) gesture.current = null;
@@ -324,12 +407,9 @@ export function ComputerPreviewStack({
       role="group"
       aria-label={gt`Computer use`}
       data-computer-stack
-      className="pointer-events-none absolute select-none"
-      style={{
-        width: frame.width,
-        height: frame.height,
-        transform: `translate3d(${frame.x}px,${frame.y}px,0)`,
-      }}
+      className="pointer-events-none absolute select-none will-change-transform [-webkit-app-region:no-drag]"
+      // Electron updates window drag regions on layout, which a transform alone does not cause.
+      style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height }}
       onPointerMove={move}
       onPointerUp={end}
       onPointerCancel={end}
@@ -344,7 +424,7 @@ export function ComputerPreviewStack({
             data-front={active}
             aria-label={active ? gt`Open preview` : gt`Next media`}
             data-computer-screen
-            className="pointer-events-auto absolute inset-0 touch-none overflow-hidden rounded-xl bg-black shadow-xl/25 ring-1 ring-black/15 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+            className="pointer-events-auto absolute inset-0 touch-none rounded-xl focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
             style={
               active
                 ? undefined
@@ -359,7 +439,15 @@ export function ComputerPreviewStack({
             }}
           >
             <img
-              className="pointer-events-none size-full object-contain"
+              className="pointer-events-none size-full rounded-xl object-contain"
+              data-window-corners={image.cornerRadius !== undefined || undefined}
+              style={
+                image.cornerRadius === undefined
+                  ? undefined
+                  : ({
+                      "--window-corner-radius": `${(image.cornerRadius * frame.width) / source.width}px`,
+                    } as CSSProperties)
+              }
               draggable={false}
               src={image.src}
               alt=""
@@ -386,7 +474,7 @@ export function ComputerPreviewStack({
       {front.liveLabel ? (
         <div
           data-computer-live-badge
-          className="pointer-events-none absolute top-2 right-2 z-20 flex items-center gap-1.5 rounded-full bg-black/75 px-2 py-0.5 text-3xs font-medium tracking-wide text-white shadow-sm"
+          className="pointer-events-none absolute top-2 right-2 z-20 flex max-w-[calc(100%-1rem)] items-center gap-1.5 rounded-full bg-black/75 px-2 py-0.5 text-3xs font-medium tracking-wide text-white shadow-sm"
         >
           <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />
           <span className="max-w-32 truncate">{front.liveLabel}</span>

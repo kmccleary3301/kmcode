@@ -1086,4 +1086,41 @@ describe("DesktopCuaBridgeServer", () => {
         expect(trayDestroyed).toBe(1);
       }),
   );
+
+  it.effect(
+    "ignores OS lock-screen and suspend events when no desktop worker or CUA lease is active",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFakeDesktopCuaHost();
+        const idleHost: DesktopCuaHost = {
+          ...fake.host,
+          get workerAlive() {
+            return false;
+          },
+          get disposed() {
+            return fake.host.disposed;
+          },
+          get pausedForHumanTakeover() {
+            return fake.host.pausedForHumanTakeover;
+          },
+        };
+        const powerMonitor = makeFakePowerMonitor();
+        const scope = yield* Scope.make();
+        const layer = DesktopCuaBridgeServer.layerWith({ host: idleHost }).pipe(
+          Layer.provide(
+            Layer.succeed(ElectronPowerMonitor.ElectronPowerMonitor, powerMonitor.service),
+          ),
+        );
+        const context = yield* Layer.buildWithScope(layer, scope);
+        const bridge = Context.get(context, DesktopCuaBridgeServer.DesktopCuaBridge);
+
+        powerMonitor.emit("lock-screen");
+        powerMonitor.emit("suspend");
+        expect(bridge.host.pausedForHumanTakeover).toBe(false);
+        expect(bridge.host.getControlGeneration()).toBe(1);
+        expect(fake.calls.some((call) => call.method === "interruptForHumanTakeover")).toBe(false);
+
+        yield* Scope.close(scope, Exit.void);
+      }),
+  );
 });

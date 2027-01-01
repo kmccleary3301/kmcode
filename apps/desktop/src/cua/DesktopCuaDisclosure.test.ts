@@ -542,4 +542,84 @@ describe("DesktopCuaDisclosure", () => {
 
     controller.dispose();
   });
+
+  it("does not show a phantom HUD or tray when paused_sensitive fires from idle with no active lease (e.g. screen lock)", () => {
+    const fakeHost = createFakeDisclosureHost();
+    const mock = createMockDisclosurePlatform();
+    const controller = createDesktopCuaDisclosureController(fakeHost.host, {
+      platform: mock.platform,
+    });
+
+    // Lock-screen / suspend while idle -> zero HUD, overlay, or tray chrome created.
+    fakeHost.emit({
+      phase: "paused_sensitive",
+      active: false,
+      controlGeneration: 2,
+      sensitiveReasons: ["human_takeover"],
+      lastReason: "lock-screen",
+      updatedAtMs: 4_000,
+    });
+
+    expect(mock.snapshot()).toMatchObject({
+      hudCreated: 0,
+      hudVisible: false,
+      overlayCreated: 0,
+      overlayVisible: false,
+      trayCreated: 0,
+      trayActive: false,
+    });
+
+    // Once a real lease starts, pausing for sensitive/lock-screen DOES disclose cleanly.
+    fakeHost.emit({
+      phase: "acting",
+      active: true,
+      target: {
+        pid: 4001,
+        windowId: "101",
+        appName: "Calculator",
+        bounds: { x: 0, y: 0, width: 300, height: 400 },
+      },
+      controlGeneration: 3,
+      sensitiveReasons: [],
+      updatedAtMs: 4_001,
+    });
+    expect(mock.snapshot().hudVisible).toBe(true);
+    expect(mock.snapshot().overlayVisible).toBe(true);
+
+    fakeHost.emit({
+      phase: "paused_sensitive",
+      active: false,
+      controlGeneration: 4,
+      sensitiveReasons: ["human_takeover"],
+      lastReason: "lock-screen",
+      updatedAtMs: 4_002,
+    });
+    expect(mock.snapshot().hudVisible).toBe(true);
+    expect(mock.snapshot().overlayVisible).toBe(false);
+    expect(mock.snapshot().lastHudPayload?.label).toBe("Paused (Sensitive)");
+
+    // After stopping the lease, a later idle screen lock again produces zero phantom HUD.
+    fakeHost.emit({
+      phase: "stopped",
+      active: false,
+      controlGeneration: 4,
+      sensitiveReasons: [],
+      lastReason: "lease_ended",
+      updatedAtMs: 4_003,
+    });
+    expect(mock.snapshot().hudVisible).toBe(false);
+
+    fakeHost.emit({
+      phase: "paused_sensitive",
+      active: false,
+      controlGeneration: 5,
+      sensitiveReasons: ["human_takeover"],
+      lastReason: "suspend",
+      updatedAtMs: 4_004,
+    });
+    expect(mock.snapshot().hudVisible).toBe(false);
+    expect(mock.snapshot().trayActive).toBe(false);
+
+    controller.dispose();
+  });
 });

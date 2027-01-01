@@ -775,7 +775,12 @@ export function createDesktopCuaDisclosureController(
     lastState = state;
     clearStoppedTimer();
 
-    if (!isDisclosedPhase(state.phase)) {
+    const isIdleBackgroundPause =
+      !hadDisclosedPhase &&
+      state.target === undefined &&
+      (state.phase === "paused_sensitive" || state.phase === "paused_human");
+
+    if (!isDisclosedPhase(state.phase) || isIdleBackgroundPause) {
       overlay?.hide();
       destroyTray();
       if (state.phase === "stopped" && stoppedHoldMs > 0 && hadDisclosedPhase) {

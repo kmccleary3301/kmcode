@@ -827,9 +827,13 @@ export const make = Effect.fn("DesktopCuaBridge.make")(function* (
   if (Option.isSome(powerMonitor)) {
     const pauseOnPowerEvent = (reason: "lock-screen" | "suspend"): void => {
       try {
-        if (!handle.host.disposed) {
-          handle.host.interruptForHumanTakeover({ reason, sensitive: true });
+        if (handle.host.disposed) return;
+        const disclosure = handle.host.getDisclosureState();
+        // Skip locking idle hosts with no worker or active desktop lease.
+        if (!handle.host.workerAlive && !disclosure.active && disclosure.target === undefined) {
+          return;
         }
+        handle.host.interruptForHumanTakeover({ reason, sensitive: true });
       } catch (error) {
         runFork(
           Effect.logWarning("Desktop CUA bridge failed to pause automation on OS power event", {

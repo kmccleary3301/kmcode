@@ -10,6 +10,8 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
+import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import * as DesktopCuaBridgeServer from "./DesktopCuaBridgeServer.ts";
 import type { DesktopCuaHost } from "./DesktopCuaHost.ts";
 
@@ -314,6 +316,116 @@ function makeFakeDesktopCuaHost() {
   };
 }
 
+type SimplePowerEventName =
+  | "lock-screen"
+  | "unlock-screen"
+  | "on-ac"
+  | "on-battery"
+  | "suspend"
+  | "resume";
+
+function makeFakePowerMonitor() {
+  const listeners = new Map<SimplePowerEventName, Set<() => void>>();
+
+  const service = ElectronPowerMonitor.ElectronPowerMonitor.of({
+    isOnBatteryPower: Effect.succeed(false),
+    getSystemIdleTime: Effect.succeed(0),
+    getSystemIdleState: () => Effect.succeed("active"),
+    getCurrentThermalState: Effect.succeed("nominal"),
+    onSimpleEvent: (eventName, listener) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          let set = listeners.get(eventName);
+          if (set === undefined) {
+            set = new Set();
+            listeners.set(eventName, set);
+          }
+          set.add(listener);
+        }),
+        () =>
+          Effect.sync(() => {
+            listeners.get(eventName)?.delete(listener);
+          }),
+      ).pipe(Effect.asVoid),
+    onThermalStateChange: () => Effect.void,
+    onSpeedLimitChange: () => Effect.void,
+  });
+
+  return {
+    service,
+    emit: (eventName: SimplePowerEventName) => {
+      for (const listener of Array.from(listeners.get(eventName) ?? [])) {
+        listener();
+      }
+    },
+    listenerCount: (eventName: SimplePowerEventName) => listeners.get(eventName)?.size ?? 0,
+  };
+}
+
+function makeFakeSafeStorage(initialAvailable = true) {
+  let available = initialAvailable;
+  let failDecrypt = false;
+  let encryptCalls = 0;
+  let decryptCalls = 0;
+  const xorMask = 0x5a;
+  const prefix = Buffer.from("safe-storage-v1:", "utf8");
+
+  const service = ElectronSafeStorage.ElectronSafeStorage.of({
+    isEncryptionAvailable: Effect.sync(() => available),
+    encryptString: (value) =>
+      Effect.sync(() => {
+        encryptCalls += 1;
+        const plainBytes = Buffer.from(value, "utf8");
+        const masked = Buffer.alloc(plainBytes.byteLength);
+        for (let i = 0; i < plainBytes.byteLength; i += 1) {
+          masked[i] = plainBytes[i]! ^ xorMask;
+        }
+        return Uint8Array.from(Buffer.concat([prefix, masked]));
+      }),
+    decryptString: (value) =>
+      Effect.suspend(() => {
+        decryptCalls += 1;
+        if (failDecrypt) {
+          return Effect.fail(
+            new ElectronSafeStorage.ElectronSafeStorageDecryptError({
+              cause: new Error(`corrupted blob: ${Buffer.from(value).toString("base64")}`),
+            }),
+          );
+        }
+        const buf = Buffer.from(value);
+        if (
+          buf.byteLength < prefix.byteLength ||
+          !buf.subarray(0, prefix.byteLength).equals(prefix)
+        ) {
+          return Effect.fail(
+            new ElectronSafeStorage.ElectronSafeStorageDecryptError({
+              cause: new Error("invalid prefix"),
+            }),
+          );
+        }
+        const body = buf.subarray(prefix.byteLength);
+        const unmasked = Buffer.alloc(body.byteLength);
+        for (let i = 0; i < body.byteLength; i += 1) {
+          unmasked[i] = body[i]! ^ xorMask;
+        }
+        return Effect.succeed(unmasked.toString("utf8"));
+      }),
+    selectedStorageBackend: Effect.succeedSome("keychain"),
+  });
+
+  return {
+    service,
+    setAvailable: (next: boolean) => {
+      available = next;
+    },
+    setFailDecrypt: (next: boolean) => {
+      failDecrypt = next;
+    },
+    getEncryptCalls: () => encryptCalls,
+    getDecryptCalls: () => decryptCalls,
+  };
+}
+
 describe("DesktopCuaBridgeServer", () => {
   it.effect(
     "enforces Bearer auth (401), rejects Origin header (403), and enforces body limit (413)",
@@ -566,5 +678,275 @@ describe("DesktopCuaBridgeServer", () => {
       );
       expect(attempt.ok).toBe(false);
     }),
+  );
+
+  it.effect(
+    "hard-pauses automation and locks sensitive egress on lock-screen without auto-resuming on unlock-screen",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFakeDesktopCuaHost();
+        const powerMonitor = makeFakePowerMonitor();
+        const scope = yield* Scope.make();
+        const layer = DesktopCuaBridgeServer.layerWith({ host: fake.host }).pipe(
+          Layer.provide(
+            Layer.succeed(ElectronPowerMonitor.ElectronPowerMonitor, powerMonitor.service),
+          ),
+        );
+        const context = yield* Layer.buildWithScope(layer, scope);
+        const bridge = Context.get(context, DesktopCuaBridgeServer.DesktopCuaBridge);
+
+        expect(powerMonitor.listenerCount("lock-screen")).toBe(1);
+        expect(powerMonitor.listenerCount("suspend")).toBe(1);
+        expect(powerMonitor.listenerCount("unlock-screen")).toBe(0);
+        expect(bridge.host.pausedForHumanTakeover).toBe(false);
+        expect(bridge.host.getControlGeneration()).toBe(1);
+
+        // Lock-screen immediately triggers interruptForHumanTakeover({ sensitive: true })
+        powerMonitor.emit("lock-screen");
+        expect(bridge.host.pausedForHumanTakeover).toBe(true);
+        expect(bridge.host.getControlGeneration()).toBe(2);
+        expect(fake.calls).toContainEqual({
+          method: "interruptForHumanTakeover",
+          args: { reason: "lock-screen", sensitive: true },
+        });
+
+        const healthAfterLock = yield* Effect.promise(() =>
+          sendHttpRequest({
+            url: bridge.url,
+            headers: { Authorization: `Bearer ${bridge.token}` },
+            body: JSON.stringify({ method: "health", params: {} }),
+          }),
+        );
+        expect(healthAfterLock.statusCode).toBe(200);
+        expect(healthAfterLock.json).toMatchObject({
+          ok: true,
+          result: {
+            controlGeneration: 2,
+            egressState: {
+              recordingSuppressed: true,
+              sensitiveReasons: ["human_takeover"],
+            },
+          },
+        });
+
+        // Unlocking the OS screen MUST NOT auto-resume automation or clear sensitive lock
+        powerMonitor.emit("unlock-screen");
+        expect(bridge.host.pausedForHumanTakeover).toBe(true);
+        expect(bridge.host.getControlGeneration()).toBe(2);
+        expect(fake.calls.some((call) => call.method === "resumeAfterHumanTakeover")).toBe(false);
+
+        // Suspend also hard-pauses and bumps controlGeneration
+        powerMonitor.emit("suspend");
+        expect(bridge.host.pausedForHumanTakeover).toBe(true);
+        expect(bridge.host.getControlGeneration()).toBe(3);
+
+        // Only explicit human resume clears the pause and sensitive lock
+        const resumed = yield* Effect.promise(() =>
+          sendHttpRequest({
+            url: bridge.url,
+            headers: { Authorization: `Bearer ${bridge.token}` },
+            body: JSON.stringify({ method: "resumeAfterHumanTakeover", params: {} }),
+          }),
+        );
+        expect(resumed.statusCode).toBe(200);
+        expect(resumed.json).toMatchObject({
+          ok: true,
+          result: { controlGeneration: 4, paused: false },
+        });
+        expect(bridge.host.pausedForHumanTakeover).toBe(false);
+
+        // Closing the Scope automatically removes powerMonitor listeners
+        yield* Scope.close(scope, Exit.void);
+        expect(powerMonitor.listenerCount("lock-screen")).toBe(0);
+        expect(powerMonitor.listenerCount("suspend")).toBe(0);
+
+        const callsBeforePostCloseEmit = fake.calls.length;
+        powerMonitor.emit("lock-screen");
+        expect(fake.calls).toHaveLength(callsBeforePostCloseEmit);
+      }),
+  );
+
+  it.effect(
+    "round-trips vaultEncrypt and vaultDecrypt over authenticated loopback HTTP and refuses when safeStorage is unavailable",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFakeDesktopCuaHost();
+        const safeStorage = makeFakeSafeStorage(true);
+        const scope = yield* Scope.make();
+        const layer = DesktopCuaBridgeServer.layerWith({ host: fake.host }).pipe(
+          Layer.provide(
+            Layer.succeed(ElectronSafeStorage.ElectronSafeStorage, safeStorage.service),
+          ),
+        );
+        const context = yield* Layer.buildWithScope(layer, scope);
+        const bridge = Context.get(context, DesktopCuaBridgeServer.DesktopCuaBridge);
+
+        const dekBase64 = Buffer.from("0123456789abcdef0123456789abcdef", "utf8").toString(
+          "base64",
+        );
+
+        // Unauthenticated vaultEncrypt -> 401
+        const unauth = yield* Effect.promise(() =>
+          sendHttpRequest({
+            url: bridge.url,
+            body: JSON.stringify({
+              method: "vaultEncrypt",
+              params: { plaintextBase64: dekBase64 },
+            }),
+          }),
+        );
+        expect(unauth.statusCode).toBe(401);
+        expect(safeStorage.getEncryptCalls()).toBe(0);
+
+        // Browser Origin header -> 403
+        const withOrigin = yield* Effect.promise(() =>
+          sendHttpRequest({
+            url: bridge.url,
+            headers: {
+              Authorization: `Bearer ${bridge.token}`,
+              Origin: "https://evil.example.com",
+            },
+            body: JSON.stringify({
+              method: "vaultEncrypt",
+              params: { plaintextBase64: dekBase64 },
+            }),
+          }),
+        );
+        expect(withOrigin.statusCode).toBe(403);
+        expect(safeStorage.getEncryptCalls()).toBe(0);
+
+        // Authenticated vaultEncrypt -> ciphertextBase64
+        const encrypted = yield* Effect.promise(() =>
+          sendHttpRequest({
+            url: bridge.url,
+            headers: { Authorization: `Bearer ${bridge.token}` },
+            body: JSON.stringify({
+              method: "vaultEncrypt",
+              params: { plaintextBase64: dekBase64 },
+            }),
+          }),
+        );
+        expect(encrypted.statusCode).toBe(200);
+        const ciphertextBase64 = (
+          encrypted.json as {
+            readonly ok: boolean;
+            readonly result: { readonly ciphertextBase64: string };
+          }
+        ).result.ciphertextBase64;
+        expect(typeof ciphertextBase64).toBe("string");
+        expect(ciphertextBase64.length).toBeGreaterThan(0);
+        expect(ciphertextBase64).not.toBe(dekBase64);
+        expect(Buffer.from(ciphertextBase64, "base64").toString("utf8")).not.toContain(dekBase64);
+        expect(safeStorage.getEncryptCalls()).toBe(1);
+
+        // Authenticated vaultDecrypt -> original plaintextBase64
+        const decrypted = yield* Effect.promise(() =>
+          sendHttpRequest({
+            url: bridge.url,
+            headers: { Authorization: `Bearer ${bridge.token}` },
+            body: JSON.stringify({
+              method: "vaultDecrypt",
+              params: { ciphertextBase64 },
+            }),
+          }),
+        );
+        expect(decrypted.statusCode).toBe(200);
+        expect(decrypted.json).toEqual({
+          ok: true,
+          result: { plaintextBase64: dekBase64 },
+        });
+        expect(safeStorage.getDecryptCalls()).toBe(1);
+
+        // Invalid params -> 400
+        const missingPlaintext = yield* Effect.promise(() =>
+          sendHttpRequest({
+            url: bridge.url,
+            headers: { Authorization: `Bearer ${bridge.token}` },
+            body: JSON.stringify({ method: "vaultEncrypt", params: {} }),
+          }),
+        );
+        expect(missingPlaintext.statusCode).toBe(400);
+
+        const emptyCiphertext = yield* Effect.promise(() =>
+          sendHttpRequest({
+            url: bridge.url,
+            headers: { Authorization: `Bearer ${bridge.token}` },
+            body: JSON.stringify({
+              method: "vaultDecrypt",
+              params: { ciphertextBase64: "!!!" },
+            }),
+          }),
+        );
+        expect(emptyCiphertext.statusCode).toBe(400);
+
+        // Decrypt failure returns sanitized error without leaking ciphertext
+        safeStorage.setFailDecrypt(true);
+        const decryptFailed = yield* Effect.promise(() =>
+          sendHttpRequest({
+            url: bridge.url,
+            headers: { Authorization: `Bearer ${bridge.token}` },
+            body: JSON.stringify({
+              method: "vaultDecrypt",
+              params: { ciphertextBase64 },
+            }),
+          }),
+        );
+        expect(decryptFailed.statusCode).toBe(500);
+        expect(decryptFailed.body).not.toContain(ciphertextBase64);
+        expect(decryptFailed.body).not.toContain(dekBase64);
+        safeStorage.setFailDecrypt(false);
+
+        // When safeStorage.isEncryptionAvailable is false -> clean 503 refusal
+        safeStorage.setAvailable(false);
+        const unavailableEncrypt = yield* Effect.promise(() =>
+          sendHttpRequest({
+            url: bridge.url,
+            headers: { Authorization: `Bearer ${bridge.token}` },
+            body: JSON.stringify({
+              method: "vaultEncrypt",
+              params: { plaintextBase64: dekBase64 },
+            }),
+          }),
+        );
+        expect(unavailableEncrypt.statusCode).toBe(503);
+        expect(unavailableEncrypt.json).toMatchObject({ ok: false });
+
+        const unavailableDecrypt = yield* Effect.promise(() =>
+          sendHttpRequest({
+            url: bridge.url,
+            headers: { Authorization: `Bearer ${bridge.token}` },
+            body: JSON.stringify({
+              method: "vaultDecrypt",
+              params: { ciphertextBase64 },
+            }),
+          }),
+        );
+        expect(unavailableDecrypt.statusCode).toBe(503);
+        expect(unavailableDecrypt.json).toMatchObject({ ok: false });
+
+        yield* Scope.close(scope, Exit.void);
+
+        // Bridge started without ElectronSafeStorage also refuses vault RPCs cleanly (503)
+        const noSafeStorageBridge = yield* Effect.acquireRelease(
+          Effect.promise(() =>
+            DesktopCuaBridgeServer.startDesktopCuaBridgeServer({
+              host: makeFakeDesktopCuaHost().host,
+            }),
+          ),
+          (handle) => Effect.promise(() => handle.dispose()),
+        );
+        const missingSafeStorage = yield* Effect.promise(() =>
+          sendHttpRequest({
+            url: noSafeStorageBridge.url,
+            headers: { Authorization: `Bearer ${noSafeStorageBridge.token}` },
+            body: JSON.stringify({
+              method: "vaultEncrypt",
+              params: { plaintextBase64: dekBase64 },
+            }),
+          }),
+        );
+        expect(missingSafeStorage.statusCode).toBe(503);
+        expect(missingSafeStorage.json).toMatchObject({ ok: false });
+      }).pipe(Effect.scoped),
   );
 });

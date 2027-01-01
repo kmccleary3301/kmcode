@@ -2,6 +2,7 @@
 
 import * as NodeHttp from "node:http";
 
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   CuaEgressGate,
@@ -244,6 +245,33 @@ export interface DesktopCuaBridgeClientOptions {
   readonly requestTimeoutMs?: number | undefined;
 }
 
+export type DesktopVaultFetch = (
+  input: string | URL,
+  init?: {
+    readonly method: string;
+    readonly headers: Record<string, string>;
+    readonly body: string;
+    readonly signal?: AbortSignal;
+  },
+) => Promise<{
+  readonly ok: boolean;
+  readonly status: number;
+  readonly text: () => Promise<string>;
+}>;
+
+export interface DesktopVaultSafeStorageBridgeOptions {
+  readonly url: string;
+  readonly token: string;
+  readonly fetchImpl?: DesktopVaultFetch | undefined;
+  readonly requestTimeoutMs?: number | undefined;
+}
+
+export interface DesktopVaultSafeStorageBridge {
+  readonly isEncryptionAvailable: Effect.Effect<boolean, DesktopCuaBridgeClientError>;
+  readonly encryptString: (value: string) => Effect.Effect<Uint8Array, DesktopCuaBridgeClientError>;
+  readonly decryptString: (value: Uint8Array) => Effect.Effect<string, DesktopCuaBridgeClientError>;
+}
+
 export class DesktopCuaBridgeClientError extends Schema.TaggedError<DesktopCuaBridgeClientError>()(
   "DesktopCuaBridgeClientError",
   {
@@ -387,6 +415,355 @@ function errorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+function httpErrorCode(statusCode: number): string {
+  if (statusCode === 401) return "unauthorized";
+  if (statusCode === 503) return "service_unavailable";
+  return "http_error";
+}
+
+function postLoopbackRpc<TResult>(options: {
+  readonly endpoint: URL;
+  readonly token: string;
+  readonly requestTimeoutMs: number;
+  readonly method: string;
+  readonly params: Record<string, unknown>;
+  readonly signal?: AbortSignal | undefined;
+}): Promise<TResult> {
+  const { endpoint, token, requestTimeoutMs, method, params, signal } = options;
+
+  if (signal?.aborted) {
+    return Promise.reject(
+      new DesktopCuaBridgeClientError({
+        detail: errorMessage(signal.reason, `Desktop CUA RPC "${method}" aborted before dispatch`),
+        code: "aborted",
+        cause: signal.reason,
+      }),
+    );
+  }
+
+  const bodyBuffer = Buffer.from(
+    JSON.stringify({ method, params, timeoutMs: requestTimeoutMs }, (_key, value: unknown) =>
+      typeof value === "bigint" ? value.toString() : value,
+    ),
+    "utf8",
+  );
+
+  return new Promise<TResult>((resolve, reject) => {
+    let settled = false;
+    let onAbort: (() => void) | undefined;
+
+    const cleanup = () => {
+      if (signal !== undefined && onAbort !== undefined) {
+        signal.removeEventListener("abort", onAbort);
+        onAbort = undefined;
+      }
+    };
+
+    const finishResolve = (value: TResult) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(value);
+    };
+
+    const finishReject = (error: DesktopCuaBridgeClientError) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+
+    const req = NodeHttp.request(
+      endpoint,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json; charset=utf-8",
+          "Content-Length": String(bodyBuffer.byteLength),
+          Accept: "application/json",
+        },
+        timeout: requestTimeoutMs,
+      },
+      (res) => {
+        const chunks: Array<Buffer> = [];
+        let totalBytes = 0;
+
+        res.on("data", (rawChunk: Buffer | string) => {
+          const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk, "utf8");
+          totalBytes += chunk.byteLength;
+          if (totalBytes > MAX_RESPONSE_BYTES) {
+            res.destroy();
+            finishReject(
+              new DesktopCuaBridgeClientError({
+                detail: `Desktop CUA bridge response exceeded ${MAX_RESPONSE_BYTES} bytes`,
+                code: "response_too_large",
+              }),
+            );
+            return;
+          }
+          chunks.push(chunk);
+        });
+
+        res.on("error", (cause) => {
+          finishReject(
+            new DesktopCuaBridgeClientError({
+              detail: `Desktop CUA bridge response failed for "${method}": ${cause.message}`,
+              code: "response_error",
+              cause,
+            }),
+          );
+        });
+
+        res.on("end", () => {
+          if (settled) return;
+          const statusCode = res.statusCode ?? 0;
+          const rawText = Buffer.concat(chunks, totalBytes).toString("utf8");
+          let parsed: unknown;
+          try {
+            parsed = rawText.length > 0 ? JSON.parse(rawText) : undefined;
+          } catch (cause) {
+            finishReject(
+              new DesktopCuaBridgeClientError({
+                detail: `Desktop CUA bridge returned invalid JSON (HTTP ${statusCode})`,
+                statusCode,
+                code: "invalid_json",
+                cause,
+              }),
+            );
+            return;
+          }
+
+          if (statusCode < 200 || statusCode >= 300) {
+            const serverError =
+              isObjectRecord(parsed) && typeof parsed.error === "string"
+                ? parsed.error
+                : `HTTP ${statusCode}`;
+            finishReject(
+              new DesktopCuaBridgeClientError({
+                detail: `Desktop CUA bridge rejected "${method}": ${serverError}`,
+                statusCode,
+                code: httpErrorCode(statusCode),
+              }),
+            );
+            return;
+          }
+
+          if (!isObjectRecord(parsed) || parsed.ok !== true) {
+            const serverError =
+              isObjectRecord(parsed) && typeof parsed.error === "string"
+                ? parsed.error
+                : "Malformed bridge RPC response";
+            finishReject(
+              new DesktopCuaBridgeClientError({
+                detail: `Desktop CUA bridge error for "${method}": ${serverError}`,
+                statusCode,
+                code: "rpc_error",
+              }),
+            );
+            return;
+          }
+
+          finishResolve(parsed.result as TResult);
+        });
+      },
+    );
+
+    req.on("timeout", () => {
+      req.destroy(
+        new DesktopCuaBridgeClientError({
+          detail: `Desktop CUA bridge request "${method}" timed out after ${requestTimeoutMs}ms`,
+          code: "timeout",
+        }),
+      );
+    });
+
+    req.on("error", (cause) => {
+      if (isDesktopCuaBridgeClientError(cause)) {
+        finishReject(cause);
+        return;
+      }
+      if (signal?.aborted) {
+        finishReject(
+          new DesktopCuaBridgeClientError({
+            detail: errorMessage(signal.reason, `Desktop CUA RPC "${method}" aborted`),
+            code: "aborted",
+            cause: signal.reason ?? cause,
+          }),
+        );
+        return;
+      }
+      finishReject(
+        new DesktopCuaBridgeClientError({
+          detail: `Desktop CUA bridge transport error for "${method}": ${cause.message}`,
+          code: "transport_error",
+          cause,
+        }),
+      );
+    });
+
+    if (signal !== undefined) {
+      onAbort = () => {
+        req.destroy(
+          new DesktopCuaBridgeClientError({
+            detail: errorMessage(signal.reason, `Desktop CUA RPC "${method}" aborted`),
+            code: "aborted",
+            cause: signal.reason,
+          }),
+        );
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    req.end(bodyBuffer);
+  });
+}
+
+async function postFetchRpc<TResult>(options: {
+  readonly fetchImpl: DesktopVaultFetch;
+  readonly endpoint: URL;
+  readonly token: string;
+  readonly requestTimeoutMs: number;
+  readonly method: string;
+  readonly params: Record<string, unknown>;
+}): Promise<TResult> {
+  const { fetchImpl, endpoint, token, requestTimeoutMs, method, params } = options;
+  const body = JSON.stringify({ method, params, timeoutMs: requestTimeoutMs });
+  const response = await fetchImpl(endpoint.toString(), {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json; charset=utf-8",
+      Accept: "application/json",
+    },
+    body,
+    signal: AbortSignal.timeout(requestTimeoutMs),
+  });
+  const rawText = await response.text();
+  if (Buffer.byteLength(rawText, "utf8") > MAX_RESPONSE_BYTES) {
+    throw new DesktopCuaBridgeClientError({
+      detail: `Desktop CUA bridge response exceeded ${MAX_RESPONSE_BYTES} bytes`,
+      statusCode: response.status,
+      code: "response_too_large",
+    });
+  }
+  let parsed: unknown;
+  try {
+    parsed = rawText.length > 0 ? JSON.parse(rawText) : undefined;
+  } catch (cause) {
+    throw new DesktopCuaBridgeClientError({
+      detail: `Desktop CUA bridge returned invalid JSON (HTTP ${response.status})`,
+      statusCode: response.status,
+      code: "invalid_json",
+      cause,
+    });
+  }
+  if (!response.ok) {
+    const serverError =
+      isObjectRecord(parsed) && typeof parsed.error === "string"
+        ? parsed.error
+        : `HTTP ${response.status}`;
+    throw new DesktopCuaBridgeClientError({
+      detail: `Desktop CUA bridge rejected "${method}": ${serverError}`,
+      statusCode: response.status,
+      code: httpErrorCode(response.status),
+    });
+  }
+  if (!isObjectRecord(parsed) || parsed.ok !== true) {
+    const serverError =
+      isObjectRecord(parsed) && typeof parsed.error === "string"
+        ? parsed.error
+        : "Malformed bridge RPC response";
+    throw new DesktopCuaBridgeClientError({
+      detail: `Desktop CUA bridge error for "${method}": ${serverError}`,
+      statusCode: response.status,
+      code: "rpc_error",
+    });
+  }
+  return parsed.result as TResult;
+}
+
+export function createDesktopVaultSafeStorageBridge(
+  options: DesktopVaultSafeStorageBridgeOptions,
+): DesktopVaultSafeStorageBridge {
+  const endpoint = parseRpcEndpoint(options.url);
+  const token = options.token;
+  const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  const fetchImpl = options.fetchImpl;
+
+  const callVaultRpc = (
+    method: "vaultEncrypt" | "vaultDecrypt",
+    params: Record<string, unknown>,
+  ): Effect.Effect<unknown, DesktopCuaBridgeClientError> =>
+    Effect.tryPromise({
+      try: () =>
+        fetchImpl !== undefined
+          ? postFetchRpc<unknown>({
+              fetchImpl,
+              endpoint,
+              token,
+              requestTimeoutMs,
+              method,
+              params,
+            })
+          : postLoopbackRpc<unknown>({
+              endpoint,
+              token,
+              requestTimeoutMs,
+              method,
+              params,
+            }),
+      catch: (cause) =>
+        isDesktopCuaBridgeClientError(cause)
+          ? cause
+          : new DesktopCuaBridgeClientError({
+              detail: `Desktop CUA vault RPC "${method}" failed`,
+              code: "transport_error",
+              cause,
+            }),
+    });
+
+  return {
+    isEncryptionAvailable: Effect.succeed(token.trim().length > 0),
+    encryptString: Effect.fn("DesktopCuaClient.vaultEncrypt")(function* (value: string) {
+      const result = yield* callVaultRpc("vaultEncrypt", {
+        plaintextBase64: value,
+      });
+      if (
+        !isObjectRecord(result) ||
+        typeof result.ciphertextBase64 !== "string" ||
+        result.ciphertextBase64.length === 0
+      ) {
+        return yield* new DesktopCuaBridgeClientError({
+          detail: 'Desktop CUA bridge returned invalid "vaultEncrypt" response',
+          code: "invalid_response",
+        });
+      }
+      const ciphertext = Uint8Array.from(Buffer.from(result.ciphertextBase64, "base64"));
+      if (ciphertext.byteLength === 0) {
+        return yield* new DesktopCuaBridgeClientError({
+          detail: 'Desktop CUA bridge returned empty "vaultEncrypt" ciphertext',
+          code: "invalid_response",
+        });
+      }
+      return ciphertext;
+    }),
+    decryptString: Effect.fn("DesktopCuaClient.vaultDecrypt")(function* (value: Uint8Array) {
+      const ciphertextBase64 = Buffer.from(value).toString("base64");
+      const result = yield* callVaultRpc("vaultDecrypt", {
+        ciphertextBase64,
+      });
+      if (!isObjectRecord(result) || typeof result.plaintextBase64 !== "string") {
+        return yield* new DesktopCuaBridgeClientError({
+          detail: 'Desktop CUA bridge returned invalid "vaultDecrypt" response',
+          code: "invalid_response",
+        });
+      }
+      return result.plaintextBase64;
+    }),
+  };
+}
+
 export function createDesktopCuaBridgeClient(
   options: DesktopCuaBridgeClientOptions,
 ): DesktopCuaBridgeClient {
@@ -418,197 +795,15 @@ export function createDesktopCuaBridgeClient(
     method: string,
     params: Record<string, unknown>,
     signal?: AbortSignal,
-  ): Promise<TResult> => {
-    if (signal?.aborted) {
-      return Promise.reject(
-        new DesktopCuaBridgeClientError({
-          detail: errorMessage(
-            signal.reason,
-            `Desktop CUA RPC "${method}" aborted before dispatch`,
-          ),
-          code: "aborted",
-          cause: signal.reason,
-        }),
-      );
-    }
-
-    const bodyBuffer = Buffer.from(
-      JSON.stringify({ method, params, timeoutMs: requestTimeoutMs }, (_key, value: unknown) =>
-        typeof value === "bigint" ? value.toString() : value,
-      ),
-      "utf8",
-    );
-
-    return new Promise<TResult>((resolve, reject) => {
-      let settled = false;
-      let onAbort: (() => void) | undefined;
-
-      const cleanup = () => {
-        if (signal !== undefined && onAbort !== undefined) {
-          signal.removeEventListener("abort", onAbort);
-          onAbort = undefined;
-        }
-      };
-
-      const finishResolve = (value: TResult) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve(value);
-      };
-
-      const finishReject = (error: DesktopCuaBridgeClientError) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        reject(error);
-      };
-
-      const req = NodeHttp.request(
-        endpoint,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json; charset=utf-8",
-            "Content-Length": String(bodyBuffer.byteLength),
-            Accept: "application/json",
-          },
-          timeout: requestTimeoutMs,
-        },
-        (res) => {
-          const chunks: Array<Buffer> = [];
-          let totalBytes = 0;
-
-          res.on("data", (rawChunk: Buffer | string) => {
-            const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk, "utf8");
-            totalBytes += chunk.byteLength;
-            if (totalBytes > MAX_RESPONSE_BYTES) {
-              res.destroy();
-              finishReject(
-                new DesktopCuaBridgeClientError({
-                  detail: `Desktop CUA bridge response exceeded ${MAX_RESPONSE_BYTES} bytes`,
-                  code: "response_too_large",
-                }),
-              );
-              return;
-            }
-            chunks.push(chunk);
-          });
-
-          res.on("error", (cause) => {
-            finishReject(
-              new DesktopCuaBridgeClientError({
-                detail: `Desktop CUA bridge response failed for "${method}": ${cause.message}`,
-                code: "response_error",
-                cause,
-              }),
-            );
-          });
-
-          res.on("end", () => {
-            if (settled) return;
-            const statusCode = res.statusCode ?? 0;
-            const rawText = Buffer.concat(chunks, totalBytes).toString("utf8");
-            let parsed: unknown;
-            try {
-              parsed = rawText.length > 0 ? JSON.parse(rawText) : undefined;
-            } catch (cause) {
-              finishReject(
-                new DesktopCuaBridgeClientError({
-                  detail: `Desktop CUA bridge returned invalid JSON (HTTP ${statusCode})`,
-                  statusCode,
-                  code: "invalid_json",
-                  cause,
-                }),
-              );
-              return;
-            }
-
-            if (statusCode < 200 || statusCode >= 300) {
-              const serverError =
-                isObjectRecord(parsed) && typeof parsed.error === "string"
-                  ? parsed.error
-                  : `HTTP ${statusCode}`;
-              finishReject(
-                new DesktopCuaBridgeClientError({
-                  detail: `Desktop CUA bridge rejected "${method}": ${serverError}`,
-                  statusCode,
-                  code: statusCode === 401 ? "unauthorized" : "http_error",
-                }),
-              );
-              return;
-            }
-
-            if (!isObjectRecord(parsed) || parsed.ok !== true) {
-              const serverError =
-                isObjectRecord(parsed) && typeof parsed.error === "string"
-                  ? parsed.error
-                  : "Malformed bridge RPC response";
-              finishReject(
-                new DesktopCuaBridgeClientError({
-                  detail: `Desktop CUA bridge error for "${method}": ${serverError}`,
-                  statusCode,
-                  code: "rpc_error",
-                }),
-              );
-              return;
-            }
-
-            finishResolve(parsed.result as TResult);
-          });
-        },
-      );
-
-      req.on("timeout", () => {
-        req.destroy(
-          new DesktopCuaBridgeClientError({
-            detail: `Desktop CUA bridge request "${method}" timed out after ${requestTimeoutMs}ms`,
-            code: "timeout",
-          }),
-        );
-      });
-
-      req.on("error", (cause) => {
-        if (isDesktopCuaBridgeClientError(cause)) {
-          finishReject(cause);
-          return;
-        }
-        if (signal?.aborted) {
-          finishReject(
-            new DesktopCuaBridgeClientError({
-              detail: errorMessage(signal.reason, `Desktop CUA RPC "${method}" aborted`),
-              code: "aborted",
-              cause: signal.reason ?? cause,
-            }),
-          );
-          return;
-        }
-        finishReject(
-          new DesktopCuaBridgeClientError({
-            detail: `Desktop CUA bridge transport error for "${method}": ${cause.message}`,
-            code: "transport_error",
-            cause,
-          }),
-        );
-      });
-
-      if (signal !== undefined) {
-        onAbort = () => {
-          req.destroy(
-            new DesktopCuaBridgeClientError({
-              detail: errorMessage(signal.reason, `Desktop CUA RPC "${method}" aborted`),
-              code: "aborted",
-              cause: signal.reason,
-            }),
-          );
-        };
-        signal.addEventListener("abort", onAbort, { once: true });
-      }
-
-      req.end(bodyBuffer);
+  ): Promise<TResult> =>
+    postLoopbackRpc<TResult>({
+      endpoint,
+      token,
+      requestTimeoutMs,
+      method,
+      params,
+      signal,
     });
-  };
 
   const preflight = async (signal?: AbortSignal): Promise<DesktopCuaBridgePreflightResult> => {
     const result = await rpc<DesktopCuaBridgePreflightResult>("preflight", {}, signal);

@@ -7,9 +7,12 @@ import type { CuaCoordinateUnit, CuaPoint, CuaTargetRef } from "@kmcode/cua-core
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
+import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import {
   createDesktopCuaHost,
   type DesktopCuaCallOptions,
@@ -39,11 +42,20 @@ export type DesktopCuaBridgeMethod =
   | "setSensitiveLock"
   | "clearSensitiveLock"
   | "interruptForHumanTakeover"
-  | "resumeAfterHumanTakeover";
+  | "resumeAfterHumanTakeover"
+  | "vaultEncrypt"
+  | "vaultDecrypt";
+
+/** Structural subset of `ElectronSafeStorage` for vault DEK wrap/unwrap over the loopback bridge. */
+export type DesktopCuaBridgeSafeStorage = Pick<
+  ElectronSafeStorage.ElectronSafeStorage["Service"],
+  "isEncryptionAvailable" | "encryptString" | "decryptString"
+>;
 
 export interface DesktopCuaBridgeServerOptions {
   readonly host?: DesktopCuaHost | undefined;
   readonly hostOptions?: DesktopCuaHostOptions | undefined;
+  readonly safeStorage?: DesktopCuaBridgeSafeStorage | undefined;
   readonly token?: string | undefined;
   readonly maxBodyBytes?: number | undefined;
   readonly hostAddress?: string | undefined;
@@ -72,6 +84,17 @@ class RpcBadRequestError extends Schema.TaggedError<RpcBadRequestError>()("RpcBa
   }
 }
 
+class RpcServiceUnavailableError extends Schema.TaggedError<RpcServiceUnavailableError>()(
+  "RpcServiceUnavailableError",
+  {
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
 class PayloadTooLargeError extends Schema.TaggedError<PayloadTooLargeError>()(
   "PayloadTooLargeError",
   {
@@ -84,7 +107,37 @@ class PayloadTooLargeError extends Schema.TaggedError<PayloadTooLargeError>()(
 }
 
 const isRpcBadRequestError = Schema.is(RpcBadRequestError);
+const isRpcServiceUnavailableError = Schema.is(RpcServiceUnavailableError);
 const isPayloadTooLargeError = Schema.is(PayloadTooLargeError);
+
+interface RpcDispatchContext {
+  readonly safeStorage: DesktopCuaBridgeSafeStorage | undefined;
+  readonly runEffect: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>;
+}
+
+async function requireAvailableSafeStorage(
+  rpcContext: RpcDispatchContext,
+): Promise<DesktopCuaBridgeSafeStorage> {
+  if (rpcContext.safeStorage === undefined) {
+    throw new RpcServiceUnavailableError({
+      detail: "Electron safeStorage is unavailable on this desktop host",
+    });
+  }
+  let available: boolean;
+  try {
+    available = await rpcContext.runEffect(rpcContext.safeStorage.isEncryptionAvailable);
+  } catch {
+    throw new RpcServiceUnavailableError({
+      detail: "Electron safeStorage availability check failed",
+    });
+  }
+  if (!available) {
+    throw new RpcServiceUnavailableError({
+      detail: "Electron safeStorage encryption is not available",
+    });
+  }
+  return rpcContext.safeStorage;
+}
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -205,6 +258,7 @@ async function dispatchRpcMethod(
   method: string,
   params: Record<string, unknown>,
   callOptions: DesktopCuaCallOptions,
+  rpcContext: RpcDispatchContext,
 ): Promise<unknown> {
   switch (method as DesktopCuaBridgeMethod) {
     case "preflight":
@@ -326,6 +380,50 @@ async function dispatchRpcMethod(
     case "resumeAfterHumanTakeover":
       return host.resumeAfterHumanTakeover();
 
+    case "vaultEncrypt": {
+      const plaintextBase64 = params.plaintextBase64;
+      if (typeof plaintextBase64 !== "string" || plaintextBase64.length === 0) {
+        throw new RpcBadRequestError({
+          detail: 'Method "vaultEncrypt" requires non-empty string param "plaintextBase64"',
+        });
+      }
+      const safeStorage = await requireAvailableSafeStorage(rpcContext);
+      let encrypted: Uint8Array;
+      try {
+        encrypted = await rpcContext.runEffect(safeStorage.encryptString(plaintextBase64));
+      } catch {
+        throw new Error("Electron safeStorage failed to encrypt vault payload");
+      }
+      return {
+        ciphertextBase64: Buffer.from(encrypted).toString("base64"),
+      };
+    }
+
+    case "vaultDecrypt": {
+      const ciphertextBase64 = params.ciphertextBase64;
+      if (typeof ciphertextBase64 !== "string" || ciphertextBase64.trim().length === 0) {
+        throw new RpcBadRequestError({
+          detail: 'Method "vaultDecrypt" requires non-empty string param "ciphertextBase64"',
+        });
+      }
+      const ciphertextBytes = Buffer.from(ciphertextBase64, "base64");
+      if (ciphertextBytes.byteLength === 0) {
+        throw new RpcBadRequestError({
+          detail: 'Method "vaultDecrypt" param "ciphertextBase64" must be valid non-empty base64',
+        });
+      }
+      const safeStorage = await requireAvailableSafeStorage(rpcContext);
+      let decrypted: string;
+      try {
+        decrypted = await rpcContext.runEffect(safeStorage.decryptString(ciphertextBytes));
+      } catch {
+        throw new Error("Electron safeStorage failed to decrypt vault payload");
+      }
+      return {
+        plaintextBase64: decrypted,
+      };
+    }
+
     default:
       throw new RpcBadRequestError({
         detail: `Unknown Desktop CUA RPC method "${method}"`,
@@ -333,8 +431,9 @@ async function dispatchRpcMethod(
   }
 }
 
-export async function startDesktopCuaBridgeServer(
-  options?: DesktopCuaBridgeServerOptions,
+async function startDesktopCuaBridgeServerInternal(
+  options: DesktopCuaBridgeServerOptions | undefined,
+  runEffect: <A, E>(effect: Effect.Effect<A, E>) => Promise<A>,
 ): Promise<DesktopCuaBridgeHandle> {
   const hostAddress = options?.hostAddress ?? "127.0.0.1";
   if (!LOOPBACK_HOSTS.has(hostAddress)) {
@@ -344,6 +443,10 @@ export async function startDesktopCuaBridgeServer(
   const maxBodyBytes = options?.maxBodyBytes ?? DESKTOP_CUA_BRIDGE_MAX_BODY_BYTES;
   const token = options?.token ?? NodeCrypto.randomBytes(TOKEN_BYTES).toString("hex");
   const host = options?.host ?? createDesktopCuaHost(options?.hostOptions);
+  const rpcContext: RpcDispatchContext = {
+    safeStorage: options?.safeStorage,
+    runEffect,
+  };
   const activeControllers = new Set<AbortController>();
   let disposePromise: Promise<void> | undefined;
 
@@ -432,14 +535,24 @@ export async function startDesktopCuaBridgeServer(
     res.once("close", onResponseClose);
 
     try {
-      const result = await dispatchRpcMethod(host, parsed.method, params, {
-        signal: controller.signal,
-        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-      });
+      const result = await dispatchRpcMethod(
+        host,
+        parsed.method,
+        params,
+        {
+          signal: controller.signal,
+          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        },
+        rpcContext,
+      );
       writeJsonResponse(res, 200, { ok: true, result });
     } catch (error) {
       if (isRpcBadRequestError(error)) {
         writeJsonResponse(res, 400, { ok: false, error: error.message });
+        return;
+      }
+      if (isRpcServiceUnavailableError(error)) {
+        writeJsonResponse(res, 503, { ok: false, error: error.message });
         return;
       }
       writeJsonResponse(res, 500, {
@@ -517,6 +630,12 @@ export async function startDesktopCuaBridgeServer(
   };
 }
 
+export function startDesktopCuaBridgeServer(
+  options?: DesktopCuaBridgeServerOptions,
+): Promise<DesktopCuaBridgeHandle> {
+  return startDesktopCuaBridgeServerInternal(options, Effect.runPromise);
+}
+
 export class DesktopCuaBridgeStartError extends Schema.TaggedError<DesktopCuaBridgeStartError>()(
   "DesktopCuaBridgeStartError",
   { cause: Schema.Defect() },
@@ -534,13 +653,55 @@ export class DesktopCuaBridge extends Context.Service<
 export const make = Effect.fn("DesktopCuaBridge.make")(function* (
   options?: DesktopCuaBridgeServerOptions,
 ): Effect.fn.Return<DesktopCuaBridgeServiceShape, DesktopCuaBridgeStartError, Scope.Scope> {
+  const context = yield* Effect.context<never>();
+  const runFork = Effect.runForkWith(context);
+  const runPromise = Effect.runPromiseWith(context);
+  const contextSafeStorage = yield* Effect.serviceOption(ElectronSafeStorage.ElectronSafeStorage);
+  const resolvedSafeStorage =
+    options?.safeStorage ??
+    (Option.isSome(contextSafeStorage) ? contextSafeStorage.value : undefined);
+
   const handle = yield* Effect.acquireRelease(
     Effect.tryPromise({
-      try: () => startDesktopCuaBridgeServer(options),
+      try: () =>
+        startDesktopCuaBridgeServerInternal(
+          {
+            ...options,
+            ...(resolvedSafeStorage !== undefined ? { safeStorage: resolvedSafeStorage } : {}),
+          },
+          runPromise,
+        ),
       catch: (cause) => new DesktopCuaBridgeStartError({ cause }),
     }),
     (bridge) => Effect.promise(() => bridge.dispose()),
   );
+
+  const powerMonitor = yield* Effect.serviceOption(ElectronPowerMonitor.ElectronPowerMonitor);
+  if (Option.isSome(powerMonitor)) {
+    const pauseOnPowerEvent = (reason: "lock-screen" | "suspend"): void => {
+      try {
+        if (!handle.host.disposed) {
+          handle.host.interruptForHumanTakeover({ reason, sensitive: true });
+        }
+      } catch (error) {
+        runFork(
+          Effect.logWarning("Desktop CUA bridge failed to pause automation on OS power event", {
+            reason,
+            error: error instanceof Error ? error.message : String(error),
+          }).pipe(Effect.ignore),
+        );
+      }
+    };
+
+    // Hard-pause native desktop automation and engage sensitive egress lock on OS
+    // lock-screen / suspend. Never auto-resume on unlock-screen or resume.
+    yield* powerMonitor.value.onSimpleEvent("lock-screen", () => {
+      pauseOnPowerEvent("lock-screen");
+    });
+    yield* powerMonitor.value.onSimpleEvent("suspend", () => {
+      pauseOnPowerEvent("suspend");
+    });
+  }
 
   return DesktopCuaBridge.of({
     url: handle.url,

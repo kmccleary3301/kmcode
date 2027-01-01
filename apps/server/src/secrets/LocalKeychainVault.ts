@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { defineSecretProviderDriver } from "@t3tools/secret-provider-core/server/driver";
 import { defineSecretProvider } from "@t3tools/secret-provider-core/shared/definition";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -19,6 +20,10 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
+import {
+  createDesktopVaultSafeStorageBridge,
+  resolveDesktopCuaBridgeConfigFromEnv,
+} from "../cua/DesktopCuaClient.ts";
 
 const KEYCHAIN_REFERENCE_PREFIX = "keychain://";
 const MAX_REFERENCE_LENGTH = 1024;
@@ -566,18 +571,58 @@ export class LocalKeychainVault extends Context.Service<
   LocalKeychainVaultService
 >()("t3/secrets/LocalKeychainVault") {}
 
+/** Resolves override > context protector > Desktop safeStorage bridge env > local KEK keyfile. */
+export const resolveDefaultProtector = Effect.fn("LocalKeychainVault.resolveDefaultProtector")(
+  function* (vaultDir: string, overrideProtector?: KeychainKeyProtector) {
+    if (overrideProtector !== undefined) {
+      return overrideProtector;
+    }
+    const contextProtector = yield* Effect.serviceOption(KeychainVaultProtector);
+    if (Option.isSome(contextProtector)) {
+      return contextProtector.value;
+    }
+    const hostEnv = yield* HostProcess.Environment;
+    const bridgeConfig = resolveDesktopCuaBridgeConfigFromEnv(hostEnv);
+    if (bridgeConfig !== undefined) {
+      const bridgeProtector = yield* Effect.try({
+        try: () =>
+          makeSafeStorageKeyProtector(
+            createDesktopVaultSafeStorageBridge({
+              url: bridgeConfig.url,
+              token: bridgeConfig.token,
+            }),
+            "safe-storage",
+          ),
+        catch: (cause) =>
+          new LocalKeychainVaultError({
+            operation: "init",
+            message: "Invalid Desktop CUA bridge configuration for Keychain Vault.",
+            cause,
+          }),
+      }).pipe(
+        Effect.catch(() =>
+          Effect.logWarning(
+            "Invalid Desktop CUA bridge configuration for Keychain Vault; falling back to local keyfile protector",
+          ).pipe(Effect.as(undefined)),
+        ),
+      );
+      if (bridgeProtector !== undefined) {
+        return bridgeProtector;
+      }
+    }
+    const fileSystem = yield* FileSystem.FileSystem;
+    const random = yield* SecureRandom.SecureRandom;
+    return makeLocalKeyFileProtector(vaultDir, fileSystem, random);
+  },
+);
+
 export const makeLocalKeychainVault = Effect.fn("LocalKeychainVault.make")(function* (options: {
   readonly vaultDir: string;
   readonly protector?: KeychainKeyProtector;
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const random = yield* SecureRandom.SecureRandom;
-  const contextProtector = yield* Effect.serviceOption(KeychainVaultProtector);
-  const protector =
-    options.protector ??
-    (Option.isSome(contextProtector)
-      ? contextProtector.value
-      : makeLocalKeyFileProtector(options.vaultDir, fileSystem, random));
+  const protector = yield* resolveDefaultProtector(options.vaultDir, options.protector);
   const entriesDir = joinVaultPath(options.vaultDir, "entries");
   const writeLock = yield* Semaphore.make(1);
 
@@ -836,13 +881,7 @@ const readFromVaultDir = Effect.fn("LocalKeychainVault.readFromVaultDir")(functi
   overrideProtector?: KeychainKeyProtector,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
-  const random = yield* SecureRandom.SecureRandom;
-  const contextProtector = yield* Effect.serviceOption(KeychainVaultProtector);
-  const protector =
-    overrideProtector ??
-    (Option.isSome(contextProtector)
-      ? contextProtector.value
-      : makeLocalKeyFileProtector(vaultDir, fileSystem, random));
+  const protector = yield* resolveDefaultProtector(vaultDir, overrideProtector);
   const entriesDir = joinVaultPath(vaultDir, "entries");
   const values: Array<string | undefined> = [];
   for (const reference of references) {

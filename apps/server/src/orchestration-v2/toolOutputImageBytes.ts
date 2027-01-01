@@ -1,7 +1,12 @@
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import {
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { dynamicToolSurface } from "@t3tools/shared/toolActivity";
 import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
+  readComputerUseOutput,
   readToolOutputImage,
   toolOutputImageBlocks,
 } from "@t3tools/shared/toolOutput";
@@ -45,6 +50,7 @@ function base64DecodedLength(encoded: string): number {
 
 interface StripContext {
   readonly output: unknown;
+  readonly computerUse: boolean;
   served: ReadonlyArray<unknown> | undefined;
 }
 
@@ -84,6 +90,16 @@ function strip(
   for (const entryKey in record) {
     if (!Object.hasOwn(record, entryKey)) continue;
     const entry = record[entryKey];
+    if (
+      context.computerUse &&
+      (entryKey === "imageBase64" ||
+        entryKey === "computerUseFrame" ||
+        (imageBody && IMAGE_BODY_KEYS.has(entryKey) && typeof entry === "string"))
+    ) {
+      next ??= { ...record };
+      delete next[entryKey];
+      continue;
+    }
     if (imageBody && IMAGE_BODY_KEYS.has(entryKey) && isBase64Body(entry)) {
       next ??= { ...record };
       delete next[entryKey];
@@ -102,15 +118,59 @@ function strip(
   return next ?? record;
 }
 
+function computerUseOutput(
+  item: Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
+  canServe: boolean,
+): unknown {
+  const result = readComputerUseOutput(item.toolName, item.output, true);
+  const { data, evidence } = result;
+  const allowed = canServe && item.status === "completed" && !result.failed && !result.suppressed;
+  // A batch repeats the observation in its summary. Keep the structured receipt and
+  // put bytes only in the standard block, even when MCP also serialized it as text.
+  if (data?.outcome !== undefined || data?.finalObservation !== undefined) {
+    const { content: _content, ...metadata } = data;
+    const structuredContent = {
+      ...metadata,
+      ...(result.suppressed ? { sensitiveSuppressed: true } : {}),
+      ...(result.failed ? { isError: true } : {}),
+    };
+    const body = evidence?.imageBase64;
+    if (
+      allowed &&
+      result.targetKey &&
+      typeof body === "string" &&
+      body.length <= MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH &&
+      body.length % 4 !== 1 &&
+      BASE64_BODY.test(body) &&
+      base64DecodedLength(body) <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+    ) {
+      const image = { type: "image", mimeType: evidence?.imageMimeType, data: body };
+      if (readToolOutputImage(image)) return { structuredContent, content: [image] };
+    }
+    const content =
+      allowed && body === undefined && evidence ? toolOutputImageBlocks(item.output) : [];
+    return content.length ? { structuredContent, content } : structuredContent;
+  }
+  if (result.suppressed || (!allowed && toolOutputImageBlocks(item.output).length > 0)) {
+    return {
+      ...data,
+      content: [],
+      ...(result.suppressed ? { sensitiveSuppressed: true } : {}),
+      ...(result.failed ? { isError: true } : {}),
+    };
+  }
+  return item.output;
+}
+
 /** Image bytes are stored twice; retain only size-limited toolOutputImageBlocks that are served.
  * A viewedImagePath previews the file itself, so its item serves none; context handoffs skip tools. */
 export function stripUnservedToolOutputImageBytes(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2TurnItem {
-  if (item.type !== "dynamic_tool" || typeof item.output !== "object" || item.output === null) {
-    return item;
-  }
+  if (item.type !== "dynamic_tool" || item.output == null) return item;
+  const computerUse = dynamicToolSurface(item.toolName, undefined) === "computer";
   const served = viewedImagePreviewPath(item.viewedImagePath) === undefined ? undefined : [];
-  const output = strip(item.output, undefined, { output: item.output, served }, 0);
+  const value = computerUse ? computerUseOutput(item, served === undefined) : item.output;
+  const output = strip(value, undefined, { output: value, served, computerUse }, 0);
   return output === item.output ? item : { ...item, output };
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   classifyToolActivity,
+  dynamicToolSurface,
   dynamicToolTitle,
   mergeToolActivityData,
   readIrcNotice,
@@ -35,6 +36,34 @@ describe("toolActivity", () => {
       expect(classifyToolActivity({ data: { toolName } })).toBe("other");
     }
     expect(classifyToolActivity({ title: "Find", data: {} })).toBe("other");
+  });
+
+  it("recognizes computer actions only under their own tool names and namespaces", () => {
+    for (const name of [
+      "cua_desktop",
+      "cua_batch",
+      "cua_chrome",
+      "t3-code-direct.cua_desktop",
+      "mcp__t3_code_direct__cua_batch",
+      "mcp__t3-code__cua_chrome",
+      "kmcode/cua_desktop",
+      "t3-code-0123456789abcdef_cua_batch",
+      "cua_repl.js",
+    ]) {
+      expect(dynamicToolSurface(name, {}), name).toBe("computer");
+    }
+    for (const name of [
+      "cua_docs",
+      "mcp__t3_code_direct__cua_status",
+      "cua_desktop_click",
+      "other_cua_batch",
+      "mcp__another-server__cua_chrome",
+      "preview_act",
+      "node_repl.js",
+    ]) {
+      expect(dynamicToolSurface(name, {}), name).toBeUndefined();
+    }
+    expect(dynamicToolSurface("js", { code: "sky.click()" })).toBe("computer");
   });
 
   it("keeps the previous rawInput when a later update is empty and replaces it otherwise", () => {

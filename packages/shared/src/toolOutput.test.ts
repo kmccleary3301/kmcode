@@ -5,6 +5,7 @@ import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
   compactT3McpToolOutput,
+  computerUseFrame,
   mcpToolResultOutput,
   SEND_TO_USER_MAX_LENGTH,
   sentMessageFromToolItem,
@@ -203,6 +204,55 @@ describe("commandIndicatesFailure", () => {
     const log = "compiling module\n".repeat(4_000);
     expect(commandIndicatesFailure({ output: `${log}<exited with exit code 1>` })).toBe(true);
     expect(commandIndicatesFailure({ output: `${log}<exited with exit code 0>` })).toBe(false);
+  });
+});
+
+describe("computerUseFrame", () => {
+  const image = { type: "image", mimeType: "image/png", data: "AAAA" };
+  const name = "cua_repl.js";
+
+  it("indexes the final raster image in both full and compact output", () => {
+    const value = [image, { type: "text", text: "done" }, { ...image, data: "BBBB" }];
+    const frame = { targetKey: "computer", index: 1 };
+    expect(computerUseFrame(name, value)).toEqual(frame);
+    const compact = compactDynamicToolOutput(value, name);
+    expect(compact).toEqual({ computerUseFrame: frame });
+    expect(computerUseFrame(name, compact)).toEqual(frame);
+    expect(computerUseFrame("node_repl.js", compact)).toBeUndefined();
+    expect(computerUseFrame("mcp__other__cua_batch", value)).toBeUndefined();
+  });
+
+  it("clears on sensitive takeover or refusal, including failed MCP envelopes", () => {
+    for (const result of [
+      { outcome: { status: "delivered", data: { sensitiveLocked: true } } },
+      { outcome: { status: "refused", refusalCode: "egress_blocked_secret_taint" } },
+      { finalObservationSuppressed: true },
+    ]) {
+      const value = { isError: true, structuredContent: result, content: [image] };
+      const tool = "t3-code-direct.cua_chrome";
+      expect(computerUseFrame(tool, value)).toBe("suppressed");
+      expect(computerUseFrame(tool, compactDynamicToolOutput(value, tool))).toBe("suppressed");
+    }
+  });
+
+  it("derives compact references only from this item's images and rejects forged identities", () => {
+    const marker = { targetKey: "computer", index: 3 };
+    expect(compactDynamicToolOutput({ computerUseFrame: marker }, name)).toBeUndefined();
+    expect(computerUseFrame(name, { computerUseFrame: marker, content: [image] })).toEqual({
+      targetKey: "computer",
+      index: 0,
+    });
+    for (const change of [
+      { index: -1 },
+      { index: 8 },
+      { targetKey: "x".repeat(257) },
+      { sourceItemId: "other" },
+    ]) {
+      expect(
+        computerUseFrame(name, { computerUseFrame: { ...marker, ...change } }),
+      ).toBeUndefined();
+    }
+    expect(computerUseFrame(name, { isError: true, content: [image] })).toBeUndefined();
   });
 });
 

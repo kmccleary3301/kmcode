@@ -17,6 +17,7 @@ import {
   type McpAppReference,
 } from "./mcpApp.ts";
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
+import { dynamicToolSurface } from "./toolActivity.ts";
 
 export const SEND_TO_USER_TOOL_NAME = "send_to_user";
 // 4,000 UTF-16 units stay inside MAX_PARSED_BYTES even as 3-byte characters.
@@ -38,6 +39,7 @@ interface ResultReadBudget {
   remainingBytes: number;
   remainingNodes: number;
   exceeded: boolean;
+  computerUse?: { suppressed: boolean };
 }
 
 interface ResultEnvelope {
@@ -45,7 +47,10 @@ interface ResultEnvelope {
   failed: boolean;
 }
 
+type ComputerUseFrame = { readonly targetKey: string; readonly index: number } | "suppressed";
+
 interface CompactToolOutput {
+  computerUseFrame?: ComputerUseFrame;
   isError?: true;
   threadId?: string;
   messageId?: string;
@@ -72,6 +77,7 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
     return { failed: false };
   }
   if (typeof value === "string") {
+    if (budget.computerUse && !/^\s*[[{"]/u.test(value)) return { failed: false };
     if (value.length > budget.remainingBytes) {
       budget.exceeded = true;
       return { failed: false };
@@ -109,17 +115,27 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
     return { ...(data === undefined ? {} : { data }), failed };
   }
   if (!Predicate.isObject(value)) return { failed: false };
+  if (budget.computerUse) {
+    budget.computerUse.suppressed ||= computerUseSuppressed(value);
+  }
   const failed =
+    (budget.computerUse !== undefined &&
+      (value.success === false ||
+        value.ok === false ||
+        value.status === "failed" ||
+        (Predicate.isObject(value.outcome) && value.outcome.status !== "delivered"))) ||
     value.isError === true ||
     value.is_error === true ||
     value._tag === "OrchestratorMcpFailure" ||
     value.error != null;
+  if (budget.computerUse && value.outcome !== undefined) return { data: value, failed };
   const terminal = typeof value.output === "string" ? value.output : "";
   const marker = terminal.indexOf(TERMINAL_OUTPUT_MARKER);
   const content =
     value.structuredContent ??
     value.content ??
-    (marker === -1 ? undefined : terminal.slice(marker + TERMINAL_OUTPUT_MARKER.length));
+    (marker === -1 ? undefined : terminal.slice(marker + TERMINAL_OUTPUT_MARKER.length)) ??
+    (budget.computerUse ? (value.result ?? value.text ?? value.output) : undefined);
   if (content !== undefined) {
     const nested = readResult(content, budget, depth + 1);
     return { ...nested, failed: failed || nested.failed };
@@ -153,6 +169,12 @@ export function compactDynamicToolOutput(
   value: unknown,
   toolName?: string | null,
 ): CompactToolOutput | undefined {
+  if (dynamicToolSurface(toolName, undefined) === "computer") {
+    const result = readComputerUseOutput(toolName, value);
+    const frame = frameFromImages(result, value, false);
+    if (frame !== undefined) return { computerUseFrame: frame };
+    return result.failed ? { isError: true } : undefined;
+  }
   const readsThread = resolveT3McpToolId(toolName) === "t3_thread_read";
   const budget: ResultReadBudget = {
     // Thread-read pages can exceed the generic envelope budget before JSON escaping.
@@ -457,6 +479,134 @@ export function toolOutputImageBlocks(value: unknown): ReadonlyArray<unknown> {
 /** Order defines the shared tool-output-image asset index. */
 export function toolOutputImages(value: unknown): ReadonlyArray<ToolOutputImage> {
   return toolOutputImageBlocks(value).flatMap((block) => readToolOutputImage(block) ?? []);
+}
+
+function suppressed(value: unknown): boolean {
+  return (
+    Predicate.isObject(value) &&
+    (value.sensitiveSuppressed === true ||
+      value.finalObservationSuppressed === true ||
+      value.evidenceSuppressed === true ||
+      value.sensitive === true ||
+      value.refusalReason === "sensitive_egress_locked" ||
+      value.remoteTag === "BrowserSensitiveLockError" ||
+      value.sensitiveLocked === true ||
+      value.sensitiveLock === true ||
+      value.refusalCode === "egress_blocked_sensitive" ||
+      value.refusalCode === "egress_blocked_secret_taint" ||
+      value._tag === "BrowserSensitiveLockError")
+  );
+}
+
+function computerUseSuppressed(value: Record<PropertyKey, unknown>): boolean {
+  const outcome = Predicate.isObject(value.outcome) ? value.outcome : undefined;
+  const data = Predicate.isObject(outcome?.data) ? outcome.data : undefined;
+  const final = Predicate.isObject(value.finalObservation) ? value.finalObservation : undefined;
+  return (
+    suppressed(value) ||
+    suppressed(value.error) ||
+    suppressed(outcome) ||
+    suppressed(data) ||
+    suppressed(data?.evidence) ||
+    suppressed(final) ||
+    suppressed(final?.evidence) ||
+    suppressed(value.finalObservationSuppressionOutcome)
+  );
+}
+
+/** Only ingestion needs to parse JSON containing the screenshot and its batch summary copy. */
+export function readComputerUseOutput(
+  toolName: string | null | undefined,
+  value: unknown,
+  forIngestion = false,
+) {
+  const computerUse = { suppressed: false };
+  const budget: ResultReadBudget = {
+    remainingBytes: forIngestion ? 4 * MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH : MAX_PARSED_BYTES,
+    remainingNodes: MAX_ENVELOPE_NODES,
+    exceeded: false,
+    computerUse,
+  };
+  const { data, failed } = readResult(value, budget);
+  const outcome = Predicate.isObject(data?.outcome) ? data.outcome : undefined;
+  const name = toolName?.toLowerCase();
+  const observation = name?.endsWith("cua_batch")
+    ? data?.finalObservation
+    : name?.endsWith("cua_desktop") && data?.action === "observe"
+      ? outcome?.data
+      : undefined;
+  const evidence =
+    Predicate.isObject(observation) && Predicate.isObject(observation.evidence)
+      ? observation.evidence
+      : undefined;
+  const surface = boundedId(evidence?.surface);
+  const host = boundedId(evidence?.hostId);
+  const target = boundedId(evidence?.targetId);
+  const targetKey =
+    boundedId(data?.targetKey) ??
+    (surface && host && target ? boundedId(`${surface}:${host}:${target}`) : undefined) ??
+    (Predicate.isObject(value) ? boundedId(value.targetKey) : undefined);
+  return {
+    data,
+    failed: failed || budget.exceeded,
+    suppressed: computerUse.suppressed,
+    targetKey,
+    evidence:
+      outcome?.status === "delivered" &&
+      data?.sensitiveSuppressed === false &&
+      (!name?.endsWith("cua_batch") || data.finalObservationSuppressed === false)
+        ? evidence
+        : undefined,
+  };
+}
+
+function frameFromImages(
+  result: ReturnType<typeof readComputerUseOutput>,
+  value: unknown,
+  allowOmitted: boolean,
+): ComputerUseFrame | undefined {
+  if (result.suppressed) return "suppressed";
+  if (result.failed) return undefined;
+  const blocks = toolOutputImageBlocks(value);
+  const index = blocks.length - 1;
+  const block = blocks[index];
+  const image = readToolOutputImage(block);
+  if (
+    !image ||
+    (image.data === undefined
+      ? !allowOmitted || (Predicate.isObject(block) && block.sizeBytes !== undefined)
+      : image.data.length === 0 || image.data.length > MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH)
+  ) {
+    return undefined;
+  }
+  return { targetKey: result.targetKey ?? "computer", index };
+}
+
+/** Asset identity always comes from the owning turn item, never from tool output. */
+export function computerUseFrame(
+  toolName: string | null | undefined,
+  output: unknown,
+): ComputerUseFrame | undefined {
+  if (dynamicToolSurface(toolName, undefined) !== "computer") return undefined;
+  if (
+    Predicate.isObject(output) &&
+    Object.hasOwn(output, "computerUseFrame") &&
+    Object.keys(output).length === 1
+  ) {
+    const frame = output.computerUseFrame;
+    if (frame === "suppressed") return frame;
+    if (!Predicate.isObject(frame) || Object.keys(frame).length !== 2) return undefined;
+    const targetKey = boundedId(frame.targetKey);
+    const index = frame.index;
+    return targetKey &&
+      typeof index === "number" &&
+      Number.isInteger(index) &&
+      index >= 0 &&
+      index < MAX_TOOL_OUTPUT_IMAGES
+      ? { targetKey, index }
+      : undefined;
+  }
+  return frameFromImages(readComputerUseOutput(toolName, output), output, true);
 }
 
 export function mcpToolResultOutput(result: {

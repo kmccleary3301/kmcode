@@ -23,6 +23,7 @@ import { describe, expect, it, vi } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
+import { computerUseFrame } from "@t3tools/shared/toolOutput";
 import { restoreSubagentBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
 import {
@@ -192,6 +193,42 @@ describe("orchestration V2 wire projection", () => {
     const item = { ...base, output: { ok: true } } satisfies OrchestrationV2TurnItem;
     expect(projectTurnItemForWire(item)).toEqual({ ...base, outputOmitted: true });
     expect(item.output).toEqual({ ok: true });
+  });
+
+  it("keeps a bounded computer frame through compact snapshots and on-demand detail", () => {
+    const targetKey = "chrome:local:tab-3";
+    const item = {
+      ...base,
+      toolName: "t3-code.cua_batch",
+      output: {
+        structuredContent: {
+          targetKey,
+          outcome: { status: "delivered" },
+          finalObservationSuppressed: false,
+          sensitiveSuppressed: false,
+          receipt: "private".repeat(40_000),
+        },
+        content: [{ type: "image", mimeType: "image/png", data: "A".repeat(600_000) }],
+      },
+    };
+    const projected = projectTurnItemForWire(item);
+    expect(projected).toEqual({
+      ...base,
+      toolName: item.toolName,
+      outputOmitted: true,
+      output: { computerUseFrame: { targetKey, index: 0 } },
+    });
+    expect(projectTurnItemForWire(projected)).toEqual(projected);
+    expect(projectTurnItemForWire({ ...item, status: "failed" })).not.toHaveProperty("output");
+    const detail = projectTurnItemForDetail(item);
+    expect(
+      computerUseFrame(item.toolName, detail.type === "dynamic_tool" ? detail.output : null),
+    ).toEqual({ targetKey, index: 0 });
+    const suppressed = projectTurnItemForWire({ ...item, output: { sensitiveSuppressed: true } });
+    expect(suppressed).toMatchObject({
+      outputOmitted: true,
+      output: { computerUseFrame: "suppressed" },
+    });
   });
 
   it("uses encoded JSON bytes for strings near the dynamic-value limit", () => {

@@ -4,6 +4,7 @@ import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import {
   resolveWorkEntryToolPresentation,
   toolGroupAction,
+  workEntryDisplayIndicatesToolFailure,
   workEntryMedia,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
@@ -204,6 +205,12 @@ export function workEntryIconName(workEntry: TimelineWorkEntry): WorkEntryIconNa
   if (workEntry.itemType === "todo_list") return "list-todo";
   const media = workEntryMedia(workEntry);
   if (media) return toolGroupSummaryIconName(media.kind);
+  if (workEntry.toolSurface === "computer" && workEntry.toolLifecycleStatus === "inProgress") {
+    const item = workEntry.projectedItem?.item ?? workEntry.structuredPayload;
+    if ((!item || item.status === "running") && !workEntryDisplayIndicatesToolFailure(workEntry)) {
+      return "computer-running";
+    }
+  }
   if (workEntry.toolSurface) return workEntry.toolSurface;
   if (
     workEntry.structuredPayload?.type === "dynamic_tool" &&

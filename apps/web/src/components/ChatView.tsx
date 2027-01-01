@@ -235,6 +235,8 @@ import {
 import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
 import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
 import { ThreadPreviewMiniPlayerHost } from "./preview/ThreadPreviewMiniPlayerHost";
+import { ComputerUsePreview } from "./preview/ComputerUsePreview";
+import { recentComputerFrames } from "./preview/computerFrames";
 import { useThreadPreviewCanvasSource } from "./preview/threadPreviewMiniPlayerState";
 import {
   createChatCanvasStore,
@@ -4877,6 +4879,24 @@ export default function ChatView(props: ChatViewProps) {
 
             {canOperatePreview && activeThreadRef && activeEnvironmentServerBrowser ? (
               <PreviewSessionSync threadRef={activeThreadRef} />
+            ) : null}
+            {activeThreadRef &&
+            activeRunningTurnId &&
+            !embedded &&
+            !shouldUsePlanSidebarSheet &&
+            !latestRunSettled ? (
+              <ComputerUsePreview
+                key={`${activeThreadKey}:${activeRunningTurnId}`}
+                thread={activeThreadRef}
+                frames={recentComputerFrames(
+                  serverVisibleTurnItems,
+                  activeThreadRef.threadId,
+                  activeRunningTurnId,
+                )}
+                composerHeight={composerReservedHeight}
+                detailsOpen={threadPanelInlineOpen}
+                open={onExpandTimelineImageStable}
+              />
             ) : null}
             {activeThreadRef && shownPreviewMiniPlayer && !embedded ? (
               <ThreadPreviewMiniPlayerHost

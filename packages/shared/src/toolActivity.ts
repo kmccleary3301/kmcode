@@ -91,8 +91,14 @@ export const COMPUTER_USE_TOOL_SOURCE = {
   kind: "computer",
 } as const;
 
+// OpenCode scopes its T3 server to a thread with a 16-digit hex suffix.
+const COMPUTER_ACTION_TOOL =
+  /^(?:(?:mcp[-_]{1,2})?(?:t3|km)[-_]?code(?:[-_]direct)?(?:__|[.:/_-])|t3-code-[a-f0-9]{16}_)?cua_(?:desktop|batch|chrome)$/iu;
+
 export function dynamicToolSurface(toolName: string | null | undefined, input: unknown) {
-  if (toolName === "cua_repl.js") return "computer" as const;
+  if (toolName === "cua_repl.js" || (toolName && COMPUTER_ACTION_TOOL.test(toolName))) {
+    return "computer" as const;
+  }
   const code = asRecord(input)?.code;
   return isJavaScriptReplTool(toolName) &&
     typeof code === "string" &&

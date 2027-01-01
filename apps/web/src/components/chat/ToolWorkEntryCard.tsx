@@ -58,6 +58,7 @@ import { CommandOutputPanel, commandOutputAtom } from "./CommandOutputPanel";
 import { GlyphSwap } from "./GlyphSwap";
 import { ompPaneModel, type OmpPaneModel } from "./omp-pane/ompPaneModel";
 import { VideoViewerIcon } from "./activityIcons";
+import { ComputerTraceThumbnail } from "../preview/ComputerUsePreview";
 import { ToolActivityPresenter } from "./ToolActivityPresenter";
 import type { TurnItemSource } from "./timelineRowContext";
 import { NativeTodoPane } from "./NativeTodoPane";
@@ -1245,7 +1246,10 @@ export function ToolWorkEntryCard(props: {
           : toolIconKey
       ] ?? TOOL_STEP_ICON_BY_KIND[summaryData.family]);
   // A tool with its own mark shows it as the step's glyph; only a step that has both keeps two.
-  const identityIsGlyph = !isTerminal && StepIcon === undefined && Boolean(props.icon);
+  const identityIsGlyph =
+    (!isTerminal || entry.toolSurface === "computer") &&
+    StepIcon === undefined &&
+    Boolean(props.icon);
   // KM and Minimal shine the whole live line (verb and object); Terminal's
   // legend shines the verb alone.
   const lineShine = !isTerminal && summaryData.isRunning;
@@ -1284,6 +1288,8 @@ export function ToolWorkEntryCard(props: {
       render={(state) =>
         state === "failed" ? (
           <XIcon className="size-3.5 status-failed-mark" />
+        ) : state === "running" && identityIsGlyph && entry.toolSurface === "computer" ? (
+          props.icon
         ) : state === "settled" || (state === "queued" && !summaryData.isRunning) ? (
           StepIcon ? (
             <StepIcon className="size-3.5" />
@@ -1519,6 +1525,15 @@ export function ToolWorkEntryCard(props: {
           >
             {headerContent}
           </button>
+          {entry.toolSurface === "computer" &&
+          props.detailSource?.kind === "projected" &&
+          props.onImageExpand ? (
+            <ComputerTraceThumbnail
+              row={props.detailSource.projectedItem}
+              environmentId={props.detailSource.environmentId}
+              open={props.onImageExpand}
+            />
+          ) : null}
           {props.threadReadTitle === undefined ? null : (
             <span className="flex min-w-0 max-w-[45%] items-center text-sm">
               {props.threadReadTitle}

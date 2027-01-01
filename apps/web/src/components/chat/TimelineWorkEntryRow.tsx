@@ -462,6 +462,8 @@ function TimelineToolWorkEntryCardRow(props: {
     identityIcon !== undefined ||
     iconName === "t3-code" ||
     iconName === "browser" ||
+    iconName === "computer" ||
+    iconName === "computer-running" ||
     iconName === "device" ||
     iconName === "pull-request" ? (
       <ToolActivityIconView

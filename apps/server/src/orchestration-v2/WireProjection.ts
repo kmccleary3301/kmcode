@@ -29,6 +29,7 @@ import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp"
 import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
+  computerUseFrame,
   omitToolOutputImageData,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
@@ -574,7 +575,14 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
       };
     case "dynamic_tool": {
       const { output: rawOutput, ...projected } = item;
-      const output = compactDynamicToolOutput(rawOutput, item.toolName);
+      const frame = item.outputOmitted ? computerUseFrame(item.toolName, rawOutput) : undefined;
+      let output =
+        frame === undefined
+          ? compactDynamicToolOutput(rawOutput, item.toolName)
+          : { computerUseFrame: frame };
+      if (item.status !== "completed" && typeof output?.computerUseFrame === "object") {
+        output = undefined;
+      }
       return {
         ...projected,
         input: summarizeDynamicValue(item.input),
@@ -619,26 +627,30 @@ function boundDynamicValue(value: unknown): unknown {
 }
 
 /** Preserve ordered image markers in truncated output so clients can load images by index. */
-function boundToolResult(output: unknown): unknown {
+function boundToolResult(output: unknown, toolName?: string | null): unknown {
   const omitted = omitToolOutputImageData(output);
   const bounded = boundDynamicValue(omitted);
   if (typeof bounded !== "string" || typeof omitted === "string") return bounded;
   const images = toolOutputImages(omitted);
-  return images.length === 0
-    ? bounded
-    : [
-        { type: "text", text: bounded },
-        ...images.map((image) => ({ type: "image", mimeType: image.mimeType })),
-      ];
+  const frame = computerUseFrame(toolName, output);
+  if (frame === undefined && images.length === 0) return bounded;
+  const content = [
+    { type: "text", text: bounded },
+    ...images.map((image) => ({ type: "image", mimeType: image.mimeType })),
+  ];
+  if (frame === undefined) return content;
+  const structuredContent =
+    frame === "suppressed" ? { sensitiveSuppressed: true } : { targetKey: frame.targetKey };
+  return { structuredContent, content };
 }
 
-function boundToolOutput(output: unknown): unknown {
+function boundToolOutput(output: unknown, toolName: string | null): unknown {
   if (typeof output !== "object" || output === null || !("result" in output)) {
-    return boundToolResult(output);
+    return boundToolResult(output, toolName);
   }
   const app =
     MCP_APP_OUTPUT_KEY in output ? readMcpAppReference(output[MCP_APP_OUTPUT_KEY]) : undefined;
-  if (app === undefined) return boundToolResult(output);
+  if (app === undefined) return boundToolResult(output, toolName);
   // The app receives this result, so its image data stays unless it is too large to send.
   const fits = boundDynamicValue(output.result) === output.result;
   return {
@@ -666,7 +678,7 @@ export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): Orchest
       return {
         ...item,
         input: boundDynamicValue(item.input),
-        output: boundToolOutput(item.output),
+        output: boundToolOutput(item.output, item.toolName),
       };
     case "reasoning": {
       if (item.textOmitted === undefined) return item;

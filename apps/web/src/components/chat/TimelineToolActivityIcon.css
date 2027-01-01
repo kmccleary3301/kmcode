@@ -1,0 +1,47 @@
+@media (prefers-reduced-motion: no-preference) {
+  [data-computer-pointer],
+  [data-computer-click] {
+    animation: timeline-pointer-travel 3s var(--ease-arrive) infinite;
+    animation-play-state: var(--visible-animation-state, paused);
+  }
+
+  [data-computer-click] {
+    animation-name: timeline-pointer-click;
+  }
+}
+
+@keyframes timeline-pointer-travel {
+  0%,
+  95.67%,
+  100% {
+    transform: translate(10.9px, 8.4px);
+  }
+  24%,
+  26.67% {
+    transform: translate(6.1px, 7.8px);
+  }
+  49%,
+  59%,
+  66.67% {
+    transform: translate(10.2px, 10.2px);
+  }
+  55% {
+    transform: translate(10.2px, 10.2px) scale(0.836);
+  }
+}
+
+@keyframes timeline-pointer-click {
+  0%,
+  55.67% {
+    opacity: 0;
+    transform: scale(0.78);
+  }
+  58% {
+    opacity: 0.85;
+  }
+  65.67%,
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}

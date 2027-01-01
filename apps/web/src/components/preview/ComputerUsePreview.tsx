@@ -1,0 +1,296 @@
+import type {
+  EnvironmentId,
+  OrchestrationV2ProjectedTurnItem,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
+import { computerUseFrame } from "@t3tools/shared/toolOutput";
+import { useGT } from "gt-react";
+import { Layers2Icon, Maximize2Icon, XIcon } from "lucide-react";
+import { useRef, useState, type PointerEvent } from "react";
+import { useAssetUrlState } from "~/assets/assetUrls";
+import { useClientSettings } from "~/hooks/useSettings";
+import type { PreviewMiniPlayerSize } from "~/previewMiniPlayerStore";
+import { useChatCanvas } from "../chat/ChatCanvasContext";
+import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
+import type { ComputerFrame } from "./computerFrames";
+import {
+  stepPreviewMiniPlayerGesture,
+  type PreviewMiniPlayerGesture,
+} from "./previewMiniPlayerGesture";
+import {
+  resolvePreviewMiniPlayerFrame,
+  type PreviewMiniPlayerFrame,
+} from "./previewMiniPlayerLayout";
+import "./computerUsePreview.css";
+
+function useFrameAsset(thread: ScopedThreadRef, frame: ComputerFrame | undefined) {
+  return useAssetUrlState(
+    thread.environmentId,
+    frame
+      ? {
+          _tag: "tool-output-image",
+          threadId: thread.threadId,
+          itemId: frame.itemId,
+          index: frame.index,
+        }
+      : null,
+  );
+}
+
+export function ComputerTraceThumbnail(props: {
+  row: OrchestrationV2ProjectedTurnItem;
+  environmentId: EnvironmentId;
+  open: (src: string, alt: string) => void;
+}) {
+  const { row } = props;
+  const gt = useGT();
+  const item = row.item;
+  const marker =
+    item.type === "dynamic_tool" &&
+    item.status === "completed" &&
+    row.visibility === "local" &&
+    row.sourceThreadId === item.threadId
+      ? computerUseFrame(item.toolName, item.output)
+      : undefined;
+  const asset = useFrameAsset(
+    { environmentId: props.environmentId, threadId: row.sourceThreadId },
+    marker && marker !== "suppressed" ? { ...marker, itemId: row.sourceItemId } : undefined,
+  );
+  if (asset._tag !== "Success") return null;
+  return (
+    <button
+      type="button"
+      aria-label={gt`Open preview`}
+      data-computer-thumbnail
+      className="motion-press aspect-3/2 w-12 shrink-0 overflow-hidden rounded-md bg-muted outline-1 -outline-offset-1 outline-border focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      onClick={() => props.open(asset.url, gt`Computer use`)}
+    >
+      <img
+        src={asset.url}
+        alt=""
+        loading="lazy"
+        className="size-full object-cover object-left-top"
+      />
+    </button>
+  );
+}
+
+interface PreviewProps {
+  thread: ScopedThreadRef;
+  frames: readonly ComputerFrame[];
+  composerHeight: number;
+  detailsOpen: boolean;
+  open: (image: ExpandedImagePreview) => void;
+}
+
+export function ComputerUsePreview(props: PreviewProps) {
+  const enabled = useClientSettings((settings) => settings.browserAutoShowFloatingPreview);
+  const [closed, setClosed] = useState(false);
+  const canvas = useChatCanvas();
+  if (!enabled || closed || !canvas || !props.frames.length) return null;
+  const top = canvas.detailsCardTopInset;
+  const details = props.detailsOpen ? canvas.detailsCardPlacement : null;
+  const width = details?.x ?? canvas.container.width;
+  const height = canvas.container.height - top - props.composerHeight;
+  if (width < 240 || height < 160) return null;
+  return (
+    <div className="pointer-events-none absolute left-0 z-[46]" style={{ top, width, height }}>
+      <ComputerFrameAssets
+        {...props}
+        container={{ width, height }}
+        obstacle={canvas.layout.frame}
+        close={() => setClosed(true)}
+      />
+    </div>
+  );
+}
+
+interface FrameImage {
+  readonly targetKey: string;
+  readonly src: string;
+  readonly dimensions: PreviewMiniPlayerSize | undefined;
+}
+
+function ComputerFrameAssets(
+  props: PreviewProps & {
+    container: PreviewMiniPlayerSize;
+    obstacle: PreviewMiniPlayerFrame | null;
+    close: () => void;
+  },
+) {
+  const first = useFrameAsset(props.thread, props.frames[0]);
+  const second = useFrameAsset(props.thread, props.frames[1]);
+  const images: FrameImage[] = [];
+  for (const [index, asset] of [first, second].entries()) {
+    const frame = props.frames[index];
+    if (frame && asset._tag === "Success") {
+      images.push({
+        targetKey: frame.targetKey,
+        src: asset.url,
+        dimensions: asset.imageDimensions,
+      });
+    }
+  }
+  return (
+    <ComputerPreviewStack
+      images={images}
+      container={props.container}
+      obstacle={props.obstacle}
+      open={props.open}
+      close={props.close}
+    />
+  );
+}
+
+const corners = ["southwest", "southeast", "northwest", "northeast"] as const;
+const defaultSource = { width: 16, height: 10 };
+
+export function ComputerPreviewStack({
+  images,
+  container,
+  obstacle,
+  open,
+  close,
+}: {
+  images: readonly FrameImage[];
+  container: PreviewMiniPlayerSize;
+  obstacle: PreviewMiniPlayerFrame | null;
+  open: PreviewProps["open"];
+  close: () => void;
+}) {
+  const gt = useGT();
+  const [selected, select] = useState<string>();
+  const [placed, place] = useState<PreviewMiniPlayerFrame>();
+  const gesture = useRef<PreviewMiniPlayerGesture | null>(null);
+  const dragged = useRef(false);
+  const front = images.find((image) => image.targetKey === selected) ?? images[0];
+  if (!front) return null;
+  const source = front.dimensions ?? defaultSource;
+  const preferred = resolvePreviewMiniPlayerFrame({
+    position: placed ?? null,
+    width: placed?.width ?? Math.min(272, (288 * source.width) / source.height),
+    source,
+    container,
+  });
+  const frame =
+    !placed &&
+    obstacle &&
+    obstacle.x < preferred.x + preferred.width &&
+    obstacle.y < preferred.y + preferred.height + 24
+      ? { ...preferred, x: Math.max(12, obstacle.x - preferred.width - 12) }
+      : preferred;
+  const begin = (
+    event: PointerEvent<HTMLElement>,
+    direction: PreviewMiniPlayerGesture["direction"],
+  ) => {
+    if (event.button !== 0 || !event.isPrimary || gesture.current) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragged.current = false;
+    gesture.current = {
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
+      pointerX: event.clientX,
+      pointerY: event.clientY,
+      frame,
+      direction,
+      source,
+      moved: false,
+    };
+  };
+  const move = (event: PointerEvent<HTMLElement>) => {
+    const current = gesture.current;
+    if (!current) return;
+    const step = stepPreviewMiniPlayerGesture(current, event, container);
+    if (step.kind === "ignore") return;
+    if (step.kind === "end") {
+      gesture.current = null;
+      return;
+    }
+    dragged.current = true;
+    if (!current.moved) gesture.current = { ...current, moved: true };
+    place(step.kind === "resize" ? step.frame : { ...current.frame, ...step.position });
+  };
+  const end = (event: PointerEvent<HTMLElement>) => {
+    if (gesture.current?.pointerId === event.pointerId) gesture.current = null;
+  };
+  const expand = () =>
+    open({
+      images: images.map(({ src }) => ({ src, name: gt`Computer use` })),
+      index: images.indexOf(front),
+    });
+  const next = images.find((image) => image !== front);
+  return (
+    <div
+      role="group"
+      aria-label={gt`Computer use`}
+      data-computer-stack
+      className="pointer-events-none absolute select-none"
+      style={{
+        width: frame.width,
+        height: frame.height,
+        transform: `translate3d(${frame.x}px,${frame.y}px,0)`,
+      }}
+      onPointerMove={move}
+      onPointerUp={end}
+      onPointerCancel={end}
+      onLostPointerCapture={end}
+    >
+      {images.map((image) => {
+        const active = image === front;
+        return (
+          <button
+            type="button"
+            key={image.targetKey}
+            data-front={active}
+            aria-label={active ? gt`Open preview` : gt`Next media`}
+            data-computer-screen
+            className="pointer-events-auto absolute inset-0 touch-none overflow-hidden rounded-xl bg-black shadow-xl/25 ring-1 ring-black/15 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+            style={
+              active
+                ? undefined
+                : {
+                    transform: `translate(${frame.x > 28 ? -24 : 24}px,${frame.y + frame.height + 28 < container.height ? 18 : -18}px) scale(.98)`,
+                  }
+            }
+            onPointerDown={active ? (event) => begin(event, null) : undefined}
+            onClick={(event) => {
+              if (!active) select(image.targetKey);
+              else if (!event.detail || !dragged.current) expand();
+            }}
+          >
+            <img
+              className="pointer-events-none size-full object-contain"
+              draggable={false}
+              src={image.src}
+              alt=""
+            />
+          </button>
+        );
+      })}
+      <div
+        data-computer-controls
+        className="absolute top-2 left-2 z-20 flex rounded-lg bg-black/70 p-0.5 text-white shadow-sm"
+      >
+        <button type="button" aria-label={gt`Close floating preview`} onClick={close}>
+          <XIcon />
+        </button>
+        {next ? (
+          <button type="button" aria-label={gt`Next media`} onClick={() => select(next.targetKey)}>
+            <Layers2Icon />
+          </button>
+        ) : null}
+        <button type="button" aria-label={gt`Open preview`} onClick={expand}>
+          <Maximize2Icon />
+        </button>
+      </div>
+      {corners.map((corner) => (
+        <div
+          key={corner}
+          data-computer-resize={corner}
+          className="pointer-events-auto absolute z-20 size-4 touch-none"
+          onPointerDown={(event) => begin(event, corner)}
+        />
+      ))}
+    </div>
+  );
+}

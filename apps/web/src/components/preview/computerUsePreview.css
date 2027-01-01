@@ -1,0 +1,111 @@
+[data-computer-screen][data-front="true"] {
+  z-index: 1;
+  cursor: grab;
+}
+[data-computer-screen][data-front="true"]:active {
+  cursor: grabbing;
+}
+[data-computer-screen][data-front="false"] {
+  opacity: 0.82;
+  cursor: pointer;
+}
+[data-computer-controls] button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+[data-computer-controls] svg {
+  width: 15px;
+  height: 15px;
+}
+[data-computer-controls] button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: -2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  [data-computer-controls] {
+    opacity: 0;
+    pointer-events: none;
+  }
+  [data-computer-stack]:is(:hover, :focus-within) [data-computer-controls] {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  [data-computer-controls] button:hover {
+    background: #ffffff24;
+  }
+  [data-computer-screen][data-front="false"]:hover {
+    opacity: 1;
+  }
+}
+@media (pointer: coarse), (hover: none) {
+  [data-computer-controls] {
+    pointer-events: auto;
+  }
+  [data-computer-controls] button {
+    width: 36px;
+    height: 36px;
+  }
+}
+[data-computer-resize="southwest"] {
+  bottom: -5px;
+  left: -5px;
+  cursor: nesw-resize;
+}
+[data-computer-resize="southeast"] {
+  bottom: -5px;
+  right: -5px;
+  cursor: nwse-resize;
+}
+[data-computer-resize="northwest"] {
+  top: -5px;
+  left: -5px;
+  cursor: nwse-resize;
+}
+[data-computer-resize="northeast"] {
+  top: -5px;
+  right: -5px;
+  cursor: nesw-resize;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-computer-thumbnail] {
+    animation: computer-thumbnail-in 300ms var(--ease-appear);
+  }
+  [data-computer-screen] {
+    transition:
+      transform 240ms var(--ease-appear),
+      opacity 150ms ease;
+    animation: computer-screen-in 220ms var(--ease-appear);
+  }
+  [data-computer-controls] {
+    transition: opacity 140ms ease;
+  }
+  [data-computer-controls] button {
+    transition:
+      background-color 120ms ease,
+      transform 120ms var(--ease-appear);
+  }
+  [data-computer-controls] button:active {
+    transform: scale(0.96);
+  }
+}
+@keyframes computer-thumbnail-in {
+  from {
+    opacity: 0;
+    clip-path: inset(0 80% 80% 0 round 4px);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0 round 6px);
+  }
+}
+@keyframes computer-screen-in {
+  from {
+    opacity: 0;
+    scale: 0.92;
+  }
+}

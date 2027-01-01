@@ -25,8 +25,10 @@ import {
 } from "lucide-react";
 import { useAssetUrlState } from "../../assets/assetUrls";
 import { cn } from "~/lib/utils";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { ThinkingIcon, VideoViewerIcon } from "./activityIcons";
 import { TimelineRowCtx } from "./timelineRowContext";
+import "./TimelineToolActivityIcon.css";
 
 export const failedToolIconClassName = "text-tool-error-icon/40";
 
@@ -42,6 +44,7 @@ export type WorkEntryIconName =
   | "list-todo"
   | "circle-alert"
   | "computer"
+  | "computer-running"
   | "code"
   | "device"
   | "ear"
@@ -79,6 +82,33 @@ function BrowserAppIcon({ className }: { className: string }) {
   );
 }
 
+function ComputerPointerIcon({ className, running }: { className: string; running: boolean }) {
+  return (
+    <svg
+      ref={running ? observeVisibleAnimation : undefined}
+      viewBox="0 0 16 16"
+      className={cn(className, "size-4 min-h-4 min-w-4")}
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <g data-computer-pointer={running || undefined} transform="translate(8 8) scale(1.35)">
+        <path d="M-3 -3 L3 -.7 .45 .45 -.7 3 Z" strokeWidth="1.3" />
+        {running ? (
+          <path
+            data-computer-click
+            d="M-5.1 -2.4 l-1.4 .4 M-5 -4 l-1.3 -.7 M-4 -5 l-.7 -1.3 M-2.4 -5.1 l.4 -1.4"
+            strokeWidth="1.1"
+            opacity="0"
+          />
+        ) : null}
+      </g>
+    </svg>
+  );
+}
+
 export function ToolActivityIconView(props: {
   icon: ToolActivityIcon | undefined;
   fallbackName: WorkEntryIconName;
@@ -86,7 +116,7 @@ export function ToolActivityIconView(props: {
   muted: boolean;
 }) {
   const fallbackClassName = cn(props.className, props.muted && "opacity-70 light:brightness-60");
-  if (!props.icon) {
+  if (!props.icon || props.fallbackName === "computer-running") {
     return <WorkEntryIcon name={props.fallbackName} className={fallbackClassName} />;
   }
   if (props.icon._tag === "website") {
@@ -242,8 +272,10 @@ function WorkEntryIcon({ name, className }: { name: WorkEntryIconName; className
     case "brain":
       return <ThinkingIcon className={className} aria-hidden />;
     case "browser":
-    case "computer":
       return <BrowserAppIcon className={className} />;
+    case "computer":
+    case "computer-running":
+      return <ComputerPointerIcon className={className} running={name === "computer-running"} />;
     case "code":
       return <Code2Icon className={className} aria-hidden />;
     case "device":

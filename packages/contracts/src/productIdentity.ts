@@ -61,7 +61,7 @@ export const PI_OMP_IDENTITY: ProductIdentity = {
   linuxWmClass: "t3code-pi-omp",
   linuxUrlHandlerDesktopEntryName: "t3code-pi-omp-url-handler.desktop",
   releaseTagPrefix: "fork-v",
-  artifactNamePrefix: "KM-Code-Pi-OMP",
+  artifactNamePrefix: "KM-Code",
   desktopUpdateRepository: "kmccleary3301/kmcode",
 };
 

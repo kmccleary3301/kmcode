@@ -160,6 +160,8 @@ export interface DesktopCuaAdapterLike {
   checkPermissions(signal?: AbortSignal): Promise<DesktopPermissionPreflight>;
   preflightStatus?(signal?: AbortSignal): Promise<DesktopCuaPreflightSurfaceStatus>;
   healthReport(signal?: AbortSignal): Promise<{
+    readonly status?: DesktopCuaBridgeAvailabilityStatus | undefined;
+    readonly message?: string | undefined;
     readonly text: string;
     readonly structured?: Readonly<Record<string, unknown>> | undefined;
   }>;
@@ -924,6 +926,8 @@ export function createDesktopCuaBridgeClient(
     healthReport: async (signal) => {
       const report = await health(signal);
       return {
+        status: report.status,
+        ...(report.message !== undefined ? { message: report.message } : {}),
         text: report.text,
         ...(report.structured !== undefined ? { structured: report.structured } : {}),
       };

@@ -3247,9 +3247,47 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
           }
         }
 
+        const desktopStatusFromOutcome = (
+          actionOutcome: CuaActionOutcome,
+        ): DesktopAvailabilityStatus => {
+          if (actionOutcome.status === "refused" && actionOutcome.refusalCode === "disconnected") {
+            if (actionOutcome.nativeStatus === "not_installed") return "not_installed";
+            if (actionOutcome.nativeStatus === "permission_required") return "permission_required";
+            return "error";
+          }
+          return "ready";
+        };
+
         if (input.action === "health") {
           try {
             const report = await adapter.healthReport(effectiveSignal);
+            if (report.status === "not_installed") {
+              return makeResult(
+                refusedOutcome("native_refused", report.message ?? report.text, {
+                  nativeStatus: "not_installed",
+                  details: report,
+                }),
+                { desktopStatus: "not_installed" },
+              );
+            }
+            if (report.status === "permission_required") {
+              return makeResult(
+                refusedOutcome("permission_denied", report.message ?? report.text, {
+                  nativeStatus: "permission_required",
+                  details: report,
+                }),
+                { desktopStatus: "permission_required" },
+              );
+            }
+            if (report.status === "unavailable") {
+              return makeResult(
+                refusedOutcome("disconnected", report.message ?? report.text, {
+                  nativeStatus: "unavailable",
+                  details: report,
+                }),
+                { desktopStatus: "error" },
+              );
+            }
             return makeResult(deliveredOutcome({ data: report, nativeStatus: "ok" }), {
               desktopStatus: "ready",
             });
@@ -3270,7 +3308,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
           if (isSensitiveRefusalOutcome(apps)) {
             recordSessionSensitivePause(input.sessionId, 1, startEpoch);
           }
-          return makeResult(apps, { desktopStatus: "ready" });
+          return makeResult(apps, { desktopStatus: desktopStatusFromOutcome(apps) });
         }
 
         if (input.action === "list_windows") {
@@ -3287,7 +3325,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
           } else if (isSensitiveRefusalOutcome(windows)) {
             recordSessionSensitivePause(input.sessionId, 1, startEpoch);
           }
-          return makeResult(windows, { desktopStatus: "ready" });
+          return makeResult(windows, { desktopStatus: desktopStatusFromOutcome(windows) });
         }
 
         if (input.action === "observe") {
@@ -3301,7 +3339,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
               if (isSensitiveRefusalOutcome(obs)) {
                 recordSessionSensitivePause(input.sessionId, 1, startEpoch);
               }
-              return makeResult(obs, { desktopStatus: "ready" });
+              return makeResult(obs, { desktopStatus: desktopStatusFromOutcome(obs) });
             }
             const trackedWin: TrackedDesktopWindow = {
               pid: input.pid,
@@ -3362,7 +3400,9 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
           } else if (isSensitiveRefusalOutcome(desktopObs)) {
             recordSessionSensitivePause(input.sessionId, 1, startEpoch);
           }
-          return makeResult(desktopObs, { desktopStatus: "ready" });
+          return makeResult(desktopObs, {
+            desktopStatus: desktopStatusFromOutcome(desktopObs),
+          });
         }
 
         // Mutating desktop actions: strictly serialized by SessionInputArbiter on (hostId, osSessionId).

@@ -66,6 +66,7 @@ export {
   mergeCaptureFilters,
   normalizeCaptureFilter,
   normalizeNativeEffect,
+  rewriteAsarPathToUnpacked,
   type CuaDriverActionEffect,
   type CuaDriverActionEffectName,
   type CuaDriverActionError,

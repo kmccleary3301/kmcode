@@ -669,6 +669,51 @@ export class DesktopCuaBridge extends Context.Service<
   DesktopCuaBridgeServiceShape
 >()("@t3tools/desktop/cua/DesktopCuaBridgeServer/DesktopCuaBridge") {}
 
+function resolveElectronDisplayScale(bounds: {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}): number | undefined {
+  const runtime = Electron as unknown as {
+    readonly screen?: {
+      readonly screenToDipRect?: (
+        window: null,
+        rect: { x: number; y: number; width: number; height: number },
+      ) => { x: number; y: number; width: number; height: number };
+      readonly getDisplayMatching?: (rect: {
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+      }) => { readonly scaleFactor?: number };
+      readonly getPrimaryDisplay?: () => { readonly scaleFactor?: number };
+    };
+  };
+  const screenApi = runtime.screen;
+  if (screenApi === undefined) return undefined;
+  try {
+    const rawRect = {
+      x: Math.round(bounds.x),
+      y: Math.round(bounds.y),
+      width: Math.max(1, Math.round(bounds.width)),
+      height: Math.max(1, Math.round(bounds.height)),
+    };
+    const lookupRect =
+      typeof screenApi.screenToDipRect === "function"
+        ? screenApi.screenToDipRect(null, rawRect)
+        : rawRect;
+    const display =
+      typeof screenApi.getDisplayMatching === "function"
+        ? screenApi.getDisplayMatching(lookupRect)
+        : screenApi.getPrimaryDisplay?.();
+    const scale = display?.scaleFactor;
+    return typeof scale === "number" && Number.isFinite(scale) && scale > 0 ? scale : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function resolveElectronGlobalShortcut(): DesktopCuaGlobalShortcutAdapter | undefined {
   const runtime = Electron as unknown as {
     readonly globalShortcut?: {
@@ -732,6 +777,9 @@ export const make = Effect.fn("DesktopCuaBridge.make")(function* (
       : {
           ...options?.hostOptions,
           excludePids: [...(options?.hostOptions?.excludePids ?? []), process.pid],
+          ...(options?.hostOptions?.resolveDisplayScale !== undefined
+            ? { resolveDisplayScale: options.hostOptions.resolveDisplayScale }
+            : { resolveDisplayScale: resolveElectronDisplayScale }),
           ...(options?.hostOptions?.globalShortcut !== undefined
             ? { globalShortcut: options.hostOptions.globalShortcut }
             : (() => {

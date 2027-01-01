@@ -181,6 +181,9 @@ export interface DesktopCuaHostOptions {
   readonly excludeBundleIds?: ReadonlyArray<string> | undefined;
   readonly globalShortcut?: DesktopCuaGlobalShortcutAdapter | undefined;
   readonly now?: (() => number) | undefined;
+  readonly resolveDisplayScale?:
+    | ((bounds: CuaDriverWindowBounds) => number | undefined)
+    | undefined;
   readonly probeHostPermissions?: (() => Partial<DesktopCuaPermissionsSnapshot>) | undefined;
   readonly registerQuitHook?: ((cleanup: () => void) => (() => void) | void) | undefined;
 }
@@ -361,6 +364,41 @@ interface TrackedTargetDisclosureMeta {
   readonly target: DesktopCuaDisclosureTarget;
   readonly coordinateSpace?: CuaCoordinateSpace | undefined;
   readonly elementFrames: ReadonlyMap<string, CuaDriverWindowBounds>;
+}
+
+/**
+ * Normalizes Windows high-DPI logical (DIP) bounds and scale while keeping
+ * physical `pixelWidth`/`pixelHeight` intact when the driver reports `scale = 1`.
+ */
+export function applyWindowsDisplayScaleToCoordinateSpace(
+  space: CuaCoordinateSpace,
+  displayScale: number | undefined,
+  platform: NodeJS.Platform,
+): CuaCoordinateSpace {
+  if (
+    platform !== "win32" ||
+    displayScale === undefined ||
+    !Number.isFinite(displayScale) ||
+    displayScale <= 0 ||
+    Math.abs(displayScale - 1) <= 0.01
+  ) {
+    return space;
+  }
+  if (
+    Math.abs(space.scale - 1) > 0.01 ||
+    Math.abs(space.pixelWidth - space.logicalWidth) > 1 ||
+    Math.abs(space.pixelHeight - space.logicalHeight) > 1
+  ) {
+    return space;
+  }
+  return {
+    ...space,
+    scale: displayScale,
+    logicalOriginX: Math.round(space.logicalOriginX / displayScale),
+    logicalOriginY: Math.round(space.logicalOriginY / displayScale),
+    logicalWidth: Number((space.pixelWidth / displayScale).toFixed(2)),
+    logicalHeight: Number((space.pixelHeight / displayScale).toFixed(2)),
+  };
 }
 
 function extractTargetBounds(
@@ -1149,7 +1187,31 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
       }
 
       if (outcome.status === "delivered" && outcome.data !== undefined) {
-        const obs = outcome.data;
+        const rawObs = outcome.data;
+        const normalizedSpace =
+          rawObs.coordinateSpace !== undefined
+            ? applyWindowsDisplayScaleToCoordinateSpace(
+                rawObs.coordinateSpace,
+                options?.resolveDisplayScale?.({
+                  x: rawObs.coordinateSpace.logicalOriginX,
+                  y: rawObs.coordinateSpace.logicalOriginY,
+                  width: rawObs.coordinateSpace.logicalWidth,
+                  height: rawObs.coordinateSpace.logicalHeight,
+                }),
+                platform,
+              )
+            : undefined;
+        const obs: DesktopCuaWindowObservation =
+          normalizedSpace !== undefined && normalizedSpace !== rawObs.coordinateSpace
+            ? {
+                ...rawObs,
+                coordinateSpace: normalizedSpace,
+                evidence: {
+                  ...rawObs.evidence,
+                  coordinateSpace: normalizedSpace,
+                },
+              }
+            : rawObs;
         const bounds = extractTargetBounds(obs.coordinateSpace);
         const elementFrames = new Map<string, CuaDriverWindowBounds>();
         for (const el of obs.elements) {
@@ -1174,6 +1236,12 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
           target: enrichedTarget,
           setTarget: true,
         });
+        if (obs !== rawObs) {
+          return {
+            ...outcome,
+            data: obs,
+          };
+        }
       } else if (canDisclose) {
         if (prevTarget !== undefined && isActiveControlPhase(prevPhase)) {
           updateDisclosure({

@@ -5,6 +5,7 @@ import * as NodeHttp from "node:http";
 
 import { describe, expect, it } from "@effect/vitest";
 import {
+  CuaEgressGate,
   FilteredChromeRelay,
   LINK_BLOCKED_ORIGINS,
   NativeDesktopAdapter,
@@ -2179,5 +2180,76 @@ describe("CuaService", () => {
         "KMCode controlled Browser tab 69 (1 action)",
       );
     }),
+  );
+
+  it.effect(
+    "reports honest non-ready desktopStatus when bridge health or list_apps fails driver initialization",
+    () =>
+      Effect.gen(function* () {
+        const egressGate = new CuaEgressGate();
+        const failingBridgeAdapter: DesktopCuaAdapterLike = {
+          hostId: "win-test",
+          egressGate,
+          getControlGeneration: () => 1,
+          getObservationRevision: () => 0,
+          checkPermissions: async () => ({
+            accessibility: null,
+            screenRecording: null,
+            x11: null,
+            wayland: null,
+            atspi: null,
+            rawText: "unavailable",
+          }),
+          healthReport: async () => ({
+            status: "unavailable",
+            message:
+              'Failed to initialize native desktop CUA driver "@trycua/cua-driver": os error 126',
+            text: 'Failed to initialize native desktop CUA driver "@trycua/cua-driver": os error 126',
+          }),
+          guardRoute: () => undefined,
+          listApps: async () =>
+            refusedOutcome(
+              "disconnected",
+              'Failed to initialize native desktop CUA driver "@trycua/cua-driver": os error 126',
+              { nativeStatus: "unavailable" },
+            ),
+          listWindows: async () =>
+            refusedOutcome(
+              "disconnected",
+              'Failed to initialize native desktop CUA driver "@trycua/cua-driver": os error 126',
+              { nativeStatus: "unavailable" },
+            ),
+          observeDesktop: async () => refusedOutcome("disconnected", "unavailable"),
+          observeWindow: async () => refusedOutcome("disconnected", "unavailable"),
+          clickElement: async () => refusedOutcome("disconnected", "unavailable"),
+          clickCoordinates: async () => refusedOutcome("disconnected", "unavailable"),
+          typeText: async () => refusedOutcome("disconnected", "unavailable"),
+          pressKey: async () => refusedOutcome("disconnected", "unavailable"),
+          invokeMenu: async () => refusedOutcome("disconnected", "unavailable"),
+          beginHumanTakeover: () => 2,
+          endHumanTakeover: () => 3,
+        };
+
+        const cua = yield* CuaService.makeCuaService({
+          desktopAdapter: failingBridgeAdapter,
+        });
+
+        const healthRes = yield* cua.desktopAction({
+          action: "health",
+          sessionId: "sess-win-err",
+        });
+        expect(healthRes.desktopStatus).toBe("error");
+        expect(healthRes.outcome.status).toBe("refused");
+        if (healthRes.outcome.status === "refused") {
+          expect(healthRes.outcome.refusalCode).toBe("disconnected");
+        }
+
+        const listRes = yield* cua.desktopAction({
+          action: "list_apps",
+          sessionId: "sess-win-err",
+        });
+        expect(listRes.desktopStatus).toBe("error");
+        expect(listRes.outcome.status).toBe("refused");
+      }),
   );
 });

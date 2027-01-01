@@ -19,6 +19,7 @@ import {
   normalizeElementName,
   parseLinkSecretRef,
   refusedOutcome,
+  rewriteAsarPathToUnpacked,
   transformCoordinatePoint,
   validateCoordinatePoint,
   validateTargetRef,
@@ -2023,6 +2024,32 @@ describe("NativeDesktopAdapter live @trycua/cua-driver@0.91.1 smoke test", () =>
       includeWindowIds: [],
       includeMenuBar: true,
     });
+  });
+
+  it("rewrites Electron .asar native library paths to .asar.unpacked across Windows, macOS, and Linux", () => {
+    const winAsar =
+      "C:\\Users\\subje\\AppData\\Local\\Programs\\t3-pi-omp\\resources\\app.asar\\node_modules\\@trycua\\cua-driver-win32-x64-msvc\\cua_driver_sdk.dll";
+    const winUnpacked =
+      "C:\\Users\\subje\\AppData\\Local\\Programs\\t3-pi-omp\\resources\\app.asar.unpacked\\node_modules\\@trycua\\cua-driver-win32-x64-msvc\\cua_driver_sdk.dll";
+    expect(rewriteAsarPathToUnpacked(winAsar, (p) => p === winUnpacked)).toBe(winUnpacked);
+    expect(rewriteAsarPathToUnpacked(winAsar, () => false)).toBe(winAsar);
+    expect(rewriteAsarPathToUnpacked(winUnpacked, () => true)).toBe(winUnpacked);
+
+    const macAsar =
+      "/Applications/KM Code.app/Contents/Resources/app.asar/node_modules/@trycua/cua-driver-darwin-arm64/libcua_driver_sdk.dylib";
+    const macUnpacked =
+      "/Applications/KM Code.app/Contents/Resources/app.asar.unpacked/node_modules/@trycua/cua-driver-darwin-arm64/libcua_driver_sdk.dylib";
+    expect(rewriteAsarPathToUnpacked(macAsar, (p) => p === macUnpacked)).toBe(macUnpacked);
+
+    const linuxAsar =
+      "/tmp/.mount_KM-Code/resources/app.asar/node_modules/@trycua/cua-driver-linux-x64-gnu/libcua_driver_sdk.so";
+    const linuxUnpacked =
+      "/tmp/.mount_KM-Code/resources/app.asar.unpacked/node_modules/@trycua/cua-driver-linux-x64-gnu/libcua_driver_sdk.so";
+    expect(rewriteAsarPathToUnpacked(linuxAsar, (p) => p === linuxUnpacked)).toBe(linuxUnpacked);
+
+    const regularPath =
+      "/Users/dev/project/node_modules/@trycua/cua-driver-darwin-arm64/libcua_driver_sdk.dylib";
+    expect(rewriteAsarPathToUnpacked(regularPath, () => true)).toBe(regularPath);
   });
 
   it.skipIf(!HAS_LOCAL_CUA_DRIVER)(

@@ -330,9 +330,187 @@ export interface LoadedCuaDriverModule extends CuaDriverModuleFactories {
   };
 }
 
+const ASAR_ARCHIVE_SEGMENT_RE = /(^|[\\/])([^\\/]+\.asar)([\\/].*)$/iu;
+const UBJS_ASAR_PATCHED_SYMBOL = Symbol.for("@kmcode/cua-core.ubjsAsarResolvePatched");
+
+/**
+ * Rewrites an Electron virtual `.asar` file path to its physical `.asar.unpacked`
+ * sibling when the unpacked file exists on disk (required by OS dynamic loaders
+ * such as Windows `LoadLibraryW` and POSIX `dlopen`).
+ */
+export function rewriteAsarPathToUnpacked(
+  filePath: string,
+  existsSync?: (candidatePath: string) => boolean,
+): string {
+  if (/\.asar\.unpacked([\\/]|$)/iu.test(filePath)) {
+    return filePath;
+  }
+  const match = ASAR_ARCHIVE_SEGMENT_RE.exec(filePath);
+  if (match === null) {
+    return filePath;
+  }
+  const unpacked = `${filePath.slice(0, match.index)}${match[1]}${match[2]}.unpacked${match[3]}`;
+  if (existsSync === undefined || existsSync(unpacked)) {
+    return unpacked;
+  }
+  return filePath;
+}
+
+/**
+ * Patches `@ubjs/node`'s CJS `resolveLibPath` export in-place before ESM
+ * imports `@trycua/cua-driver`, so native `.dll` / `.dylib` / `.so` / `.node`
+ * binaries resolved inside Electron's virtual `app.asar` are redirected to their
+ * physical `app.asar.unpacked` siblings with zero extra unpacked JS files.
+ */
+async function installUbjsAsarUnpackedResolver(specifier: string): Promise<void> {
+  try {
+    const [NodeFS, NodeModule, NodePath, NodeURL] = await Promise.all([
+      import("node:fs"),
+      import("node:module"),
+      import("node:path"),
+      import("node:url"),
+    ]);
+
+    const searchDirs: Array<string> = [];
+    const directCandidates: Array<string> = [];
+
+    if (specifier.startsWith("file://")) {
+      const asPath = NodeURL.fileURLToPath(specifier);
+      directCandidates.push(asPath);
+      searchDirs.push(NodePath.dirname(asPath));
+    } else if (NodePath.isAbsolute(specifier)) {
+      directCandidates.push(specifier, NodePath.join(specifier, "dist", "index.js"));
+      searchDirs.push(specifier, NodePath.dirname(specifier));
+    }
+
+    // Prioritize the active module / entry directory first so packaged Electron
+    // `app.asar` workers patch their own bundled `@ubjs/node` copy before any
+    // ancestor workspace or Electron binary `resourcesPath`.
+    const entryArg = process.argv[1];
+    if (typeof entryArg === "string" && entryArg.length > 0) {
+      searchDirs.push(NodePath.dirname(NodePath.resolve(entryArg)));
+    }
+
+    const resourcesPath = (process as unknown as { readonly resourcesPath?: unknown })
+      .resourcesPath;
+    if (typeof resourcesPath === "string" && resourcesPath.length > 0) {
+      directCandidates.push(
+        NodePath.join(
+          resourcesPath,
+          "app.asar",
+          "node_modules",
+          "@trycua",
+          "cua-driver",
+          "dist",
+          "index.js",
+        ),
+        NodePath.join(
+          resourcesPath,
+          "app.asar.unpacked",
+          "node_modules",
+          "@trycua",
+          "cua-driver",
+          "dist",
+          "index.js",
+        ),
+      );
+    }
+
+    searchDirs.push(process.cwd());
+
+    const findDriverEntry = (): string | undefined => {
+      for (const candidate of directCandidates) {
+        try {
+          if (NodeFS.existsSync(candidate) && NodeFS.statSync(candidate).isFile()) {
+            return candidate;
+          }
+        } catch {
+          // Ignore invalid candidate paths.
+        }
+      }
+      const visited = new Set<string>();
+      for (const startDir of searchDirs) {
+        let dir = NodePath.resolve(startDir);
+        while (!visited.has(dir)) {
+          visited.add(dir);
+          const candidate = NodePath.join(
+            dir,
+            "node_modules",
+            "@trycua",
+            "cua-driver",
+            "dist",
+            "index.js",
+          );
+          try {
+            if (NodeFS.existsSync(candidate)) {
+              return candidate;
+            }
+          } catch {
+            // Ignore unreadable parent directories.
+          }
+          const parent = NodePath.dirname(dir);
+          if (parent === dir) break;
+          dir = parent;
+        }
+      }
+      return undefined;
+    };
+
+    const driverEntry = findDriverEntry();
+    if (driverEntry === undefined) return;
+
+    let requireAnchor = driverEntry;
+    try {
+      requireAnchor = NodeFS.realpathSync(driverEntry);
+    } catch {
+      // Virtual Electron `.asar` paths may not resolve via realpathSync; keep original anchor.
+    }
+
+    const driverRequire = NodeModule.createRequire(requireAnchor);
+    const resolveLibMod = driverRequire("@ubjs/node/typescript/dist/resolve-lib.js") as {
+      resolveLibPath?: (opts: unknown) => string;
+      [UBJS_ASAR_PATCHED_SYMBOL]?: boolean;
+    };
+    if (
+      typeof resolveLibMod?.resolveLibPath !== "function" ||
+      resolveLibMod[UBJS_ASAR_PATCHED_SYMBOL] === true
+    ) {
+      return;
+    }
+
+    const origResolveLibPath = resolveLibMod.resolveLibPath;
+    resolveLibMod.resolveLibPath = (opts: unknown): string => {
+      try {
+        return rewriteAsarPathToUnpacked(origResolveLibPath(opts), NodeFS.existsSync);
+      } catch (error) {
+        if (
+          typeof error === "object" &&
+          error !== null &&
+          "attempted" in error &&
+          Array.isArray((error as { readonly attempted?: unknown }).attempted)
+        ) {
+          for (const attempted of (error as { readonly attempted: ReadonlyArray<unknown> })
+            .attempted) {
+            if (typeof attempted !== "string") continue;
+            const unpacked = rewriteAsarPathToUnpacked(attempted, NodeFS.existsSync);
+            if (unpacked !== attempted && NodeFS.existsSync(unpacked)) {
+              return unpacked;
+            }
+          }
+        }
+        throw error;
+      }
+    };
+    resolveLibMod[UBJS_ASAR_PATCHED_SYMBOL] = true;
+  } catch {
+    // Best-effort ASAR unpacked redirection; non-Node or custom mock loaders continue normally.
+  }
+}
+
 export async function loadCuaDriverModule(
   specifier = "@trycua/cua-driver",
 ): Promise<LoadedCuaDriverModule> {
+  await installUbjsAsarUnpackedResolver(specifier);
   const loaded: unknown = await import(/* @vite-ignore */ specifier);
   if (
     typeof loaded !== "object" ||

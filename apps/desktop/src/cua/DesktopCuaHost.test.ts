@@ -8,6 +8,7 @@ import * as NodeURL from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import {
+  applyWindowsDisplayScaleToCoordinateSpace,
   createDesktopCuaHost,
   type DesktopCuaDisclosureState,
   type DesktopCuaGlobalShortcutAdapter,
@@ -1162,5 +1163,48 @@ describe("DesktopCuaHost & DesktopCuaProcess", () => {
     expect(observedStates.length).toBeGreaterThan(0);
 
     unsub();
+  });
+
+  it("normalizes Windows high-DPI (125%) coordinateSpace scale and DIP bounds while keeping physical pixel dimensions", () => {
+    const winCalcSpace = {
+      imageId: "win-calc-1",
+      pixelWidth: 400,
+      pixelHeight: 665,
+      logicalOriginX: 60,
+      logicalOriginY: 1,
+      logicalWidth: 400,
+      logicalHeight: 665,
+      scale: 1,
+      scrollX: 0,
+      scrollY: 0,
+      unit: "pixel" as const,
+    };
+
+    const normalized = applyWindowsDisplayScaleToCoordinateSpace(winCalcSpace, 1.25, "win32");
+    expect(normalized).toEqual({
+      ...winCalcSpace,
+      scale: 1.25,
+      logicalOriginX: 48,
+      logicalOriginY: 1,
+      logicalWidth: 320,
+      logicalHeight: 532,
+      pixelWidth: 400,
+      pixelHeight: 665,
+    });
+
+    // Non-Windows platforms and already-scaled coordinate spaces remain untouched.
+    expect(applyWindowsDisplayScaleToCoordinateSpace(winCalcSpace, 1.25, "darwin")).toBe(
+      winCalcSpace,
+    );
+    const macRetina = {
+      ...winCalcSpace,
+      pixelWidth: 460,
+      pixelHeight: 816,
+      logicalWidth: 230,
+      logicalHeight: 408,
+      scale: 2,
+    };
+    expect(applyWindowsDisplayScaleToCoordinateSpace(macRetina, 2, "win32")).toBe(macRetina);
+    expect(applyWindowsDisplayScaleToCoordinateSpace(winCalcSpace, 1, "win32")).toBe(winCalcSpace);
   });
 });

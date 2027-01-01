@@ -59,6 +59,7 @@ import {
   type PreviewAutomationSnapshotMetadata,
   type ProjectId,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -72,6 +73,12 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ServerBrowser from "../preview/ServerBrowser.ts";
 import * as ServerBrowserPage from "../preview/ServerBrowserPage.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import {
+  createDesktopCuaBridgeClient,
+  resolveDesktopCuaBridgeConfigFromEnv,
+  type DesktopCuaAdapterLike,
+  type DesktopCuaBridgeClient,
+} from "./DesktopCuaClient.ts";
 
 export type DesktopAvailabilityStatus = "ready" | "not_installed" | "permission_required" | "error";
 
@@ -255,8 +262,11 @@ export interface CuaBrowserBridge {
 export interface MakeCuaServiceOptions {
   readonly hostId?: string | undefined;
   readonly osSessionId?: string | undefined;
-  readonly desktopAdapter?: NativeDesktopAdapter | undefined;
-  readonly loadDesktopAdapter?: (() => Promise<NativeDesktopAdapter>) | undefined;
+  readonly desktopAdapter?: DesktopCuaAdapterLike | undefined;
+  readonly loadDesktopAdapter?: (() => Promise<DesktopCuaAdapterLike>) | undefined;
+  readonly desktopBridgeClient?: DesktopCuaBridgeClient | undefined;
+  readonly desktopBridgeUrl?: string | undefined;
+  readonly desktopBridgeToken?: string | undefined;
   readonly browserBridge?: CuaBrowserBridge | undefined;
   readonly egressGate?: CuaEgressGate | undefined;
   readonly maxAxSnapshotsPerTarget?: number | undefined;
@@ -305,7 +315,7 @@ export class CuaService extends Context.Service<CuaService, CuaServiceShape>()(
 ) {}
 
 type DesktopLoadedState =
-  | { readonly kind: "ready"; readonly adapter: NativeDesktopAdapter }
+  | { readonly kind: "ready"; readonly adapter: DesktopCuaAdapterLike }
   | { readonly kind: "not_installed"; readonly detail: string }
   | { readonly kind: "error"; readonly detail: string };
 
@@ -652,11 +662,49 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
       : yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
 
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+  const hostEnv = yield* HostProcess.Environment;
 
-  let desktopLoadState: DesktopLoadState =
-    options?.desktopAdapter !== undefined
-      ? { kind: "ready", adapter: options.desktopAdapter }
-      : { kind: "unloaded" };
+  const resolveInitialDesktopState = (): DesktopLoadState => {
+    if (options?.desktopBridgeClient !== undefined) {
+      return { kind: "ready", adapter: options.desktopBridgeClient };
+    }
+    if (options?.desktopAdapter !== undefined) {
+      return { kind: "ready", adapter: options.desktopAdapter };
+    }
+    const explicitBridge =
+      options?.desktopBridgeUrl !== undefined && options?.desktopBridgeToken !== undefined
+        ? { url: options.desktopBridgeUrl.trim(), token: options.desktopBridgeToken.trim() }
+        : undefined;
+    const bridgeConfig =
+      explicitBridge !== undefined &&
+      explicitBridge.url.length > 0 &&
+      explicitBridge.token.length > 0
+        ? explicitBridge
+        : options?.loadDesktopAdapter === undefined
+          ? resolveDesktopCuaBridgeConfigFromEnv(hostEnv)
+          : undefined;
+    if (bridgeConfig !== undefined) {
+      try {
+        return {
+          kind: "ready",
+          adapter: createDesktopCuaBridgeClient({
+            url: bridgeConfig.url,
+            token: bridgeConfig.token,
+            ...(options?.hostId !== undefined ? { hostId: options.hostId } : {}),
+            egressGate: desktopEgressGate,
+          }),
+        };
+      } catch (error: unknown) {
+        return {
+          kind: "error",
+          detail: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+    return { kind: "unloaded" };
+  };
+
+  let desktopLoadState: DesktopLoadState = resolveInitialDesktopState();
 
   const loadDesktopAdapterAsync = async (): Promise<DesktopLoadedState> => {
     if (desktopLoadState.kind !== "unloaded") {
@@ -708,6 +756,9 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
         hostId: defaultHostId,
         detail: loaded.detail,
       };
+    }
+    if (loaded.adapter.preflightStatus !== undefined) {
+      return loaded.adapter.preflightStatus(signal);
     }
     try {
       const permissions = await loaded.adapter.checkPermissions(signal);
@@ -1794,7 +1845,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
     const gate = getGateForTarget("desktop", targetKey);
 
     const getAdapterOrRefusal = async (): Promise<
-      | { readonly ok: true; readonly adapter: NativeDesktopAdapter }
+      | { readonly ok: true; readonly adapter: DesktopCuaAdapterLike }
       | { readonly ok: false; readonly outcome: CuaActionOutcome }
     > => {
       const loaded = await loadDesktopAdapterAsync();
@@ -2284,7 +2335,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
         if (input.action === "takeover") {
           const takeover = arbiter.takeHumanControl(descriptor);
           if (desktopLoadState.kind === "ready") {
-            desktopLoadState.adapter.beginHumanTakeover({ sensitive: input.sensitive });
+            await desktopLoadState.adapter.beginHumanTakeover({ sensitive: input.sensitive });
           } else if (input.sensitive === true) {
             desktopEgressGate.enterSensitive("human_takeover");
           }
@@ -2308,7 +2359,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
           const released = await arbiter.releaseTarget(descriptor, disposition);
           if (wasHuman && disposition !== "handoff") {
             if (desktopLoadState.kind === "ready") {
-              desktopLoadState.adapter.endHumanTakeover();
+              await desktopLoadState.adapter.endHumanTakeover();
             } else {
               desktopEgressGate.exitSensitive("human_takeover");
             }
@@ -2353,10 +2404,21 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
         }
 
         if (input.action === "health") {
-          const report = await adapter.healthReport(effectiveSignal);
-          return makeResult(deliveredOutcome({ data: report, nativeStatus: "ok" }), {
-            desktopStatus: "ready",
-          });
+          try {
+            const report = await adapter.healthReport(effectiveSignal);
+            return makeResult(deliveredOutcome({ data: report, nativeStatus: "ok" }), {
+              desktopStatus: "ready",
+            });
+          } catch (error: unknown) {
+            return makeResult(
+              refusedOutcome(
+                "disconnected",
+                error instanceof Error ? error.message : String(error),
+                { nativeStatus: "error" },
+              ),
+              { desktopStatus: "error" },
+            );
+          }
         }
 
         if (input.action === "list_apps") {
@@ -2535,21 +2597,22 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
 
   const takeHumanControl: CuaServiceShape["takeHumanControl"] = Effect.fn(
     "CuaService.takeHumanControl",
-  )((target, opts) =>
-    Effect.sync(() => {
-      const takeover = arbiter.takeHumanControl(target);
-      const gate = getGateForTarget(target.surface, takeover.targetKey);
-      if (target.surface === "desktop" && desktopLoadState.kind === "ready") {
-        desktopLoadState.adapter.beginHumanTakeover({ sensitive: opts?.sensitive });
-      } else if (opts?.sensitive === true) {
-        gate.enterSensitive("human_takeover");
-      }
-      return {
-        ...takeover,
-        sensitiveLocked: gate.isSensitive(),
-      };
-    }),
-  );
+  )(function* (target, opts) {
+    const takeover = arbiter.takeHumanControl(target);
+    const gate = getGateForTarget(target.surface, takeover.targetKey);
+    if (target.surface === "desktop" && desktopLoadState.kind === "ready") {
+      const adapter = desktopLoadState.adapter;
+      yield* Effect.promise(() =>
+        Promise.resolve(adapter.beginHumanTakeover({ sensitive: opts?.sensitive })),
+      );
+    } else if (opts?.sensitive === true) {
+      gate.enterSensitive("human_takeover");
+    }
+    return {
+      ...takeover,
+      sensitiveLocked: gate.isSensitive(),
+    };
+  });
 
   const releaseTarget: CuaServiceShape["releaseTarget"] = Effect.fn("CuaService.releaseTarget")(
     function* (target, disposition) {
@@ -2558,7 +2621,8 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
       const released = yield* Effect.promise(() => arbiter.releaseTarget(target, disposition));
       if (wasHuman && disposition !== "handoff") {
         if (target.surface === "desktop" && desktopLoadState.kind === "ready") {
-          desktopLoadState.adapter.endHumanTakeover();
+          const adapter = desktopLoadState.adapter;
+          yield* Effect.promise(() => Promise.resolve(adapter.endHumanTakeover()));
         } else {
           getGateForTarget(target.surface, targetKey).exitSensitive("human_takeover");
         }
@@ -2597,36 +2661,44 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
   );
 
   const enterSensitive: CuaServiceShape["enterSensitive"] = Effect.fn("CuaService.enterSensitive")(
-    (reason, targetKey) =>
-      Effect.sync(() => {
-        if (targetKey !== undefined) {
-          let gate = targetEgressGates.get(targetKey);
-          if (gate === undefined) {
-            gate = new CuaEgressGate();
-            targetEgressGates.set(targetKey, gate);
-          }
-          gate.enterSensitive(reason);
-          return;
+    function* (reason, targetKey) {
+      if (targetKey !== undefined) {
+        let gate = targetEgressGates.get(targetKey);
+        if (gate === undefined) {
+          gate = new CuaEgressGate();
+          targetEgressGates.set(targetKey, gate);
         }
-        if (desktopLoadState.kind === "ready") {
-          desktopLoadState.adapter.egressGate.enterSensitive(reason);
+        gate.enterSensitive(reason);
+        return;
+      }
+      desktopEgressGate.enterSensitive(reason);
+      if (desktopLoadState.kind === "ready") {
+        const adapter = desktopLoadState.adapter;
+        adapter.egressGate.enterSensitive(reason);
+        if (adapter.setSensitiveLock !== undefined) {
+          const setLock = adapter.setSensitiveLock;
+          yield* Effect.promise(() => setLock(reason));
         }
-        desktopEgressGate.enterSensitive(reason);
-      }),
+      }
+    },
   );
 
   const exitSensitive: CuaServiceShape["exitSensitive"] = Effect.fn("CuaService.exitSensitive")(
-    (reason, targetKey) =>
-      Effect.sync(() => {
-        if (targetKey !== undefined) {
-          targetEgressGates.get(targetKey)?.exitSensitive(reason);
-          return;
+    function* (reason, targetKey) {
+      if (targetKey !== undefined) {
+        targetEgressGates.get(targetKey)?.exitSensitive(reason);
+        return;
+      }
+      desktopEgressGate.exitSensitive(reason);
+      if (desktopLoadState.kind === "ready") {
+        const adapter = desktopLoadState.adapter;
+        adapter.egressGate.exitSensitive(reason);
+        if (adapter.clearSensitiveLock !== undefined) {
+          const clearLock = adapter.clearSensitiveLock;
+          yield* Effect.promise(() => clearLock(reason));
         }
-        if (desktopLoadState.kind === "ready") {
-          desktopLoadState.adapter.egressGate.exitSensitive(reason);
-        }
-        desktopEgressGate.exitSensitive(reason);
-      }),
+      }
+    },
   );
 
   return CuaService.of({

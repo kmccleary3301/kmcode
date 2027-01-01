@@ -1,3 +1,8 @@
+// oxlint-disable effecttsgo/node-builtin-import -- End-to-end Desktop CUA bridge test spins up a real loopback node:http RPC server with node:crypto timingSafeEqual.
+
+import * as NodeCrypto from "node:crypto";
+import * as NodeHttp from "node:http";
+
 import { describe, expect, it } from "@effect/vitest";
 import {
   FilteredChromeRelay,
@@ -9,6 +14,7 @@ import {
   refusedOutcome,
   type CuaDriverLike,
   type CuaDriverWindowElement,
+  type CuaTargetRef,
 } from "@kmcode/cua-core";
 import {
   DeviceId,
@@ -19,6 +25,7 @@ import {
   SecretRequestError,
   ThreadId,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 
@@ -756,5 +763,412 @@ describe("CuaService", () => {
       expect(batch.committedSteps).toBe(2);
       expect(sentCommands).toContain("chrome.debugger.sendCommand");
     }),
+  );
+
+  it.effect(
+    "routes desktop status, desktopAction, runBatch, and takeHumanControl across live HTTP Bearer bridge when env vars are set",
+    () =>
+      Effect.gen(function* () {
+        const clickStarted = Promise.withResolvers<void>();
+        const releaseClick = Promise.withResolvers<void>();
+        let gateNextClick = false;
+        const fakeDesktop = makeFakeDesktopDriver({
+          onClickGate: async () => {
+            if (!gateNextClick) return;
+            gateNextClick = false;
+            clickStarted.resolve();
+            await releaseClick.promise;
+          },
+        });
+        const hostAdapter = new NativeDesktopAdapter({
+          driver: fakeDesktop.driver,
+          hostId: "desktop-local",
+        });
+
+        const token = NodeCrypto.randomBytes(32).toString("hex");
+        const rpcMethods: Array<string> = [];
+        let pausedForHumanTakeover = false;
+        let authHeaderObserved = false;
+
+        const verifyBearer = (header: string | undefined): boolean => {
+          if (typeof header !== "string" || !header.startsWith("Bearer ")) return false;
+          const provided = Buffer.from(header.slice("Bearer ".length), "utf8");
+          const expected = Buffer.from(token, "utf8");
+          if (provided.byteLength !== expected.byteLength) return false;
+          return NodeCrypto.timingSafeEqual(provided, expected);
+        };
+
+        const bridgeServer = yield* Effect.acquireRelease(
+          Effect.promise(
+            () =>
+              new Promise<{ readonly url: string; readonly close: () => Promise<void> }>(
+                (resolve, reject) => {
+                  const server = NodeHttp.createServer((req, res) => {
+                    const sendJson = (status: number, body: unknown) => {
+                      const text = JSON.stringify(body, (_key, val: unknown) =>
+                        typeof val === "bigint" ? val.toString() : val,
+                      );
+                      res.writeHead(status, { "Content-Type": "application/json" });
+                      res.end(text);
+                    };
+
+                    if (req.headers.origin !== undefined) {
+                      sendJson(403, { ok: false, error: "Origin rejected" });
+                      return;
+                    }
+                    if (!verifyBearer(req.headers.authorization)) {
+                      sendJson(401, { ok: false, error: "Unauthorized" });
+                      return;
+                    }
+                    authHeaderObserved = true;
+
+                    const chunks: Array<Buffer> = [];
+                    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+                    req.on("end", () => {
+                      void (async () => {
+                        const payload = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+                          readonly method: string;
+                          readonly params: Record<string, unknown>;
+                        };
+                        rpcMethods.push(payload.method);
+                        const params = payload.params ?? {};
+
+                        switch (payload.method) {
+                          case "preflight": {
+                            const preflight = await hostAdapter.checkPermissions();
+                            sendJson(200, {
+                              ok: true,
+                              result: {
+                                platform: "darwin",
+                                status: "ready",
+                                available: true,
+                                workerAlive: true,
+                                pausedForHumanTakeover,
+                                controlGeneration: hostAdapter.getControlGeneration(),
+                                permissions: {
+                                  accessibility: preflight.accessibility,
+                                  screenRecording: preflight.screenRecording,
+                                  x11: preflight.x11,
+                                  wayland: preflight.wayland,
+                                  atspi: preflight.atspi,
+                                },
+                                responsibleIdentity: {
+                                  bundleId: preflight.responsibleBundleId,
+                                  pid: preflight.responsiblePid,
+                                },
+                                missingPermissions: [],
+                                rawText: preflight.rawText,
+                              },
+                            });
+                            return;
+                          }
+                          case "health": {
+                            const report = await hostAdapter.healthReport();
+                            sendJson(200, {
+                              ok: true,
+                              result: {
+                                status: "ready",
+                                text: report.text,
+                                structured: report.structured,
+                                controlGeneration: hostAdapter.getControlGeneration(),
+                                observationRevision: hostAdapter.getObservationRevision(),
+                                egressState: hostAdapter.egressGate.getState(),
+                              },
+                            });
+                            return;
+                          }
+                          case "listApps":
+                            sendJson(200, { ok: true, result: await hostAdapter.listApps() });
+                            return;
+                          case "listWindows":
+                            sendJson(200, {
+                              ok: true,
+                              result: await hostAdapter.listWindows({
+                                pid: typeof params.pid === "number" ? params.pid : undefined,
+                              }),
+                            });
+                            return;
+                          case "observeWindow":
+                            sendJson(200, {
+                              ok: true,
+                              result: await hostAdapter.observeWindow(
+                                Number(params.pid),
+                                BigInt(String(params.windowId)),
+                                {
+                                  includeAccessibilityTree:
+                                    typeof params.includeAccessibilityTree === "boolean"
+                                      ? params.includeAccessibilityTree
+                                      : true,
+                                  includeScreenshot: params.includeScreenshot === true,
+                                },
+                              ),
+                            });
+                            return;
+                          case "click": {
+                            const ref = params.targetRef as CuaTargetRef;
+                            if (pausedForHumanTakeover) {
+                              sendJson(200, {
+                                ok: true,
+                                result: refusedOutcome(
+                                  "stale_control_generation",
+                                  "Paused for human takeover",
+                                ),
+                              });
+                              return;
+                            }
+                            const ctx = {
+                              expectedControlGeneration: ref.controlGeneration,
+                              expectedObservationRevision: ref.observationRevision,
+                            };
+                            const result =
+                              params.point !== undefined
+                                ? await hostAdapter.clickCoordinates(
+                                    ref,
+                                    params.point as { x: number; y: number },
+                                    ctx,
+                                  )
+                                : await hostAdapter.clickElement(ref, ctx);
+                            sendJson(200, { ok: true, result });
+                            return;
+                          }
+                          case "typeText": {
+                            const ref = params.targetRef as CuaTargetRef;
+                            const result = await hostAdapter.typeText(ref, String(params.text), {
+                              expectedControlGeneration: ref.controlGeneration,
+                              expectedObservationRevision: ref.observationRevision,
+                            });
+                            sendJson(200, { ok: true, result });
+                            return;
+                          }
+                          case "pressKey": {
+                            const ref = params.targetRef as CuaTargetRef;
+                            const result = await hostAdapter.pressKey(
+                              ref,
+                              String(params.key),
+                              {
+                                expectedControlGeneration: ref.controlGeneration,
+                                expectedObservationRevision: ref.observationRevision,
+                              },
+                              params.modifiers as ReadonlyArray<string> | undefined,
+                            );
+                            sendJson(200, { ok: true, result });
+                            return;
+                          }
+                          case "invokeMenu": {
+                            const ref = params.targetRef as CuaTargetRef;
+                            const result = await hostAdapter.invokeMenu(
+                              ref,
+                              params.path as ReadonlyArray<string>,
+                              {
+                                expectedControlGeneration: ref.controlGeneration,
+                                expectedObservationRevision: ref.observationRevision,
+                              },
+                            );
+                            sendJson(200, { ok: true, result });
+                            return;
+                          }
+                          case "setSensitiveLock":
+                            hostAdapter.egressGate.enterSensitive(
+                              typeof params.reason === "string" ? params.reason : undefined,
+                            );
+                            sendJson(200, {
+                              ok: true,
+                              result: {
+                                locked: hostAdapter.egressGate.isSensitive(),
+                                controlGeneration: hostAdapter.getControlGeneration(),
+                                egressState: hostAdapter.egressGate.getState(),
+                              },
+                            });
+                            return;
+                          case "clearSensitiveLock":
+                            hostAdapter.egressGate.exitSensitive(
+                              typeof params.reason === "string" ? params.reason : undefined,
+                            );
+                            sendJson(200, {
+                              ok: true,
+                              result: {
+                                locked: hostAdapter.egressGate.isSensitive(),
+                                controlGeneration: hostAdapter.getControlGeneration(),
+                                egressState: hostAdapter.egressGate.getState(),
+                              },
+                            });
+                            return;
+                          case "interruptForHumanTakeover": {
+                            pausedForHumanTakeover = true;
+                            const gen = hostAdapter.beginHumanTakeover({
+                              sensitive: params.sensitive === true,
+                            });
+                            sendJson(200, {
+                              ok: true,
+                              result: {
+                                controlGeneration: gen,
+                                paused: true,
+                                cancelledRequests: 0,
+                                reason:
+                                  typeof params.reason === "string"
+                                    ? params.reason
+                                    : "human_takeover",
+                              },
+                            });
+                            return;
+                          }
+                          case "resumeAfterHumanTakeover": {
+                            pausedForHumanTakeover = false;
+                            const gen = hostAdapter.endHumanTakeover();
+                            sendJson(200, {
+                              ok: true,
+                              result: { controlGeneration: gen, paused: false },
+                            });
+                            return;
+                          }
+                          default:
+                            sendJson(400, { ok: false, error: `Unknown method ${payload.method}` });
+                        }
+                      })();
+                    });
+                  });
+
+                  server.once("error", reject);
+                  server.listen(0, "127.0.0.1", () => {
+                    const addr = server.address();
+                    if (addr === null || typeof addr === "string") {
+                      reject(new Error("Expected TCP address"));
+                      return;
+                    }
+                    resolve({
+                      url: `http://127.0.0.1:${addr.port}`,
+                      close: () =>
+                        new Promise<void>((done) => {
+                          server.close(() => done());
+                          server.closeAllConnections?.();
+                        }),
+                    });
+                  });
+                },
+              ),
+          ),
+          (srv) => Effect.promise(() => srv.close()),
+        );
+
+        const cua = yield* CuaService.makeCuaService().pipe(
+          Effect.provideService(HostProcess.Environment, {
+            T3_DESKTOP_CUA_BRIDGE_URL: bridgeServer.url,
+            T3_DESKTOP_CUA_BRIDGE_TOKEN: token,
+          }),
+        );
+
+        // 1. status() routes preflight over the HTTP Bearer bridge
+        const status = yield* cua.status();
+        expect(authHeaderObserved).toBe(true);
+        expect(status.surfaces.desktop.status).toBe("ready");
+        expect(status.surfaces.desktop.available).toBe(true);
+        expect(status.surfaces.desktop.permissions?.responsibleBundleId).toBe("com.kmcode.desktop");
+
+        // 2. desktopAction() routes list_windows, observe, click, press across bridge
+        const windows = yield* cua.desktopAction({
+          action: "list_windows",
+          sessionId: "sess-bridge",
+        });
+        expect(windows.outcome.status).toBe("delivered");
+
+        const observed = yield* cua.desktopAction({
+          action: "observe",
+          sessionId: "sess-bridge",
+          pid: 101,
+          windowId: "77",
+        });
+        expect(observed.outcome.status).toBe("delivered");
+        expect(observed.axDiff?.mode).toBe("full");
+
+        const clicked = yield* cua.desktopAction({
+          action: "click",
+          sessionId: "sess-bridge",
+          pid: 101,
+          windowId: "77",
+          ref: "btn-submit",
+        });
+        expect(clicked.outcome.status).toBe("delivered");
+
+        // 3. runBatch({ surface: "desktop" }) routes observe -> click -> type -> invokeMenu across bridge
+        const batch = yield* cua.runBatch({
+          surface: "desktop",
+          sessionId: "sess-bridge",
+          pid: 101,
+          windowId: "77",
+          steps: [
+            { kind: "observe" },
+            { kind: "click", ref: "btn-submit" },
+            { kind: "type", text: "Hello over bridge" },
+            { kind: "invokeMenu", path: ["File", "Save"] },
+          ],
+          finalObserve: true,
+        });
+        expect(batch.outcome.status).toBe("delivered");
+        expect(batch.committedSteps).toBe(4);
+        expect(fakeDesktop.clicks).toHaveLength(2);
+        expect(fakeDesktop.typed).toHaveLength(1);
+        expect(fakeDesktop.menus).toHaveLength(1);
+
+        // 4. takeHumanControl() interrupts an in-flight desktop batch across the bridge and resumes cleanly
+        gateNextClick = true;
+        const inFlightFiber = yield* Effect.forkChild(
+          cua.runBatch({
+            surface: "desktop",
+            sessionId: "sess-bridge",
+            pid: 101,
+            windowId: "77",
+            steps: [{ kind: "click", ref: "btn-submit" }],
+          }),
+        );
+        yield* Effect.promise(() => clickStarted.promise);
+
+        const takeover = yield* cua.takeHumanControl(
+          {
+            surface: "desktop",
+            hostId: "local",
+            targetId: "window:101:77",
+            osSessionId: "default",
+          },
+          { sensitive: true },
+        );
+        releaseClick.resolve();
+
+        const interrupted = yield* Fiber.join(inFlightFiber);
+        expect(interrupted.outcome.status).toBe("unknown");
+        expect(interrupted.prohibitAutoRetry).toBe(true);
+        expect(takeover.sensitiveLocked).toBe(true);
+        expect(rpcMethods).toContain("interruptForHumanTakeover");
+
+        const released = yield* cua.releaseTarget(
+          {
+            surface: "desktop",
+            hostId: "local",
+            targetId: "window:101:77",
+            osSessionId: "default",
+          },
+          "retain",
+        );
+        expect(released.effectiveDisposition).toBe("retain");
+        expect(rpcMethods).toContain("resumeAfterHumanTakeover");
+
+        const resumedObserve = yield* cua.desktopAction({
+          action: "observe",
+          sessionId: "sess-bridge",
+          pid: 101,
+          windowId: "77",
+        });
+        expect(resumedObserve.outcome.status).toBe("delivered");
+
+        // 5. Invalid Bearer token reports error status cleanly without crashing
+        const badTokenCua = yield* CuaService.makeCuaService().pipe(
+          Effect.provideService(HostProcess.Environment, {
+            T3_DESKTOP_CUA_BRIDGE_URL: bridgeServer.url,
+            T3_DESKTOP_CUA_BRIDGE_TOKEN: "wrong-token",
+          }),
+        );
+        const badStatus = yield* badTokenCua.status();
+        expect(badStatus.surfaces.desktop.status).toBe("error");
+        expect(badStatus.surfaces.desktop.available).toBe(false);
+      }).pipe(Effect.scoped),
   );
 });

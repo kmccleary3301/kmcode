@@ -37,6 +37,7 @@ import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
+import * as DesktopCuaBridge from "../cua/DesktopCuaBridgeServer.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 
 const decodeDesktopBackendBootstrap = Schema.decodeEffect(
@@ -165,6 +166,7 @@ interface MakeInstanceInput {
   readonly desktopTelemetryPublisher?: Partial<
     DesktopTelemetryPublisher.DesktopTelemetryPublisher["Service"]
   >;
+  readonly desktopCuaBridge?: DesktopCuaBridge.DesktopCuaBridgeServiceShape;
   readonly pruneRuntimes?: (distro: string | null, runtimeId: string) => Effect.Effect<void>;
 }
 
@@ -203,6 +205,9 @@ function makeTestInstance(input: MakeInstanceInput) {
     DesktopWslEnvironment.layerTest(
       input.pruneRuntimes === undefined ? {} : { pruneRuntimes: input.pruneRuntimes },
     ),
+    ...(input.desktopCuaBridge === undefined
+      ? []
+      : [Layer.succeed(DesktopCuaBridge.DesktopCuaBridge, input.desktopCuaBridge)]),
   );
 
   const instance = DesktopBackendManager.makeBackendInstance({
@@ -1033,5 +1038,69 @@ describe("DesktopBackendManager", () => {
       yield* Fiber.join(quitFiber);
       assert.isTrue(yield* Deferred.isDone(teardownFinished));
     }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("injects Desktop CUA bridge env vars for local backends and omits them for WSL", () =>
+    Effect.gen(function* () {
+      const spawnedEnvs: Array<Readonly<Record<string, unknown>> | undefined> = [];
+      const exited = yield* Queue.unbounded<void>();
+      const fakeBridge: DesktopCuaBridge.DesktopCuaBridgeServiceShape = {
+        url: "http://127.0.0.1:41234",
+        token: "test-cua-bridge-token",
+        host: {} as DesktopCuaBridge.DesktopCuaBridgeServiceShape["host"],
+      };
+
+      const makeSpawnerLayer = () =>
+        Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) =>
+            Effect.sync(() => {
+              if (command._tag === "StandardCommand") {
+                spawnedEnvs.push(command.options.env);
+              }
+              return makeProcess({
+                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              });
+            }),
+          ),
+        );
+
+      const localInstance = yield* makeTestInstance({
+        config: baseConfig,
+        desktopCuaBridge: fakeBridge,
+        spawnerLayer: makeSpawnerLayer(),
+        backendOutputLog: {
+          persistFailure: () => Queue.offer(exited, void 0).pipe(Effect.asVoid),
+        },
+      });
+      yield* localInstance.start;
+      yield* Queue.take(exited);
+      yield* localInstance.stop();
+
+      assert.equal(spawnedEnvs[0]?.[DesktopCuaBridge.DESKTOP_CUA_BRIDGE_URL_ENV], fakeBridge.url);
+      assert.equal(
+        spawnedEnvs[0]?.[DesktopCuaBridge.DESKTOP_CUA_BRIDGE_TOKEN_ENV],
+        fakeBridge.token,
+      );
+
+      const wslInstance = yield* makeTestInstance({
+        config: {
+          ...pollingConfig,
+          runningDistro: "Ubuntu",
+          wslRuntimeId: "runtime-1",
+        },
+        desktopCuaBridge: fakeBridge,
+        spawnerLayer: makeSpawnerLayer(),
+        backendOutputLog: {
+          persistFailure: () => Queue.offer(exited, void 0).pipe(Effect.asVoid),
+        },
+      });
+      yield* wslInstance.start;
+      yield* Queue.take(exited);
+      yield* wslInstance.stop();
+
+      assert.isUndefined(spawnedEnvs[1]?.[DesktopCuaBridge.DESKTOP_CUA_BRIDGE_URL_ENV]);
+      assert.isUndefined(spawnedEnvs[1]?.[DesktopCuaBridge.DESKTOP_CUA_BRIDGE_TOKEN_ENV]);
+    }),
   );
 });

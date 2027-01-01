@@ -34,6 +34,7 @@ import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
+import * as DesktopCuaBridge from "../cua/DesktopCuaBridgeServer.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
@@ -157,7 +158,11 @@ export const layer = Layer.effect(
     const recovery = yield* makeRecovery;
     // Parent instance scopes to the pool so shutdown runs stop finalizers before the OS kills backends.
     const layerScope = yield* Scope.Scope;
-    const factoryContext = yield* Effect.context<BackendInstanceFactoryRequirements>();
+    const baseFactoryContext = yield* Effect.context<BackendInstanceFactoryRequirements>();
+    const desktopCuaBridge = yield* Effect.serviceOption(DesktopCuaBridge.DesktopCuaBridge);
+    const factoryContext = Option.isSome(desktopCuaBridge)
+      ? Context.add(baseFactoryContext, DesktopCuaBridge.DesktopCuaBridge, desktopCuaBridge.value)
+      : baseFactoryContext;
     const homeOwnerContext = yield* Effect.context<
       FileSystem.FileSystem | Path.Path | DesktopEnvironment.DesktopEnvironment
     >();

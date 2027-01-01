@@ -41,6 +41,7 @@ import { m } from "../i18n/messages.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
+import * as DesktopCuaBridge from "../cua/DesktopCuaBridgeServer.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 
 const INITIAL_RESTART_DELAY = Duration.millis(500);
@@ -797,6 +798,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const backendOutputLog = yield* backendOutputLogFactory.forInstance(spec.id);
   const desktopTelemetryPublisher = yield* DesktopTelemetryPublisher.DesktopTelemetryPublisher;
   const desktopBrowserHost = yield* DesktopBrowserHost.DesktopBrowserHost;
+  const desktopCuaBridge = yield* Effect.serviceOption(DesktopCuaBridge.DesktopCuaBridge);
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const httpClient = yield* HttpClient.HttpClient;
@@ -1081,8 +1083,18 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
             );
           });
 
+          const backendEnv =
+            Option.isSome(desktopCuaBridge) && config.value.runningDistro === undefined
+              ? {
+                  ...config.value.env,
+                  [DesktopCuaBridge.DESKTOP_CUA_BRIDGE_URL_ENV]: desktopCuaBridge.value.url,
+                  [DesktopCuaBridge.DESKTOP_CUA_BRIDGE_TOKEN_ENV]: desktopCuaBridge.value.token,
+                }
+              : config.value.env;
+
           const program = runBackendProcess({
             ...config.value,
+            env: backendEnv,
             ...(spec.trackProcess === undefined ? {} : { trackProcess: spec.trackProcess }),
             desktopTelemetryStream: desktopTelemetryPublisher.encoded,
             desktopBrowserStream: desktopBrowserHost.events,

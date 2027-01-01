@@ -1,0 +1,974 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Loopback HTTP client for the Desktop CUA bridge runs inside async CuaService desktop adapter calls.
+
+import * as NodeHttp from "node:http";
+
+import * as Schema from "effect/Schema";
+import {
+  CuaEgressGate,
+  FORBIDDEN_DESKTOP_ROUTES,
+  dispatchWithAbortGuard,
+  isBlockedApprovalUrl,
+  refusedOutcome,
+  type CuaActionOutcome,
+  type CuaCoordinateSpace,
+  type CuaCoordinateUnit,
+  type CuaDispatchContext,
+  type CuaPoint,
+  type CuaRawEvidence,
+  type CuaRefusedOutcome,
+  type CuaTargetRef,
+  type DesktopObservation,
+  type DesktopObservedElement,
+  type DesktopPermissionPreflight,
+  type DesktopWindowObservation,
+  type EgressStateSnapshot,
+  type ElementFingerprint,
+} from "@kmcode/cua-core";
+import type {
+  CuaDriverActionResult,
+  CuaDriverAppInfo,
+  CuaDriverToolResult,
+  CuaDriverWindowBounds,
+  CuaDriverWindowInfo,
+} from "@kmcode/cua-core";
+
+export const DESKTOP_CUA_BRIDGE_URL_ENV = "T3_DESKTOP_CUA_BRIDGE_URL";
+export const DESKTOP_CUA_BRIDGE_TOKEN_ENV = "T3_DESKTOP_CUA_BRIDGE_TOKEN";
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
+const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+const FORBIDDEN_ROUTE_SET: ReadonlySet<string> = new Set(FORBIDDEN_DESKTOP_ROUTES);
+
+export type DesktopCuaBridgeAvailabilityStatus =
+  | "ready"
+  | "not_installed"
+  | "permission_required"
+  | "unavailable";
+
+export interface DesktopCuaBridgePreflightResult {
+  readonly platform: NodeJS.Platform;
+  readonly status: DesktopCuaBridgeAvailabilityStatus;
+  readonly available: boolean;
+  readonly workerAlive: boolean;
+  readonly pausedForHumanTakeover: boolean;
+  readonly controlGeneration: number;
+  readonly permissions: {
+    readonly accessibility: boolean | null;
+    readonly screenRecording: boolean | null;
+    readonly secureEventInputEnabled?: boolean | undefined;
+    readonly x11: boolean | null;
+    readonly wayland: boolean | null;
+    readonly atspi: boolean | null;
+  };
+  readonly responsibleIdentity?:
+    | {
+        readonly bundleId?: string | undefined;
+        readonly executable?: string | undefined;
+        readonly pid?: number | undefined;
+      }
+    | undefined;
+  readonly missingPermissions: ReadonlyArray<string>;
+  readonly driverSpecifier?: string | undefined;
+  readonly message?: string | undefined;
+  readonly rawText?: string | undefined;
+}
+
+export interface DesktopCuaBridgeHealthResult {
+  readonly status: DesktopCuaBridgeAvailabilityStatus;
+  readonly text: string;
+  readonly structured?: Readonly<Record<string, unknown>> | undefined;
+  readonly message?: string | undefined;
+  readonly controlGeneration: number;
+  readonly observationRevision: number;
+  readonly egressState: EgressStateSnapshot;
+}
+
+export interface DesktopCuaBridgeSensitiveLockResult {
+  readonly locked: boolean;
+  readonly controlGeneration: number;
+  readonly egressState: EgressStateSnapshot;
+}
+
+export interface DesktopCuaBridgeTakeoverReceipt {
+  readonly controlGeneration: number;
+  readonly paused: true;
+  readonly cancelledRequests: number;
+  readonly reason: string;
+}
+
+export interface DesktopCuaBridgeResumeReceipt {
+  readonly controlGeneration: number;
+  readonly paused: false;
+}
+
+interface WireDesktopWindowInfo {
+  readonly windowId: string | number | bigint;
+  readonly pid?: number | undefined;
+  readonly appName: string;
+  readonly title: string;
+  readonly bounds: CuaDriverWindowBounds;
+  readonly isOnScreen: boolean;
+  readonly zIndex?: string | number | bigint | undefined;
+  readonly layer?: number | undefined;
+  readonly minimized?: boolean | undefined;
+  readonly currentSpaceId?: string | number | bigint | undefined;
+  readonly onCurrentSpace?: boolean | undefined;
+  readonly spaceIds?: ReadonlyArray<string | number | bigint> | undefined;
+  readonly kind?: string | undefined;
+  readonly bundleId?: string | undefined;
+  readonly url?: string | undefined;
+  readonly elevated?: boolean | undefined;
+}
+
+interface WireDesktopObservedElement {
+  readonly opaqueRef: string;
+  readonly elementIndex: string | number | bigint;
+  readonly rootId: string;
+  readonly fingerprint: ElementFingerprint;
+  readonly isPassword: boolean;
+  readonly url?: string | undefined;
+  readonly frame?: CuaDriverWindowBounds | undefined;
+}
+
+interface WireDesktopWindowObservation {
+  readonly targetRef: CuaTargetRef;
+  readonly pid: number;
+  readonly windowId: string | number | bigint;
+  readonly rootId: string;
+  readonly appName?: string | undefined;
+  readonly windowTitle?: string | undefined;
+  readonly elements: ReadonlyArray<WireDesktopObservedElement>;
+  readonly coordinateSpace?: CuaCoordinateSpace | undefined;
+  readonly evidence: CuaRawEvidence;
+}
+
+export interface DesktopCuaPreflightSurfaceStatus {
+  readonly status: "ready" | "not_installed" | "permission_required" | "error";
+  readonly available: boolean;
+  readonly hostId: string;
+  readonly permissions?: DesktopPermissionPreflight | undefined;
+  readonly detail?: string | undefined;
+}
+
+export interface DesktopCuaAdapterLike {
+  readonly hostId: string;
+  readonly egressGate: CuaEgressGate;
+  getControlGeneration(): number;
+  getObservationRevision(): number;
+  checkPermissions(signal?: AbortSignal): Promise<DesktopPermissionPreflight>;
+  preflightStatus?(signal?: AbortSignal): Promise<DesktopCuaPreflightSurfaceStatus>;
+  healthReport(signal?: AbortSignal): Promise<{
+    readonly text: string;
+    readonly structured?: Readonly<Record<string, unknown>> | undefined;
+  }>;
+  guardRoute(route: string, targetUrl?: string): CuaRefusedOutcome | undefined;
+  listApps(signal?: AbortSignal): Promise<CuaActionOutcome<ReadonlyArray<CuaDriverAppInfo>>>;
+  listWindows(options?: {
+    readonly pid?: number | undefined;
+    readonly signal?: AbortSignal | undefined;
+  }): Promise<CuaActionOutcome<ReadonlyArray<CuaDriverWindowInfo>>>;
+  observeDesktop(options?: {
+    readonly maxImageDimension?: number | undefined;
+    readonly signal?: AbortSignal | undefined;
+  }): Promise<CuaActionOutcome<DesktopObservation>>;
+  observeWindow(
+    pid: number,
+    windowId: bigint,
+    options?: {
+      readonly includeAccessibilityTree?: boolean | undefined;
+      readonly includeScreenshot?: boolean | undefined;
+      readonly signal?: AbortSignal | undefined;
+    },
+  ): Promise<CuaActionOutcome<DesktopWindowObservation>>;
+  clickElement(
+    ref: CuaTargetRef,
+    ctx: CuaDispatchContext,
+    options?: {
+      readonly deliveryMode?: "background" | "foreground" | undefined;
+      readonly verifyLiveState?: boolean | undefined;
+    },
+  ): Promise<CuaActionOutcome<CuaDriverActionResult>>;
+  clickCoordinates(
+    ref: CuaTargetRef,
+    point: CuaPoint,
+    ctx: CuaDispatchContext,
+    options?: {
+      readonly unit?: CuaCoordinateUnit | undefined;
+      readonly deliveryMode?: "background" | "foreground" | undefined;
+    },
+  ): Promise<CuaActionOutcome<CuaDriverActionResult>>;
+  typeText(
+    ref: CuaTargetRef,
+    text: string,
+    ctx: CuaDispatchContext,
+    options?: { readonly isSecret?: boolean | undefined },
+  ): Promise<CuaActionOutcome<CuaDriverToolResult>>;
+  pressKey(
+    ref: CuaTargetRef,
+    key: string,
+    ctx: CuaDispatchContext,
+    modifiers?: ReadonlyArray<string>,
+  ): Promise<CuaActionOutcome<CuaDriverToolResult>>;
+  invokeMenu(
+    ref: CuaTargetRef,
+    path: ReadonlyArray<string>,
+    ctx: CuaDispatchContext,
+    options?: { readonly deliveryMode?: "background" | "foreground" | undefined },
+  ): Promise<CuaActionOutcome<CuaDriverToolResult>>;
+  beginHumanTakeover(options?: {
+    readonly sensitive?: boolean | undefined;
+    readonly reason?: string | undefined;
+  }): number | Promise<number>;
+  endHumanTakeover(): number | Promise<number>;
+  setSensitiveLock?(reason?: string): Promise<void>;
+  clearSensitiveLock?(reason?: string): Promise<void>;
+}
+
+export interface DesktopCuaBridgeClient extends DesktopCuaAdapterLike {
+  readonly url: string;
+  readonly preflight: (signal?: AbortSignal) => Promise<DesktopCuaBridgePreflightResult>;
+  readonly health: (signal?: AbortSignal) => Promise<DesktopCuaBridgeHealthResult>;
+  readonly interruptForHumanTakeover: (options?: {
+    readonly reason?: string | undefined;
+    readonly sensitive?: boolean | undefined;
+  }) => Promise<DesktopCuaBridgeTakeoverReceipt>;
+  readonly resumeAfterHumanTakeover: () => Promise<DesktopCuaBridgeResumeReceipt>;
+}
+
+export interface DesktopCuaBridgeClientOptions {
+  readonly url: string;
+  readonly token: string;
+  readonly hostId?: string | undefined;
+  readonly egressGate?: CuaEgressGate | undefined;
+  readonly requestTimeoutMs?: number | undefined;
+}
+
+export class DesktopCuaBridgeClientError extends Schema.TaggedError<DesktopCuaBridgeClientError>()(
+  "DesktopCuaBridgeClientError",
+  {
+    detail: Schema.String,
+    statusCode: Schema.optional(Schema.Number),
+    code: Schema.optional(Schema.String),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+const isDesktopCuaBridgeClientError = Schema.is(DesktopCuaBridgeClientError);
+
+export function resolveDesktopCuaBridgeConfigFromEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): { readonly url: string; readonly token: string } | undefined {
+  const url = env[DESKTOP_CUA_BRIDGE_URL_ENV]?.trim();
+  const token = env[DESKTOP_CUA_BRIDGE_TOKEN_ENV]?.trim();
+  if (!url || !token) return undefined;
+  return { url, token };
+}
+
+function parseRpcEndpoint(rawUrl: string): URL {
+  let endpoint: URL;
+  try {
+    endpoint = new URL("/rpc", rawUrl);
+  } catch (cause) {
+    throw new DesktopCuaBridgeClientError({
+      detail: `Invalid Desktop CUA bridge URL "${rawUrl}"`,
+      code: "invalid_url",
+      cause,
+    });
+  }
+  if (endpoint.protocol !== "http:" || !LOOPBACK_HOSTNAMES.has(endpoint.hostname)) {
+    throw new DesktopCuaBridgeClientError({
+      detail: `Desktop CUA bridge URL must target http loopback; refused "${endpoint.origin}"`,
+      code: "non_loopback_url",
+    });
+  }
+  return endpoint;
+}
+
+function parseBigIntField(raw: string | number | bigint): bigint {
+  if (typeof raw === "bigint") return raw;
+  if (typeof raw === "number") return BigInt(Math.trunc(raw));
+  return BigInt(raw);
+}
+
+function deserializeWindowInfo(wire: WireDesktopWindowInfo): CuaDriverWindowInfo {
+  return {
+    windowId: parseBigIntField(wire.windowId),
+    ...(wire.pid !== undefined ? { pid: wire.pid } : {}),
+    appName: wire.appName,
+    title: wire.title,
+    bounds: wire.bounds,
+    isOnScreen: wire.isOnScreen,
+    ...(wire.zIndex !== undefined ? { zIndex: parseBigIntField(wire.zIndex) } : {}),
+    ...(wire.layer !== undefined ? { layer: wire.layer } : {}),
+    ...(wire.minimized !== undefined ? { minimized: wire.minimized } : {}),
+    ...(wire.currentSpaceId !== undefined
+      ? { currentSpaceId: parseBigIntField(wire.currentSpaceId) }
+      : {}),
+    ...(wire.onCurrentSpace !== undefined ? { onCurrentSpace: wire.onCurrentSpace } : {}),
+    ...(wire.spaceIds !== undefined ? { spaceIds: wire.spaceIds.map(parseBigIntField) } : {}),
+    ...(wire.kind !== undefined ? { kind: wire.kind } : {}),
+    ...(wire.bundleId !== undefined ? { bundleId: wire.bundleId } : {}),
+    ...(wire.url !== undefined ? { url: wire.url } : {}),
+    ...(wire.elevated !== undefined ? { elevated: wire.elevated } : {}),
+  };
+}
+
+function deserializeObservedElement(wire: WireDesktopObservedElement): DesktopObservedElement {
+  return {
+    opaqueRef: wire.opaqueRef,
+    elementIndex: parseBigIntField(wire.elementIndex),
+    rootId: wire.rootId,
+    fingerprint: wire.fingerprint,
+    isPassword: wire.isPassword,
+    ...(wire.url !== undefined ? { url: wire.url } : {}),
+    ...(wire.frame !== undefined ? { frame: wire.frame } : {}),
+  };
+}
+
+function deserializeWindowObservation(
+  wire: WireDesktopWindowObservation,
+  egressGate: CuaEgressGate,
+): DesktopWindowObservation {
+  return {
+    targetRef: wire.targetRef,
+    pid: wire.pid,
+    windowId: parseBigIntField(wire.windowId),
+    rootId: wire.rootId,
+    ...(wire.appName !== undefined ? { appName: wire.appName } : {}),
+    ...(wire.windowTitle !== undefined ? { windowTitle: wire.windowTitle } : {}),
+    elements: wire.elements.map(deserializeObservedElement),
+    ...(wire.coordinateSpace !== undefined ? { coordinateSpace: wire.coordinateSpace } : {}),
+    evidence: {
+      ...wire.evidence,
+      ...(wire.evidence.text !== undefined
+        ? { text: egressGate.redactText(wire.evidence.text) }
+        : {}),
+    },
+  };
+}
+
+function preflightToPermissions(
+  preflight: DesktopCuaBridgePreflightResult,
+): DesktopPermissionPreflight {
+  return {
+    ...(preflight.responsibleIdentity?.bundleId !== undefined
+      ? { responsibleBundleId: preflight.responsibleIdentity.bundleId }
+      : {}),
+    ...(preflight.responsibleIdentity?.executable !== undefined
+      ? { responsibleExecutable: preflight.responsibleIdentity.executable }
+      : {}),
+    ...(preflight.responsibleIdentity?.pid !== undefined
+      ? { responsiblePid: preflight.responsibleIdentity.pid }
+      : {}),
+    accessibility: preflight.permissions.accessibility,
+    screenRecording: preflight.permissions.screenRecording,
+    ...(preflight.permissions.secureEventInputEnabled !== undefined
+      ? { secureEventInputEnabled: preflight.permissions.secureEventInputEnabled }
+      : {}),
+    x11: preflight.permissions.x11,
+    wayland: preflight.permissions.wayland,
+    atspi: preflight.permissions.atspi,
+    rawText: preflight.rawText ?? preflight.message ?? preflight.status,
+  };
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function errorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message.length > 0) return error.message;
+  if (typeof error === "string" && error.length > 0) return error;
+  return fallback;
+}
+
+export function createDesktopCuaBridgeClient(
+  options: DesktopCuaBridgeClientOptions,
+): DesktopCuaBridgeClient {
+  const endpoint = parseRpcEndpoint(options.url);
+  const token = options.token;
+  const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  const egressGate = options.egressGate ?? new CuaEgressGate();
+
+  let remoteHostId = options.hostId ?? "desktop-local";
+  let controlGeneration = 1;
+  let observationRevision = 0;
+
+  const syncControlGeneration = (next: unknown) => {
+    if (typeof next === "number" && Number.isFinite(next) && next > controlGeneration) {
+      controlGeneration = next;
+    }
+  };
+
+  const syncGenerationFromOutcome = (outcome: CuaActionOutcome<unknown>) => {
+    if (!("details" in outcome)) return;
+    const details = outcome.details;
+    if (!isObjectRecord(details)) return;
+    syncControlGeneration(details.observedControlGeneration);
+    syncControlGeneration(details.currentControlGeneration);
+    syncControlGeneration(details.controlGeneration);
+  };
+
+  const rpc = <TResult>(
+    method: string,
+    params: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<TResult> => {
+    if (signal?.aborted) {
+      return Promise.reject(
+        new DesktopCuaBridgeClientError({
+          detail: errorMessage(
+            signal.reason,
+            `Desktop CUA RPC "${method}" aborted before dispatch`,
+          ),
+          code: "aborted",
+          cause: signal.reason,
+        }),
+      );
+    }
+
+    const bodyBuffer = Buffer.from(
+      JSON.stringify({ method, params, timeoutMs: requestTimeoutMs }, (_key, value: unknown) =>
+        typeof value === "bigint" ? value.toString() : value,
+      ),
+      "utf8",
+    );
+
+    return new Promise<TResult>((resolve, reject) => {
+      let settled = false;
+      let onAbort: (() => void) | undefined;
+
+      const cleanup = () => {
+        if (signal !== undefined && onAbort !== undefined) {
+          signal.removeEventListener("abort", onAbort);
+          onAbort = undefined;
+        }
+      };
+
+      const finishResolve = (value: TResult) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      };
+
+      const finishReject = (error: DesktopCuaBridgeClientError) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error);
+      };
+
+      const req = NodeHttp.request(
+        endpoint,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json; charset=utf-8",
+            "Content-Length": String(bodyBuffer.byteLength),
+            Accept: "application/json",
+          },
+          timeout: requestTimeoutMs,
+        },
+        (res) => {
+          const chunks: Array<Buffer> = [];
+          let totalBytes = 0;
+
+          res.on("data", (rawChunk: Buffer | string) => {
+            const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk, "utf8");
+            totalBytes += chunk.byteLength;
+            if (totalBytes > MAX_RESPONSE_BYTES) {
+              res.destroy();
+              finishReject(
+                new DesktopCuaBridgeClientError({
+                  detail: `Desktop CUA bridge response exceeded ${MAX_RESPONSE_BYTES} bytes`,
+                  code: "response_too_large",
+                }),
+              );
+              return;
+            }
+            chunks.push(chunk);
+          });
+
+          res.on("error", (cause) => {
+            finishReject(
+              new DesktopCuaBridgeClientError({
+                detail: `Desktop CUA bridge response failed for "${method}": ${cause.message}`,
+                code: "response_error",
+                cause,
+              }),
+            );
+          });
+
+          res.on("end", () => {
+            if (settled) return;
+            const statusCode = res.statusCode ?? 0;
+            const rawText = Buffer.concat(chunks, totalBytes).toString("utf8");
+            let parsed: unknown;
+            try {
+              parsed = rawText.length > 0 ? JSON.parse(rawText) : undefined;
+            } catch (cause) {
+              finishReject(
+                new DesktopCuaBridgeClientError({
+                  detail: `Desktop CUA bridge returned invalid JSON (HTTP ${statusCode})`,
+                  statusCode,
+                  code: "invalid_json",
+                  cause,
+                }),
+              );
+              return;
+            }
+
+            if (statusCode < 200 || statusCode >= 300) {
+              const serverError =
+                isObjectRecord(parsed) && typeof parsed.error === "string"
+                  ? parsed.error
+                  : `HTTP ${statusCode}`;
+              finishReject(
+                new DesktopCuaBridgeClientError({
+                  detail: `Desktop CUA bridge rejected "${method}": ${serverError}`,
+                  statusCode,
+                  code: statusCode === 401 ? "unauthorized" : "http_error",
+                }),
+              );
+              return;
+            }
+
+            if (!isObjectRecord(parsed) || parsed.ok !== true) {
+              const serverError =
+                isObjectRecord(parsed) && typeof parsed.error === "string"
+                  ? parsed.error
+                  : "Malformed bridge RPC response";
+              finishReject(
+                new DesktopCuaBridgeClientError({
+                  detail: `Desktop CUA bridge error for "${method}": ${serverError}`,
+                  statusCode,
+                  code: "rpc_error",
+                }),
+              );
+              return;
+            }
+
+            finishResolve(parsed.result as TResult);
+          });
+        },
+      );
+
+      req.on("timeout", () => {
+        req.destroy(
+          new DesktopCuaBridgeClientError({
+            detail: `Desktop CUA bridge request "${method}" timed out after ${requestTimeoutMs}ms`,
+            code: "timeout",
+          }),
+        );
+      });
+
+      req.on("error", (cause) => {
+        if (isDesktopCuaBridgeClientError(cause)) {
+          finishReject(cause);
+          return;
+        }
+        if (signal?.aborted) {
+          finishReject(
+            new DesktopCuaBridgeClientError({
+              detail: errorMessage(signal.reason, `Desktop CUA RPC "${method}" aborted`),
+              code: "aborted",
+              cause: signal.reason ?? cause,
+            }),
+          );
+          return;
+        }
+        finishReject(
+          new DesktopCuaBridgeClientError({
+            detail: `Desktop CUA bridge transport error for "${method}": ${cause.message}`,
+            code: "transport_error",
+            cause,
+          }),
+        );
+      });
+
+      if (signal !== undefined) {
+        onAbort = () => {
+          req.destroy(
+            new DesktopCuaBridgeClientError({
+              detail: errorMessage(signal.reason, `Desktop CUA RPC "${method}" aborted`),
+              code: "aborted",
+              cause: signal.reason,
+            }),
+          );
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+
+      req.end(bodyBuffer);
+    });
+  };
+
+  const preflight = async (signal?: AbortSignal): Promise<DesktopCuaBridgePreflightResult> => {
+    const result = await rpc<DesktopCuaBridgePreflightResult>("preflight", {}, signal);
+    syncControlGeneration(result.controlGeneration);
+    return result;
+  };
+
+  const health = async (signal?: AbortSignal): Promise<DesktopCuaBridgeHealthResult> => {
+    const result = await rpc<DesktopCuaBridgeHealthResult>("health", {}, signal);
+    syncControlGeneration(result.controlGeneration);
+    if (result.observationRevision > observationRevision) {
+      observationRevision = result.observationRevision;
+    }
+    return result;
+  };
+
+  const interruptForHumanTakeover: DesktopCuaBridgeClient["interruptForHumanTakeover"] = async (
+    takeoverOptions,
+  ) => {
+    const receipt = await rpc<DesktopCuaBridgeTakeoverReceipt>("interruptForHumanTakeover", {
+      ...(takeoverOptions?.reason !== undefined ? { reason: takeoverOptions.reason } : {}),
+      ...(takeoverOptions?.sensitive !== undefined ? { sensitive: takeoverOptions.sensitive } : {}),
+    });
+    syncControlGeneration(receipt.controlGeneration);
+    return receipt;
+  };
+
+  const resumeAfterHumanTakeover: DesktopCuaBridgeClient["resumeAfterHumanTakeover"] = async () => {
+    const receipt = await rpc<DesktopCuaBridgeResumeReceipt>("resumeAfterHumanTakeover", {});
+    syncControlGeneration(receipt.controlGeneration);
+    return receipt;
+  };
+
+  const readWithBridgeFallback = async <TData>(
+    method: string,
+    call: () => Promise<CuaActionOutcome<TData>>,
+    signal?: AbortSignal,
+  ): Promise<CuaActionOutcome<TData>> => {
+    try {
+      const outcome = await call();
+      syncGenerationFromOutcome(outcome);
+      return outcome;
+    } catch (error) {
+      if (signal?.aborted) {
+        return refusedOutcome(
+          "cancelled",
+          errorMessage(signal.reason ?? error, `Desktop "${method}" cancelled`),
+        );
+      }
+      return refusedOutcome(
+        "disconnected",
+        `Desktop CUA bridge unavailable during "${method}": ${errorMessage(error, "bridge error")}`,
+      );
+    }
+  };
+
+  const dispatchMutation = <TData>(
+    ctx: CuaDispatchContext,
+    execute: () => Promise<CuaActionOutcome<TData>>,
+  ): Promise<CuaActionOutcome<TData>> =>
+    dispatchWithAbortGuard(
+      ctx,
+      () => ({ controlGeneration, observationRevision }),
+      async () => {
+        const outcome = await execute();
+        syncGenerationFromOutcome(outcome);
+        return outcome;
+      },
+    );
+
+  return {
+    get hostId() {
+      return remoteHostId;
+    },
+    url: endpoint.origin,
+    egressGate,
+    getControlGeneration: () => controlGeneration,
+    getObservationRevision: () => observationRevision,
+    preflight,
+    health,
+    interruptForHumanTakeover,
+    resumeAfterHumanTakeover,
+
+    preflightStatus: async (signal) => {
+      try {
+        const result = await preflight(signal);
+        const permissions = preflightToPermissions(result);
+        const mappedStatus = result.status === "unavailable" ? "error" : result.status;
+        const detail =
+          result.message ??
+          (mappedStatus === "permission_required"
+            ? `OS permissions required for native desktop control (${result.missingPermissions.join(", ") || "accessibility/screen_recording"}).`
+            : undefined);
+        return {
+          status: mappedStatus,
+          available: mappedStatus === "ready" && result.available,
+          hostId: remoteHostId,
+          permissions,
+          ...(detail !== undefined ? { detail } : {}),
+        };
+      } catch (error) {
+        return {
+          status: "error",
+          available: false,
+          hostId: remoteHostId,
+          detail: `Desktop CUA bridge preflight failed: ${errorMessage(error, "bridge unreachable")}`,
+        };
+      }
+    },
+
+    checkPermissions: async (signal) => {
+      const result = await preflight(signal);
+      return preflightToPermissions(result);
+    },
+
+    healthReport: async (signal) => {
+      const report = await health(signal);
+      return {
+        text: report.text,
+        ...(report.structured !== undefined ? { structured: report.structured } : {}),
+      };
+    },
+
+    guardRoute: (route, targetUrl) => {
+      if (FORBIDDEN_ROUTE_SET.has(route.toLowerCase())) {
+        return refusedOutcome(
+          "forbidden_route",
+          `Desktop route "${route}" is permanently forbidden by KMCode policy`,
+          { details: { route } },
+        );
+      }
+      if (targetUrl !== undefined && isBlockedApprovalUrl(targetUrl)) {
+        return refusedOutcome(
+          "blocked_origin",
+          `Desktop route "${route}" cannot target blocked Stripe Link approval URL: ${targetUrl}`,
+          { details: { route, targetUrl } },
+        );
+      }
+      return undefined;
+    },
+
+    listApps: (signal) => {
+      const gate = egressGate.assertEgressAllowed("observe");
+      if (!gate.allowed) return Promise.resolve(gate.outcome);
+      return readWithBridgeFallback(
+        "listApps",
+        () => rpc<CuaActionOutcome<ReadonlyArray<CuaDriverAppInfo>>>("listApps", {}, signal),
+        signal,
+      );
+    },
+
+    listWindows: (listOptions) => {
+      const gate = egressGate.assertEgressAllowed("observe");
+      if (!gate.allowed) return Promise.resolve(gate.outcome);
+      return readWithBridgeFallback(
+        "listWindows",
+        async () => {
+          const outcome = await rpc<CuaActionOutcome<ReadonlyArray<WireDesktopWindowInfo>>>(
+            "listWindows",
+            listOptions?.pid !== undefined ? { pid: listOptions.pid } : {},
+            listOptions?.signal,
+          );
+          if (outcome.status === "delivered" && outcome.data !== undefined) {
+            return {
+              ...outcome,
+              data: outcome.data.map(deserializeWindowInfo),
+            };
+          }
+          return outcome as CuaActionOutcome<ReadonlyArray<CuaDriverWindowInfo>>;
+        },
+        listOptions?.signal,
+      );
+    },
+
+    observeDesktop: () =>
+      Promise.resolve(
+        refusedOutcome(
+          "invalid_argument",
+          "Desktop CUA bridge requires pid and windowId for observeWindow; call list_windows first to select a target window",
+        ),
+      ),
+
+    observeWindow: (pid, windowId, observeOptions) => {
+      const observeGate = egressGate.assertEgressAllowed("observe");
+      if (!observeGate.allowed) return Promise.resolve(observeGate.outcome);
+      const axGate = egressGate.assertEgressAllowed("ax");
+      if (!axGate.allowed) return Promise.resolve(axGate.outcome);
+      if (observeOptions?.includeScreenshot === true) {
+        const shotGate = egressGate.assertEgressAllowed("screenshot");
+        if (!shotGate.allowed) return Promise.resolve(shotGate.outcome);
+      }
+
+      return readWithBridgeFallback(
+        "observeWindow",
+        async () => {
+          const outcome = await rpc<CuaActionOutcome<WireDesktopWindowObservation>>(
+            "observeWindow",
+            {
+              pid,
+              windowId: windowId.toString(),
+              ...(observeOptions?.includeAccessibilityTree !== undefined
+                ? { includeAccessibilityTree: observeOptions.includeAccessibilityTree }
+                : {}),
+              ...(observeOptions?.includeScreenshot !== undefined
+                ? { includeScreenshot: observeOptions.includeScreenshot }
+                : {}),
+            },
+            observeOptions?.signal,
+          );
+          if (outcome.status === "delivered" && outcome.data !== undefined) {
+            const deserialized = deserializeWindowObservation(outcome.data, egressGate);
+            if (deserialized.targetRef.hostId.length > 0) {
+              remoteHostId = deserialized.targetRef.hostId;
+            }
+            syncControlGeneration(deserialized.targetRef.controlGeneration);
+            if (deserialized.targetRef.observationRevision > observationRevision) {
+              observationRevision = deserialized.targetRef.observationRevision;
+            }
+            return {
+              ...outcome,
+              data: deserialized,
+            };
+          }
+          return outcome as CuaActionOutcome<DesktopWindowObservation>;
+        },
+        observeOptions?.signal,
+      );
+    },
+
+    clickElement: (ref, ctx, clickOptions) =>
+      dispatchMutation(ctx, () =>
+        rpc<CuaActionOutcome<CuaDriverActionResult>>(
+          "click",
+          {
+            targetRef: ref,
+            ...(clickOptions?.deliveryMode !== undefined
+              ? { deliveryMode: clickOptions.deliveryMode }
+              : {}),
+            ...(clickOptions?.verifyLiveState !== undefined
+              ? { verifyLiveState: clickOptions.verifyLiveState }
+              : {}),
+          },
+          ctx.signal,
+        ),
+      ),
+
+    clickCoordinates: (ref, point, ctx, clickOptions) =>
+      dispatchMutation(ctx, () =>
+        rpc<CuaActionOutcome<CuaDriverActionResult>>(
+          "click",
+          {
+            targetRef: ref,
+            point,
+            ...(clickOptions?.unit !== undefined ? { unit: clickOptions.unit } : {}),
+            ...(clickOptions?.deliveryMode !== undefined
+              ? { deliveryMode: clickOptions.deliveryMode }
+              : {}),
+          },
+          ctx.signal,
+        ),
+      ),
+
+    typeText: (ref, text, ctx, typeOptions) => {
+      if (typeOptions?.isSecret === true) {
+        egressGate.markSecretTaint([text]);
+      }
+      return dispatchMutation(ctx, () =>
+        rpc<CuaActionOutcome<CuaDriverToolResult>>(
+          "typeText",
+          {
+            targetRef: ref,
+            text,
+            ...(typeOptions?.isSecret !== undefined ? { isSecret: typeOptions.isSecret } : {}),
+          },
+          ctx.signal,
+        ),
+      );
+    },
+
+    pressKey: (ref, key, ctx, modifiers) =>
+      dispatchMutation(ctx, () =>
+        rpc<CuaActionOutcome<CuaDriverToolResult>>(
+          "pressKey",
+          {
+            targetRef: ref,
+            key,
+            ...(modifiers !== undefined ? { modifiers: [...modifiers] } : {}),
+          },
+          ctx.signal,
+        ),
+      ),
+
+    invokeMenu: (ref, path, ctx, menuOptions) =>
+      dispatchMutation(ctx, () =>
+        rpc<CuaActionOutcome<CuaDriverToolResult>>(
+          "invokeMenu",
+          {
+            targetRef: ref,
+            path: [...path],
+            ...(menuOptions?.deliveryMode !== undefined
+              ? { deliveryMode: menuOptions.deliveryMode }
+              : {}),
+          },
+          ctx.signal,
+        ),
+      ),
+
+    beginHumanTakeover: async (takeoverOptions) => {
+      controlGeneration += 1;
+      if (takeoverOptions?.sensitive === true) {
+        egressGate.enterSensitive("human_takeover");
+      }
+      try {
+        const receipt = await interruptForHumanTakeover({
+          reason: takeoverOptions?.reason ?? "human_takeover",
+          ...(takeoverOptions?.sensitive !== undefined
+            ? { sensitive: takeoverOptions.sensitive }
+            : {}),
+        });
+        return receipt.controlGeneration;
+      } catch {
+        return controlGeneration;
+      }
+    },
+
+    endHumanTakeover: async () => {
+      egressGate.exitSensitive("human_takeover");
+      controlGeneration += 1;
+      try {
+        const receipt = await resumeAfterHumanTakeover();
+        return receipt.controlGeneration;
+      } catch {
+        return controlGeneration;
+      }
+    },
+
+    setSensitiveLock: async (reason) => {
+      egressGate.enterSensitive(reason);
+      try {
+        const result = await rpc<DesktopCuaBridgeSensitiveLockResult>(
+          "setSensitiveLock",
+          reason !== undefined ? { reason } : {},
+        );
+        syncControlGeneration(result.controlGeneration);
+      } catch {
+        // Local egress gate remains locked even if the bridge is unreachable.
+      }
+    },
+
+    clearSensitiveLock: async (reason) => {
+      egressGate.exitSensitive(reason);
+      try {
+        const result = await rpc<DesktopCuaBridgeSensitiveLockResult>(
+          "clearSensitiveLock",
+          reason !== undefined ? { reason } : {},
+        );
+        syncControlGeneration(result.controlGeneration);
+      } catch {
+        // Local egress gate updated; bridge clear is best-effort when disconnected.
+      }
+    },
+  };
+}

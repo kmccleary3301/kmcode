@@ -6,6 +6,7 @@
 import {
   CuaEgressGate,
   checkPreDispatch,
+  classifyPostDispatchAbort,
   deliveredOutcome,
   dispatchWithAbortGuard,
   normalizeElementName,
@@ -478,6 +479,21 @@ function buildUnknownResult(
   };
 }
 
+/**
+ * Clean native desktop actuator sends (`cua-driver` `ActionEffect::Unverifiable`
+ * with no error code) carry no built-in value readback on buttons/keys, so
+ * `cua_batch` advances through them while preserving each step's `unverifiable`
+ * receipt and still halting on timeouts, no-ops, aborts, takeovers, or faults.
+ */
+export function isBatchContinuableUnverifiableStep(outcome: CuaActionOutcome): boolean {
+  return (
+    outcome.status === "unknown" &&
+    outcome.reason === "unverifiable" &&
+    outcome.nativeStatus === "unverifiable" &&
+    outcome.nativeCode === undefined
+  );
+}
+
 export class CuaBatchRunner {
   private readonly executor: CuaBatchExecutor;
   private readonly defaultEgressGate: CuaEgressGate | undefined;
@@ -497,6 +513,7 @@ export class CuaBatchRunner {
       request.expectedObservationRevision ?? request.targetRef?.observationRevision;
 
     let committedSteps = 0;
+    let unverifiedSteps = 0;
 
     if (totalSteps === 0) {
       const initialState = await this.executor.getLiveState();
@@ -608,7 +625,7 @@ export class CuaBatchRunner {
         ...(stepTargetRef !== undefined ? { targetRef: stepTargetRef } : {}),
       };
 
-      const stepOutcome = await dispatchWithAbortGuard(
+      let stepOutcome = await dispatchWithAbortGuard(
         dispatchCtx,
         () => ({
           controlGeneration: latestObservedGen,
@@ -616,7 +633,11 @@ export class CuaBatchRunner {
         }),
         async () => {
           const outcome = await this.executor.executeStep(step, dispatchCtx);
-          if (outcome.status === "delivered" || outcome.status === "partial") {
+          if (
+            outcome.status === "delivered" ||
+            outcome.status === "partial" ||
+            isBatchContinuableUnverifiableStep(outcome)
+          ) {
             liveAfter = await this.executor.getLiveState();
             latestObservedGen = liveAfter.controlGeneration;
             latestObservedRev = liveAfter.observationRevision;
@@ -624,6 +645,25 @@ export class CuaBatchRunner {
           return outcome;
         },
       );
+
+      if (isBatchContinuableUnverifiableStep(stepOutcome)) {
+        if (request.signal?.aborted) {
+          stepOutcome = classifyPostDispatchAbort(request.signal.reason);
+        } else if (liveAfter !== undefined && liveAfter.controlGeneration !== expectedGen) {
+          stepOutcome = unknownOutcome(
+            "takeover_in_flight",
+            `Control generation changed during in-flight action (${expectedGen} -> ${liveAfter.controlGeneration}); outcome cannot be assumed safe to retry`,
+            {
+              nativeStatus: stepOutcome.nativeStatus,
+              nativeCode: stepOutcome.nativeCode,
+              details: {
+                expectedControlGeneration: expectedGen,
+                observedControlGeneration: liveAfter.controlGeneration,
+              },
+            },
+          );
+        }
+      }
 
       stepReceipts.push({
         stepIndex,
@@ -644,6 +684,12 @@ export class CuaBatchRunner {
 
       if (stepOutcome.status === "delivered") {
         committedSteps += 1;
+        continue;
+      }
+
+      if (isBatchContinuableUnverifiableStep(stepOutcome)) {
+        committedSteps += 1;
+        unverifiedSteps += 1;
         continue;
       }
 
@@ -700,6 +746,7 @@ export class CuaBatchRunner {
       committedSteps,
       totalSteps,
       stepReceipts,
+      unverifiedSteps,
     );
   }
 
@@ -788,7 +835,15 @@ export class CuaBatchRunner {
     committedSteps: number,
     totalSteps: number,
     stepReceipts: ReadonlyArray<CuaBatchStepReceipt>,
+    unverifiedSteps = 0,
   ): Promise<CuaBatchResult> {
+    const deliveredNativeStatus =
+      unverifiedSteps > 0 ? "batch_delivered_unverified" : "batch_delivered";
+    const deliveredMessage =
+      unverifiedSteps > 0
+        ? `Batch dispatched ${committedSteps}/${totalSteps} step(s) (${unverifiedSteps} native step(s) reported unverifiable effect; verify postcondition via observation)`
+        : undefined;
+
     if (request.finalObserve === undefined || request.finalObserve === false) {
       const summary: CuaBatchOutcomeSummary = {
         committedSteps,
@@ -796,7 +851,11 @@ export class CuaBatchRunner {
         stepReceipts,
       };
       return {
-        outcome: deliveredOutcome({ data: summary, nativeStatus: "batch_delivered" }),
+        outcome: deliveredOutcome({
+          data: summary,
+          nativeStatus: deliveredNativeStatus,
+          ...(deliveredMessage !== undefined ? { message: deliveredMessage } : {}),
+        }),
         committedSteps,
         totalSteps,
         prohibitAutoRetry: false,
@@ -891,7 +950,11 @@ export class CuaBatchRunner {
     };
 
     return {
-      outcome: deliveredOutcome({ data: summary, nativeStatus: "batch_delivered" }),
+      outcome: deliveredOutcome({
+        data: summary,
+        nativeStatus: deliveredNativeStatus,
+        ...(deliveredMessage !== undefined ? { message: deliveredMessage } : {}),
+      }),
       committedSteps,
       totalSteps,
       prohibitAutoRetry: false,

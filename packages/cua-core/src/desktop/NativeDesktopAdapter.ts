@@ -9,6 +9,7 @@ import {
   dispatchWithAbortGuard,
   isBlockedApprovalUrl,
   normalizeElementName,
+  normalizeElementRole,
   partialOutcome,
   refusedOutcome,
   unknownOutcome,
@@ -1397,13 +1398,44 @@ export class NativeDesktopAdapter {
         liveRootId = liveState.snapshotId;
       }
 
-      const matched = (liveState.elements ?? []).find(
+      const expectedFingerprint = ref.fingerprint ?? currentEl?.fingerprint;
+      let matched = (liveState.elements ?? []).find(
         (el) =>
           el.elementToken === ref.opaqueRef ||
           `${liveRootId}#${el.elementIndex.toString()}` === ref.opaqueRef ||
           `${tracked.rootId}#${el.elementIndex.toString()}` === ref.opaqueRef ||
           (currentEl !== undefined && el.elementIndex === currentEl.elementIndex),
       );
+      if (
+        expectedFingerprint?.automationId !== undefined &&
+        expectedFingerprint.automationId.length > 0 &&
+        liveState.elements !== undefined
+      ) {
+        const matchesExpected = (el: CuaDriverWindowElement): boolean => {
+          if (el.automationId !== expectedFingerprint.automationId) return false;
+          if (normalizeElementRole(el.role) !== normalizeElementRole(expectedFingerprint.role)) {
+            return false;
+          }
+          if (expectedFingerprint.name !== undefined) {
+            const observedName = el.label !== undefined ? normalizeElementName(el.label) : "";
+            if (observedName !== normalizeElementName(expectedFingerprint.name)) return false;
+          }
+          if (
+            expectedFingerprint.enabled !== undefined &&
+            el.enabled !== undefined &&
+            el.enabled !== expectedFingerprint.enabled
+          ) {
+            return false;
+          }
+          return true;
+        };
+        if (matched === undefined || !matchesExpected(matched)) {
+          const uniqueCandidates = liveState.elements.filter(matchesExpected);
+          if (uniqueCandidates.length === 1) {
+            matched = uniqueCandidates[0];
+          }
+        }
+      }
       if (matched !== undefined) {
         const normalizedName =
           matched.label !== undefined ? normalizeElementName(matched.label) : undefined;

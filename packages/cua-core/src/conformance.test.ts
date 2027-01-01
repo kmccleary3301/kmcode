@@ -2153,6 +2153,134 @@ describe("NativeDesktopAdapter live @trycua/cua-driver@0.91.1 smoke test", () =>
     expect(dispatchedTokens).toEqual(["s00000002:30"]);
   });
 
+  it("re-anchors via unique automationId + role + name when a dynamic sibling shifts Calculator indices, while refusing duplicates", async () => {
+    let snapshotCounter = 0;
+    let expressionInserted = false;
+    let duplicateIds = false;
+    const dispatchedTokens: Array<string> = [];
+
+    const adapter = new NativeDesktopAdapter({
+      hostId: "win-calc-shift",
+      driver: {
+        async callTool() {
+          return { text: "ok" };
+        },
+        async listApps() {
+          return { apps: [] };
+        },
+        async listWindows() {
+          return { windows: [] };
+        },
+        async getWindowState(input) {
+          snapshotCounter += 1;
+          const sid = `s0000000${snapshotCounter}`;
+          const offset = expressionInserted ? 1n : 0n;
+          const elements: Array<CuaDriverWindowElement> = [
+            ...(expressionInserted
+              ? [
+                  {
+                    elementIndex: 8n,
+                    role: "Text",
+                    depth: 3,
+                    elementToken: `${sid}:8`,
+                    automationId: "CalculatorExpression",
+                    label: "Expression is 2 +",
+                    enabled: true,
+                  },
+                ]
+              : []),
+            {
+              elementIndex: 30n + offset,
+              role: "Button",
+              depth: 4,
+              elementToken: `${sid}:${(30n + offset).toString()}`,
+              automationId: "num2Button",
+              label: "Two",
+              enabled: true,
+            },
+            {
+              elementIndex: 31n + offset,
+              role: "Button",
+              depth: 4,
+              elementToken: `${sid}:${(31n + offset).toString()}`,
+              automationId: "num3Button",
+              label: "Three",
+              enabled: true,
+            },
+            ...(duplicateIds
+              ? [
+                  {
+                    elementIndex: 40n,
+                    role: "Button",
+                    depth: 4,
+                    elementToken: `${sid}:40`,
+                    automationId: "num3Button",
+                    label: "Three",
+                    enabled: true,
+                  },
+                ]
+              : []),
+          ];
+          return {
+            pid: input.pid,
+            windowId: input.windowId,
+            snapshotId: sid,
+            appName: "ApplicationFrameHost.exe",
+            windowTitle: "Calculator",
+            windowBounds: { x: 60, y: 1, width: 400, height: 665 },
+            elements,
+          };
+        },
+        async getDesktopState() {
+          return { text: "desktop" };
+        },
+        async click(input) {
+          const pos = input["position"] as { readonly inner?: { readonly elementToken?: string } };
+          dispatchedTokens.push(pos?.inner?.elementToken ?? "");
+          return { effect: 2, summary: "Sent, effect not verified: performed UIA Invoke" };
+        },
+        async typeText() {
+          return { text: "typed" };
+        },
+        async pressKey() {
+          return { text: "pressed" };
+        },
+        async invokeMenu() {
+          return { text: "menu" };
+        },
+      },
+    });
+
+    const obs = await adapter.observeWindow(13432, 1184960n, { includeScreenshot: false });
+    expect(obs.status).toBe("delivered");
+    if (obs.status !== "delivered" || obs.data === undefined) return;
+
+    const btnThree = obs.data.elements.find((e) => e.fingerprint.automationId === "num3Button")!;
+    expect(btnThree.opaqueRef).toBe("s00000001:31");
+
+    // Insert CalculatorExpression at index 8 -> num3Button shifts from 31 to 32 while 31 is now num2Button.
+    expressionInserted = true;
+    const reanchored = await adapter.clickElement(
+      { ...obs.data.targetRef, opaqueRef: btnThree.opaqueRef },
+      { expectedControlGeneration: obs.data.targetRef.controlGeneration },
+    );
+    expect(reanchored.status).toBe("unknown");
+    expect(reanchored.nativeStatus).toBe("unverifiable");
+    expect(dispatchedTokens).toEqual(["s00000002:32"]);
+
+    // If two elements match num3Button, re-anchoring refuses instead of guessing.
+    duplicateIds = true;
+    const ambiguous = await adapter.clickElement(
+      { ...obs.data.targetRef, opaqueRef: btnThree.opaqueRef },
+      { expectedControlGeneration: obs.data.targetRef.controlGeneration },
+    );
+    expect(ambiguous.status).toBe("refused");
+    if (ambiguous.status === "refused") {
+      expect(ambiguous.refusalCode).toBe("fingerprint_mismatch");
+    }
+    expect(dispatchedTokens).toEqual(["s00000002:32"]);
+  });
+
   it("maps thrown UniFFI DriverError.Tool errors cleanly and preserves inner diagnostics", async () => {
     const adapter = new NativeDesktopAdapter({
       hostId: "win-host",

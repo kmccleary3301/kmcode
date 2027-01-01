@@ -450,6 +450,129 @@ describe("Stage 2: CuaBatchRunner", () => {
       { stepIndex: 1, kind: "type" },
     ]);
   });
+
+  it("advances across clean native unverifiable clicks while preserving per-step receipts and still halting on faults or takeover", async () => {
+    const harness = createMockBatchHarness();
+    harness.setStepHook((step, idx) => ({
+      status: "unknown",
+      reason: "unverifiable",
+      message: `Sent, effect not verified: performed UIA Invoke on step ${idx} (${step.kind})`,
+      prohibitAutoRetry: true,
+      nativeStatus: "unverifiable",
+    }));
+
+    const okResult = await runCuaBatch(harness.executor, {
+      expectedControlGeneration: 1,
+      finalObserve: true,
+      steps: [
+        { stepId: "Two", kind: "click", ref: "btn-start" },
+        { stepId: "Plus", kind: "click", ref: "btn-start" },
+        { stepId: "Three", kind: "click", ref: "btn-submit" },
+        { stepId: "Equals", kind: "click", ref: "btn-submit" },
+      ],
+    });
+
+    expect(okResult.outcome.status).toBe("delivered");
+    expect(okResult.outcome.nativeStatus).toBe("batch_delivered_unverified");
+    expect(okResult.committedSteps).toBe(4);
+    expect(okResult.totalSteps).toBe(4);
+    expect(okResult.prohibitAutoRetry).toBe(false);
+    expect(okResult.stepReceipts).toHaveLength(4);
+    expect(okResult.stepReceipts.every((r) => r.outcome.status === "unknown")).toBe(true);
+    expect(okResult.finalObservation).toBeDefined();
+
+    // Mid-flight human takeover during an unverifiable step still upgrades to takeover_in_flight and halts.
+    const takeoverHarness = createMockBatchHarness();
+    takeoverHarness.setStepHook((_step, idx) => {
+      if (idx === 1) takeoverHarness.bumpControlGeneration();
+      return {
+        status: "unknown",
+        reason: "unverifiable",
+        message: "Sent, effect not verified",
+        prohibitAutoRetry: true,
+        nativeStatus: "unverifiable",
+      };
+    });
+    const takeoverRes = await runCuaBatch(takeoverHarness.executor, {
+      expectedControlGeneration: 1,
+      steps: [
+        { kind: "click", ref: "btn-start" },
+        { kind: "click", ref: "btn-start" },
+        { kind: "click", ref: "btn-submit" },
+      ],
+    });
+    expect(takeoverRes.outcome.status).toBe("unknown");
+    if (takeoverRes.outcome.status === "unknown") {
+      expect(takeoverRes.outcome.reason).toBe("takeover_in_flight");
+      expect(takeoverRes.outcome.prohibitAutoRetry).toBe(true);
+    }
+    expect(takeoverRes.committedSteps).toBe(1);
+    expect(takeoverRes.ambiguousStepIndex).toBe(1);
+    expect(takeoverHarness.executedSteps).toHaveLength(2);
+
+    // Timeout / suspected_noop / error-coded unknown outcomes still halt immediately.
+    const timeoutHarness = createMockBatchHarness();
+    timeoutHarness.setStepHook((_step, idx) => {
+      if (idx === 0) {
+        return {
+          status: "unknown",
+          reason: "unverifiable",
+          message: "Sent, effect not verified",
+          prohibitAutoRetry: true,
+          nativeStatus: "unverifiable",
+        };
+      }
+      return {
+        status: "unknown",
+        reason: "unverifiable",
+        message: "Browser command timed out",
+        prohibitAutoRetry: true,
+        nativeStatus: "PreviewAutomationTimeoutError",
+      };
+    });
+    const timeoutRes = await runCuaBatch(timeoutHarness.executor, {
+      expectedControlGeneration: 1,
+      steps: [
+        { kind: "click", ref: "btn-start" },
+        { kind: "click", ref: "btn-submit" },
+        { kind: "press", key: "Enter" },
+      ],
+    });
+    expect(timeoutRes.outcome.status).toBe("unknown");
+    expect(timeoutRes.committedSteps).toBe(1);
+    expect(timeoutRes.ambiguousStepIndex).toBe(1);
+    expect(timeoutRes.prohibitAutoRetry).toBe(true);
+    expect(timeoutHarness.executedSteps).toHaveLength(2);
+
+    // Refusal after a dispatched unverifiable step reports partial (committedSteps=1), never refused(0).
+    const partialHarness = createMockBatchHarness();
+    partialHarness.setStepHook((_step, idx) => {
+      if (idx === 0) {
+        return {
+          status: "unknown",
+          reason: "unverifiable",
+          message: "Sent, effect not verified",
+          prohibitAutoRetry: true,
+          nativeStatus: "unverifiable",
+        };
+      }
+      return undefined;
+    });
+    const partialRes = await runCuaBatch(partialHarness.executor, {
+      expectedControlGeneration: 1,
+      steps: [
+        { kind: "click", ref: "btn-start" },
+        {
+          kind: "click",
+          ref: "btn-submit",
+          expect: { rootId: "root-stale" },
+        },
+      ],
+    });
+    expect(partialRes.outcome.status).toBe("partial");
+    expect(partialRes.committedSteps).toBe(1);
+    expect(partialRes.failedStepIndex).toBe(1);
+  });
 });
 
 describe("Stage 2: SessionInputArbiter", () => {

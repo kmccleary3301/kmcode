@@ -119,6 +119,7 @@ export {
 
 export {
   CuaBatchRunner,
+  isBatchContinuableUnverifiableStep,
   runCuaBatch,
   verifyStepExpectation,
   type CuaBatchClickStep,

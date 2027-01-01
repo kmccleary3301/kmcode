@@ -16,6 +16,7 @@ import {
   formatActionReceipt,
   formatArbiterTargetKey,
   formatSelfTeachingError,
+  isBatchContinuableUnverifiableStep,
   isBlockedApprovalUrl,
   partialOutcome,
   refusedOutcome,
@@ -2726,7 +2727,9 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
           }
           case "type": {
             const typed = await adapter.typeText(baseRef, step.text, dispatchCtx);
-            if (typed.status !== "delivered" || step.submit !== true) {
+            const typedDispatched =
+              typed.status === "delivered" || isBatchContinuableUnverifiableStep(typed);
+            if (!typedDispatched || step.submit !== true) {
               return typed;
             }
             return adapter.pressKey(baseRef, "Return", dispatchCtx);
@@ -2750,10 +2753,14 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
             const typed = await adapter.typeText(baseRef, consumed.data, dispatchCtx, {
               isSecret: true,
             });
-            if (typed.status !== "delivered") return typed;
+            if (typed.status !== "delivered" && !isBatchContinuableUnverifiableStep(typed)) {
+              return typed;
+            }
             if (step.submit === true) {
               const pressed = await adapter.pressKey(baseRef, "Return", dispatchCtx);
-              if (pressed.status !== "delivered") return pressed;
+              if (pressed.status !== "delivered" && !isBatchContinuableUnverifiableStep(pressed)) {
+                return pressed;
+              }
             }
             return deliveredOutcome({
               data: { secretFilled: true, sensitiveLocked: true },

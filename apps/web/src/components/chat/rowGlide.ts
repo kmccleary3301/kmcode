@@ -676,10 +676,17 @@ export function createRowGlide(
     const messages = viewport.querySelectorAll<HTMLElement>("[data-queued-message-id]");
     const listTop = messages.length > 0 && list ? list.getBoundingClientRect().top : 0;
     return new Map(
-      Array.from(messages, (message) => [
-        message.dataset.queuedMessageId!,
-        bubbleTop(message) - listTop,
-      ]),
+      Array.from(messages, (message) => {
+        // The card's painted top includes its own glide. Feeding it back as layout can
+        // keep moving the card and rewriting the preceding row's clip before paint.
+        const parent = message.offsetParent ?? viewport;
+        const top = parent.getBoundingClientRect().top + parent.clientTop - parent.scrollTop;
+        const bubble = message.querySelector("[data-queued-message-bubble]");
+        const inset = bubble
+          ? bubble.getBoundingClientRect().top - message.getBoundingClientRect().top
+          : 0;
+        return [message.dataset.queuedMessageId!, top + message.offsetTop + inset - listTop];
+      }),
     );
   };
 

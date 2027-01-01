@@ -933,6 +933,32 @@ describe("row glide", () => {
     expect(Math.abs(cells.get("sent")!.getBoundingClientRect().top - from)).toBeLessThan(ROW / 2);
   });
 
+  it("keeps a queued citation below the steps when opening a long thought", async () => {
+    using glided = list(five);
+    const { viewport, rows, cells } = glided;
+    viewport.style.height = "740px";
+    const queue = viewport.appendChild(document.createElement("ol"));
+    queue.style.cssText = "position:relative;margin:0;padding:0";
+    queue.innerHTML =
+      '<li data-queued-message-id="next"><div data-queued-message-bubble>Quoted text</div><button>Send now</button></li>';
+    const card = queue.firstElementChild!;
+    await seen();
+    const last = cells.get("e")!;
+    glided.press("c");
+    cells.get("c")!.style.height = "310px";
+    cells.get("d")!.style.top = "390px";
+    last.style.top = "430px";
+    rows.style.height = "470px";
+    await seen();
+
+    // A second list measurement during travel must not send the card back through the steps.
+    rows.style.width = "100%";
+    await seen();
+    expect(card.getBoundingClientRect().top).toBeCloseTo(last.getBoundingClientRect().bottom, 0);
+    await vi.waitFor(() => expect(viewport.dataset.foldAnchored).toBeUndefined());
+    expect(card.getBoundingClientRect().top).toBeCloseTo(last.getBoundingClientRect().bottom, 0);
+  });
+
   it("leaves the messages that wait where they are when a row over them shrinks", async () => {
     using glided = list(five);
     const { viewport, rows, cells } = glided;

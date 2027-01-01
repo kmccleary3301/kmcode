@@ -1910,6 +1910,121 @@ describe("NativeDesktopAdapter live @trycua/cua-driver@0.91.1 smoke test", () =>
     }
   });
 
+  it("excludes host overlay windows via CaptureFilter on screenshot captures while keeping AX-only reads unfiltered", async () => {
+    const filteredWindowCalls: Array<unknown> = [];
+    const unfilteredWindowCalls: Array<unknown> = [];
+    const filteredDesktopCalls: Array<unknown> = [];
+    const fakePng = Buffer.from("filtered-png").toString("base64");
+
+    const adapter = new NativeDesktopAdapter({
+      captureFilter: {
+        excludePids: [4242],
+        excludeBundleIds: ["com.kmcode.desktop"],
+      },
+      driver: {
+        async callTool() {
+          return { text: "ok" };
+        },
+        async listApps() {
+          return { apps: [] };
+        },
+        async listWindows() {
+          return { windows: [] };
+        },
+        async getWindowState(input) {
+          unfilteredWindowCalls.push(input);
+          return {
+            pid: input.pid,
+            windowId: input.windowId,
+            snapshotId: "ax-only",
+            appName: "Calculator",
+            windowTitle: "Calculator",
+            elements: [],
+          };
+        },
+        async getWindowStateFiltered(input, filter) {
+          filteredWindowCalls.push({ input, filter });
+          return {
+            pid: input.pid,
+            windowId: input.windowId,
+            snapshotId: "filtered-win",
+            appName: "Calculator",
+            windowTitle: "Calculator",
+            elements: [],
+            screenshotWidth: 460,
+            screenshotHeight: 816,
+            screenshotScale: 2,
+            screenshotMimeType: "image/png",
+            windowBounds: { x: 414, y: 532, width: 230, height: 408 },
+            images: [{ mimeType: "image/png", dataBase64: fakePng }],
+          };
+        },
+        async getDesktopState() {
+          throw new Error("should use getDesktopStateFiltered when captureFilter is configured");
+        },
+        async getDesktopStateFiltered(input, filter) {
+          filteredDesktopCalls.push({ input, filter });
+          return {
+            text: "desktop",
+            structuredJson: JSON.stringify({
+              screenshot_width: 1280,
+              screenshot_height: 720,
+              scale: 2,
+            }),
+            images: [{ mimeType: "image/png", dataBase64: fakePng }],
+          };
+        },
+        async click() {
+          return { effect: 0 as const };
+        },
+        async typeText() {
+          return { text: "ok" };
+        },
+        async pressKey() {
+          return { text: "ok" };
+        },
+        async invokeMenu() {
+          return { text: "ok" };
+        },
+      },
+    });
+
+    // AX-only read (includeScreenshot: false) should not call filtered screenshot capture.
+    const axOnly = await adapter.observeWindow(49572, 4988n, {
+      includeAccessibilityTree: true,
+      includeScreenshot: false,
+    });
+    expect(axOnly.status).toBe("delivered");
+    expect(unfilteredWindowCalls).toHaveLength(1);
+    expect(filteredWindowCalls).toHaveLength(0);
+
+    // Window capture with screenshot merges default + per-call CaptureFilter.
+    const withShot = await adapter.observeWindow(49572, 4988n, {
+      includeAccessibilityTree: true,
+      includeScreenshot: true,
+      captureFilter: { excludePids: [9999] },
+    });
+    expect(withShot.status).toBe("delivered");
+    expect(filteredWindowCalls).toHaveLength(1);
+    expect((filteredWindowCalls[0] as { filter: unknown }).filter).toEqual({
+      excludeBundleIds: ["com.kmcode.desktop"],
+      excludePids: [4242, 9999],
+      includeWindowIds: [],
+      includeMenuBar: true,
+    });
+
+    // Desktop capture always uses getDesktopStateFiltered when configured.
+    const desktopObs = await adapter.observeDesktop();
+    expect(desktopObs.status).toBe("delivered");
+    expect(filteredDesktopCalls).toHaveLength(1);
+    expect((filteredDesktopCalls[0] as { filter: unknown }).filter).toEqual({
+      excludeBundleIds: ["com.kmcode.desktop"],
+      excludePids: [4242],
+      includeWindowIds: [],
+      includeMenuBar: true,
+    });
+  });
+
   it.skipIf(!HAS_LOCAL_CUA_DRIVER)(
     "dynamically loads @trycua/cua-driver@0.91.1 and runs checkPermissions() and listWindows()",
     async () => {

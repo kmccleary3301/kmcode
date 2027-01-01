@@ -172,6 +172,71 @@ export interface CuaDriverAsyncOptions {
   readonly signal: AbortSignal;
 }
 
+/**
+ * Matches `@trycua/cua-driver`'s `CaptureFilter` record for excluding host
+ * overlay/HUD/preview windows from ScreenCaptureKit captures (since macOS
+ * `NSWindowSharingNone` / Electron `setContentProtection(true)` does not stop
+ * ScreenCaptureKit from capturing protected windows).
+ */
+export interface CuaDriverCaptureFilter {
+  readonly excludeBundleIds: ReadonlyArray<string>;
+  readonly excludePids: ReadonlyArray<number>;
+  readonly includeWindowIds: ReadonlyArray<bigint>;
+  readonly includeMenuBar: boolean;
+}
+
+export interface CuaDriverCaptureFilterInput {
+  readonly excludeBundleIds?: ReadonlyArray<string> | undefined;
+  readonly excludePids?: ReadonlyArray<number> | undefined;
+  readonly includeWindowIds?: ReadonlyArray<bigint> | undefined;
+  readonly includeMenuBar?: boolean | undefined;
+}
+
+export function normalizeCaptureFilter(
+  filter: CuaDriverCaptureFilterInput | undefined,
+): CuaDriverCaptureFilter | undefined {
+  if (filter === undefined) return undefined;
+  const excludeBundleIds = Array.from(
+    new Set((filter.excludeBundleIds ?? []).map((id) => id.trim()).filter((id) => id.length > 0)),
+  );
+  const excludePids = Array.from(
+    new Set(
+      (filter.excludePids ?? []).filter(
+        (pid) => typeof pid === "number" && Number.isInteger(pid) && pid > 0,
+      ),
+    ),
+  );
+  const includeWindowIds = Array.from(new Set(filter.includeWindowIds ?? []));
+  const includeMenuBar = filter.includeMenuBar ?? true;
+  if (
+    excludeBundleIds.length === 0 &&
+    excludePids.length === 0 &&
+    includeWindowIds.length === 0 &&
+    includeMenuBar === true
+  ) {
+    return undefined;
+  }
+  return {
+    excludeBundleIds,
+    excludePids,
+    includeWindowIds,
+    includeMenuBar,
+  };
+}
+
+export function mergeCaptureFilters(
+  base: CuaDriverCaptureFilterInput | undefined,
+  override: CuaDriverCaptureFilterInput | undefined,
+): CuaDriverCaptureFilter | undefined {
+  if (base === undefined && override === undefined) return undefined;
+  return normalizeCaptureFilter({
+    excludeBundleIds: [...(base?.excludeBundleIds ?? []), ...(override?.excludeBundleIds ?? [])],
+    excludePids: [...(base?.excludePids ?? []), ...(override?.excludePids ?? [])],
+    includeWindowIds: [...(base?.includeWindowIds ?? []), ...(override?.includeWindowIds ?? [])],
+    includeMenuBar: override?.includeMenuBar ?? base?.includeMenuBar ?? true,
+  });
+}
+
 export interface CuaDriverLike {
   callTool(
     name: string,
@@ -197,11 +262,31 @@ export interface CuaDriverLike {
     },
     asyncOpts?: CuaDriverAsyncOptions,
   ): Promise<CuaDriverWindowStateOutput>;
+  getWindowStateFiltered?(
+    input: {
+      readonly pid: number;
+      readonly windowId: bigint;
+      readonly session?: string | undefined;
+      readonly includeAccessibilityTree?: boolean | undefined;
+      readonly includeScreenshot?: boolean | undefined;
+      readonly treeFormat?: string | undefined;
+    },
+    filter: CuaDriverCaptureFilter,
+    asyncOpts?: CuaDriverAsyncOptions,
+  ): Promise<CuaDriverWindowStateOutput>;
   getDesktopState(
     input: {
       readonly session?: string | undefined;
       readonly maxImageDimension?: number | undefined;
     },
+    asyncOpts?: CuaDriverAsyncOptions,
+  ): Promise<CuaDriverToolResult>;
+  getDesktopStateFiltered?(
+    input: {
+      readonly session?: string | undefined;
+      readonly maxImageDimension?: number | undefined;
+    },
+    filter: CuaDriverCaptureFilter,
     asyncOpts?: CuaDriverAsyncOptions,
   ): Promise<CuaDriverToolResult>;
   click(
@@ -345,6 +430,7 @@ export interface NativeDesktopAdapterOptions {
   readonly session?: string | undefined;
   readonly egressGate?: CuaEgressGate | undefined;
   readonly moduleFactories?: CuaDriverModuleFactories | undefined;
+  readonly captureFilter?: CuaDriverCaptureFilterInput | undefined;
 }
 
 export function normalizeNativeEffect(
@@ -554,6 +640,7 @@ export class NativeDesktopAdapter {
 
   private readonly driver: CuaDriverLike;
   private readonly moduleFactories: CuaDriverModuleFactories | undefined;
+  private readonly defaultCaptureFilter: CuaDriverCaptureFilter | undefined;
 
   private controlGeneration = 1;
   private observationRevision = 0;
@@ -566,6 +653,7 @@ export class NativeDesktopAdapter {
     this.session = options.session;
     this.egressGate = options.egressGate ?? new CuaEgressGate();
     this.moduleFactories = options.moduleFactories;
+    this.defaultCaptureFilter = normalizeCaptureFilter(options.captureFilter);
   }
 
   static async fromPackage(options?: {
@@ -574,6 +662,7 @@ export class NativeDesktopAdapter {
     readonly hostId?: string | undefined;
     readonly session?: string | undefined;
     readonly egressGate?: CuaEgressGate | undefined;
+    readonly captureFilter?: CuaDriverCaptureFilterInput | undefined;
   }): Promise<NativeDesktopAdapter> {
     const mod = await loadCuaDriverModule(options?.specifier ?? "@trycua/cua-driver");
     const driver = mod.CuaDriver.create({ embedded: options?.embedded ?? true });
@@ -583,7 +672,12 @@ export class NativeDesktopAdapter {
       session: options?.session,
       egressGate: options?.egressGate,
       moduleFactories: mod,
+      captureFilter: options?.captureFilter,
     });
+  }
+
+  getCaptureFilter(): CuaDriverCaptureFilter | undefined {
+    return this.defaultCaptureFilter;
   }
 
   getControlGeneration(): number {
@@ -726,6 +820,7 @@ export class NativeDesktopAdapter {
 
   async observeDesktop(options?: {
     readonly maxImageDimension?: number | undefined;
+    readonly captureFilter?: CuaDriverCaptureFilterInput | undefined;
     readonly signal?: AbortSignal | undefined;
   }): Promise<CuaActionOutcome<DesktopObservation>> {
     const observeGate = this.egressGate.assertEgressAllowed("observe");
@@ -733,15 +828,18 @@ export class NativeDesktopAdapter {
     const screenshotGate = this.egressGate.assertEgressAllowed("screenshot");
     if (!screenshotGate.allowed) return screenshotGate.outcome;
 
-    const raw = await this.driver.getDesktopState(
-      {
-        ...(this.session !== undefined ? { session: this.session } : {}),
-        ...(options?.maxImageDimension !== undefined
-          ? { maxImageDimension: options.maxImageDimension }
-          : {}),
-      },
-      options?.signal !== undefined ? { signal: options.signal } : undefined,
-    );
+    const desktopInput = {
+      ...(this.session !== undefined ? { session: this.session } : {}),
+      ...(options?.maxImageDimension !== undefined
+        ? { maxImageDimension: options.maxImageDimension }
+        : {}),
+    };
+    const effectiveFilter = mergeCaptureFilters(this.defaultCaptureFilter, options?.captureFilter);
+    const asyncOpts = options?.signal !== undefined ? { signal: options.signal } : undefined;
+    const raw =
+      effectiveFilter !== undefined && typeof this.driver.getDesktopStateFiltered === "function"
+        ? await this.driver.getDesktopStateFiltered(desktopInput, effectiveFilter, asyncOpts)
+        : await this.driver.getDesktopState(desktopInput, asyncOpts);
 
     if (raw.isError === true) {
       return mapNativeEffectToOutcome({
@@ -829,6 +927,7 @@ export class NativeDesktopAdapter {
     options?: {
       readonly includeAccessibilityTree?: boolean | undefined;
       readonly includeScreenshot?: boolean | undefined;
+      readonly captureFilter?: CuaDriverCaptureFilterInput | undefined;
       readonly signal?: AbortSignal | undefined;
     },
   ): Promise<CuaActionOutcome<DesktopWindowObservation>> {
@@ -841,17 +940,23 @@ export class NativeDesktopAdapter {
       if (!screenshotGate.allowed) return screenshotGate.outcome;
     }
 
-    const raw = await this.driver.getWindowState(
-      {
-        pid,
-        windowId,
-        ...(this.session !== undefined ? { session: this.session } : {}),
-        includeAccessibilityTree: options?.includeAccessibilityTree ?? true,
-        includeScreenshot: options?.includeScreenshot ?? false,
-        treeFormat: "both",
-      },
-      options?.signal !== undefined ? { signal: options.signal } : undefined,
-    );
+    const windowInput = {
+      pid,
+      windowId,
+      ...(this.session !== undefined ? { session: this.session } : {}),
+      includeAccessibilityTree: options?.includeAccessibilityTree ?? true,
+      includeScreenshot: options?.includeScreenshot ?? false,
+      treeFormat: "both",
+    };
+    const effectiveFilter =
+      options?.includeScreenshot === true
+        ? mergeCaptureFilters(this.defaultCaptureFilter, options?.captureFilter)
+        : undefined;
+    const asyncOpts = options?.signal !== undefined ? { signal: options.signal } : undefined;
+    const raw =
+      effectiveFilter !== undefined && typeof this.driver.getWindowStateFiltered === "function"
+        ? await this.driver.getWindowStateFiltered(windowInput, effectiveFilter, asyncOpts)
+        : await this.driver.getWindowState(windowInput, asyncOpts);
 
     const forbidden = checkForbiddenWindowTarget({
       appName: raw.appName,

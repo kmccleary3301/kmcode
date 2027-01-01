@@ -1,0 +1,57 @@
+{
+  "name": "@kmcode/cua-browser-tools",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    },
+    "./cssRules": {
+      "types": "./src/cssRules.ts",
+      "import": "./src/cssRules.ts"
+    },
+    "./diff": {
+      "types": "./src/diff.ts",
+      "import": "./src/diff.ts"
+    },
+    "./errorTracker": {
+      "types": "./src/errorTracker.ts",
+      "import": "./src/errorTracker.ts"
+    },
+    "./markdown": {
+      "types": "./src/markdown.ts",
+      "import": "./src/markdown.ts"
+    },
+    "./perf": {
+      "types": "./src/perf.ts",
+      "import": "./src/perf.ts"
+    },
+    "./scenario": {
+      "types": "./src/scenario.ts",
+      "import": "./src/scenario.ts"
+    },
+    "./screenshotDiff": {
+      "types": "./src/screenshotDiff.ts",
+      "import": "./src/screenshotDiff.ts"
+    },
+    "./style": {
+      "types": "./src/style.ts",
+      "import": "./src/style.ts"
+    },
+    "./target": {
+      "types": "./src/target.ts",
+      "import": "./src/target.ts"
+    }
+  },
+  "scripts": {
+    "test": "vp test run --config ../../vite.config.ts --dir ."
+  },
+  "dependencies": {
+    "playwright-core": "1.64.1"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

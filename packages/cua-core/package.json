@@ -1,0 +1,50 @@
+{
+  "name": "@kmcode/cua-core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    },
+    "./arbiter": {
+      "types": "./src/arbiter/SessionInputArbiter.ts",
+      "import": "./src/arbiter/SessionInputArbiter.ts"
+    },
+    "./batch": {
+      "types": "./src/batch/CuaBatchRunner.ts",
+      "import": "./src/batch/CuaBatchRunner.ts"
+    },
+    "./catalog": {
+      "types": "./src/catalog/CuaToolCatalog.ts",
+      "import": "./src/catalog/CuaToolCatalog.ts"
+    },
+    "./chrome": {
+      "types": "./src/chrome/FilteredChromeRelay.ts",
+      "import": "./src/chrome/FilteredChromeRelay.ts"
+    },
+    "./contract": {
+      "types": "./src/contract.ts",
+      "import": "./src/contract.ts"
+    },
+    "./desktop": {
+      "types": "./src/desktop/NativeDesktopAdapter.ts",
+      "import": "./src/desktop/NativeDesktopAdapter.ts"
+    },
+    "./payments": {
+      "types": "./src/payments/StripeLinkAdapter.ts",
+      "import": "./src/payments/StripeLinkAdapter.ts"
+    },
+    "./presentation": {
+      "types": "./src/presentation/index.ts",
+      "import": "./src/presentation/index.ts"
+    }
+  },
+  "scripts": {
+    "test": "vp test run --config ../../vite.config.ts --dir ."
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

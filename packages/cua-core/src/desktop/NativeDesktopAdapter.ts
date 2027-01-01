@@ -1,0 +1,1432 @@
+/**
+ * Stage 1 Native Desktop adapter for `@trycua/cua-driver@0.91.1` (dynamically loaded).
+ * Enforces frame-bounds validation, semantic fingerprint checks, 4-state mapping, forbidden routes, and egress locking.
+ */
+
+import {
+  CuaEgressGate,
+  deliveredOutcome,
+  dispatchWithAbortGuard,
+  isBlockedApprovalUrl,
+  normalizeElementName,
+  partialOutcome,
+  refusedOutcome,
+  unknownOutcome,
+  validateCoordinatePoint,
+  validateTargetRef,
+  type CuaActionOutcome,
+  type CuaCoordinateSpace,
+  type CuaCoordinateUnit,
+  type CuaDispatchContext,
+  type CuaPoint,
+  type CuaRawEvidence,
+  type CuaRefusalCode,
+  type CuaRefusedOutcome,
+  type CuaTargetRef,
+  type ElementFingerprint,
+} from "../contract.ts";
+
+export type CuaDriverActionEffectName =
+  | "confirmed"
+  | "partial"
+  | "refused"
+  | "suspected_noop"
+  | "unverifiable";
+
+/**
+ * `@trycua/cua-driver@0.91.1` emits numeric enum values (`0..4`) on typed
+ * `ActionResult.effect` and lowercase strings in `structuredJson`.
+ */
+export type CuaDriverActionEffect = 0 | 1 | 2 | 3 | 4 | CuaDriverActionEffectName;
+
+export interface CuaDriverActionError {
+  readonly code: string;
+  readonly hint?: string | undefined;
+}
+
+export interface CuaDriverActionResult {
+  readonly effect: CuaDriverActionEffect;
+  readonly route?: unknown;
+  readonly summary?: string | undefined;
+  readonly error?: CuaDriverActionError | undefined;
+  readonly nextStep?: string | undefined;
+}
+
+export interface CuaDriverImageContent {
+  readonly mimeType: string;
+  readonly data?: string | Uint8Array | undefined;
+  readonly base64?: string | undefined;
+  readonly width?: number | undefined;
+  readonly height?: number | undefined;
+}
+
+export interface CuaDriverToolResult {
+  readonly text: string;
+  readonly images?: ReadonlyArray<CuaDriverImageContent> | undefined;
+  readonly structuredJson?: string | undefined;
+  readonly isError?: boolean | undefined;
+  readonly errorCode?: string | undefined;
+  readonly action?: CuaDriverActionResult | undefined;
+  readonly degraded?: boolean | undefined;
+  readonly rawJson?: string | undefined;
+}
+
+export interface CuaDriverWindowBounds {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface CuaDriverAppInfo {
+  readonly pid: number;
+  readonly name: string;
+  readonly running: boolean;
+  readonly active: boolean;
+  readonly bundleId?: string | undefined;
+  readonly launchPath?: string | undefined;
+  readonly kind?: string | undefined;
+}
+
+export interface CuaDriverWindowInfo {
+  readonly windowId: bigint;
+  readonly pid?: number | undefined;
+  readonly appName: string;
+  readonly title: string;
+  readonly bounds: CuaDriverWindowBounds;
+  readonly isOnScreen: boolean;
+  readonly zIndex?: bigint | undefined;
+  readonly layer?: number | undefined;
+  readonly minimized?: boolean | undefined;
+  readonly currentSpaceId?: bigint | undefined;
+  readonly onCurrentSpace?: boolean | undefined;
+  readonly spaceIds?: ReadonlyArray<bigint> | undefined;
+  readonly kind?: string | undefined;
+  readonly bundleId?: string | undefined;
+  readonly url?: string | undefined;
+  readonly elevated?: boolean | undefined;
+}
+
+export interface CuaDriverWindowElement {
+  readonly elementIndex: bigint;
+  readonly role: string;
+  readonly depth: number;
+  readonly elementToken?: string | undefined;
+  readonly automationId?: string | undefined;
+  readonly label?: string | undefined;
+  readonly value?: string | undefined;
+  readonly enabled?: boolean | undefined;
+  readonly isPassword?: boolean | undefined;
+  readonly url?: string | undefined;
+  readonly frame?: CuaDriverWindowBounds | undefined;
+}
+
+export interface CuaDriverWindowStateOutput {
+  readonly pid: number;
+  readonly windowId: bigint;
+  readonly snapshotId?: string | undefined;
+  readonly rootId?: string | undefined;
+  readonly appName?: string | undefined;
+  readonly bundleId?: string | undefined;
+  readonly windowTitle?: string | undefined;
+  readonly url?: string | undefined;
+  readonly elevated?: boolean | undefined;
+  readonly treeMarkdown?: string | undefined;
+  readonly elements?: ReadonlyArray<CuaDriverWindowElement> | undefined;
+  readonly screenshotWidth?: number | undefined;
+  readonly screenshotHeight?: number | undefined;
+  readonly screenshotScale?: number | undefined;
+  readonly screenshotMimeType?: string | undefined;
+  readonly windowBounds?: CuaDriverWindowBounds | undefined;
+  readonly images?: ReadonlyArray<CuaDriverImageContent> | undefined;
+}
+
+export interface CuaDriverListAppsOutput {
+  readonly apps: ReadonlyArray<CuaDriverAppInfo>;
+}
+
+export interface CuaDriverListWindowsOutput {
+  readonly windows: ReadonlyArray<CuaDriverWindowInfo>;
+}
+
+export interface CuaDriverAsyncOptions {
+  readonly signal: AbortSignal;
+}
+
+export interface CuaDriverLike {
+  callTool(
+    name: string,
+    argumentsJson: string,
+    asyncOpts?: CuaDriverAsyncOptions,
+  ): Promise<CuaDriverToolResult>;
+  listApps(
+    input: { readonly session?: string | undefined },
+    asyncOpts?: CuaDriverAsyncOptions,
+  ): Promise<CuaDriverListAppsOutput>;
+  listWindows(
+    input: { readonly pid?: number | undefined; readonly session?: string | undefined },
+    asyncOpts?: CuaDriverAsyncOptions,
+  ): Promise<CuaDriverListWindowsOutput>;
+  getWindowState(
+    input: {
+      readonly pid: number;
+      readonly windowId: bigint;
+      readonly session?: string | undefined;
+      readonly includeAccessibilityTree?: boolean | undefined;
+      readonly includeScreenshot?: boolean | undefined;
+      readonly treeFormat?: string | undefined;
+    },
+    asyncOpts?: CuaDriverAsyncOptions,
+  ): Promise<CuaDriverWindowStateOutput>;
+  getDesktopState(
+    input: {
+      readonly session?: string | undefined;
+      readonly maxImageDimension?: number | undefined;
+    },
+    asyncOpts?: CuaDriverAsyncOptions,
+  ): Promise<CuaDriverToolResult>;
+  click(
+    input: Record<string, unknown>,
+    asyncOpts?: CuaDriverAsyncOptions,
+  ): Promise<CuaDriverActionResult>;
+  typeText(
+    input: Record<string, unknown>,
+    asyncOpts?: CuaDriverAsyncOptions,
+  ): Promise<CuaDriverToolResult>;
+  pressKey(
+    input: Record<string, unknown>,
+    asyncOpts?: CuaDriverAsyncOptions,
+  ): Promise<CuaDriverToolResult>;
+  invokeMenu(
+    input: Record<string, unknown>,
+    asyncOpts?: CuaDriverAsyncOptions,
+  ): Promise<CuaDriverToolResult>;
+  shutdown?(asyncOpts?: CuaDriverAsyncOptions): Promise<void>;
+  uniffiDestroy?(): void;
+}
+
+export interface CuaDriverModuleFactories {
+  readonly ActionTarget?: {
+    readonly Window?: {
+      new (inner: { readonly pid: number; readonly windowId: bigint }): unknown;
+    };
+    readonly Desktop?: {
+      new (inner: { readonly displayId?: bigint | undefined }): unknown;
+    };
+  };
+  readonly ClickPosition?: {
+    readonly Coordinates?: { new (inner: { readonly x: number; readonly y: number }): unknown };
+    readonly Element?: { new (inner: { readonly elementToken: string }): unknown };
+  };
+}
+
+export interface LoadedCuaDriverModule extends CuaDriverModuleFactories {
+  readonly CuaDriver: {
+    create(options?: { readonly embedded?: boolean | undefined }): CuaDriverLike;
+  };
+}
+
+export async function loadCuaDriverModule(
+  specifier = "@trycua/cua-driver",
+): Promise<LoadedCuaDriverModule> {
+  const loaded: unknown = await import(/* @vite-ignore */ specifier);
+  if (
+    typeof loaded !== "object" ||
+    loaded === null ||
+    !("CuaDriver" in loaded) ||
+    typeof (loaded as { CuaDriver?: { create?: unknown } }).CuaDriver?.create !== "function"
+  ) {
+    throw new Error(`Module "${specifier}" does not export CuaDriver.create()`);
+  }
+  return loaded as LoadedCuaDriverModule;
+}
+
+export const FORBIDDEN_DESKTOP_ROUTES = [
+  "windows_elevated_install_task",
+  "windows_elevated_logon_task",
+  "uac_elevation",
+  "run_as_admin",
+  "macos_electron_inspector_drag",
+  "electron_inspector_drag",
+] as const;
+
+export type ForbiddenDesktopRoute = (typeof FORBIDDEN_DESKTOP_ROUTES)[number];
+
+const FORBIDDEN_ROUTE_SET: ReadonlySet<string> = new Set(FORBIDDEN_DESKTOP_ROUTES);
+
+const FORBIDDEN_BUNDLE_IDS: ReadonlySet<string> = new Set([
+  "com.stripe.link",
+  "com.apple.securityagent",
+  "com.apple.coreservices.uiagent",
+  "com.apple.authenticationservices.agent",
+]);
+
+const FORBIDDEN_APP_NAMES: ReadonlySet<string> = new Set([
+  "securityagent",
+  "coreservicesuiagent",
+  "authenticationservicesagent",
+  "credentialuibroker.exe",
+  "credentialuibroker",
+  "consent.exe",
+]);
+
+const LINK_TITLE_PATTERNS: ReadonlyArray<RegExp> = [
+  /\b(?:app|login|auth|checkout|checkout-tree)\.link\.com\b/iu,
+  /\blink\.com\/(?:verify|activity\/approve)\b/iu,
+  /\b(?:app\.)?onelink\.com\b/iu,
+  /\bapprove\s+spend\s+request\b/iu,
+  /\blink\s+agent\s+wallet\b/iu,
+];
+
+export interface DesktopPermissionPreflight {
+  readonly responsibleBundleId?: string | undefined;
+  readonly responsibleExecutable?: string | undefined;
+  readonly responsiblePid?: number | undefined;
+  readonly accessibility: boolean | null;
+  readonly screenRecording: boolean | null;
+  readonly secureEventInputEnabled?: boolean | undefined;
+  readonly x11: boolean | null;
+  readonly wayland: boolean | null;
+  readonly atspi: boolean | null;
+  readonly rawText: string;
+  readonly rawStructured?: Readonly<Record<string, unknown>> | undefined;
+}
+
+export interface DesktopObservedElement {
+  readonly opaqueRef: string;
+  readonly elementIndex: bigint;
+  readonly rootId: string;
+  readonly fingerprint: ElementFingerprint;
+  readonly isPassword: boolean;
+  readonly url?: string | undefined;
+  readonly frame?: CuaDriverWindowBounds | undefined;
+}
+
+export interface DesktopWindowObservation {
+  readonly targetRef: CuaTargetRef;
+  readonly pid: number;
+  readonly windowId: bigint;
+  readonly rootId: string;
+  readonly appName?: string | undefined;
+  readonly windowTitle?: string | undefined;
+  readonly elements: ReadonlyArray<DesktopObservedElement>;
+  readonly coordinateSpace?: CuaCoordinateSpace | undefined;
+  readonly evidence: CuaRawEvidence;
+}
+
+export interface DesktopObservation {
+  readonly targetRef: CuaTargetRef;
+  readonly coordinateSpace: CuaCoordinateSpace;
+  readonly evidence: CuaRawEvidence;
+}
+
+export interface NativeDesktopAdapterOptions {
+  readonly driver: CuaDriverLike;
+  readonly hostId?: string | undefined;
+  readonly session?: string | undefined;
+  readonly egressGate?: CuaEgressGate | undefined;
+  readonly moduleFactories?: CuaDriverModuleFactories | undefined;
+}
+
+export function normalizeNativeEffect(
+  effect: CuaDriverActionEffect | string | undefined,
+): CuaDriverActionEffectName | undefined {
+  if (effect === 0 || effect === "confirmed") return "confirmed";
+  if (effect === 1 || effect === "partial") return "partial";
+  if (effect === 2 || effect === "unverifiable") return "unverifiable";
+  if (effect === 3 || effect === "suspected_noop") return "suspected_noop";
+  if (effect === 4 || effect === "refused") return "refused";
+  return undefined;
+}
+
+function mapNativeErrorCode(code: string | undefined): CuaRefusalCode {
+  if (code === undefined) return "native_refused";
+  const lower = code.toLowerCase();
+  if (lower.includes("background_unavailable")) return "background_unavailable";
+  if (lower.includes("permission") || lower.includes("tcc") || lower.includes("denied")) {
+    return "permission_denied";
+  }
+  if (lower.includes("invalid_element_token") || lower.includes("stale")) {
+    return "stale_observation_revision";
+  }
+  if (lower.includes("window_not_found") || lower.includes("not_found")) {
+    return "target_not_found";
+  }
+  if (lower.includes("out_of_bounds") || lower.includes("coordinate")) {
+    return "out_of_bounds";
+  }
+  return "native_refused";
+}
+
+export function mapNativeEffectToOutcome<TData = unknown>(input: {
+  readonly effect: CuaDriverActionEffect | string | undefined;
+  readonly errorCode?: string | undefined;
+  readonly summary?: string | undefined;
+  readonly hint?: string | undefined;
+  readonly data?: TData | undefined;
+}): CuaActionOutcome<TData> {
+  const normalized = normalizeNativeEffect(input.effect);
+  const message =
+    input.summary ??
+    input.hint ??
+    (input.errorCode !== undefined
+      ? `Native driver status: ${input.errorCode}`
+      : "Native action completed");
+
+  switch (normalized) {
+    case "confirmed":
+      return deliveredOutcome({
+        data: input.data,
+        message,
+        nativeStatus: "confirmed",
+        nativeCode: input.errorCode,
+      });
+    case "partial":
+      return partialOutcome(message, {
+        data: input.data,
+        nativeStatus: "partial",
+        nativeCode: input.errorCode,
+      });
+    case "refused":
+      return refusedOutcome(mapNativeErrorCode(input.errorCode), message, {
+        nativeStatus: "refused",
+        nativeCode: input.errorCode,
+      });
+    case "suspected_noop":
+      return unknownOutcome("suspected_noop", message, {
+        nativeStatus: "suspected_noop",
+        nativeCode: input.errorCode,
+      });
+    case "unverifiable":
+      return unknownOutcome("unverifiable", message, {
+        nativeStatus: "unverifiable",
+        nativeCode: input.errorCode,
+      });
+    default:
+      return unknownOutcome(
+        "unverifiable",
+        `Unrecognized native driver effect: ${String(input.effect)}`,
+        {
+          nativeStatus: String(input.effect ?? "unknown"),
+          nativeCode: input.errorCode,
+        },
+      );
+  }
+}
+
+function parseJsonRecord(json: string | undefined): Record<string, unknown> | undefined {
+  if (json === undefined || json.trim().length === 0) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(json);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function readOptionalBoolean(
+  record: Readonly<Record<string, unknown>> | undefined,
+  key: string,
+): boolean | null {
+  if (record === undefined) return null;
+  const value = record[key];
+  return typeof value === "boolean" ? value : null;
+}
+
+function readOptionalString(
+  record: Readonly<Record<string, unknown>> | undefined,
+  key: string,
+): string | undefined {
+  if (record === undefined) return undefined;
+  const value = record[key];
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function readOptionalNumber(
+  record: Readonly<Record<string, unknown>> | undefined,
+  key: string,
+): number | undefined {
+  if (record === undefined) return undefined;
+  const value = record[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function checkForbiddenWindowTarget(windowMeta: {
+  readonly appName?: string | undefined;
+  readonly bundleId?: string | undefined;
+  readonly title?: string | undefined;
+  readonly url?: string | undefined;
+  readonly elevated?: boolean | undefined;
+}): CuaRefusedOutcome | undefined {
+  if (windowMeta.elevated === true) {
+    return refusedOutcome(
+      "forbidden_route",
+      "Refused interaction with elevated/UAC window (Windows uiAccess / elevation is permanently out of scope)",
+      { details: { route: "uac_elevation", appName: windowMeta.appName ?? null } },
+    );
+  }
+
+  const bundleId = windowMeta.bundleId?.toLowerCase();
+  if (bundleId !== undefined && FORBIDDEN_BUNDLE_IDS.has(bundleId)) {
+    return refusedOutcome(
+      bundleId === "com.stripe.link" ? "blocked_origin" : "forbidden_route",
+      `Refused interaction with protected system/payment application "${windowMeta.bundleId}"`,
+      { details: { bundleId: windowMeta.bundleId } },
+    );
+  }
+
+  const appName = windowMeta.appName?.toLowerCase();
+  if (appName !== undefined && FORBIDDEN_APP_NAMES.has(appName)) {
+    return refusedOutcome(
+      "forbidden_route",
+      `Refused interaction with OS authentication/elevation surface "${windowMeta.appName}"`,
+      { details: { appName: windowMeta.appName } },
+    );
+  }
+
+  if (windowMeta.url !== undefined && isBlockedApprovalUrl(windowMeta.url)) {
+    return refusedOutcome(
+      "blocked_origin",
+      `Refused desktop interaction targeting blocked Stripe Link approval URL: ${windowMeta.url}`,
+      { details: { url: windowMeta.url } },
+    );
+  }
+
+  if (windowMeta.title !== undefined) {
+    for (const pattern of LINK_TITLE_PATTERNS) {
+      if (pattern.test(windowMeta.title)) {
+        return refusedOutcome(
+          "blocked_origin",
+          `Refused desktop interaction targeting Stripe Link approval window: "${windowMeta.title}"`,
+          { details: { title: windowMeta.title } },
+        );
+      }
+    }
+  }
+
+  return undefined;
+}
+
+interface TrackedWindowState {
+  readonly pid: number;
+  readonly windowId: bigint;
+  readonly targetId: string;
+  readonly observationRevision: number;
+  readonly rootId: string;
+  readonly appName?: string | undefined;
+  readonly bundleId?: string | undefined;
+  readonly windowTitle?: string | undefined;
+  readonly url?: string | undefined;
+  readonly elevated?: boolean | undefined;
+  readonly coordinateSpace?: CuaCoordinateSpace | undefined;
+  readonly elementsByRef: ReadonlyMap<string, DesktopObservedElement>;
+}
+
+function windowTargetKey(pid: number, windowId: bigint): string {
+  return `window:${pid}:${windowId.toString()}`;
+}
+
+export class NativeDesktopAdapter {
+  readonly hostId: string;
+  readonly session: string | undefined;
+  readonly egressGate: CuaEgressGate;
+
+  private readonly driver: CuaDriverLike;
+  private readonly moduleFactories: CuaDriverModuleFactories | undefined;
+
+  private controlGeneration = 1;
+  private observationRevision = 0;
+  private desktopCoordinateSpace: CuaCoordinateSpace | undefined;
+  private readonly trackedWindows = new Map<string, TrackedWindowState>();
+
+  constructor(options: NativeDesktopAdapterOptions) {
+    this.driver = options.driver;
+    this.hostId = options.hostId ?? "desktop-local";
+    this.session = options.session;
+    this.egressGate = options.egressGate ?? new CuaEgressGate();
+    this.moduleFactories = options.moduleFactories;
+  }
+
+  static async fromPackage(options?: {
+    readonly specifier?: string | undefined;
+    readonly embedded?: boolean | undefined;
+    readonly hostId?: string | undefined;
+    readonly session?: string | undefined;
+    readonly egressGate?: CuaEgressGate | undefined;
+  }): Promise<NativeDesktopAdapter> {
+    const mod = await loadCuaDriverModule(options?.specifier ?? "@trycua/cua-driver");
+    const driver = mod.CuaDriver.create({ embedded: options?.embedded ?? true });
+    return new NativeDesktopAdapter({
+      driver,
+      hostId: options?.hostId,
+      session: options?.session,
+      egressGate: options?.egressGate,
+      moduleFactories: mod,
+    });
+  }
+
+  getControlGeneration(): number {
+    return this.controlGeneration;
+  }
+
+  getObservationRevision(): number {
+    return this.observationRevision;
+  }
+
+  beginHumanTakeover(options?: { readonly sensitive?: boolean | undefined }): number {
+    this.controlGeneration += 1;
+    if (options?.sensitive === true) {
+      this.egressGate.enterSensitive("human_takeover");
+    }
+    return this.controlGeneration;
+  }
+
+  endHumanTakeover(): number {
+    this.egressGate.exitSensitive("human_takeover");
+    this.controlGeneration += 1;
+    return this.controlGeneration;
+  }
+
+  /**
+   * Explicitly refuses forbidden Stage 1 desktop routes (elevated Windows
+   * install/logon tasks, macOS Electron inspector-drag, Link approval routes).
+   */
+  guardRoute(route: string, targetUrl?: string): CuaRefusedOutcome | undefined {
+    if (FORBIDDEN_ROUTE_SET.has(route.toLowerCase())) {
+      return refusedOutcome(
+        "forbidden_route",
+        `Desktop route "${route}" is permanently forbidden by KMCode policy`,
+        { details: { route } },
+      );
+    }
+    if (targetUrl !== undefined && isBlockedApprovalUrl(targetUrl)) {
+      return refusedOutcome(
+        "blocked_origin",
+        `Desktop route "${route}" cannot target blocked Stripe Link approval URL: ${targetUrl}`,
+        { details: { route, targetUrl } },
+      );
+    }
+    return undefined;
+  }
+
+  /**
+   * Read-only OS permission preflight via `check_permissions` (never pops
+   * surprise macOS TCC or OS dialogs).
+   */
+  async checkPermissions(signal?: AbortSignal): Promise<DesktopPermissionPreflight> {
+    const result = await this.driver.callTool(
+      "check_permissions",
+      "{}",
+      signal !== undefined ? { signal } : undefined,
+    );
+    const structured = parseJsonRecord(result.structuredJson);
+    const source =
+      structured !== undefined &&
+      typeof structured["source"] === "object" &&
+      structured["source"] !== null &&
+      !Array.isArray(structured["source"])
+        ? (structured["source"] as Record<string, unknown>)
+        : undefined;
+    const linux =
+      structured !== undefined &&
+      typeof structured["linux"] === "object" &&
+      structured["linux"] !== null &&
+      !Array.isArray(structured["linux"])
+        ? (structured["linux"] as Record<string, unknown>)
+        : undefined;
+
+    const responsibleBundleId =
+      readOptionalString(source, "responsible_bundle_id") ??
+      readOptionalString(structured, "responsible_bundle_id") ??
+      readOptionalString(source, "host_bundle_id");
+    const responsibleExecutable = readOptionalString(source, "responsible_executable");
+    const responsiblePid = readOptionalNumber(source, "responsible_pid");
+    const secureEventInputEnabled = readOptionalBoolean(structured, "secure_event_input_enabled");
+
+    return {
+      ...(responsibleBundleId !== undefined ? { responsibleBundleId } : {}),
+      ...(responsibleExecutable !== undefined ? { responsibleExecutable } : {}),
+      ...(responsiblePid !== undefined ? { responsiblePid } : {}),
+      accessibility: readOptionalBoolean(structured, "accessibility"),
+      screenRecording: readOptionalBoolean(structured, "screen_recording"),
+      ...(secureEventInputEnabled !== null ? { secureEventInputEnabled } : {}),
+      x11: readOptionalBoolean(structured, "x11") ?? readOptionalBoolean(linux, "x11"),
+      wayland: readOptionalBoolean(structured, "wayland") ?? readOptionalBoolean(linux, "wayland"),
+      atspi:
+        readOptionalBoolean(structured, "atspi") ??
+        readOptionalBoolean(structured, "at_spi") ??
+        readOptionalBoolean(linux, "atspi"),
+      rawText: result.text,
+      ...(structured !== undefined ? { rawStructured: structured } : {}),
+    };
+  }
+
+  async healthReport(signal?: AbortSignal): Promise<{
+    readonly text: string;
+    readonly structured?: Readonly<Record<string, unknown>> | undefined;
+  }> {
+    const result = await this.driver.callTool(
+      "health_report",
+      "{}",
+      signal !== undefined ? { signal } : undefined,
+    );
+    const structured = parseJsonRecord(result.structuredJson);
+    return {
+      text: result.text,
+      ...(structured !== undefined ? { structured } : {}),
+    };
+  }
+
+  async listApps(signal?: AbortSignal): Promise<CuaActionOutcome<ReadonlyArray<CuaDriverAppInfo>>> {
+    const gate = this.egressGate.assertEgressAllowed("observe");
+    if (!gate.allowed) return gate.outcome;
+    const output = await this.driver.listApps(
+      this.session !== undefined ? { session: this.session } : {},
+      signal !== undefined ? { signal } : undefined,
+    );
+    return deliveredOutcome({ data: output.apps, nativeStatus: "ok" });
+  }
+
+  async listWindows(options?: {
+    readonly pid?: number | undefined;
+    readonly signal?: AbortSignal | undefined;
+  }): Promise<CuaActionOutcome<ReadonlyArray<CuaDriverWindowInfo>>> {
+    const gate = this.egressGate.assertEgressAllowed("observe");
+    if (!gate.allowed) return gate.outcome;
+    const output = await this.driver.listWindows(
+      {
+        ...(options?.pid !== undefined ? { pid: options.pid } : {}),
+        ...(this.session !== undefined ? { session: this.session } : {}),
+      },
+      options?.signal !== undefined ? { signal: options.signal } : undefined,
+    );
+    return deliveredOutcome({ data: output.windows, nativeStatus: "ok" });
+  }
+
+  async observeDesktop(options?: {
+    readonly maxImageDimension?: number | undefined;
+    readonly signal?: AbortSignal | undefined;
+  }): Promise<CuaActionOutcome<DesktopObservation>> {
+    const observeGate = this.egressGate.assertEgressAllowed("observe");
+    if (!observeGate.allowed) return observeGate.outcome;
+    const screenshotGate = this.egressGate.assertEgressAllowed("screenshot");
+    if (!screenshotGate.allowed) return screenshotGate.outcome;
+
+    const raw = await this.driver.getDesktopState(
+      {
+        ...(this.session !== undefined ? { session: this.session } : {}),
+        ...(options?.maxImageDimension !== undefined
+          ? { maxImageDimension: options.maxImageDimension }
+          : {}),
+      },
+      options?.signal !== undefined ? { signal: options.signal } : undefined,
+    );
+
+    if (raw.isError === true) {
+      return mapNativeEffectToOutcome({
+        effect: "refused",
+        errorCode: raw.errorCode,
+        summary: raw.text,
+      });
+    }
+
+    const structured = parseJsonRecord(raw.structuredJson);
+    const firstImage = raw.images?.[0];
+    const pixelWidth =
+      readOptionalNumber(structured, "screenshot_width") ??
+      readOptionalNumber(structured, "width") ??
+      firstImage?.width ??
+      0;
+    const pixelHeight =
+      readOptionalNumber(structured, "screenshot_height") ??
+      readOptionalNumber(structured, "height") ??
+      firstImage?.height ??
+      0;
+    const scale = readOptionalNumber(structured, "scale") ?? 1;
+    const logicalWidth =
+      readOptionalNumber(structured, "logical_width") ??
+      (scale > 0 ? pixelWidth / scale : pixelWidth);
+    const logicalHeight =
+      readOptionalNumber(structured, "logical_height") ??
+      (scale > 0 ? pixelHeight / scale : pixelHeight);
+
+    this.observationRevision += 1;
+    const revision = this.observationRevision;
+    const imageId = `desktop-rev-${revision}`;
+    const coordinateSpace: CuaCoordinateSpace = {
+      imageId,
+      pixelWidth,
+      pixelHeight,
+      logicalOriginX: readOptionalNumber(structured, "logical_origin_x") ?? 0,
+      logicalOriginY: readOptionalNumber(structured, "logical_origin_y") ?? 0,
+      logicalWidth,
+      logicalHeight,
+      scale,
+      scrollX: 0,
+      scrollY: 0,
+      unit: "pixel",
+    };
+    this.desktopCoordinateSpace = coordinateSpace;
+
+    const targetRef: CuaTargetRef = {
+      surface: "desktop",
+      hostId: this.hostId,
+      targetId: "desktop",
+      controlGeneration: this.controlGeneration,
+      observationRevision: revision,
+      rootId: imageId,
+    };
+
+    const imageBase64 =
+      typeof firstImage?.base64 === "string"
+        ? firstImage.base64
+        : typeof firstImage?.data === "string"
+          ? firstImage.data
+          : undefined;
+
+    return deliveredOutcome({
+      data: {
+        targetRef,
+        coordinateSpace,
+        evidence: {
+          surface: "desktop",
+          hostId: this.hostId,
+          targetId: "desktop",
+          controlGeneration: this.controlGeneration,
+          observationRevision: revision,
+          rootId: imageId,
+          coordinateSpace,
+          text: this.egressGate.redactText(raw.text),
+          ...(imageBase64 !== undefined
+            ? { imageBase64, imageMimeType: firstImage?.mimeType ?? "image/png" }
+            : {}),
+          raw,
+        },
+      },
+      nativeStatus: "observed",
+    });
+  }
+
+  async observeWindow(
+    pid: number,
+    windowId: bigint,
+    options?: {
+      readonly includeAccessibilityTree?: boolean | undefined;
+      readonly includeScreenshot?: boolean | undefined;
+      readonly signal?: AbortSignal | undefined;
+    },
+  ): Promise<CuaActionOutcome<DesktopWindowObservation>> {
+    const observeGate = this.egressGate.assertEgressAllowed("observe");
+    if (!observeGate.allowed) return observeGate.outcome;
+    const axGate = this.egressGate.assertEgressAllowed("ax");
+    if (!axGate.allowed) return axGate.outcome;
+    if (options?.includeScreenshot === true) {
+      const screenshotGate = this.egressGate.assertEgressAllowed("screenshot");
+      if (!screenshotGate.allowed) return screenshotGate.outcome;
+    }
+
+    const raw = await this.driver.getWindowState(
+      {
+        pid,
+        windowId,
+        ...(this.session !== undefined ? { session: this.session } : {}),
+        includeAccessibilityTree: options?.includeAccessibilityTree ?? true,
+        includeScreenshot: options?.includeScreenshot ?? false,
+        treeFormat: "both",
+      },
+      options?.signal !== undefined ? { signal: options.signal } : undefined,
+    );
+
+    const forbidden = checkForbiddenWindowTarget({
+      appName: raw.appName,
+      bundleId: raw.bundleId,
+      title: raw.windowTitle,
+      url: raw.url,
+      elevated: raw.elevated,
+    });
+    if (forbidden !== undefined) {
+      return forbidden;
+    }
+
+    this.observationRevision += 1;
+    const revision = this.observationRevision;
+    const targetId = windowTargetKey(pid, windowId);
+    const rootId = raw.rootId ?? raw.snapshotId ?? `${targetId}:rev:${revision}`;
+
+    const elements: DesktopObservedElement[] = [];
+    const elementsByRef = new Map<string, DesktopObservedElement>();
+    for (const el of raw.elements ?? []) {
+      const opaqueRef = el.elementToken ?? `${rootId}#${el.elementIndex.toString()}`;
+      const normalizedLabel = el.label !== undefined ? normalizeElementName(el.label) : undefined;
+      const observed: DesktopObservedElement = {
+        opaqueRef,
+        elementIndex: el.elementIndex,
+        rootId,
+        fingerprint: {
+          role: el.role,
+          ...(normalizedLabel !== undefined ? { name: normalizedLabel } : {}),
+          ...(el.enabled !== undefined ? { enabled: el.enabled } : {}),
+          ...(el.automationId !== undefined ? { automationId: el.automationId } : {}),
+        },
+        isPassword: el.isPassword === true,
+        ...(el.url !== undefined ? { url: el.url } : {}),
+        ...(el.frame !== undefined ? { frame: el.frame } : {}),
+      };
+      elements.push(observed);
+      elementsByRef.set(opaqueRef, observed);
+    }
+
+    const bounds = raw.windowBounds;
+    const pixelWidth = raw.screenshotWidth ?? bounds?.width ?? 0;
+    const pixelHeight = raw.screenshotHeight ?? bounds?.height ?? 0;
+    const scale = raw.screenshotScale ?? 1;
+    const coordinateSpace: CuaCoordinateSpace | undefined =
+      pixelWidth > 0 && pixelHeight > 0
+        ? {
+            imageId: raw.snapshotId ?? `${targetId}:img:${revision}`,
+            pixelWidth,
+            pixelHeight,
+            logicalOriginX: bounds?.x ?? 0,
+            logicalOriginY: bounds?.y ?? 0,
+            logicalWidth: bounds?.width ?? (scale > 0 ? pixelWidth / scale : pixelWidth),
+            logicalHeight: bounds?.height ?? (scale > 0 ? pixelHeight / scale : pixelHeight),
+            scale,
+            scrollX: 0,
+            scrollY: 0,
+            unit: "pixel",
+          }
+        : undefined;
+
+    this.trackedWindows.set(targetId, {
+      pid,
+      windowId,
+      targetId,
+      observationRevision: revision,
+      rootId,
+      appName: raw.appName,
+      bundleId: raw.bundleId,
+      windowTitle: raw.windowTitle,
+      url: raw.url,
+      elevated: raw.elevated,
+      coordinateSpace,
+      elementsByRef,
+    });
+
+    const targetRef: CuaTargetRef = {
+      surface: "desktop",
+      hostId: this.hostId,
+      targetId,
+      controlGeneration: this.controlGeneration,
+      observationRevision: revision,
+      rootId,
+    };
+
+    const firstImage = raw.images?.[0];
+    const imageBase64 =
+      options?.includeScreenshot === true
+        ? typeof firstImage?.base64 === "string"
+          ? firstImage.base64
+          : typeof firstImage?.data === "string"
+            ? firstImage.data
+            : undefined
+        : undefined;
+
+    return deliveredOutcome({
+      data: {
+        targetRef,
+        pid,
+        windowId,
+        rootId,
+        appName: raw.appName,
+        windowTitle: raw.windowTitle,
+        elements,
+        ...(coordinateSpace !== undefined ? { coordinateSpace } : {}),
+        evidence: {
+          surface: "desktop",
+          hostId: this.hostId,
+          targetId,
+          controlGeneration: this.controlGeneration,
+          observationRevision: revision,
+          rootId,
+          ...(coordinateSpace !== undefined ? { coordinateSpace } : {}),
+          ...(raw.treeMarkdown !== undefined
+            ? { text: this.egressGate.redactText(raw.treeMarkdown) }
+            : {}),
+          ...(imageBase64 !== undefined
+            ? {
+                imageBase64,
+                imageMimeType: raw.screenshotMimeType ?? firstImage?.mimeType ?? "image/png",
+              }
+            : {}),
+          raw,
+        },
+      },
+      nativeStatus: "observed",
+    });
+  }
+
+  /**
+   * Clicks a semantic desktop element after verifying `controlGeneration`,
+   * `observationRevision`, `rootId`, live semantic fingerprint (catching
+   * Calculator View-menu `+1` shifts), and forbidden window/URL rules.
+   */
+  async clickElement(
+    ref: CuaTargetRef,
+    ctx: CuaDispatchContext,
+    options?: {
+      readonly deliveryMode?: "background" | "foreground" | undefined;
+      readonly verifyLiveState?: boolean | undefined;
+    },
+  ): Promise<CuaActionOutcome<CuaDriverActionResult>> {
+    if (ref.opaqueRef === undefined) {
+      return refusedOutcome("invalid_argument", "clickElement requires targetRef.opaqueRef");
+    }
+
+    const tracked = this.trackedWindows.get(ref.targetId);
+    if (tracked === undefined) {
+      return refusedOutcome(
+        "target_not_found",
+        `Window target "${ref.targetId}" has not been observed yet`,
+      );
+    }
+
+    const forbidden = checkForbiddenWindowTarget({
+      appName: tracked.appName,
+      bundleId: tracked.bundleId,
+      title: tracked.windowTitle,
+      url: tracked.url,
+      elevated: tracked.elevated,
+    });
+    if (forbidden !== undefined) return forbidden;
+
+    const currentEl = tracked.elementsByRef.get(ref.opaqueRef);
+    if (currentEl?.url !== undefined && isBlockedApprovalUrl(currentEl.url)) {
+      return refusedOutcome(
+        "blocked_origin",
+        `Refused clicking element pointing to blocked Stripe Link approval URL: ${currentEl.url}`,
+      );
+    }
+
+    // Optional live refresh check catches silent mutations (e.g. Calculator View
+    // menu opening/closing) even when callers did not re-observe first.
+    let liveRootId = currentEl?.rootId ?? tracked.rootId;
+    let liveFingerprint = currentEl?.fingerprint;
+    if (options?.verifyLiveState !== false) {
+      const liveState = await this.driver.getWindowState(
+        {
+          pid: tracked.pid,
+          windowId: tracked.windowId,
+          ...(this.session !== undefined ? { session: this.session } : {}),
+          includeAccessibilityTree: true,
+          includeScreenshot: false,
+          treeFormat: "elements",
+        },
+        ctx.signal !== undefined ? { signal: ctx.signal } : undefined,
+      );
+
+      const liveForbidden = checkForbiddenWindowTarget({
+        appName: liveState.appName ?? tracked.appName,
+        bundleId: liveState.bundleId ?? tracked.bundleId,
+        title: liveState.windowTitle ?? tracked.windowTitle,
+        url: liveState.url ?? tracked.url,
+        elevated: liveState.elevated ?? tracked.elevated,
+      });
+      if (liveForbidden !== undefined) return liveForbidden;
+
+      if (liveState.rootId !== undefined) {
+        liveRootId = liveState.rootId;
+      } else if (
+        liveState.snapshotId !== undefined &&
+        tracked.rootId.startsWith(liveState.snapshotId.split(":")[0] ?? "")
+      ) {
+        liveRootId = liveState.snapshotId;
+      }
+
+      const matched = (liveState.elements ?? []).find(
+        (el) =>
+          el.elementToken === ref.opaqueRef ||
+          `${liveRootId}#${el.elementIndex.toString()}` === ref.opaqueRef ||
+          `${tracked.rootId}#${el.elementIndex.toString()}` === ref.opaqueRef,
+      );
+      if (matched !== undefined) {
+        const normalizedName =
+          matched.label !== undefined ? normalizeElementName(matched.label) : undefined;
+        liveFingerprint = {
+          role: matched.role,
+          ...(normalizedName !== undefined ? { name: normalizedName } : {}),
+          ...(matched.enabled !== undefined ? { enabled: matched.enabled } : {}),
+          ...(matched.automationId !== undefined ? { automationId: matched.automationId } : {}),
+        };
+      } else if (liveState.elements !== undefined) {
+        liveFingerprint = undefined;
+      }
+    }
+
+    const validation = validateTargetRef(ref, {
+      surface: "desktop",
+      hostId: this.hostId,
+      targetId: tracked.targetId,
+      controlGeneration: this.controlGeneration,
+      observationRevision: tracked.observationRevision,
+      rootId: liveRootId,
+      opaqueRef: ref.opaqueRef,
+      ...(liveFingerprint !== undefined ? { fingerprint: liveFingerprint } : {}),
+    });
+    if (!validation.ok) {
+      return validation.outcome;
+    }
+
+    return dispatchWithAbortGuard(
+      ctx,
+      () => ({
+        controlGeneration: this.controlGeneration,
+        observationRevision: tracked.observationRevision,
+      }),
+      async () => {
+        const result = await this.driver.click(
+          {
+            target: this.buildWindowTarget(tracked.pid, tracked.windowId),
+            position: this.buildElementPosition(ref.opaqueRef!),
+            deliveryMode: options?.deliveryMode === "foreground" ? 1 : 0,
+            ...(this.session !== undefined ? { session: this.session } : {}),
+          },
+          ctx.signal !== undefined ? { signal: ctx.signal } : undefined,
+        );
+        return mapNativeEffectToOutcome({
+          effect: result.effect,
+          errorCode: result.error?.code,
+          summary: result.summary,
+          hint: result.error?.hint ?? result.nextStep,
+          data: result,
+        });
+      },
+    );
+  }
+
+  /**
+   * Clicks explicit `(x, y)` coordinates ONLY after validating against the last
+   * captured `CuaCoordinateSpace` (preventing out-of-bounds clicks like `(5000, 5000)`
+   * on `1280x720` before touching `cua-driver`).
+   */
+  async clickCoordinates(
+    ref: CuaTargetRef,
+    point: CuaPoint,
+    ctx: CuaDispatchContext,
+    options?: {
+      readonly unit?: CuaCoordinateUnit | undefined;
+      readonly deliveryMode?: "background" | "foreground" | undefined;
+    },
+  ): Promise<CuaActionOutcome<CuaDriverActionResult>> {
+    const isDesktop = ref.targetId === "desktop";
+    const tracked = isDesktop ? undefined : this.trackedWindows.get(ref.targetId);
+
+    if (!isDesktop && tracked === undefined) {
+      return refusedOutcome(
+        "target_not_found",
+        `Window target "${ref.targetId}" has not been observed yet`,
+      );
+    }
+
+    if (tracked !== undefined) {
+      const forbidden = checkForbiddenWindowTarget({
+        appName: tracked.appName,
+        bundleId: tracked.bundleId,
+        title: tracked.windowTitle,
+        url: tracked.url,
+        elevated: tracked.elevated,
+      });
+      if (forbidden !== undefined) return forbidden;
+    }
+
+    const coordinateSpace = isDesktop ? this.desktopCoordinateSpace : tracked?.coordinateSpace;
+    if (coordinateSpace === undefined) {
+      return refusedOutcome(
+        "missing_coordinate_frame",
+        `Coordinate click on "${ref.targetId}" requires capturing a frame first`,
+      );
+    }
+
+    const pointCheck = validateCoordinatePoint(coordinateSpace, point, options?.unit);
+    if (!pointCheck.ok) {
+      return pointCheck.outcome;
+    }
+
+    const validation = validateTargetRef(ref, {
+      surface: "desktop",
+      hostId: this.hostId,
+      targetId: ref.targetId,
+      controlGeneration: this.controlGeneration,
+      observationRevision: isDesktop ? this.observationRevision : tracked!.observationRevision,
+      rootId: isDesktop ? coordinateSpace.imageId : tracked!.rootId,
+    });
+    if (!validation.ok) {
+      return validation.outcome;
+    }
+
+    return dispatchWithAbortGuard(
+      ctx,
+      () => ({
+        controlGeneration: this.controlGeneration,
+        observationRevision: isDesktop ? this.observationRevision : tracked!.observationRevision,
+      }),
+      async () => {
+        const result = await this.driver.click(
+          {
+            target: isDesktop
+              ? this.buildDesktopTarget()
+              : this.buildWindowTarget(tracked!.pid, tracked!.windowId),
+            position: this.buildCoordinatePosition(point),
+            deliveryMode: options?.deliveryMode === "foreground" ? 1 : 0,
+            ...(this.session !== undefined ? { session: this.session } : {}),
+          },
+          ctx.signal !== undefined ? { signal: ctx.signal } : undefined,
+        );
+        return mapNativeEffectToOutcome({
+          effect: result.effect,
+          errorCode: result.error?.code,
+          summary: result.summary,
+          hint: result.error?.hint ?? result.nextStep,
+          data: result,
+        });
+      },
+    );
+  }
+
+  async typeText(
+    ref: CuaTargetRef,
+    text: string,
+    ctx: CuaDispatchContext,
+    options?: { readonly isSecret?: boolean | undefined },
+  ): Promise<CuaActionOutcome<CuaDriverToolResult>> {
+    const tracked = this.trackedWindows.get(ref.targetId);
+    if (tracked === undefined) {
+      return refusedOutcome("target_not_found", `Window target "${ref.targetId}" not observed`);
+    }
+
+    const forbidden = checkForbiddenWindowTarget({
+      appName: tracked.appName,
+      bundleId: tracked.bundleId,
+      title: tracked.windowTitle,
+      url: tracked.url,
+      elevated: tracked.elevated,
+    });
+    if (forbidden !== undefined) return forbidden;
+
+    const validation = validateTargetRef(ref, {
+      surface: "desktop",
+      hostId: this.hostId,
+      targetId: tracked.targetId,
+      controlGeneration: this.controlGeneration,
+      observationRevision: tracked.observationRevision,
+      rootId: tracked.rootId,
+    });
+    if (!validation.ok) return validation.outcome;
+
+    if (options?.isSecret === true) {
+      this.egressGate.markSecretTaint([text]);
+    }
+
+    return dispatchWithAbortGuard(
+      ctx,
+      () => ({
+        controlGeneration: this.controlGeneration,
+        observationRevision: tracked.observationRevision,
+      }),
+      async () => {
+        const result = await this.driver.typeText(
+          {
+            text,
+            target: this.buildWindowTarget(tracked.pid, tracked.windowId),
+            ...(this.session !== undefined ? { session: this.session } : {}),
+          },
+          ctx.signal !== undefined ? { signal: ctx.signal } : undefined,
+        );
+        return this.mapToolResult(result);
+      },
+    );
+  }
+
+  async pressKey(
+    ref: CuaTargetRef,
+    key: string,
+    ctx: CuaDispatchContext,
+    modifiers?: ReadonlyArray<string>,
+  ): Promise<CuaActionOutcome<CuaDriverToolResult>> {
+    const tracked = this.trackedWindows.get(ref.targetId);
+    if (tracked === undefined) {
+      return refusedOutcome("target_not_found", `Window target "${ref.targetId}" not observed`);
+    }
+
+    const forbidden = checkForbiddenWindowTarget({
+      appName: tracked.appName,
+      bundleId: tracked.bundleId,
+      title: tracked.windowTitle,
+      url: tracked.url,
+      elevated: tracked.elevated,
+    });
+    if (forbidden !== undefined) return forbidden;
+
+    const validation = validateTargetRef(ref, {
+      surface: "desktop",
+      hostId: this.hostId,
+      targetId: tracked.targetId,
+      controlGeneration: this.controlGeneration,
+      observationRevision: tracked.observationRevision,
+      rootId: tracked.rootId,
+    });
+    if (!validation.ok) return validation.outcome;
+
+    return dispatchWithAbortGuard(
+      ctx,
+      () => ({
+        controlGeneration: this.controlGeneration,
+        observationRevision: tracked.observationRevision,
+      }),
+      async () => {
+        const result = await this.driver.pressKey(
+          {
+            key,
+            target: this.buildWindowTarget(tracked.pid, tracked.windowId),
+            ...(modifiers !== undefined ? { modifiers: [...modifiers] } : {}),
+            ...(this.session !== undefined ? { session: this.session } : {}),
+          },
+          ctx.signal !== undefined ? { signal: ctx.signal } : undefined,
+        );
+        return this.mapToolResult(result);
+      },
+    );
+  }
+
+  async invokeMenu(
+    ref: CuaTargetRef,
+    path: ReadonlyArray<string>,
+    ctx: CuaDispatchContext,
+    options?: { readonly deliveryMode?: "background" | "foreground" | undefined },
+  ): Promise<CuaActionOutcome<CuaDriverToolResult>> {
+    const tracked = this.trackedWindows.get(ref.targetId);
+    if (tracked === undefined) {
+      return refusedOutcome("target_not_found", `Window target "${ref.targetId}" not observed`);
+    }
+
+    const forbidden = checkForbiddenWindowTarget({
+      appName: tracked.appName,
+      bundleId: tracked.bundleId,
+      title: tracked.windowTitle,
+      url: tracked.url,
+      elevated: tracked.elevated,
+    });
+    if (forbidden !== undefined) return forbidden;
+
+    const validation = validateTargetRef(ref, {
+      surface: "desktop",
+      hostId: this.hostId,
+      targetId: tracked.targetId,
+      controlGeneration: this.controlGeneration,
+      observationRevision: tracked.observationRevision,
+      rootId: tracked.rootId,
+    });
+    if (!validation.ok) return validation.outcome;
+
+    return dispatchWithAbortGuard(
+      ctx,
+      () => ({
+        controlGeneration: this.controlGeneration,
+        observationRevision: tracked.observationRevision,
+      }),
+      async () => {
+        const result = await this.driver.invokeMenu(
+          {
+            pid: tracked.pid,
+            windowId: tracked.windowId,
+            path: [...path],
+            deliveryMode: options?.deliveryMode === "foreground" ? 1 : 0,
+            ...(this.session !== undefined ? { session: this.session } : {}),
+          },
+          ctx.signal !== undefined ? { signal: ctx.signal } : undefined,
+        );
+        return this.mapToolResult(result);
+      },
+    );
+  }
+
+  async shutdown(): Promise<void> {
+    if (this.driver.shutdown !== undefined) {
+      await this.driver.shutdown();
+    }
+    if (this.driver.uniffiDestroy !== undefined) {
+      this.driver.uniffiDestroy();
+    }
+  }
+
+  private mapToolResult(result: CuaDriverToolResult): CuaActionOutcome<CuaDriverToolResult> {
+    if (result.action !== undefined) {
+      return mapNativeEffectToOutcome({
+        effect: result.action.effect,
+        errorCode: result.action.error?.code ?? result.errorCode,
+        summary: result.action.summary ?? this.egressGate.redactText(result.text),
+        hint: result.action.error?.hint ?? result.action.nextStep,
+        data: result,
+      });
+    }
+
+    const structured = parseJsonRecord(result.structuredJson);
+    const structuredEffect = readOptionalString(structured, "effect");
+    if (structuredEffect !== undefined) {
+      return mapNativeEffectToOutcome({
+        effect: structuredEffect,
+        errorCode: result.errorCode ?? readOptionalString(structured, "error_code"),
+        summary: this.egressGate.redactText(result.text),
+        data: result,
+      });
+    }
+
+    if (result.isError === true) {
+      return mapNativeEffectToOutcome({
+        effect: "refused",
+        errorCode: result.errorCode,
+        summary: this.egressGate.redactText(result.text),
+        data: result,
+      });
+    }
+
+    return deliveredOutcome({
+      data: result,
+      message: this.egressGate.redactText(result.text),
+      nativeStatus: "confirmed",
+    });
+  }
+
+  private buildWindowTarget(pid: number, windowId: bigint): unknown {
+    const WindowCtor = this.moduleFactories?.ActionTarget?.Window;
+    if (WindowCtor !== undefined) {
+      return new WindowCtor({ pid, windowId });
+    }
+    return { tag: "Window", inner: { pid, windowId } };
+  }
+
+  private buildDesktopTarget(): unknown {
+    const DesktopCtor = this.moduleFactories?.ActionTarget?.Desktop;
+    if (DesktopCtor !== undefined) {
+      return new DesktopCtor({});
+    }
+    return { tag: "Desktop", inner: {} };
+  }
+
+  private buildElementPosition(elementToken: string): unknown {
+    const ElementCtor = this.moduleFactories?.ClickPosition?.Element;
+    if (ElementCtor !== undefined) {
+      return new ElementCtor({ elementToken });
+    }
+    return { tag: "Element", inner: { elementToken } };
+  }
+
+  private buildCoordinatePosition(point: CuaPoint): unknown {
+    const CoordCtor = this.moduleFactories?.ClickPosition?.Coordinates;
+    if (CoordCtor !== undefined) {
+      return new CoordCtor({ x: point.x, y: point.y });
+    }
+    return { tag: "Coordinates", inner: { x: point.x, y: point.y } };
+  }
+}

@@ -34,6 +34,7 @@ function extractFenceTitle(meta: string): string | null {
 interface FenceSource {
   readonly info: string;
   readonly isClosed: boolean;
+  readonly isFenced: boolean;
   readonly rawSvg?: boolean;
   readonly body: string;
 }
@@ -152,12 +153,13 @@ export function inspectFenceSource(source: string, openingLinePrefix = ""): Fenc
     return {
       info: "svg",
       isClosed: /<\/svg\s*>\s*$/iu.test(source),
+      isFenced: false,
       rawSvg: true,
       body: source,
     };
   }
   const opening = /^((?:[ \t]*>[ \t]?)*[ \t]*)(`{3,}|~{3,})([^\r\n]*)/u.exec(source);
-  if (!opening?.[2]) return { info: "", isClosed: false, body: source };
+  if (!opening?.[2]) return { info: "", isClosed: false, isFenced: false, body: source };
   const { quoteDepth, indentColumns } = parseOpeningContainerPrefix(
     openingLinePrefix + (opening[1] ?? ""),
   );
@@ -180,6 +182,7 @@ export function inspectFenceSource(source: string, openingLinePrefix = ""): Fenc
       return {
         info,
         isClosed: true,
+        isFenced: true,
         body: stripFenceContainerPrefix(
           source.slice(bodyStart, lineStart),
           quoteDepth,
@@ -193,6 +196,7 @@ export function inspectFenceSource(source: string, openingLinePrefix = ""): Fenc
   return {
     info,
     isClosed: false,
+    isFenced: true,
     body: stripFenceContainerPrefix(source.slice(bodyStart), quoteDepth, indentColumns),
   };
 }
@@ -599,8 +603,8 @@ export function MarkdownCodeBlockPresentation({ children, metadata }: NodeViewPr
   const tailFence = inspectFenceSource(fullSource, openingLinePrefix);
   // Raw SVG ends at the block range. The tail can also contain later prose or graphics.
   const fence =
-    rangedFence.rawSvg || (!tailFence.info && rangedFence.info) ? rangedFence : tailFence;
-  const code = fence.info ? fence.body : authoredSource || fullSource;
+    rangedFence.rawSvg || (!tailFence.isFenced && rangedFence.isFenced) ? rangedFence : tailFence;
+  const code = fence.isFenced || fence.rawSvg ? fence.body : authoredSource || fullSource;
   const infoLanguage = /^\S+/u.exec(fence.info)?.[0];
   const language = metadata.language ?? infoLanguage ?? "text";
   const fenceTitle = extractFenceTitle(fenceMeta(fence.info));

@@ -1261,6 +1261,42 @@ describe("ChatMarkdown streaming", () => {
       writeText.mockRestore();
     }
   });
+  it("copies bare fenced code blocks without fence markers or list indentation", async () => {
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockImplementation(async () => {});
+    const text = [
+      "1. First item.",
+      "2. Run this on the VPS:",
+      "",
+      "   ```",
+      "   gcloud auth login --no-launch-browser",
+      "   ```",
+      "",
+      "~~~",
+      "echo bare-tilde",
+      "~~~",
+    ].join("\n");
+
+    try {
+      await using screen = await renderChatMarkdown(
+        <ChatMarkdown cwd="/tmp/project" text={text} />,
+      );
+      await waitForMarkdown(screen.container, "echo bare-tilde");
+      const copyButtons = screen.container.querySelectorAll<HTMLButtonElement>(
+        'button[aria-label="Copy code"]',
+      );
+      expect(copyButtons.length).toBe(2);
+
+      await userEvent.click(copyButtons.item(0));
+      await vi.waitFor(() =>
+        expect(writeText).toHaveBeenNthCalledWith(1, "gcloud auth login --no-launch-browser\n"),
+      );
+
+      await userEvent.click(copyButtons.item(1));
+      await vi.waitFor(() => expect(writeText).toHaveBeenNthCalledWith(2, "echo bare-tilde\n"));
+    } finally {
+      writeText.mockRestore();
+    }
+  });
   it("edits the current task text and marker after reusing a renderer", async () => {
     let editedText = "- [ ] First\n- [ ] Second";
     const onTaskListChange = ({

@@ -18,6 +18,7 @@ describe("inspectFenceSource container indentation stripping", () => {
     expect(parsed).toEqual({
       info: "bash",
       isClosed: true,
+      isFenced: true,
       body: "node scripts/cua-os-smoke.mjs --live-app Calculator\n  --extra-flag\n",
     });
   });
@@ -30,6 +31,7 @@ describe("inspectFenceSource container indentation stripping", () => {
 
     expect(parsed.body).toBe("echo one\n  echo two\n");
     expect(parsed.isClosed).toBe(true);
+    expect(parsed.isFenced).toBe(true);
   });
 
   it("strips same-line list marker indentation and blockquote prefixes", () => {
@@ -53,6 +55,7 @@ describe("inspectFenceSource container indentation stripping", () => {
     expect(inspectFenceSource(topLevel)).toEqual({
       info: "ts",
       isClosed: true,
+      isFenced: true,
       body: "  const x = 1;\n\n    const y = 2;\n",
     });
   });
@@ -69,7 +72,51 @@ describe("inspectFenceSource container indentation stripping", () => {
     expect(parsed).toEqual({
       info: "bash",
       isClosed: false,
+      isFenced: true,
       body: "echo streaming",
+    });
+  });
+
+  it("marks bare backtick and tilde fences without a language as fenced and strips enclosures", () => {
+    const bareBackticks = ["```", "gcloud auth login --no-launch-browser", "```"].join("\n");
+    expect(inspectFenceSource(bareBackticks)).toEqual({
+      info: "",
+      isClosed: true,
+      isFenced: true,
+      body: "gcloud auth login --no-launch-browser\n",
+    });
+
+    const bareTildes = ["~~~", "echo tilde", "~~~"].join("\n");
+    expect(inspectFenceSource(bareTildes)).toEqual({
+      info: "",
+      isClosed: true,
+      isFenced: true,
+      body: "echo tilde\n",
+    });
+
+    const nestedBare = [
+      "2. Sign in to Google again. Run this:",
+      "",
+      "   ```",
+      "   gcloud auth login --no-launch-browser",
+      "   ```",
+    ].join("\n");
+    const fenceFrom = nestedBare.indexOf("```");
+    const lineStart = nestedBare.lastIndexOf("\n", fenceFrom - 1) + 1;
+    expect(
+      inspectFenceSource(nestedBare.slice(fenceFrom), nestedBare.slice(lineStart, fenceFrom)),
+    ).toEqual({
+      info: "",
+      isClosed: true,
+      isFenced: true,
+      body: "gcloud auth login --no-launch-browser\n",
+    });
+
+    expect(inspectFenceSource("    const indented = 1;")).toEqual({
+      info: "",
+      isClosed: false,
+      isFenced: false,
+      body: "    const indented = 1;",
     });
   });
 });

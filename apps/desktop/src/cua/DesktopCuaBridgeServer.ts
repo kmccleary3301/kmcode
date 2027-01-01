@@ -1012,11 +1012,20 @@ export const make = Effect.fn("DesktopCuaBridge.make")(function* (
           ) {
             return;
           }
-          void controller.openForPreview({
-            leaseId: `desktop:${disclosure.target.pid}:${disclosure.target.windowId}`,
-            pid: disclosure.target.pid,
-            windowId: disclosure.target.windowId,
-          });
+          void controller
+            .openForPreview({
+              leaseId: `desktop:${disclosure.target.pid}:${disclosure.target.windowId}`,
+              pid: disclosure.target.pid,
+              windowId: disclosure.target.windowId,
+            })
+            .then((result) => {
+              if (result.ok || !result.reason.startsWith("stream_start_failed")) return;
+              runFork(
+                Effect.logWarning("Desktop CUA live preview failed to start", {
+                  reason: result.reason,
+                }),
+              );
+            });
         }),
       ),
       (unsubscribe) => Effect.sync(() => unsubscribe()),

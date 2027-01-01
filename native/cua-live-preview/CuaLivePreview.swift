@@ -237,6 +237,8 @@ private func parseArguments() -> Arguments? {
 @main
 struct CuaLivePreviewMain {
   static func main() async {
+    // SCContentFilter aborts in a command-line process that has no window server connection yet.
+    _ = CGMainDisplayID()
     let writer = LineWriter()
 
     guard let args = parseArguments() else {

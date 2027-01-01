@@ -247,6 +247,53 @@ describe("preview file tab context menu", () => {
   });
 });
 
+it("reveals an offscreen agent or PR tab without scrolling the workspace during panel entry", async () => {
+  const agent: RightPanelSurface = {
+    id: "thread:side-chat-1",
+    kind: "thread",
+    threadId: ThreadId.make("side-chat-1"),
+  };
+  const pr: RightPanelSurface = {
+    id: "pull-request:example/repo:42",
+    kind: "pull-request",
+    projectId: "project",
+    repository: "example/repo",
+    number: 42,
+  };
+  const files = Array.from({ length: 8 }, (_, i): RightPanelSurface => ({
+    id: `file:src/long-file-name-${i}.ts`,
+    kind: "file",
+    relativePath: `src/long-file-name-${i}.ts`,
+    revealLine: null,
+    revealRequestId: i,
+  }));
+  // Freeze the panel partway through its slide, with the active tab past the workspace edge.
+  const workspace = (active: RightPanelSurface) => (
+    <div data-testid="workspace" style={{ width: 600, height: 300, overflow: "hidden" }}>
+      <div style={{ height: "100%", transform: "translateX(540px)" }}>
+        {panel(active, [pr, ...files, agent])}
+      </div>
+    </div>
+  );
+  await page.viewport(1200, 800);
+  await using screen = await render(workspace(agent));
+  const host = screen.getByTestId("workspace").element();
+  const strip = host.querySelector<HTMLElement>(
+    "[data-right-panel-tab-list] [data-slot=scroll-area-viewport]",
+  )!;
+  const checkActiveTab = () => {
+    const tab = strip.querySelector<HTMLElement>("[data-active-tab=true]")!.getBoundingClientRect();
+    const bounds = strip.getBoundingClientRect();
+    expect(strip.scrollWidth).toBeGreaterThan(strip.clientWidth);
+    expect(tab.left).toBeGreaterThanOrEqual(bounds.left - 1);
+    expect(tab.right).toBeLessThanOrEqual(bounds.right + 1);
+    expect(host.scrollLeft).toBe(0);
+  };
+  await vi.waitFor(checkActiveTab);
+  await screen.rerender(workspace(pr));
+  await vi.waitFor(checkActiveTab);
+});
+
 describe("side chat tab", () => {
   it("lays a right-to-left title out right to left in its tooltip", async () => {
     const sideChat: RightPanelSurface = {

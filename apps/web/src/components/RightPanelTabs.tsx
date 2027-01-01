@@ -1748,8 +1748,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the active tab DOM node into view after it changes or the tab strip starts overflowing
   useEffect(() => {
     if (!props.activeSurfaceId || !tabScrollState.hasOverflow) return;
-    const activeTab = tabListRef.current?.querySelector<HTMLElement>("[data-active-tab='true']");
-    activeTab?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // During entry the strip is translated offscreen. scrollIntoView would pan the chat too.
+    const viewport = tabScrollViewport(tabListRef.current);
+    const activeTab = viewport?.querySelector<HTMLElement>("[data-active-tab='true']");
+    if (!viewport || !activeTab) return;
+    const strip = viewport.getBoundingClientRect();
+    const tab = activeTab.getBoundingClientRect();
+    if (tab.left < strip.left) viewport.scrollLeft += tab.left - strip.left;
+    else if (tab.right > strip.right) viewport.scrollLeft += tab.right - strip.right;
   }, [props.activeSurfaceId, tabScrollState.hasOverflow]);
 
   const attachTabStrip = (strip: HTMLDivElement | null) => {

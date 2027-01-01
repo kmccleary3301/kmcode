@@ -1,4 +1,4 @@
-const TARGET_RATE = 16_000;
+export const TARGET_RATE = 16_000;
 const FIR_TAPS = 63;
 // Power-of-2 ring buffer lets the 63-tap inner loop mask with `& 63` instead of integer `%`.
 const HISTORY_SIZE = 64;

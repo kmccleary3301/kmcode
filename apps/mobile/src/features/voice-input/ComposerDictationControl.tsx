@@ -2,19 +2,11 @@ import type { VoiceInputErrorCode, VoiceInputState } from "@t3tools/client-runti
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
-import { memo, use, useEffect, useRef, useState } from "react";
-import {
-  AccessibilityInfo,
-  Linking,
-  Platform,
-  Pressable,
-  View,
-  type LayoutChangeEvent,
-} from "react-native";
+import { use, useEffect, useRef, useSyncExternalStore } from "react";
+import { AccessibilityInfo, Linking, Platform, Pressable, View } from "react-native";
 import Animated, { useAnimatedStyle, withTiming, type SharedValue } from "react-native-reanimated";
 
 import { LEVEL_TIMING, useMobileMotion } from "../../components/ui/Motion";
-import { ComposerSurface } from "../../components/ComposerSurface";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -24,129 +16,91 @@ import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { voiceInputAtom } from "./VoiceInputProvider";
 
-const WAVEFORM_BAR_HEIGHT = 32;
-const WAVEFORM_MIN_BAR_HEIGHT = 2;
-const WAVEFORM_BAR_SPACING = 5;
-const WaveformBar = memo(function WaveformBar(props: {
-  readonly audioLevels: SharedValue<ReadonlyArray<number>>;
-  readonly sampleIndex: number;
-  readonly height?: number;
+type MeterProps = { readonly audioLevels: SharedValue<ReadonlyArray<number>> };
+
+function WaveformBar({
+  audioLevels,
+  index,
+  count,
+  reduced,
+}: MeterProps & {
+  readonly index: number;
+  readonly count: number;
+  readonly reduced: boolean;
 }) {
-  const { reduced } = useMobileMotion();
-  const { audioLevels, sampleIndex } = props;
-  const height = props.height ?? WAVEFORM_BAR_HEIGHT;
+  const edge = Math.min(index, count - 1 - index);
+  const tint = edge === 0 ? 0.38 : edge === 1 ? 0.66 : edge === 2 ? 0.86 : 1;
+  const height = count === VOICE_WAVEFORM_SAMPLE_COUNT ? 18 : 14;
   const animatedStyle = useAnimatedStyle(() => {
-    const level = audioLevels.value[sampleIndex] ?? 0;
+    const samples = audioLevels.value;
+    const level = Math.min(1, (samples[samples.length - count + index] ?? 0) * 1.65);
     return {
-      opacity: withTiming(0.22 + level * 0.78, LEVEL_TIMING),
+      opacity: withTiming(tint * (0.42 + level * 0.58), LEVEL_TIMING),
       transform: [
         {
           scaleY: reduced
-            ? 0.4
-            : withTiming(
-                (WAVEFORM_MIN_BAR_HEIGHT + level * (height - WAVEFORM_MIN_BAR_HEIGHT)) / height,
-                LEVEL_TIMING,
-              ),
+            ? 2.5 / height
+            : withTiming((2.5 + level * (height - 2.5)) / height, LEVEL_TIMING),
         },
       ],
     };
   });
-
   return (
     <Animated.View
-      className="w-0.5 rounded-full bg-foreground"
-      style={[{ height }, animatedStyle]}
+      className="rounded-full bg-foreground"
+      style={[{ width: 2.5, height }, animatedStyle]}
     />
   );
-});
+}
 
-const COMPACT_WAVEFORM_BAR_COUNT = 8;
-const COMPACT_WAVEFORM_BAR_HEIGHT = 14;
-
-export const CompactVoiceWaveform = memo(function CompactVoiceWaveform(props: {
-  readonly audioLevels: SharedValue<ReadonlyArray<number>>;
-}) {
+function VoiceWaveform({ audioLevels, compact }: MeterProps & { readonly compact?: boolean }) {
+  const { reduced } = useMobileMotion();
+  const count = compact ? 8 : VOICE_WAVEFORM_SAMPLE_COUNT;
   return (
     <View
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      className="flex-row items-center gap-0.5"
-      style={{ height: COMPACT_WAVEFORM_BAR_HEIGHT }}
+      className="flex-row items-center justify-between"
+      style={{ width: compact ? 32 : 90, height: compact ? 14 : 18, direction: "ltr" }}
     >
-      {Array.from({ length: COMPACT_WAVEFORM_BAR_COUNT }, (_, index) => (
+      {Array.from({ length: count }, (_, index) => (
         <WaveformBar
           key={index}
-          audioLevels={props.audioLevels}
-          height={COMPACT_WAVEFORM_BAR_HEIGHT}
-          sampleIndex={VOICE_WAVEFORM_SAMPLE_COUNT - COMPACT_WAVEFORM_BAR_COUNT + index}
+          audioLevels={audioLevels}
+          index={index}
+          count={count}
+          reduced={reduced}
         />
       ))}
     </View>
   );
-});
+}
 
-export const VoiceWaveform = memo(function VoiceWaveform(props: {
-  readonly audioLevels: SharedValue<ReadonlyArray<number>>;
-  readonly height?: number;
-}) {
-  const height = Math.max(
-    WAVEFORM_MIN_BAR_HEIGHT,
-    Math.min(WAVEFORM_BAR_HEIGHT, props.height ?? WAVEFORM_BAR_HEIGHT),
-  );
-  const [barCount, setBarCount] = useState(0);
-  const handleLayout = (event: LayoutChangeEvent) => {
-    setBarCount(
-      Math.max(
-        1,
-        Math.min(
-          VOICE_WAVEFORM_SAMPLE_COUNT,
-          Math.floor(event.nativeEvent.layout.width / WAVEFORM_BAR_SPACING),
-        ),
-      ),
-    );
-  };
+export function CompactVoiceWaveform(props: MeterProps) {
+  return <VoiceWaveform {...props} compact />;
+}
 
+export function ComposerDictationLevelPill(props: MeterProps) {
+  const { session } = useAtomValue(voiceInputAtom);
+  const preview = useSyncExternalStore(session.subscribePreview, session.getPreview);
   return (
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      className="min-w-0 flex-1 flex-row items-center justify-between overflow-hidden"
-      style={{ height }}
-      onLayout={handleLayout}
-    >
-      {Array.from({ length: barCount }, (_, index) => (
-        <WaveformBar
-          key={index}
-          audioLevels={props.audioLevels}
-          height={height}
-          sampleIndex={VOICE_WAVEFORM_SAMPLE_COUNT - barCount + index}
-        />
-      ))}
-    </View>
-  );
-});
-
-const LEVEL_PILL_WIDTH = 160;
-const LEVEL_PILL_BAR_HEIGHT = 20;
-
-export function ComposerDictationLevelPill(props: {
-  readonly audioLevels: SharedValue<ReadonlyArray<number>>;
-}) {
-  return (
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      pointerEvents="none"
-      className="items-center"
-    >
-      <ComposerSurface
-        animateLayout={false}
-        style={{ borderRadius: 18, borderCurve: "circular", paddingHorizontal: 12 }}
-      >
-        <View className="h-9 flex-row items-center" style={{ width: LEVEL_PILL_WIDTH }}>
-          <VoiceWaveform audioLevels={props.audioLevels} height={LEVEL_PILL_BAR_HEIGHT} />
-        </View>
-      </ComposerSurface>
+    <View pointerEvents="none" className="max-w-full items-center">
+      <View className="max-w-full items-center gap-1 rounded-[18px] border border-raised-border bg-raised px-3 py-2 shadow-md shadow-black/10">
+        {preview ? (
+          <View className="max-w-full flex-row items-center gap-0.5">
+            <Text
+              className="min-w-0 shrink text-base italic text-foreground-muted"
+              numberOfLines={1}
+              ellipsizeMode="head"
+              accessibilityLiveRegion="none"
+            >
+              {preview}
+            </Text>
+            <View className="h-4 w-[1.5px] rounded-full bg-foreground-muted" />
+          </View>
+        ) : null}
+        <VoiceWaveform audioLevels={props.audioLevels} />
+      </View>
     </View>
   );
 }

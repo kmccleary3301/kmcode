@@ -34,7 +34,7 @@ internal interface PcmCaptureSource {
 internal class LivePcmCapture(
   private val source: PcmCaptureSource,
   val file: File,
-  private val output: PcmOutput,
+  private val output: PcmOutput?,
   private val clock: TimeSource = TimeSource.Monotonic
 ) {
   @Volatile private var worker: Job? = null
@@ -62,14 +62,15 @@ internal class LivePcmCapture(
     worker = scope.launch {
       var result = runCatching {
         source.start()
-        writeCapture(seconds, onFinished)
+        if (output == null) captureChunks(seconds, null)
+        else writeCapture(seconds, onFinished, output)
         requireCompleteAudio(bytes > 0 && file.length() == bytes) {
           "The microphone did not finish its captured audio."
         }
       }
       result = finishSource(result)
       inputExhausted = result.isSuccess
-      result = runCatching { output.finish() }.fold(
+      result = runCatching { output?.finish() }.fold(
         onSuccess = { result },
         onFailure = { failure -> mergeFailure(result, failure) }
       )
@@ -82,7 +83,7 @@ internal class LivePcmCapture(
             finishSource(Result.failure(error ?: CancellationException("Capture stopped.")))
           completion.complete(result)
           microphoneStopped.complete(result)
-          runCatching { output.finish() }
+          runCatching { output?.finish() }
         }
       }
     }
@@ -90,7 +91,8 @@ internal class LivePcmCapture(
 
   private suspend fun writeCapture(
     seconds: Double,
-    onFinished: (Throwable?) -> Unit
+    onFinished: (Throwable?) -> Unit,
+    output: PcmOutput
   ) = coroutineScope {
     val started = clock.markNow()
     val chunks = Channel<ByteArray>(100)
@@ -117,7 +119,7 @@ internal class LivePcmCapture(
     requireCompleteAudio(sent == bytes) { "Speech recognition did not receive all captured audio." }
   }
 
-  private suspend fun captureChunks(seconds: Double, chunks: Channel<ByteArray>) {
+  private suspend fun captureChunks(seconds: Double, chunks: Channel<ByteArray>?) {
     val buffer = ByteArray(3200)
     var drained = 0
     file.outputStream().use { stream ->
@@ -140,7 +142,7 @@ internal class LivePcmCapture(
         }
         stream.write(buffer, 0, count)
         // Keep draining the microphone while inference starts or applies backpressure.
-        if (!chunks.trySend(buffer.copyOf(count)).isSuccess) {
+        if (chunks != null && !chunks.trySend(buffer.copyOf(count)).isSuccess) {
           throw VoiceTranscriptionException(
             "audio-overflow",
             "Speech recognition fell behind capture."
@@ -161,7 +163,7 @@ internal class LivePcmCapture(
     stopping = true
     if (worker == null) {
       finishSource(Result.success(Unit)).getOrThrow()
-      output.finish()
+      output?.finish()
       return
     }
     try {
@@ -182,7 +184,7 @@ internal class LivePcmCapture(
     stopping = true
     worker?.cancel()
     runCatching { stopSource() }
-    runCatching { output.finish() }
+    runCatching { output?.finish() }
     if (worker == null) {
       val result = finishSource(Result.failure(CancellationException("Capture was cancelled.")))
       completion.complete(result)

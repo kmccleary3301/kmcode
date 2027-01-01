@@ -439,6 +439,42 @@ describe("global voice input", () => {
     },
   );
 
+  it("isolates revisions from the draft and ignores late words after cancellation", async () => {
+    const { session, prepare } = createSession();
+    const previews = vi.fn();
+    session.subscribePreview(previews);
+    const commit = vi.fn();
+    const target = createVoiceInputTarget("draft", () => "existing", commit, { start: 8, end: 8 });
+    let preview: ((text: string) => void) | undefined;
+    prepare.mockResolvedValue({
+      locale: "en-US",
+      start: async (_uri, options) => {
+        preview = options.onPreview;
+        return null;
+      },
+      transcribe: async () => "final",
+    });
+    await session.start(target);
+    const snapshot = session.getSnapshot();
+    preview?.("one");
+    preview?.("won");
+    preview?.("won");
+    expect(session.getPreview()).toBe("won");
+    expect(previews).toHaveBeenCalledTimes(2);
+    expect(session.getSnapshot()).toBe(snapshot);
+    const late = preview;
+    session.cancel("draft");
+    await session.start(target);
+    late?.("stale");
+    expect(session.getPreview()).toBe("");
+    expect(commit).not.toHaveBeenCalled();
+    preview?.("temporary");
+    await session.controller.stop();
+    expect(session.getPreview()).toBe("");
+    expect(commit).toHaveBeenCalledOnce();
+    expect(commit.mock.calls[0]?.[0]).toBe("existing final");
+  });
+
   it("holds the screen awake and meters only while recording", async () => {
     vi.useFakeTimers();
     try {

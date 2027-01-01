@@ -25,7 +25,6 @@ import { ComposerContextActionsContext } from "../composerContextActions";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { assistantCitationCommentChanged } from "./assistantCitationCommentDismissal";
-import { ComposerDictationLevel } from "./ComposerSpeechButton";
 
 /** Lets the popover settle the editor's draft when the popover itself is dismissed. */
 export type AssistantCitationCommentEditorHandle = {
@@ -225,14 +224,6 @@ export function AssistantCitationCommentEditor({
           <p role="status" className="me-auto text-xs text-muted-foreground">
             <T>Discard your comment?</T>
           </p>
-        ) : null}
-        {speech.draftHadText &&
-        (speech.state.phase === "recording" || speech.state.phase === "transcribing") ? (
-          <ComposerDictationLevel
-            ownerKey={speech.ownerKey}
-            live={speech.state.phase === "recording"}
-            size="compact"
-          />
         ) : null}
         <TextFieldSpeechControls speech={speech} />
         {/* Wrap as a pair so the recording pill never pushes Save alone onto a new row under Cancel. */}

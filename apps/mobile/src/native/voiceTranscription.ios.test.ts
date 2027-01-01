@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { encodeSpeechWav } from "@t3tools/shared/speech";
 import { VoiceInputController } from "@t3tools/client-runtime/voice-input";
 import { resetVoiceInputGlobalsForTests } from "../../../../packages/mobile-client-runtime/src/voice-input/controller";
 
 const mocks = vi.hoisted(() => ({
+  open: vi.fn(),
+  feed: vi.fn<(pcm: Uint8Array) => void>(),
+  release: vi.fn(),
+  finish: vi.fn<() => Promise<string>>(),
   isAvailable: vi.fn<() => boolean>(),
   prepare: vi.fn<(locale: string) => Promise<string | null>>(),
   transcribe: vi.fn<(uri: string, locale: string) => Promise<string>>(),
@@ -15,8 +20,23 @@ vi.mock("gt-react-native", async (importOriginal) => ({
   getNativeLocales: () => mocks.preferredLanguages,
 }));
 
+vi.mock("expo-file-system", () => ({
+  FileMode: { ReadOnly: "r" },
+  File: class {
+    open = mocks.open;
+  },
+}));
+
 vi.mock("expo", () => ({
   requireOptionalNativeModule: () => ({
+    LiveAppleSpeech: class {
+      addListener() {
+        return { remove: () => {} };
+      }
+      feed = mocks.feed;
+      finish = mocks.finish;
+      release = mocks.release;
+    },
     isAppleSpeechAvailable: mocks.isAvailable,
     prepareAppleSpeech: mocks.prepare,
     transcribeWithAppleSpeech: mocks.transcribe,
@@ -124,6 +144,38 @@ describe("getLocalVoiceTranscriber", () => {
     expect(await transcribeOnce()).toEqual({ text: "Hej världen.", locale });
     expect(mocks.prepare.mock.calls.map(([candidate]) => candidate)).toEqual(tried);
     expect(mocks.transcribe).toHaveBeenCalledWith("file:///voice.m4a", locale);
+  });
+
+  it("drains only the new WAV samples on Stop, falling back to the file on live failure", async () => {
+    let bytes = encodeSpeechWav({ s16le: new Uint8Array([1, 2]) });
+    mocks.open.mockReturnValue({
+      offset: 0,
+      get size() {
+        return bytes.length;
+      },
+      async readBytes(length: number) {
+        const data = bytes.slice(this.offset, this.offset + length);
+        this.offset += data.length;
+        return data;
+      },
+      close() {},
+    });
+    const fed = Promise.withResolvers<void>();
+    mocks.feed.mockImplementationOnce(() => fed.resolve());
+    mocks.finish.mockRejectedValueOnce(new Error("interrupted"));
+    const options = { signal: new AbortController().signal };
+    const prepared = await (await getLocalVoiceTranscriber())!.prepare(options);
+    const uri = "file:///voice.wav";
+    await prepared.start?.(uri, options);
+    await fed.promise;
+    bytes = encodeSpeechWav({ s16le: new Uint8Array([1, 2, 3, 4]) });
+    expect(await prepared.transcribe(uri, options)).toBe("Hej världen.");
+    expect(mocks.feed.mock.calls.map(([pcm]) => [...pcm])).toEqual([
+      [1, 2],
+      [3, 4],
+    ]);
+    expect(mocks.transcribe).toHaveBeenCalledOnce();
+    expect(mocks.release).toHaveBeenCalledOnce();
   });
 
   it("records while Apple prepares its speech model and transcribes once it is ready", async () => {

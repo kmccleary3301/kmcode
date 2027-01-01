@@ -11,6 +11,8 @@ const markerFile = () => new File(Paths.document, "voice-audio-grant-id");
 const Grant = Schema.Struct({
   id: Schema.NonEmptyString,
   destination: VoiceTranscriptionDestination,
+  // Older grants cover finished recordings only.
+  live: Schema.optionalKey(Schema.Boolean),
 });
 export type VoiceGrant = typeof Grant.Type;
 const decodeGrant = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.NullOr(Grant)));

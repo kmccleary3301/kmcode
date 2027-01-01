@@ -22,6 +22,9 @@ import type {
   EnvironmentSpeechStatus,
 } from "@t3tools/contracts";
 import type { CloudSpeechModelId, CloudSpeechProvider } from "@t3tools/contracts";
+import { TARGET_RATE } from "./pcmResampler";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { readAppleSpeechLocales, resolveAppleSpeechLocale } from "./appleSpeech";
@@ -41,8 +44,6 @@ export function createBrowserVoiceInputPlatform(input: {
   readonly getTranscriptionOptions: () => SpeechTranscriptionOptions;
   readonly getStatusListener?: () => ((status: EnvironmentSpeechStatus) => void) | undefined;
   readonly getStreamingEnabled: () => boolean;
-  /** False when the recording's editor shows no live transcript. */
-  readonly getPartialText?: () => boolean;
   readonly getMicrophoneId: () => string | Promise<string>;
   readonly onLevel: (level: number) => void;
   readonly onText: (text: SpeechStreamText) => void;
@@ -52,13 +53,15 @@ export function createBrowserVoiceInputPlatform(input: {
     const onStatus = input.getStatusListener?.();
     const recordingOptions = input.getTranscriptionOptions();
     const streamingEnabled = input.getStreamingEnabled();
-    const transcribeRecording = async (
-      uri: string,
+    const transcribe = async (
+      source: string | ArrayBuffer,
       { signal: transcriptionSignal }: VoiceTranscriptionOptions,
     ) => {
       try {
-        const response = await fetch(uri, { signal: transcriptionSignal });
-        const recording = await response.arrayBuffer();
+        const recording =
+          typeof source === "string"
+            ? await (await fetch(source, { signal: transcriptionSignal })).arrayBuffer()
+            : source;
         // PCM16 halves the upload; older environments only take the recorder's Float32.
         const pcm = input.prepared.descriptor?.capabilities.voicePcm16
           ? { s16le: encodeSpeechPcm16(new Float32Array(recording)) }
@@ -106,7 +109,7 @@ export function createBrowserVoiceInputPlatform(input: {
       throwIfVoiceTranscriptionAborted(options.signal);
       return {
         locale: effectiveSpeechLanguage(cloudSpeechLanguages, recordingOptions.speechLanguage),
-        transcribe: transcribeRecording,
+        transcribe,
       };
     }
     const status = await runEnvironmentSpeech(getEnvironmentSpeechStatus(input.prepared), options);
@@ -132,28 +135,78 @@ export function createBrowserVoiceInputPlatform(input: {
     const nativeStreaming = status.supportsStreaming && streamingEnabled;
     const batchLocale =
       status.supportsTranslation && recordingOptions.speechTranslateToEnglish ? "en" : language;
-    const batch = { locale: batchLocale, transcribe: transcribeRecording };
+    const batch = { locale: batchLocale, transcribe };
     if (
       !canStream() ||
       (status.supportsStreaming ? !nativeStreaming : !status.supportsBufferedStreaming)
     ) {
       return batch;
     }
-    const url = await runEnvironmentSpeech(getEnvironmentSpeechStreamUrl(input.prepared), options);
-    if (!canStream()) return batch;
+    const url = await runEnvironmentSpeech(
+      Effect.option(getEnvironmentSpeechStreamUrl(input.prepared)),
+      options,
+    );
+    throwIfVoiceTranscriptionAborted(options.signal);
+    if (!canStream() || Option.isNone(url)) return batch;
+
+    // Keep references to worklet buffers, not a second encoded copy. Bound the retry window
+    // to five minutes (~19 MB); a long healthy stream should not retain hours of microphone data.
+    const captured: Float32Array[] = [];
+    let samples = 0;
+    const maxRetrySamples = TARGET_RATE * 60 * 5;
+    let streamFailure: string | undefined;
+    const stream = openSpeechStream({
+      url: url.value,
+      canSend: input.hasAudioConsent,
+      options: recordingOptions,
+      audioEncoding: status.supportsStreamPcm16 ? "pcm16" : "float32",
+      signal: options.signal,
+      onText: input.onText,
+      onError: (error) => {
+        if (!input.hasAudioConsent() || samples > maxRetrySamples) {
+          input.onError(error.message);
+        } else {
+          streamFailure = error.message;
+          input.onText({ committed: "", tentative: "" });
+        }
+      },
+    });
     return {
       locale: nativeStreaming ? language : batchLocale,
-      transcribe: transcribeRecording,
-      streaming: openSpeechStream({
-        url,
-        canSend: input.hasAudioConsent,
-        options: recordingOptions,
-        audioEncoding: status.supportsStreamPcm16 ? "pcm16" : "float32",
-        partialText: input.getPartialText?.() ?? true,
-        signal: options.signal,
-        onText: input.onText,
-        onError: (error) => input.onError(error.message),
-      }),
+      transcribe,
+      streaming: {
+        feed(pcm) {
+          samples += pcm.length;
+          if (samples <= maxRetrySamples) {
+            captured.push(pcm);
+          } else if (captured.length) {
+            captured.length = 0;
+            if (streamFailure !== undefined) input.onError(streamFailure);
+          }
+          if (streamFailure === undefined) stream.feed(pcm);
+        },
+        async finish({ signal }) {
+          try {
+            return await stream.finish();
+          } catch (error) {
+            throwIfVoiceTranscriptionAborted(signal);
+            if (streamFailure === undefined || !captured.length || !input.hasAudioConsent()) {
+              throw error;
+            }
+            // A websocket outage can still leave HTTPS usable. Never change the granted host,
+            // enable a cloud provider, or commit a partial transcript on failure.
+            const audio = new Float32Array(samples);
+            let offset = 0;
+            for (const pcm of captured) {
+              audio.set(pcm, offset);
+              offset += pcm.length;
+            }
+            return transcribe(audio.buffer, { signal });
+          } finally {
+            captured.length = 0;
+          }
+        },
+      },
     };
   });
 }

@@ -17,6 +17,7 @@ import {
 
 import { act, render, stubGlobal } from "../../test/render";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
+import { ComposerDictationLevel } from "../components/chat/ComposerSpeechButton";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
 import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
@@ -62,6 +63,7 @@ const mocks = vi.hoisted(() => ({
   storedDraft: "" as string | null,
   renders: 0,
   onLevel: undefined as ((level: number) => void) | undefined,
+  onText: undefined as Parameters<typeof createBrowserVoiceInputPlatform>[0]["onText"] | undefined,
 }));
 
 vi.mock("../components/sidebar/mainAppLocation", () => ({
@@ -193,6 +195,7 @@ function mockPlatform(
 ) {
   mocks.platforms.push(environmentId);
   mocks.onLevel = input.onLevel;
+  mocks.onText = input.onText;
   return {
     recorder: {
       uri: `blob:${environmentId}`,
@@ -274,6 +277,7 @@ function Probe(props: {
   readonly projectName?: string;
   readonly cleanup?: boolean;
   readonly showWizard?: boolean;
+  readonly liveLine?: boolean;
   readonly ownerKey?: string;
   readonly persistent?: boolean;
   readonly acceptsAudio?: boolean;
@@ -283,6 +287,7 @@ function Probe(props: {
     projectId: props.projectId as ProjectId | undefined,
     projectName: props.projectName,
     cleanup: props.cleanup,
+    readsPreview: !props.liveLine,
     ownerKey: props.ownerKey ?? "draft",
     acceptsAudio: props.acceptsAudio === true,
     attachAudio: mocks.committed,
@@ -305,6 +310,8 @@ function Probe(props: {
     mocks.voice = value;
     mocks.renders++;
   });
+  if (props.liveLine && value.state.phase === "recording")
+    return <ComposerDictationLevel ownerKey={props.ownerKey ?? "draft"} live />;
   return props.showWizard ? (
     <VoiceInputSetup
       {...value.setup}
@@ -713,6 +720,21 @@ it("keeps a raw recording when the transcription connection changes", async () =
   } finally {
     localStorage.removeItem(key);
   }
+});
+
+it("revises provisional words without editing the draft or rerendering the recording editor", async () => {
+  setup({ destination: THREAD_ENV });
+  await using screen = await render(<Probe liveLine />);
+  await act(() => mocks.voice.start());
+  const renders = mocks.renders;
+  await act(() => mocks.onText?.({ committed: "Okay, ", tentative: "star" }));
+  expect(screen.container.textContent).toContain("Okay, star");
+  await act(() => mocks.onText?.({ committed: "Okay, start ", tentative: "mass swarming" }));
+  expect(screen.container.textContent).toBe("Okay, start mass swarming");
+  expect(mocks.renders).toBe(renders);
+  await act(() => mocks.voice.cancel());
+  expect(screen.container.textContent).not.toContain("mass swarming");
+  expect(mocks.committed).not.toHaveBeenCalled();
 });
 
 it("does not re-render the recording editor for microphone levels", async () => {

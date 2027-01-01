@@ -11,6 +11,8 @@ import {
 } from "@t3tools/contracts/speech";
 import {
   getEnvironmentSpeechModels,
+  getEnvironmentSpeechStreamUrl,
+  openSpeechStream,
   getCloudSpeechKeys,
   getCloudSpeechModels,
   requireCloudSpeechKey,
@@ -19,11 +21,16 @@ import {
   prewarmEnvironmentSpeech,
   transcribeEnvironmentPcm,
   VoiceTranscriptionError,
+  throwIfVoiceTranscriptionAborted,
 } from "@t3tools/client-runtime/voice-input";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import { voiceM4aMode, effectiveSpeechLanguage } from "@t3tools/shared/speech";
+import {
+  voiceM4aMode,
+  effectiveSpeechLanguage,
+  speechPcm16ToFloat32,
+} from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -38,6 +45,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { environmentSession, sessionHasScope } from "../../state/session";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { uuidv4 } from "../../lib/uuid";
+import { followLivePcm } from "./livePcm";
 import { createEnvironmentTranscriber } from "./environmentTranscriber";
 import { readVoiceGrant, writeVoiceGrant, type VoiceGrant } from "./voiceGrantStorage";
 
@@ -68,16 +76,26 @@ export function chooseVoiceDestination(
   provider?: CloudSpeechProvider,
   model?: CloudSpeechModelId,
 ) {
-  choiceRevision++;
-  // A failed change must not leave the old destination armed in this session.
-  appAtomRegistry.set(choice, null);
   const destination: VoiceTranscriptionDestination | null =
     environmentId === null
       ? null
       : provider
         ? cloudVoiceDestination(environmentId, provider, model)
         : { kind: "environment", environmentId };
-  const grant: VoiceGrant | null = destination && { id: uuidv4(), destination };
+  saveGrant(destination);
+}
+
+export function setLiveVoiceGrant(grant: VoiceGrant, live: boolean) {
+  if (grant.destination.kind !== "environment" || appAtomRegistry.get(voiceGrantAtom) !== grant)
+    return;
+  saveGrant(grant.destination, live);
+}
+
+function saveGrant(destination: VoiceTranscriptionDestination | null, live = false) {
+  choiceRevision++;
+  // A failed change must not leave the old destination armed in this session.
+  appAtomRegistry.set(choice, null);
+  const grant = destination && { id: uuidv4(), destination, ...(live && { live }) };
   writeVoiceGrant(grant);
   appAtomRegistry.set(choice, grant);
 }
@@ -94,8 +112,10 @@ export function pendingCloudVoiceChoice(
 }
 
 const native = requireOptionalNativeModule<{
+  readonly supportsPcmRecording?: boolean;
   decodeRecording?: (uri: string) => Promise<Uint8Array>;
 }>("T3VoiceTranscription");
+export const hasLiveVoiceCapture = native?.supportsPcmRecording === true;
 export const hasEnvironmentVoiceCapture = typeof native?.decodeRecording === "function";
 
 export function decodeRecording(uri: string) {
@@ -173,6 +193,7 @@ export function prewarmVoiceDestination(prepared: PreparedConnection, canStart: 
 function environmentTranscriber(
   prepared: PreparedConnection,
   canSend: () => boolean,
+  live: boolean,
   cloud?: CloudDestination,
 ) {
   const provider = cloud?.provider;
@@ -198,7 +219,7 @@ function environmentTranscriber(
             ),
           ),
         });
-      return status.languages
+      const locale = status.languages
         ? effectiveSpeechLanguage(
             {
               languages: status.languages,
@@ -207,9 +228,35 @@ function environmentTranscriber(
             "auto",
           )
         : "auto";
+      if (!live || !(status.supportsStreaming || status.supportsBufferedStreaming)) return locale;
+      return {
+        locale,
+        async start(uri, { signal, onPreview }) {
+          const url = await runSpeech(getEnvironmentSpeechStreamUrl(prepared), signal, canSend);
+          throwIfVoiceTranscriptionAborted(signal);
+          if (!canSend())
+            throw new VoiceTranscriptionError({
+              code: "cancelled",
+              ...translatableMessage(msg("Your transcription choice changed.")),
+            });
+          const stream = openSpeechStream({
+            url,
+            signal,
+            canSend,
+            options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+            audioEncoding: status.supportsStreamPcm16 ? "pcm16" : "float32",
+            onText: ({ committed, tentative }) => onPreview?.(committed + tentative),
+            onError: () => onPreview?.(""),
+          });
+          return followLivePcm(uri, signal, {
+            ...stream,
+            feed: (bytes) => stream.feed(new Float32Array(speechPcm16ToFloat32(bytes).buffer)),
+          });
+        },
+      };
     },
     readM4a: useM4a ? (uri) => new File(uri).bytes() : undefined,
-    decode: decodeRecording,
+    decode: (uri) => (uri.endsWith(".pcm") ? new File(uri).bytes() : decodeRecording(uri)),
     upload: async (pcm, signal) =>
       (
         await runSpeech(
@@ -283,12 +330,15 @@ export const voiceRouteAtom = Atom.make((get) => {
   );
   const connection = get(connectionAtom);
   const registry = get.registry;
+  const stream = !cloud && grant.live === true && hasLiveVoiceCapture;
   return {
+    ...(stream ? { stream } : {}),
     transcriber:
       connection &&
       environmentTranscriber(
         connection,
         () => registry.get(voiceGrantAtom) === grant && registry.get(connectionAtom) === connection,
+        stream,
         cloud,
       ),
   };

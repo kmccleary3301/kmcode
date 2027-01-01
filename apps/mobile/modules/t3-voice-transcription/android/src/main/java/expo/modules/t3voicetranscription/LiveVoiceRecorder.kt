@@ -39,7 +39,7 @@ internal class LiveVoiceRecorder(
   val uri: String? get() = capture?.file?.let { Uri.fromFile(it).toString() }
 
   @Suppress("TooGenericExceptionCaught") // Release native handles for every setup failure.
-  fun prepare() {
+  fun prepare(fileOnly: Boolean = false) {
     check(capture?.isRecording != true) { "Another voice recording is active." }
     capture?.abort()
     pipe?.close()
@@ -64,7 +64,7 @@ internal class LiveVoiceRecorder(
       .build()
     try {
       check(recorder.state == AudioRecord.STATE_INITIALIZED) { "The microphone could not prepare." }
-      val output = PcmPipe.open()
+      val output = if (fileOnly) null else PcmPipe.open()
       try {
         val file = File.createTempFile("dictation-live-", ".pcm", context.cacheDir)
         capture = LivePcmCapture(
@@ -103,7 +103,7 @@ internal class LiveVoiceRecorder(
         audio = recorder
         pipe = output
       } catch (error: Throwable) {
-        output.close()
+        output?.close()
         throw error
       }
     } catch (error: Throwable) {
@@ -186,10 +186,10 @@ internal class LiveVoiceRecorder(
     inputSelection?.cancel()
   }
 
-  suspend fun transcribe(uri: String, client: MlKitSpeechClient): String {
+  suspend fun transcribe(uri: String, client: MlKitSpeechClient, onPreview: (String) -> Unit): String {
     check(this.uri == uri && !inferenceStarted) { "The voice recording is no longer available." }
     inferenceStarted = true
-    return client.transcribeLive(requireNotNull(capture), requireNotNull(pipe))
+    return client.transcribeLive(requireNotNull(capture), requireNotNull(pipe), onPreview)
   }
 
   override fun sharedObjectDidRelease() {

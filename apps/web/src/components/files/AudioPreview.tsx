@@ -1,7 +1,7 @@
 import { PauseIcon, PlayIcon, RotateCwIcon, Volume2Icon, VolumeXIcon, XIcon } from "lucide-react";
 import { useGT } from "gt-react";
 import { createContext, useContext, useRef, useState } from "react";
-import { audioMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
+import { audioBarHeights, audioMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { middleTruncateAttachmentName } from "../composerInlineChip";
@@ -71,17 +71,13 @@ function cancelDetachedAudio(audio: HTMLAudioElement) {
 
 // A fixed number of display columns keeps a dense preview legible in a small chip.
 function peakPath(peaks: readonly number[], columns: number) {
-  const count = Math.min(columns, peaks.length);
+  const heights = audioBarHeights(peaks, columns);
   let path = "";
-  for (let index = 0; index < count; index++) {
-    const from = Math.floor((index * peaks.length) / count);
-    const to = Math.floor(((index + 1) * peaks.length) / count);
-    let peak = 0;
-    for (let i = from; i < to; i++) peak = Math.max(peak, peaks[i]!);
-    const height = 0.3 + peak * 11.7;
-    path += `M${index * 4 + 2} ${14 - height}V${14 + height}`;
+  for (const [index, { height }] of heights.entries()) {
+    const radius = (height - 2) / 2;
+    path += `M${index * 5 + 2.5} ${14 - radius}V${14 + radius}`;
   }
-  return { path, width: count * 4 };
+  return { path, width: heights.length * 5 };
 }
 
 function AudioRail(props: {
@@ -94,7 +90,7 @@ function AudioRail(props: {
   const gt = useGT();
   const { duration, position, peaks } = props;
   const progress = duration ? `${Math.min(100, (position / duration) * 100)}%` : "0%";
-  const waveform = peaks?.length ? peakPath(peaks, props.compact ? 44 : 88) : null;
+  const waveform = peaks?.length ? peakPath(peaks, props.compact ? 36 : 76) : null;
   return (
     <span className="relative flex h-7 min-w-0 flex-1 items-center rounded-sm has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-current">
       {waveform ? (
@@ -104,10 +100,10 @@ function AudioRail(props: {
           viewBox={`0 0 ${waveform.width} 28`}
           preserveAspectRatio="none"
           stroke="currentColor"
-          strokeWidth="2.6"
+          strokeWidth="2"
           strokeLinecap="round"
         >
-          <path d={waveform.path} opacity="0.4" />
+          <path d={waveform.path} opacity="0.52" />
           <path
             d={waveform.path}
             className="stroke-message-action"
@@ -127,7 +123,9 @@ function AudioRail(props: {
           aria-hidden
           className={cn(
             "absolute -translate-x-1/2 rounded-full bg-message-action",
-            waveform ? "h-full w-0.5" : "size-2.5 shadow-sm",
+            waveform
+              ? "h-full w-0.5 before:absolute before:-top-px before:left-1/2 before:size-1 before:-translate-x-1/2 before:rounded-full before:bg-inherit"
+              : "size-2.5 shadow-sm",
           )}
           style={{ left: progress }}
         />

@@ -53,7 +53,10 @@ class GoogleVoiceTranscriberTest {
         for (text in trailing) emit(SpeechRecognizerResponse.PartialTextResponse(text))
         emit(SpeechRecognizerResponse.CompletedResponse)
       }
-      assertEquals(expected, collectGoogleVoiceTranscript(responses))
+      val previews = mutableListOf<String>()
+      assertEquals(expected, collectGoogleVoiceTranscript(responses) { previews.add(it) })
+      assertEquals("Unfinished hypothesis", previews.first())
+      assertEquals(expected, previews.last())
     }
     val incomplete = runCatching {
       collectGoogleVoiceTranscript(

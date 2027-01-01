@@ -115,8 +115,8 @@ type HookInput = {
   readonly offerSetup?: boolean | undefined;
   /** The editor shows a first-use model download beside its mic, so setup skips the dialog. */
   readonly inlineSetup?: boolean | undefined;
-  /** False for editors that do not show live text, sparing them its updates and the stream's partial text. */
-  readonly readsActivity?: boolean | undefined;
+  /** False when a dedicated child subscribes to interim words instead of re-rendering the editor. */
+  readonly readsPreview?: boolean | undefined;
   /** True for editors that draw the microphone level from this hook; each level re-renders them. */
   readonly readsLevel?: boolean | undefined;
   /** False keeps the transcript off the cleanup provider even when cleanup is on; the model test uses it. */
@@ -247,7 +247,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const snapshot = useVoiceInputSessionSnapshot(session);
   const owns = snapshot.target?.ownerKey === input.ownerKey;
   const preview = useVoiceInputSessionActivity(
-    input.readsActivity === false ? null : session,
+    input.readsPreview === false ? null : session,
     input.ownerKey,
     selectPreview,
   );
@@ -392,7 +392,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         clientSettings: current.clientSettings,
         cleanup: current.input.cleanup !== false,
         cleanupPrepared: current.cleanupPrepared,
-        partialText: current.input.readsActivity !== false,
       };
     };
     // Once this editor shows another draft, its environment and cleanup must not see this one.

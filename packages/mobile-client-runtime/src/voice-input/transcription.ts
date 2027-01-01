@@ -5,6 +5,8 @@ import * as Schema from "effect/Schema";
 /** Cancellation is cooperative: settle only after the underlying work has stopped. */
 export type VoiceTranscriptionOptions = {
   readonly signal: AbortSignal;
+  /** Replaces the entire provisional caption. Only the final result belongs in the draft. */
+  readonly onPreview?: ((text: string) => void) | undefined;
 };
 
 export type VoiceStreamingSession = {

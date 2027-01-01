@@ -875,7 +875,7 @@ function SpeechEngineRows({
         title={gt`Streaming transcription`}
         description={
           supported.supportsStreaming
-            ? gt`Transcribe while recording. Either way, the draft updates after you stop. Turn off to transcribe after stopping, which may help when transcription falls behind.`
+            ? gt`Preview words as you speak. Only the final transcript goes into your draft. Turn off to transcribe after stopping.`
             : gt`This model doesn’t support native streaming.`
         }
         control={

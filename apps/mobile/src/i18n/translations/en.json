@@ -14313,6 +14313,12 @@
   ],
   "8555dc2bbbcff497": "Dictation on this device needs Android 12 or later and Google speech services that support your language. Your keyboard’s voice typing is separate.",
   "f643b88554b29310": "Dictation on this device needs iOS 26 or later, a supported device, and a supported language. Your keyboard’s dictation is separate.",
+  "1729510a38d64340": "Live transcription",
+  "1d994c876b2f23c1": [
+    "Send audio to ",
+    ["environment"],
+    " as you speak, even if you later cancel."
+  ],
   "19263db00cd9f2e1": "Models, cloud providers, microphones, and read aloud",
   "e24e7413a7f190ff": "Voice input uses the first connected microphone in this list. A wired or Bluetooth microphone is added by name the first time you dictate with it connected; until then it falls under Other. Swipe left on a named microphone to forget it. Android may still use a different microphone if the preferred one can’t be routed.",
   "a8d3f1c412a28aa6": "Voice input uses the first connected microphone in this list. A wired or Bluetooth microphone is added by name the first time you dictate with it connected; until then it falls under Other. Swipe left on a named microphone to forget it.",
@@ -14910,7 +14916,6 @@
   "a87c05459518cd4a": "A message is still waiting to send from this device. Send or discard it first.",
   "7fa8a4d836b4d075": "This machine has no linked machines. Link one in Settings on desktop or web.",
   "195408eb265c7db4": "Close files",
-  "895fa5806e9d7771": ["Audio · ", ["size"]],
   "b3aaece85b792759": "Markdown image",
   "25571a2e68dbed25": "Retry loading image",
   "b81e3b7fd151dcbc": "Image unavailable. Tap to retry.",

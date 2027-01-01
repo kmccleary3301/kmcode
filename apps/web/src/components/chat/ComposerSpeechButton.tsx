@@ -2,7 +2,7 @@ import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { msg, useGT, useMessages } from "gt-react";
 import { MicIcon, XIcon } from "lucide-react";
-import { useEffect, useEffectEvent, type PointerEvent } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, type PointerEvent } from "react";
 
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
@@ -11,8 +11,8 @@ import { m, type MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { useVoiceTranscriptionDestination } from "~/speech/useEnvironmentSpeechInput";
 import {
-  SILENT_LEVEL_HISTORY,
   useRetainedVoiceInputSession,
+  useVoiceInputSessionActivity,
   useVoiceInputSessionSnapshot,
 } from "~/speech/voiceInputSession";
 import { Button } from "../ui/button";
@@ -139,7 +139,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
         <Button
           type="button"
           size={props.size === "compact" ? "icon-xs" : "icon-sm"}
-          variant="ghost"
+          variant={recording ? "secondary" : "ghost"}
           aria-label={label}
           aria-busy={!idle && !recording ? true : undefined}
           aria-disabled={!idle && !recording ? true : undefined}
@@ -148,7 +148,6 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
           onPointerEnter={idle ? props.onPrewarm : undefined}
           onFocus={idle ? props.onPrewarm : undefined}
           onClick={onClick}
-          className="shrink-0"
         />
       }
       label={
@@ -244,34 +243,85 @@ function ComposerSpeechDownload(props: {
 }
 
 /**
- * While a draft records, a full row of level bars stands in for its text. It subscribes to the
- * level itself, so the editor around it does not re-render many times a second.
+ * Only this line subscribes to recognition revisions. The canvas receives levels directly,
+ * so neither a new word nor a meter tick re-renders the draft or the conversation.
  */
 export function ComposerDictationLevel(props: {
   ownerKey: string;
   live: boolean;
-  /** `row` fills an empty draft; `pill` is the short meter that floats above a draft with text. `compact` shares the controls row. */
+  /** The main editor can grow; floating and compact fields have bounded space. */
   size?: "row" | "pill" | "compact";
 }) {
   const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
-  const { target } = useVoiceInputSessionSnapshot(session);
+  const gt = useGT();
+  const messages = useMessages();
+  const { target, state } = useVoiceInputSessionSnapshot(session);
   const owns = session !== null && target?.ownerKey === props.ownerKey;
-  // After Stop the bars hold their last shape, dimmed, until the transcript takes their place.
+  const preview = useVoiceInputSessionActivity(
+    session,
+    props.ownerKey,
+    (activity) => activity.preview,
+  );
+  const text = preview ? preview.committed + preview.tentative : "";
+  const words = useRef<HTMLDivElement>(null);
+  const compact = props.size === "compact" || props.size === "pill";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follow the latest words within this line only, never scroll the conversation
+  useLayoutEffect(() => {
+    const line = words.current;
+    if (line && text) line.scrollTop = line.scrollHeight;
+  }, [text]);
+  if (!owns) return null;
+  const raw = Boolean(target.attachRecording);
+  const placeholder = raw
+    ? props.live
+      ? gt`Recording audio…`
+      : gt`Saving…`
+    : props.live
+      ? gt`Listening…`
+      : resolveSpeechPresentation(state, null, messages).status;
   return (
-    <VoiceLevelLine
-      subscribe={owns ? session.subscribeLevel : undefined}
-      history={session?.getLevelHistory() ?? SILENT_LEVEL_HISTORY}
-      fadeEdges
+    <div
+      data-slot="dictation-preview"
       className={cn(
-        "text-foreground",
-        props.size === "pill"
-          ? "h-5 w-40 shrink-0"
-          : props.size === "compact"
-            ? "h-5 min-w-6 flex-1"
-            : "h-8 w-full",
-        !props.live && "opacity-50",
+        "flex w-full min-w-0 items-end gap-3 text-foreground/75 motion-safe:transition-opacity motion-safe:duration-150 motion-safe:ease-out motion-safe:starting:opacity-0",
+        compact ? "max-h-full text-sm leading-5" : "py-1 text-base leading-6",
       )}
-    />
+    >
+      <div
+        ref={words}
+        dir="auto"
+        aria-live="off"
+        className={cn(
+          "min-w-0 flex-1 self-center overflow-hidden whitespace-pre-wrap [overflow-wrap:anywhere] [scrollbar-width:none]",
+          props.size === "pill" ? "max-h-5" : compact ? "max-h-10" : "max-h-24",
+          text ? "italic" : "text-muted-foreground",
+        )}
+      >
+        {text ? (
+          <span className="motion-safe:transition-opacity motion-safe:duration-150 motion-safe:starting:opacity-0">
+            {text}
+          </span>
+        ) : (
+          placeholder
+        )}
+        {text && props.live ? (
+          <span
+            aria-hidden
+            className="ms-0.5 inline-block h-[1em] w-px translate-y-[0.13em] bg-current"
+          />
+        ) : null}
+      </div>
+      <VoiceLevelLine
+        subscribe={props.live ? session.subscribeLevel : undefined}
+        history={session.getLevelHistory()}
+        fadeEdges
+        className={cn(
+          "shrink-0 text-foreground/80 motion-safe:transition-opacity motion-safe:duration-150",
+          compact ? "h-5 w-[min(30%,4.75rem)]" : "mb-0.5 h-5 w-[min(30%,6rem)]",
+          !props.live && "opacity-45",
+        )}
+      />
+    </div>
   );
 }
 
@@ -282,12 +332,8 @@ export function ComposerDictationLevel(props: {
 export function ComposerDictationLevelPill(props: { ownerKey: string; live: boolean }) {
   return (
     // The capsule is translucent; this backs it so the conversation under it does not show through.
-    <div className="rounded-full bg-popover shadow-lg">
-      <VoiceInputPill>
-        <span className="flex items-center px-3">
-          <ComposerDictationLevel size="pill" ownerKey={props.ownerKey} live={props.live} />
-        </span>
-      </VoiceInputPill>
+    <div className="w-[min(100%,22rem)] rounded-full bg-popover px-3.5 py-2 shadow-md ring-1 ring-border">
+      <ComposerDictationLevel size="pill" ownerKey={props.ownerKey} live={props.live} />
     </div>
   );
 }

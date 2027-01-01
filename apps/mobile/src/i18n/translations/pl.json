@@ -15648,6 +15648,12 @@
   ],
   "8555dc2bbbcff497": "Dyktowanie na tym urządzeniu wymaga Androida 12 lub nowszego i usług mowy Google obsługujących Twój język. Wprowadzanie głosowe klawiatury jest osobne.",
   "f643b88554b29310": "Dyktowanie na tym urządzeniu wymaga iOS 26 lub nowszego, obsługiwanego urządzenia i obsługiwanego języka. Dyktowanie klawiatury jest osobne.",
+  "1729510a38d64340": "Transkrypcja na żywo",
+  "1d994c876b2f23c1": [
+    "Podczas mówienia wysyłaj dźwięk do środowiska ",
+    ["environment"],
+    ", nawet jeśli później anulujesz nagrywanie."
+  ],
   "19263db00cd9f2e1": "Modele, dostawcy chmury, mikrofony i czytanie na głos",
   "e24e7413a7f190ff": "Wprowadzanie głosowe używa pierwszego połączonego mikrofonu z tej listy. Mikrofon przewodowy lub Bluetooth jest dodawany po nazwie przy pierwszym dyktowaniu z nim połączonym; do tego czasu jest w Inne. Przesuń w lewo nazwany mikrofon, aby go zapomnieć. Android może nadal używać innego mikrofonu, jeśli preferowanego nie da się skierować.",
   "a8d3f1c412a28aa6": "Wprowadzanie głosowe używa pierwszego połączonego mikrofonu z tej listy. Mikrofon przewodowy lub Bluetooth jest dodawany po nazwie przy pierwszym dyktowaniu z nim połączonym; do tego czasu jest w Inne. Przesuń w lewo nazwany mikrofon, aby go zapomnieć.",
@@ -16275,7 +16281,6 @@
   "a87c05459518cd4a": "Wiadomość z tego urządzenia nadal czeka na wysłanie. Najpierw ją wyślij lub odrzuć.",
   "7fa8a4d836b4d075": "Ten komputer nie ma powiązanych komputerów. Powiąż jeden w Ustawieniach w aplikacji na komputer lub w przeglądarce.",
   "195408eb265c7db4": "Zamknij pliki",
-  "895fa5806e9d7771": ["Audio · ", ["size"]],
   "b3aaece85b792759": "Obraz Markdown",
   "25571a2e68dbed25": "Retry loading image",
   "b81e3b7fd151dcbc": "Image unavailable. Tap to retry.",

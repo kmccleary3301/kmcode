@@ -35,7 +35,6 @@ import {
   ComposerDictationButton,
   ComposerDictationError,
   ComposerDictationLevelPill,
-  VoiceWaveform,
 } from "../voice-input/ComposerDictationControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
@@ -102,17 +101,10 @@ export function IssueCommentComposer(props: {
     onChangeSelection: setSelection,
   });
   const voicePresentation = resolveVoiceComposerPresentation(voiceInput.state, m);
-  // The bars cover the draft from the start of recording until the transcript lands.
-  const dictationCoversDraft =
-    !voiceInput.draftHadText &&
-    (voiceInput.state.phase === "recording" ||
-      voiceInput.state.phase === "transcribing" ||
-      voiceInput.state.phase === "post-processing");
-  // A comment that already had text stays readable; its level floats above the composer instead.
   const dictationLevelFloats =
-    voiceInput.draftHadText &&
-    (voiceInput.state.phase === "recording" || voiceInput.state.phase === "transcribing");
-  const firstLineHeight = Math.ceil(bodyText.lineHeight);
+    voiceInput.state.phase === "recording" ||
+    voiceInput.state.phase === "transcribing" ||
+    voiceInput.state.phase === "post-processing";
   const locked = posting || voiceInput.blocksSubmission;
   const canSend = props.blocked === null && !locked && draft.trim().length > 0;
 
@@ -220,42 +212,6 @@ export function IssueCommentComposer(props: {
       onCancel={voiceInput.cancel}
     />
   );
-  // Keep the editor mounted at opacity 0 under the bars so its draft, height, and focus stay intact.
-  const coverableEditor = (
-    <>
-      <View
-        collapsable={false}
-        accessibilityElementsHidden={dictationCoversDraft}
-        importantForAccessibility={dictationCoversDraft ? "no-hide-descendants" : "auto"}
-        pointerEvents={dictationCoversDraft ? "none" : "auto"}
-        style={[
-          { opacity: dictationCoversDraft ? 0 : 1 },
-          props.audiences ? undefined : { flex: 1, minHeight: 0 },
-        ]}
-      >
-        {editor}
-      </View>
-      {dictationCoversDraft ? (
-        <View
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          pointerEvents="none"
-          className="absolute inset-x-0 top-0 flex-row items-center"
-          style={
-            props.audiences || compactEditor.isExpanded
-              ? {
-                  top: props.audiences ? 0 : compactEditor.editorProps.contentInsetVertical,
-                  height: firstLineHeight,
-                }
-              : { bottom: 0 }
-          }
-        >
-          <VoiceWaveform audioLevels={voiceInput.audioLevels} height={firstLineHeight} />
-        </View>
-      ) : null}
-    </>
-  );
-
   return (
     <Animated.View
       onLayout={(event) => props.onHeightChange(event.nativeEvent.layout.height)}
@@ -320,7 +276,7 @@ export function IssueCommentComposer(props: {
               {props.audiences ? (
                 <View>
                   <View className="px-3.5 pt-3 pb-1">
-                    <View>{coverableEditor}</View>
+                    <View>{editor}</View>
                   </View>
                   {/* Send stays where the one-row composer puts it. */}
                   <View
@@ -347,12 +303,8 @@ export function IssueCommentComposer(props: {
                       ]}
                     />
                     {/* TalkBack orders siblings by position; outside this row the editor reads after Send. */}
-                    <Animated.View
-                      accessible={dictationCoversDraft || undefined}
-                      accessibilityLabel={dictationCoversDraft ? gt`Leave a comment` : undefined}
-                      style={compactEditor.editorStyle}
-                    >
-                      {coverableEditor}
+                    <Animated.View style={compactEditor.editorStyle}>
+                      <View style={{ flex: 1, minHeight: 0 }}>{editor}</View>
                     </Animated.View>
                     <View
                       className="min-w-0 shrink flex-row items-center"

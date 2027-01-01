@@ -5,12 +5,21 @@ import {
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
   type VoiceTranscriber,
+  type VoiceTranscriptionOptions,
 } from "@t3tools/client-runtime/voice-input";
 import type { SpeechUpload } from "@t3tools/shared/speech";
 
+type PreparedEnvironment = {
+  readonly locale: string;
+  readonly start?: (
+    uri: string,
+    options: VoiceTranscriptionOptions,
+  ) => Promise<() => Promise<string | null>>;
+};
+
 export function createEnvironmentTranscriber(input: {
   readonly canSend: () => boolean;
-  readonly prepare: (signal: AbortSignal) => Promise<string>;
+  readonly prepare: (signal: AbortSignal) => Promise<string | PreparedEnvironment>;
   readonly readM4a?: ((path: string) => Promise<Uint8Array>) | undefined;
   readonly decode: (uri: string) => Promise<Uint8Array>;
   readonly upload: (pcm: SpeechUpload, signal: AbortSignal) => Promise<string>;
@@ -27,24 +36,36 @@ export function createEnvironmentTranscriber(input: {
   return {
     async prepare({ signal }) {
       check(signal);
-      let locale = "auto";
+      let prepared: PreparedEnvironment = { locale: "auto" };
+      let finish: (() => Promise<string | null>) | undefined;
       const ready = input.prepare(signal).then((resolved) => {
         check(signal);
-        locale = resolved;
+        prepared = typeof resolved === "string" ? { locale: resolved } : resolved;
       });
       void ready.catch(() => {});
       return {
         get locale() {
-          return locale;
+          return prepared.locale;
         },
-        async start(_uri, { signal }) {
+        async start(uri, options) {
           await ready;
-          check(signal);
+          check(options.signal);
+          if (prepared.start && (uri.endsWith(".pcm") || uri.endsWith(".wav"))) {
+            finish = await prepared.start(uri, options).catch(() => undefined);
+            check(options.signal);
+          }
           return null;
         },
         async transcribe(uri, { signal }) {
           await ready;
           check(signal);
+          if (finish) {
+            const complete = finish;
+            finish = undefined;
+            const final = await complete();
+            check(signal);
+            if (final !== null) return final;
+          }
           const m4a = uri.endsWith(".m4a") ? input.readM4a : undefined;
           const decoded = await (m4a ?? input.decode)(uri);
           check(signal);

@@ -232,6 +232,69 @@ it("streams the opening audio in order when the destination becomes ready during
   await expect(transcription.streaming?.finish({ signal: abort.signal })).resolves.toBe("hello");
 });
 
+it.each(["retry", "revoked", "over limit"])(
+  "retries a dropped stream only with consent and a complete recording: %s",
+  async (outcome) => {
+    using microphone = capture();
+    const socket = new EventTarget();
+    using _socket = stubGlobal(
+      "WebSocket",
+      class {
+        addEventListener = socket.addEventListener.bind(socket);
+        close() {}
+        send() {}
+      },
+    );
+    const uploads: number[][] = [];
+    using _network = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      if (request.url.endsWith("/api/voice/status")) return Response.json(status);
+      if (request.url.includes("/api/auth/websocket-ticket/"))
+        return Response.json({ ticket: "stream-ticket", expiresAt: "2030-01-01T00:00:00.000Z" });
+      if (request.url === `${prepared.httpBaseUrl}/api/voice/transcribe`) {
+        const { pcm } = decodeSpeechPcmRequest(new Uint8Array(await request.arrayBuffer()));
+        uploads.push([...new Float32Array(pcm.slice().buffer)]);
+        return Response.json({ text: "complete" });
+      }
+      throw new Error(`Unexpected request: ${request.url}`);
+    });
+    const abort = new AbortController();
+    using _abort = { [Symbol.dispose]: () => abort.abort() };
+    let consent = true;
+    const onError = vi.fn();
+    const platform = createBrowserVoiceInputPlatform({
+      prepared,
+      hasAudioConsent: () => consent,
+      getStreamingEnabled: () => true,
+      getTranscriptionOptions: () => DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+      getMicrophoneId: () => "",
+      onLevel() {},
+      onText() {},
+      onError,
+    });
+    const transcription = await platform.transcriber.prepare({ signal: abort.signal });
+    await platform.recorder.prepareToRecordAsync(abort.signal);
+    platform.recorder.record();
+    await vi.waitFor(() => expect(transcription.streaming).toBeDefined());
+    socket.dispatchEvent(new Event("open"));
+    socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "ready" }) }));
+    microphone.feed(new Float32Array([0.5]));
+    socket.dispatchEvent(new Event("close"));
+    microphone.feed(new Float32Array([0.25]));
+    consent = outcome !== "revoked";
+    if (outcome === "over limit") {
+      const second = new Float32Array(16_000);
+      for (let i = 0; i < 301; i++) microphone.feed(second);
+    }
+    expect(onError).toHaveBeenCalledTimes(outcome === "over limit" ? 1 : 0);
+    await platform.recorder.stop();
+    const final = transcription.streaming!.finish({ signal: abort.signal });
+    if (outcome === "retry") await expect(final).resolves.toBe("complete");
+    else await expect(final).rejects.toThrow();
+    expect(uploads).toEqual(outcome === "retry" ? [[0.5, 0.25]] : []);
+  },
+);
+
 it.each([
   { native: true, enabled: true, buffered: true, live: true },
   { native: true, enabled: false, buffered: true, live: false },

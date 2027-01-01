@@ -9,6 +9,7 @@ import {
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
   type VoiceTranscriber,
+  type VoiceTranscriptionOptions,
 } from "@t3tools/client-runtime/voice-input";
 
 type PreparedGoogleTranscription = { readonly locale: string; readonly mode: number };
@@ -19,6 +20,10 @@ type GoogleTranscriptionModule = {
   transcribe(id: number, uri: string, locale: string, mode: number): Promise<string>;
   cancel(id: number): Promise<void>;
   readonly LiveVoiceRecorder?: new () => NativeVoiceRecorder<RecordingStatus, RecorderState>;
+  addListener?(
+    name: "voicePreview",
+    listener: (event: { id: number; text: string }) => void,
+  ): { remove(): void };
   startLive?(id: number, uri: string, locale: string, mode: number): Promise<string>;
 };
 
@@ -61,10 +66,17 @@ export async function getLocalVoiceTranscriber(): Promise<VoiceTranscriber | nul
         locale: prepared.locale,
         ...(module.LiveVoiceRecorder && startLive
           ? {
-              start: (uri: string, { signal }: { signal: AbortSignal }) =>
-                runOperation(module, signal, "transcription-failed", (id) =>
-                  startLive(id, uri, prepared.locale, prepared.mode),
-                ),
+              start: (uri: string, { signal, onPreview }: VoiceTranscriptionOptions) =>
+                runOperation(module, signal, "transcription-failed", async (id) => {
+                  const subscription = module.addListener?.("voicePreview", (event) => {
+                    if (event.id === id && !signal.aborted) onPreview?.(event.text);
+                  });
+                  try {
+                    return await startLive(id, uri, prepared.locale, prepared.mode);
+                  } finally {
+                    subscription?.remove();
+                  }
+                }),
             }
           : {}),
         transcribe: (uri, { signal }) =>

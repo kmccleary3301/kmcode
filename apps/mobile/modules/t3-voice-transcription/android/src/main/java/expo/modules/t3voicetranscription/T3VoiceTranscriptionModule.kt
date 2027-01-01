@@ -29,6 +29,8 @@ class T3VoiceTranscriptionModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3VoiceTranscription")
 
+    Events("voicePreview")
+    Constant("supportsPcmRecording") { Build.VERSION.SDK_INT >= Build.VERSION_CODES.S }
     defineDecodeRecording()
 
     AsyncFunction("checkAvailability").Coroutine<Boolean> {
@@ -83,7 +85,9 @@ class T3VoiceTranscriptionModule : Module() {
           ?: error("The voice recording is no longer available.")
         val context = requireNotNull(appContext.reactContext)
         MlKitSpeechClient(context, Locale.forLanguageTag(language), mode).use {
-          recorder.transcribe(uri, it)
+          recorder.transcribe(uri, it) { text ->
+            sendEvent("voicePreview", mapOf("id" to id, "text" to text))
+          }
         }
       }
     }
@@ -127,6 +131,9 @@ class T3VoiceTranscriptionModule : Module() {
       Property("uri") { recorder -> recorder.uri }
       AsyncFunction("prepareToRecordAsync") Coroutine { recorder: LiveVoiceRecorder ->
         withContext(Dispatchers.IO) { recorder.prepare() }
+      }
+      AsyncFunction("preparePcmAsync") Coroutine { recorder: LiveVoiceRecorder ->
+        withContext(Dispatchers.IO) { recorder.prepare(fileOnly = true) }
       }
       Function("record") { recorder: LiveVoiceRecorder -> recorder.record() }
       AsyncFunction("stop") Coroutine { recorder: LiveVoiceRecorder -> recorder.stop() }

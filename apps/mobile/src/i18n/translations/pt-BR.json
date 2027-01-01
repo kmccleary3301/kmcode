@@ -14525,6 +14525,12 @@
   ],
   "8555dc2bbbcff497": "O ditado neste dispositivo exige Android 12 ou posterior e serviços de fala do Google que suportem seu idioma. A digitação por voz do seu teclado é separada.",
   "f643b88554b29310": "O ditado neste dispositivo exige iOS 26 ou posterior, um dispositivo compatível e um idioma compatível. O ditado do seu teclado é separado.",
+  "1729510a38d64340": "Transcrição ao vivo",
+  "1d994c876b2f23c1": [
+    "Envia áudio para ",
+    ["environment"],
+    " enquanto você fala, mesmo que cancele depois."
+  ],
   "19263db00cd9f2e1": "Modelos, provedores na nuvem, microfones e leitura em voz alta",
   "e24e7413a7f190ff": "A entrada de voz usa o primeiro microfone conectado desta lista. Um microfone com fio ou Bluetooth é adicionado pelo nome na primeira vez que você dita com ele conectado; até lá, ele fica em Outros. Deslize para a esquerda em um microfone com nome para esquecê-lo. O Android ainda pode usar outro microfone se o preferido não puder ser roteado.",
   "a8d3f1c412a28aa6": "A entrada de voz usa o primeiro microfone conectado desta lista. Um microfone com fio ou Bluetooth é adicionado pelo nome na primeira vez que você dita com ele conectado; até lá, ele fica em Outros. Deslize para a esquerda em um microfone com nome para esquecê-lo.",
@@ -15141,7 +15147,6 @@
   "a87c05459518cd4a": "Ainda há uma mensagem aguardando envio neste dispositivo. Envie ou descarte-a primeiro.",
   "7fa8a4d836b4d075": "Esta máquina não tem máquinas vinculadas. Vincule uma em Configurações no desktop ou na web.",
   "195408eb265c7db4": "Fechar arquivos",
-  "895fa5806e9d7771": ["Áudio · ", ["size"]],
   "b3aaece85b792759": "Imagem Markdown",
   "25571a2e68dbed25": "Retry loading image",
   "b81e3b7fd151dcbc": "Image unavailable. Tap to retry.",

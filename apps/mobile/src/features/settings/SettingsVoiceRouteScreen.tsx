@@ -35,6 +35,9 @@ import {
   voiceConnectionAtom,
   voiceGrantAtom,
   hasEnvironmentVoiceCapture,
+  hasLiveVoiceCapture,
+  setLiveVoiceGrant,
+  voiceSpeechStatusAtom,
 } from "../voice-input/voiceDestination";
 import {
   EnvironmentVoiceStatus,
@@ -131,9 +134,14 @@ const UNAVAILABLE_EXPLANATION =
         "Dictation on this device needs iOS 26 or later, a supported device, and a supported language. Your keyboard’s dictation is separate.",
       );
 
-function saveDestination(id: EnvironmentId | null, m: M) {
+function saveDestination(
+  id: EnvironmentId | null,
+  m: M,
+  streaming?: { grant: VoiceGrant; live: boolean },
+) {
   try {
-    chooseVoiceDestination(id);
+    if (streaming) setLiveVoiceGrant(streaming.grant, streaming.live);
+    else chooseVoiceDestination(id);
   } catch {
     Dialog.alert(
       m(msg("Could not save transcription choice")),
@@ -201,6 +209,9 @@ function EnvironmentMethodSections({
   const [cloudOpen, setCloudOpen] = useState(false);
   const id = environment.environmentId;
   const destination = grant?.destination.environmentId === id ? grant.destination : null;
+  const status = AsyncResult.getOrElse(useAtomValue(voiceSpeechStatusAtom(id)), () => null);
+  const canStream =
+    status?.supported && (status.supportsStreaming || status.supportsBufferedStreaming);
   const cloudCapable =
     environment.serverConfig?.environment.capabilities.cloudVoiceTranscription === true ||
     destination?.kind === "cloud";
@@ -215,6 +226,19 @@ function EnvironmentMethodSections({
           onSelect={() => saveDestination(id, m)}
         />
       </SettingsSection>
+      {grant &&
+      destination?.kind === "environment" &&
+      hasLiveVoiceCapture &&
+      (canStream || grant.live) ? (
+        <SettingsSection>
+          <SettingsSwitchRow
+            label={gt`Live transcription`}
+            subtitle={gt`Send audio to ${{ environment: environment.label }} as you speak, even if you later cancel.`}
+            value={grant.live === true}
+            onValueChange={(live) => saveDestination(id, m, { grant, live })}
+          />
+        </SettingsSection>
+      ) : null}
       <ModelMemorySection environmentId={id} label={environment.label} />
       {cloudCapable ? (
         <SettingsSection title={gt`Cloud provider`}>

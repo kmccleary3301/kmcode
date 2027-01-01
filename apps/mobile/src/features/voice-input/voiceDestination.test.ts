@@ -2,7 +2,12 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { chooseVoiceDestination, voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";
+import {
+  chooseVoiceDestination,
+  setLiveVoiceGrant,
+  voiceGrantAtom,
+  voiceRouteAtom,
+} from "./voiceDestination";
 import { readVoiceGrant } from "./voiceGrantStorage";
 
 const mocks = vi.hoisted(() => ({
@@ -12,14 +17,20 @@ const mocks = vi.hoisted(() => ({
   markerWrite: vi.fn<(id: string) => void>(),
   probe: vi.fn(),
   fetch: vi.fn<typeof fetch>(),
+  open: vi.fn(),
 }));
 vi.mock("expo", () => ({
-  requireOptionalNativeModule: () => ({ decodeRecording: async () => new Uint8Array([0, 0]) }),
+  requireOptionalNativeModule: () => ({
+    supportsPcmRecording: true,
+    decodeRecording: async () => new Uint8Array([0, 0]),
+  }),
 }));
 vi.mock("expo/fetch", () => ({ fetch: mocks.fetch }));
 vi.mock("expo-file-system", () => ({
   Paths: { document: "file:///app/" },
+  FileMode: { ReadOnly: "r" },
   File: class {
+    open = mocks.open;
     textSync = mocks.markerRead;
     writeSync = mocks.markerWrite;
     write(id: string) {
@@ -94,6 +105,15 @@ it.each(["secure store", "marker"])(
       expect((await readVoiceGrant())?.destination.environmentId).toBe(host);
       mocks.markerRead.mockReturnValueOnce("");
       expect(await readVoiceGrant()).toBeNull();
+      expect(appAtomRegistry.get(voiceRouteAtom)?.stream).toBeUndefined();
+      const original = appAtomRegistry.get(voiceGrantAtom)!;
+      setLiveVoiceGrant(original, true);
+      expect((await readVoiceGrant())?.live).toBe(true);
+      expect(appAtomRegistry.get(voiceRouteAtom)?.stream).toBe(true);
+      chooseVoiceDestination(host);
+      setLiveVoiceGrant(original, true);
+      expect((await readVoiceGrant())?.live).toBeUndefined();
+      expect(appAtomRegistry.get(voiceRouteAtom)?.stream).toBeUndefined();
       const old = { saved, marker };
       const failedWrite = failedStore === "secure store" ? mocks.write : mocks.markerWrite;
       failedWrite.mockImplementationOnce(() => {
@@ -227,6 +247,80 @@ it("keeps local as the default and never reuses consent for an offline or resele
     await expect(current!.prepare(options)).rejects.toThrow("Your transcription choice changed.");
   } finally {
     unmount();
+    appAtomRegistry.reset();
+  }
+});
+
+it("streams only after opt-in, replaces partials and uses the final result without uploading again", async () => {
+  const socket = new EventTarget();
+  const finishing = Promise.withResolvers<void>();
+  const send = vi.fn((message: string | Uint8Array) => {
+    if (typeof message === "string" && JSON.parse(message).type === "finish") finishing.resolve();
+  });
+  const receive = (message: object) =>
+    socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(message) }));
+  const close = vi.fn();
+  vi.stubGlobal("WebSocket", function WebSocket() {
+    return Object.assign(socket, { send, close });
+  });
+  const unmount = appAtomRegistry.mount(voiceRouteAtom);
+  const controller = new AbortController();
+  const onPreview = vi.fn();
+  const options = { signal: controller.signal, onPreview };
+  try {
+    chooseVoiceDestination(EnvironmentId.make("live"));
+    setLiveVoiceGrant(appAtomRegistry.get(voiceGrantAtom)!, true);
+    mocks.fetch
+      .mockClear()
+      .mockResolvedValueOnce(
+        Response.json({
+          supported: true,
+          state: "ready",
+          modelId: "fixture",
+          model: "Fixture",
+          size: 1,
+          supportsStreaming: true,
+          supportsStreamPcm16: true,
+          supportsTranslation: false,
+          acceleration: "cpu",
+          modelUnloadTimeout: "never",
+          gpuDevices: [],
+          benchmarkTier: "cpu",
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ ticket: "fixture", expiresAt: "2030-01-01T00:00:00Z" }),
+      );
+    const audio = new Uint8Array([0, 128, 0, 64]);
+    const fed = Promise.withResolvers<void>();
+    mocks.open.mockReturnValue({
+      size: audio.length,
+      readBytes: async () => {
+        fed.resolve();
+        return audio;
+      },
+      close() {},
+    });
+    const recording = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!.prepare(options);
+    const uri = "file:///dictation-live.pcm";
+    await recording.start?.(uri, options);
+    expect(mocks.open).toHaveBeenCalledOnce();
+    await fed.promise;
+    socket.dispatchEvent(new Event("open"));
+    receive({ type: "ready" });
+    expect(send.mock.calls[1]?.[0]).toBeInstanceOf(Uint8Array);
+    receive({ type: "update", revision: 1, text: { committed: "send ", tentative: "a" } });
+    expect(onPreview).toHaveBeenCalledWith("send a");
+    const final = recording.transcribe(uri, options);
+    await finishing.promise;
+    receive({ type: "finished", text: "Send it." });
+    await expect(final).resolves.toBe("Send it.");
+    expect(mocks.fetch).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalledOnce();
+  } finally {
+    controller.abort();
+    unmount();
+    vi.unstubAllGlobals();
     appAtomRegistry.reset();
   }
 });

@@ -2359,7 +2359,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     disabled: dictationDisabled,
     label: activeThread?.title ?? null,
     presented: !hiddenThread,
-    readsActivity: false,
+    readsPreview: false,
     offerSetup: false,
     inlineSetup: true,
     persistentDraft: questionAttachmentTarget
@@ -2492,9 +2492,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     // The chord is heard on the main window, so a pop-out's composer takes it only with focus.
     ...(backgroundThread || view !== window ? { targetRef: composerFormRef } : {}),
   });
-  // The level row stands in for an empty draft from the first sound until the transcript lands, so
-  // stopping never flashes the placeholder. A draft that already had text stays readable, and its
-  // level floats above the composer instead.
+  // Interim words never enter the draft. Keep a populated editor visible while dictating.
   const dictationCoversDraft =
     !speechInput.draftHadText &&
     (speechInput.state.phase === "recording" ||
@@ -2503,7 +2501,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const dictationOwnerKey = questionAttachmentTarget ?? composerDraftTargetKey;
   const dictationLevelFloats =
     speechInput.draftHadText &&
-    (speechInput.state.phase === "recording" || speechInput.state.phase === "transcribing");
+    (speechInput.state.phase === "recording" ||
+      speechInput.state.phase === "transcribing" ||
+      speechInput.state.phase === "post-processing");
   // The stack holds this form and the cards a parent renders above it, so the meter clears them all.
   const [dictationPillHost, setDictationPillHost] = useState<HTMLElement | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- finds the composer stack a parent renders, in the DOM
@@ -4989,6 +4989,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 data-t3-part="prompt-editor"
                 className={cn(
                   "relative transition-opacity duration-150",
+                  dictationCoversDraft && "grid grid-cols-1",
                   composerSendHeld && "opacity-65",
                 )}
               >
@@ -5002,8 +5003,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 {dictationCoversDraft ? (
                   <div
                     data-chat-composer-dictation-level="true"
-                    // Reaches past the editor's inset to the footer's, so the row lines up with attach and send.
-                    className="pointer-events-none absolute inset-y-0 -inset-x-1 z-10 flex items-center sm:-inset-x-2"
+                    className="pointer-events-none z-10 col-start-1 row-start-1 flex min-w-0 items-center"
                   >
                     <ComposerDictationLevel
                       ownerKey={dictationOwnerKey}
@@ -5013,7 +5013,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 ) : null}
                 {/* The draft keeps its place and height under the level row; only its text hides.
                     Opacity, not visibility: a hidden editor hands a thread switch's focus to Attach. */}
-                <div className={cn(dictationCoversDraft && "opacity-0")}>
+                <div
+                  className={cn(
+                    dictationCoversDraft && "col-start-1 row-start-1 min-w-0 opacity-0",
+                  )}
+                >
                   <ComposerContextActionsContext value={composerContextActions}>
                     <ComposerPromptEditor
                       draftKey={composerDraftTargetKey}

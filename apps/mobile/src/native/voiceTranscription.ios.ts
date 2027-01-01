@@ -1,3 +1,4 @@
+import { followLivePcm } from "../features/voice-input/livePcm";
 import * as Schema from "effect/Schema";
 import { requireOptionalNativeModule } from "expo";
 import { getNativeLocales, msg } from "gt-react-native";
@@ -12,6 +13,15 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 
 interface AppleSpeechModule {
+  readonly LiveAppleSpeech?: new (locale: string) => {
+    feed(bytes: Uint8Array): void;
+    finish(): Promise<string>;
+    addListener(
+      name: "voicePreview",
+      listener: (event: { text: string }) => void,
+    ): { remove(): void };
+    release(): void;
+  };
   isAppleSpeechAvailable?: () => boolean;
   prepareAppleSpeech: (locale: string) => Promise<string | null>;
   transcribeWithAppleSpeech: (uri: string, locale: string) => Promise<string>;
@@ -56,6 +66,7 @@ async function prepareVoiceTranscription(
     });
   }
 
+  let finish: (() => Promise<string | null>) | undefined;
   let locale = locales[0]!;
   const model = prepareLocales(native, locales, signal).then((supported) => {
     locale = supported;
@@ -80,12 +91,32 @@ async function prepareVoiceTranscription(
     get locale() {
       return locale;
     },
-    start: async (_uri, { signal }) => {
+    start: async (uri, { signal, onPreview }) => {
       await ready(signal);
+      if (native.LiveAppleSpeech && uri.endsWith(".wav")) {
+        const speech = new native.LiveAppleSpeech(locale);
+        const subscription = speech.addListener("voicePreview", ({ text }) => onPreview?.(text));
+        finish = followLivePcm(uri, signal, {
+          feed: (bytes) => speech.feed(bytes),
+          finish: () => speech.finish(),
+          cancel: () => {
+            subscription.remove();
+            speech.release();
+          },
+        });
+      }
       return null;
     },
-    transcribe: async (uri, options) =>
-      transcribeVoiceRecording(native, uri, await ready(options.signal), options),
+    transcribe: async (uri, options) => {
+      if (finish) {
+        const complete = finish;
+        finish = undefined;
+        const text = await complete();
+        throwIfVoiceTranscriptionAborted(options.signal);
+        if (text?.trim()) return text;
+      }
+      return transcribeVoiceRecording(native, uri, await ready(options.signal), options);
+    },
   };
 }
 

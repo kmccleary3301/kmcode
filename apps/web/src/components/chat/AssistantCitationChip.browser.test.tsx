@@ -19,11 +19,13 @@ import { ComposerContextActionsContext } from "../composerContextActions";
 import { chooseAudioDestination } from "../../speech/voiceConsent";
 import { HiddenThreadContext } from "./backgroundThread";
 import { GlobalVoiceInputIndicator } from "./GlobalVoiceInputIndicator";
+import type { createBrowserVoiceInputPlatform } from "../../speech/browserVoiceInput";
 
 const mocks = vi.hoisted(() => ({
   observeSource: vi.fn(),
   dispose: vi.fn(),
   transcribeCalls: 0,
+  preview: vi.fn<Parameters<typeof createBrowserVoiceInputPlatform>[0]["onText"]>(),
   transcript: null as Promise<string> | null,
 }));
 const environment = vi.hoisted(() => ({
@@ -71,25 +73,30 @@ vi.mock(import("@t3tools/client-runtime/voice-input"), async (importOriginal) =>
 }));
 vi.mock(import("../../speech/browserVoiceInput"), () => ({
   createAppleSpeechVoiceInputPlatform: vi.fn() as never,
-  createBrowserVoiceInputPlatform: (() => ({
-    recorder: {
-      uri: "blob:recording",
-      prepareToRecordAsync: async () => {},
-      record() {},
-      stop: async () => {},
-    },
-    transcriber: {
-      prepare: async () => ({
-        locale: "en",
-        transcribe: async () => {
-          mocks.transcribeCalls += 1;
-          return mocks.transcript ?? "dictated comment";
-        },
-      }),
-    },
-    cancelRecording() {},
-    deleteRecording() {},
-  })) as never,
+  createBrowserVoiceInputPlatform: (
+    input: Parameters<typeof createBrowserVoiceInputPlatform>[0],
+  ) => {
+    mocks.preview.mockImplementation(input.onText);
+    return {
+      recorder: {
+        uri: "blob:recording",
+        prepareToRecordAsync: async () => {},
+        record() {},
+        stop: async () => {},
+      },
+      transcriber: {
+        prepare: async () => ({
+          locale: "en",
+          transcribe: async () => {
+            mocks.transcribeCalls += 1;
+            return mocks.transcript ?? "dictated comment";
+          },
+        }),
+      },
+      cancelRecording() {},
+      deleteRecording() {},
+    };
+  },
 }));
 vi.mock(import("./AssistantCitationSource"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -379,8 +386,22 @@ describe("citation comment voice persistence across thread switches", () => {
     );
     await typeComment("Prefix");
     await startDictation();
+    await act(() => mocks.preview({ committed: "the ", tentative: "first words" }));
+    const preview = document.querySelector('[data-slot="dictation-preview"]')!;
+    expect(preview.textContent).toContain("the first words");
+    const editor = textarea()!.closest("[data-citation-comment-editor]")!;
+    expect(preview.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      editor.getBoundingClientRect().top,
+    );
+    expect(preview.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      editor.getBoundingClientRect().bottom,
+    );
+    await act(() => mocks.preview({ committed: "the ", tentative: "revised words" }));
+    expect(document.body.textContent).not.toContain("the first words");
     await stopDictation();
 
+    expect(textarea()?.value).toBe("Prefix");
+    expect(document.body.textContent).toContain("the revised words");
     // Switch to thread B while transcription is still pending.
     await screen.rerender(
       <CitationVoiceHarness
@@ -390,6 +411,7 @@ describe("citation comment voice persistence across thread switches", () => {
       />,
     );
     expect(textarea()).toBeNull();
+    expect(document.body.textContent).not.toContain("the revised words");
     await vi.waitFor(() => expect(document.body.textContent).toContain("Thread A"));
 
     await finishTranscript("dictated comment");

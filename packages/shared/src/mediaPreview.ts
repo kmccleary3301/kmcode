@@ -23,6 +23,23 @@ const MediaPreview = Schema.Struct({
 });
 const decodePreview = Schema.decodeUnknownOption(MediaPreview);
 
+/** Pool the energy in each visible column. Taking the maximum makes short transients
+ * look like sustained speech, especially on narrow phone rails. Silence stays a dot. */
+export function audioBarHeights(peaks: readonly number[], columns: number) {
+  const count = Math.min(peaks.length, columns);
+  const heights = new Array<{ start: number; height: number }>(count);
+  let from = 0;
+  for (let index = 0; index < count; index++) {
+    const to = Math.floor(((index + 1) * peaks.length) / count);
+    let energy = 0;
+    for (let i = from; i < to; i++) energy += peaks[i]! ** 2;
+    const amplitude = Math.sqrt(energy / (to - from));
+    heights[index] = { start: from, height: 2 + Math.round(22 * amplitude ** 0.8) };
+    from = to;
+  }
+  return heights;
+}
+
 /** Never probe the media itself, including on hosts that predate preview support. */
 export async function loadMediaPreview(
   src: string,

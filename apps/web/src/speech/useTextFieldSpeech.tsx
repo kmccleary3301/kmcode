@@ -4,7 +4,6 @@ import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 
 import {
   ComposerDictationLevel,
-  ComposerDictationLevelPill,
   ComposerSpeechControls,
 } from "~/components/chat/ComposerSpeechButton";
 import { VoiceInputSetup } from "~/components/chat/VoiceInputSetup";
@@ -42,7 +41,7 @@ export function useTextFieldSpeech(input: {
     persistentDraft: input.persistentDraft,
     disabled: input.disabled,
     offerSetup: false,
-    readsActivity: false,
+    readsPreview: false,
     readDraft: () => {
       const field = latest.current.textareaRef.current;
       const cursor = field?.selectionStart ?? latest.current.text.length;
@@ -116,9 +115,8 @@ export function TextFieldSpeechControls({
 }
 
 /**
- * Wraps a dictated textarea. From the start of a recording until its transcript lands, a row of
- * level bars stands in for an empty field, which keeps its place and height underneath. A field
- * that already had text stays readable. The compact citation popup puts its level next to Stop.
+ * Keep the focused textarea mounted. A draft with text gets a separate preview so the original
+ * selection remains visible and can still be restored on cancel.
  */
 export function TextFieldDictationCover({
   speech,
@@ -132,32 +130,31 @@ export function TextFieldDictationCover({
 }) {
   const phase = speech?.state.phase;
   const hadText = speech?.draftHadText === true;
-  const covers =
-    !hadText && (phase === "recording" || phase === "transcribing" || phase === "post-processing");
-  const levelFloats =
-    inset === "field" && hadText && (phase === "recording" || phase === "transcribing");
+  const active = phase === "recording" || phase === "transcribing" || phase === "post-processing";
   return (
     <div
       className={cn(
         "relative",
-        covers &&
+        active &&
+          !hadText &&
           "[&_textarea]:text-transparent [&_textarea]:caret-transparent [&_textarea]:placeholder:text-transparent",
       )}
     >
       {children}
-      {speech && covers ? (
+      {speech && active ? (
         <div
           className={cn(
-            "pointer-events-none absolute inset-0 flex items-center",
-            inset === "field" ? "px-3" : "px-1",
+            "pointer-events-none flex min-w-0 overflow-hidden",
+            // Popovers clip anything above the draft, so keep a filled field's preview in flow.
+            hadText ? "mt-1 py-1" : "absolute inset-0 items-center",
+            inset === "field" ? "px-3" : "items-start px-1 py-1.5",
           )}
         >
-          <ComposerDictationLevel ownerKey={speech.ownerKey} live={phase === "recording"} />
-        </div>
-      ) : null}
-      {speech && levelFloats ? (
-        <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 mb-1 flex justify-center">
-          <ComposerDictationLevelPill ownerKey={speech.ownerKey} live={phase === "recording"} />
+          <ComposerDictationLevel
+            ownerKey={speech.ownerKey}
+            live={phase === "recording"}
+            size={hadText ? "pill" : "compact"}
+          />
         </div>
       ) : null}
     </div>

@@ -54,6 +54,7 @@ export type VoiceInputSessionDependencies = Omit<
   | "commitDraft"
   | "onDraftCommitted"
   | "onStateChange"
+  | "onPreview"
   | "getRecordingHandler"
   | "canStart"
 > & {
@@ -118,6 +119,8 @@ export class VoiceInputSession {
     rawAudio: false,
   };
   private readonly listeners = new Set<() => void>();
+  private preview = "";
+  private readonly previewListeners = new Set<() => void>();
   private audioLevels = SILENT_LEVELS;
   private releaseKeepAwake: (() => void) | null = null;
   private meteringInterval: ReturnType<typeof setInterval> | null = null;
@@ -130,6 +133,7 @@ export class VoiceInputSession {
       retryFailedRecording: true,
       canStart: () => dependencies.canStart(this.snapshot.rawAudio),
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
+      onPreview: (text) => this.setPreview(text.trim()),
       onStateChange: (state) => this.handleStateChange(state),
       waitForDraft: (signal) => this.target?.waitForDraft?.(signal),
       readDraft: () => {
@@ -207,6 +211,20 @@ export class VoiceInputSession {
 
   readonly getSnapshot = (): VoiceInputSnapshot => this.snapshot;
 
+  // A hypothesis can change several times a second. Only the owning caption subscribes.
+  readonly subscribePreview = (listener: () => void) => {
+    this.previewListeners.add(listener);
+    return () => this.previewListeners.delete(listener);
+  };
+
+  readonly getPreview = () => this.preview;
+
+  private setPreview(text: string) {
+    if (text === this.preview) return;
+    this.preview = text;
+    for (const listener of this.previewListeners) listener();
+  }
+
   setOwnerFocused(ownerKey: string, focused: boolean): void {
     // A draft the user left never sends on its own; its transcript still lands in it.
     const dropsSend = !focused && this.pendingSend?.ownerKey === ownerKey;
@@ -283,6 +301,7 @@ export class VoiceInputSession {
     this.controller.dispose();
     this.stopRecordingActivity();
     this.listeners.clear();
+    this.previewListeners.clear();
   }
 
   private handleStateChange(state: VoiceInputState): void {
@@ -290,6 +309,8 @@ export class VoiceInputSession {
       clearTimeout(this.silenceTimer);
       this.silenceTimer = undefined;
     }
+    if (state.phase === "idle" || state.phase === "error" || state.phase === "preparing")
+      this.setPreview("");
     const previousPhase = this.snapshot.state.phase;
     let elapsedSeconds = this.snapshot.elapsedSeconds;
     if (state.phase !== previousPhase) {

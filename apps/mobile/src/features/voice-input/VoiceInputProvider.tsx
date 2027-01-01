@@ -138,12 +138,14 @@ export const voiceInputAtom = Atom.make((get) => {
     void session.controller.appMovedToBackground();
   });
   const recorder = createLazyVoiceRecorder({
-    getDestination: () =>
-      session.getSnapshot().rawAudio || registry.get(voiceRouteAtom) !== null
-        ? "environment"
-        : "local",
+    getDestination: () => {
+      if (session.getSnapshot().rawAudio) return "environment";
+      const route = registry.get(voiceRouteAtom);
+      if (!route) return "local";
+      return route.stream ? "stream" : "environment";
+    },
     create: (destination) =>
-      destination === "local"
+      destination !== "environment"
         ? createVoiceRecorder(VOICE_RECORDING_OPTIONS)
         : new AudioModule.AudioRecorder(VOICE_RECORDING_OPTIONS),
     onStatus: (status: RecordingStatus) => {

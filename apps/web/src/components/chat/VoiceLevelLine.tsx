@@ -6,8 +6,12 @@ import { cn } from "~/lib/utils";
 const BAR_WIDTH = 2;
 const BAR_PITCH = 5;
 const MIN_BAR_HEIGHT = 2;
-const LEVEL_GAIN = 2.5;
-const LEVEL_CURVE = 0.75;
+// The worklet already applies 4× gain and attack/release smoothing. A soft knee keeps
+// loud speech from turning into a rectangle, while room noise stays on the baseline.
+function meterHeight(level: number) {
+  const signal = Math.max(0, level - 0.012);
+  return (signal * 2.5) / (1 + signal * 1.5);
+}
 // Fractions of the row over which bars fade in from the oldest end and out at the newest.
 const OLD_EDGE_FADE = 0.28;
 const NEW_EDGE_FADE = 0.06;
@@ -37,41 +41,54 @@ export function VoiceLevelLine(props: {
     // A pop-out window has its own pixel ratio and styles.
     const view = canvas?.ownerDocument.defaultView;
     if (!canvas || !context || !view) return;
+    let width = 0;
+    let height = 0;
     const draw = () => {
-      const width = canvas.clientWidth;
-      const height = canvas.clientHeight;
-      const scale = view.devicePixelRatio || 1;
-      if (
-        canvas.width !== Math.round(width * scale) ||
-        canvas.height !== Math.round(height * scale)
-      ) {
-        canvas.width = Math.round(width * scale);
-        canvas.height = Math.round(height * scale);
-      }
-      context.setTransform(scale, 0, 0, scale, 0, 0);
       context.clearRect(0, 0, width, height);
       context.fillStyle = view.getComputedStyle(canvas).color;
       const bars = Math.max(1, Math.floor((width + BAR_PITCH - BAR_WIDTH) / BAR_PITCH));
-      // Ordinary speech sits low on the meter's scale, so the gain and curve lift it to fill the row.
-      const lift = (level: number) => Math.min(1, Math.max(0, level) * LEVEL_GAIN) ** LEVEL_CURVE;
-      const current = lift(history[history.length - 1] ?? 0);
+      const inset = (width - (bars - 1) * BAR_PITCH - BAR_WIDTH) / 2;
+      const current = meterHeight(history[history.length - 1] ?? 0);
       for (let bar = 0; bar < bars; bar++) {
         // Reduced motion holds every bar still and lets only its opacity follow the voice.
-        const level = prefersReducedMotion ? 0.4 : lift(history[history.length - bars + bar] ?? 0);
+        const level = prefersReducedMotion
+          ? 0.4
+          : meterHeight(history[history.length - bars + bar] ?? 0);
         const barHeight = Math.max(MIN_BAR_HEIGHT, level * height);
-        const position = bars > 1 ? bar / (bars - 1) : 1;
+        const position = (bar + 0.5) / bars;
         const edge = fadeEdges
           ? Math.min(1, position / OLD_EDGE_FADE, (1 - position) / NEW_EDGE_FADE)
           : 1;
         const voice = prefersReducedMotion ? 0.3 + current * 0.6 : 0.4 + level * 0.6;
         context.globalAlpha = voice * edge;
         context.beginPath();
-        context.roundRect(bar * BAR_PITCH, (height - barHeight) / 2, BAR_WIDTH, barHeight, 1);
+        context.roundRect(
+          inset + bar * BAR_PITCH,
+          (height - barHeight) / 2,
+          BAR_WIDTH,
+          barHeight,
+          1,
+        );
         context.fill();
       }
     };
-    draw();
-    return subscribe?.(draw);
+    const resize = () => {
+      width = canvas.clientWidth;
+      height = canvas.clientHeight;
+      const scale = view.devicePixelRatio || 1;
+      canvas.width = Math.round(width * scale);
+      canvas.height = Math.round(height * scale);
+      context.setTransform(scale, 0, 0, scale, 0, 0);
+      draw();
+    };
+    resize();
+    const observer = new view.ResizeObserver(resize);
+    observer.observe(canvas);
+    const unsubscribe = subscribe?.(draw);
+    return () => {
+      observer.disconnect();
+      unsubscribe?.();
+    };
   }, [prefersReducedMotion, history, subscribe, fadeEdges]);
 
   return <canvas ref={canvasRef} aria-hidden className={cn("block min-w-0", props.className)} />;

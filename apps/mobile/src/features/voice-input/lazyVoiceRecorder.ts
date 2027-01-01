@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 
 type Subscription = { remove(): void };
-type RecordingDestination = "local" | "environment";
+type RecordingDestination = "local" | "environment" | "stream";
 
 export interface VoiceRecordingInput {
   readonly uid: string;
@@ -18,6 +18,7 @@ export interface VoiceRecordingInput {
 export interface NativeVoiceRecorder<TStatus, TRecorderState> {
   readonly uri: string | null;
   prepareToRecordAsync(): Promise<void>;
+  preparePcmAsync?(): Promise<void>;
   record(): void;
   stop(): Promise<void>;
   getStatus(): TRecorderState;
@@ -90,7 +91,10 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
       }
       const prepared = recorder;
       return track(
-        prepared.prepareToRecordAsync().then(async () => {
+        (next === "stream" && prepared.preparePcmAsync
+          ? prepared.preparePcmAsync()
+          : prepared.prepareToRecordAsync()
+        ).then(async () => {
           if (signal) throwIfVoiceTranscriptionAborted(signal);
           if (!input.selectInput) return;
           let selected: VoiceRecordingInput | null;

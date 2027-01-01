@@ -1,5 +1,6 @@
 import { useGT } from "gt-react-native";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { audioBarHeights } from "@t3tools/client-runtime/media-source";
 import { View, type GestureResponderEvent } from "react-native";
 
 import type { usePlaybackAudioPlayer } from "../features/voice-input/usePlaybackAudioPlayer";
@@ -12,19 +13,6 @@ import { PressScale } from "./ui/PressScale";
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 
-function railPeaks(peaks: readonly number[] | undefined, width: number) {
-  if (!peaks?.length || width <= 0) return [];
-  const count = Math.min(peaks.length, Math.max(1, Math.floor(width / 4)));
-  const stride = peaks.length / count;
-  return Array.from({ length: count }, (_, index) => {
-    let peak = 0;
-    for (let i = Math.round(index * stride); i < Math.round((index + 1) * stride); i++) {
-      peak = Math.max(peak, peaks[i] ?? 0);
-    }
-    return { index, height: 3 + Math.round(peak * 23) };
-  });
-}
-
 type Playback = ReturnType<typeof usePlaybackAudioPlayer>;
 
 function AudioRail(props: {
@@ -36,7 +24,13 @@ function AudioRail(props: {
   const { playback, duration } = props;
   const [width, setWidth] = useState(0);
   const [drag, setDrag] = useState<number | null>(null);
-  const bars = railPeaks(props.peaks, width);
+  const bars = useMemo(
+    () =>
+      props.peaks && width > 0
+        ? audioBarHeights(props.peaks, Math.max(1, Math.floor(width / 5)))
+        : [],
+    [props.peaks, width],
+  );
   const clamp = (time: number) => Math.max(0, Math.min(duration, time));
   const position = clamp(drag ?? playback.currentTime);
   const progress = duration > 0 ? position / duration : 0;
@@ -76,15 +70,15 @@ function AudioRail(props: {
       <View pointerEvents="none" className="h-7 justify-center">
         {bars.length > 0 ? (
           <View className="flex-row items-center justify-between">
-            {bars.map(({ index, height }) => (
+            {bars.map(({ start, height }, index) => (
               <View
-                key={index}
+                key={start}
                 className={
                   (index + 0.5) / bars.length <= progress
                     ? "rounded-full bg-primary"
-                    : "rounded-full bg-foreground/35"
+                    : "rounded-full bg-foreground/55"
                 }
-                style={{ width: 2.5, height }}
+                style={{ width: 2, height }}
               />
             ))}
           </View>
@@ -100,11 +94,13 @@ function AudioRail(props: {
           <View
             className={
               bars.length > 0
-                ? "absolute -ml-0.5 h-7 w-1 rounded-full bg-primary"
+                ? "absolute -ml-px h-7 w-0.5 items-center rounded-full bg-primary"
                 : "absolute -ml-1.5 size-3 rounded-full bg-primary"
             }
             style={{ left: `${progress * 100}%` }}
-          />
+          >
+            {bars.length ? <View className="-mt-px size-1 rounded-full bg-primary" /> : null}
+          </View>
         ) : null}
       </View>
       {playback.failed || playback.busy ? (
@@ -119,7 +115,7 @@ function AudioRail(props: {
           {playback.failed ? gt`Retry audio` : gt`Loading…`}
         </AppText>
       ) : (
-        <View pointerEvents="none" className="flex-row justify-between">
+        <View pointerEvents="none" className="mt-0.5 flex-row justify-between">
           <AppText
             numberOfLines={1}
             className="shrink text-xs tabular-nums text-foreground-secondary"
@@ -153,7 +149,7 @@ export function AudioTransport(props: {
   const speed = format.format(playback.speed);
   const name = gt`Audio`;
   return (
-    <View className="min-h-16 flex-row items-center gap-2 px-2 py-2">
+    <View className="min-h-16 flex-row items-center gap-3 px-3 py-2">
       <PressScale
         accessibilityRole="button"
         accessibilityLabel={
@@ -162,7 +158,8 @@ export function AudioTransport(props: {
         accessibilityState={{ busy: playback.busy }}
         onPress={playback.toggle}
         onLongPress={props.onLongPress}
-        contentClassName="size-11 items-center justify-center rounded-full bg-primary"
+        className="size-11 items-center justify-center"
+        contentClassName="size-10 items-center justify-center rounded-full bg-primary"
       >
         <SymbolView
           name={playback.playing ? "pause.fill" : playback.failed ? "arrow.clockwise" : "play.fill"}
@@ -189,7 +186,7 @@ export function AudioTransport(props: {
         }))}
         onPressAction={({ nativeEvent }) => playback.changeSpeed(Number(nativeEvent.event))}
       >
-        <View className="h-11 w-12 justify-center">
+        <View className="h-11 w-11 justify-center">
           <AppText
             numberOfLines={1}
             adjustsFontSizeToFit

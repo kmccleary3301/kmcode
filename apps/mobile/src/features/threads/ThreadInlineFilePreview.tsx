@@ -14,7 +14,6 @@ import * as Effect from "effect/Effect";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { localAttachmentPreviewAtom } from "../../lib/localAttachmentPreview";
 import { filePreviewKey } from "../../lib/filePreviewGallery";
-import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useImageAssetUrlState, useRefreshAssetUrlSuccess } from "../../state/assets";
@@ -42,21 +41,17 @@ function FileCardHeader(props: PreviewProps) {
       accessibilityLabel={gt`Open ${{ name: props.source.name }}`}
       onPress={props.onOpen}
       onLongPress={props.onLongPress}
-      className="h-14 flex-row items-center gap-2 px-3 pt-2 active:bg-subtle"
+      className="h-11 flex-row items-center gap-2 px-4 pt-1 active:bg-subtle"
     >
-      <View className="size-10 shrink-0 items-center justify-center rounded-lg bg-subtle">
-        <PierreEntryIcon path={props.source.name ?? "file"} kind="file" size={22} />
-      </View>
-      <View className="min-w-0 flex-1">
-        <Text className="text-sm font-t3-medium text-foreground" numberOfLines={1}>
-          {props.source.name}
+      <SymbolView name="waveform" size={17} tintColorClassName="accent-foreground-secondary" />
+      <Text className="min-w-0 flex-1 text-sm font-t3-medium text-foreground" numberOfLines={1}>
+        {props.source.name}
+      </Text>
+      {props.sizeBytes !== undefined ? (
+        <Text className="shrink text-xs tabular-nums text-foreground-muted" numberOfLines={1}>
+          {formatAttachmentSize(props.sizeBytes, messages, locale)}
         </Text>
-        <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-          {props.sizeBytes !== undefined
-            ? gt`Audio · ${{ size: formatAttachmentSize(props.sizeBytes, messages, locale) }}`
-            : gt`Audio`}
-        </Text>
-      </View>
+      ) : null}
       <SymbolView name="chevron.right" size={12} tintColorClassName="accent-foreground-muted" />
     </Pressable>
   );
@@ -142,7 +137,7 @@ export function ThreadInlineFilePreview(props: PreviewProps) {
       className={
         voice ? "self-start overflow-hidden rounded-[24px]" : "my-1 overflow-hidden rounded-2xl"
       }
-      style={{ width: voice ? (props.draft ? 238 : 264) : 280, maxWidth: "100%" }}
+      style={{ width: voice ? (props.draft ? 238 : 280) : 320, maxWidth: "100%" }}
     >
       {player ?? (
         <>

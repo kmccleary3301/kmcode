@@ -150,6 +150,7 @@ export type VoiceInputControllerDependencies = {
   ) => void;
   /** Fires before returning to idle, only after a recording or transcript reached the draft. */
   readonly onDraftCommitted?: () => void;
+  readonly onPreview?: (text: string) => void;
   readonly onStateChange: (state: VoiceInputState) => void;
 };
 
@@ -512,8 +513,17 @@ export class VoiceInputController {
       if (this.transcription?.start && this.recordingUri) {
         const start = this.transcription.start;
         const uri = this.recordingUri;
+        const { onPreview } = this.dependencies;
         this.liveTranscription = runTranscriptionOperation(() =>
-          start(uri, { signal: abortController.signal }),
+          start(uri, {
+            signal: abortController.signal,
+            ...(onPreview && {
+              onPreview: (text: string) => {
+                if (this.isCurrent(operationToken) && !abortController.signal.aborted)
+                  onPreview(text);
+              },
+            }),
+          }),
         ).then(
           (text) => ({ text }),
           (error: unknown) => {

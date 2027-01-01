@@ -152,6 +152,16 @@ it("enables the chosen provider only after a successful setup", async () => {
       await expect.element(dialog).not.toBeInTheDocument();
       await expect.element(destination).toHaveTextContent("OpenAI via Laptop");
       expect(writes).toEqual([{ key: { provider: "work", reference: "op://Work/Voice/key" } }]);
+      const live = screen.getByRole("switch", { name: "Streaming transcription", exact: true });
+      const retry = screen.getByRole("switch", { name: "Retry failed cloud streaming" });
+      await expect.element(live).not.toBeChecked();
+      await expect.element(retry).toBeDisabled();
+      await live.click();
+      await retry.click();
+      await expect.element(retry).toBeChecked();
+      await live.click();
+      await expect.element(retry).not.toBeChecked();
+      await expect.element(retry).toBeDisabled();
     },
   );
 });

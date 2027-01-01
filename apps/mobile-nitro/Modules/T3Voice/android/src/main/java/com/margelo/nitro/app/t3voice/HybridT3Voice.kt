@@ -156,7 +156,7 @@ class HybridT3Voice : HybridT3VoiceSpec() {
     }
   }
 
-  override fun prepareRecording(): Promise<String> = Promise.async {
+  override fun prepareRecording(streamingPcm: Boolean): Promise<String> = Promise.async {
     val activity = currentActivity() ?: throw IllegalStateException("No active Android activity")
     val file = File(activity.cacheDir, "dictation-${UUID.randomUUID()}.pcm")
     preparedFile = file
@@ -265,6 +265,18 @@ class HybridT3Voice : HybridT3VoiceSpec() {
     val bytes = file.readBytes()
     if (bytes.isEmpty()) throw IllegalStateException("Recording is empty")
     ArrayBuffer.copy(ByteBuffer.wrap(bytes))
+  }
+
+  override fun readRecordingChunk(path: String, offset: Double, maxBytes: Double): Promise<ArrayBuffer> = Promise.async {
+    val file = File(path)
+    if (!file.exists()) throw IllegalArgumentException("Recording file does not exist")
+    val buffer = ByteArray(maxBytes.toInt().coerceIn(0, 64_000))
+    val read = java.io.RandomAccessFile(file, "r").use { input ->
+      input.seek(offset.toLong().coerceAtLeast(0))
+      input.read(buffer)
+    }
+    val alignedRead = if (read <= 0) 0 else read - (read % 2)
+    ArrayBuffer.copy(ByteBuffer.wrap(if (alignedRead == 0) ByteArray(0) else buffer.copyOf(alignedRead)))
   }
 
   override fun isAppleSpeechAvailable(): Boolean {

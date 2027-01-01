@@ -20,6 +20,7 @@ const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: n
 export function useVoiceInputController(input: {
   readonly ownerKey: string | null;
   readonly label: string;
+  readonly projectNameHint?: string | undefined;
   readonly readDraftMessage: () => string | null;
   readonly waitForDraft?: VoiceInputTarget["waitForDraft"];
   readonly readResetGeneration?: () => number;
@@ -69,6 +70,7 @@ export function useVoiceInputController(input: {
       return;
     const ownsDraft = () => mounted.current && latestInput.current.ownerKey === ownerKey;
     void session.start({
+      projectNameHint: captured.projectNameHint,
       ...createVoiceInputTarget(
         ownerKey,
         captured.readDraftMessage,
@@ -129,7 +131,8 @@ export function useVoiceInputController(input: {
   const sendPending =
     global.pendingSendOwnerKey !== null && global.pendingSendOwnerKey === input.ownerKey;
   const isAvailable =
-    isBusy || ((global.isAvailable || !!input.recordingHandler) && !global.isBusy);
+    isBusy ||
+    (!global.inCall && (global.isAvailable || !!input.recordingHandler) && !global.isBusy);
   const micVisible =
     isAvailable && !isBusy && input.ownerKey !== null && !input.hidden && !input.recordingHandler;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);

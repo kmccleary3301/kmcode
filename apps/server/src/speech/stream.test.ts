@@ -15,11 +15,22 @@ import type * as NetAddress from "effect/net/NetAddress";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechStreamEvent));
 
-function client(url: string, wire: { audioEncoding?: "pcm16"; partialText?: boolean } = {}) {
+function client(
+  url: string,
+  wire: {
+    audioEncoding?: "pcm16";
+    partialText?: boolean;
+    cloudProvider?: "openai" | "gemini";
+  } = {},
+) {
   const socket = new WebSocket(url);
   socket.addEventListener("open", () =>
     socket.send(
-      JSON.stringify({ type: "start", options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, ...wire }),
+      JSON.stringify({
+        type: wire.cloudProvider ? "cloudStart" : "start",
+        options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        ...wire,
+      }),
     ),
   );
   const events: SpeechStreamEvent[] = [];
@@ -47,6 +58,7 @@ function client(url: string, wire: { audioEncoding?: "pcm16"; partialText?: bool
 const withServer = Effect.fn("test.speech.withServer")(function* (
   startStream: SpeechService["Service"]["startStream"],
   run: (url: string) => Promise<void>,
+  cloud?: Parameters<typeof runSpeechSocket>[2],
 ) {
   const routes = HttpRouter.add(
     "GET",
@@ -54,7 +66,7 @@ const withServer = Effect.fn("test.speech.withServer")(function* (
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const socket = yield* request.upgrade;
-      yield* runSpeechSocket(socket, { startStream }).pipe(Effect.scoped);
+      yield* runSpeechSocket(socket, { startStream }, cloud).pipe(Effect.scoped);
       return HttpServerResponse.empty();
     }),
   );
@@ -93,6 +105,56 @@ it.live.each([
     },
   ).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest));
 });
+
+it.live.each(["openai", "gemini", "disabled"] as const)(
+  "keeps paid audio on its chosen route: %s",
+  (provider) =>
+    withServer(
+      () => Effect.die("cloud recording reached the local engine"),
+      async (url) => {
+        const connection = client(url, {
+          cloudProvider: provider === "disabled" ? "openai" : provider,
+          audioEncoding: "pcm16",
+        });
+        try {
+          if (provider === "disabled") {
+            expect(await connection.next()).toMatchObject({ type: "error" });
+            return;
+          }
+          expect(await connection.next()).toEqual({ type: "ready" });
+          connection.socket.send(new Int16Array([123]));
+          expect(await connection.next()).toMatchObject({
+            type: "update",
+            text: { tentative: "word" },
+          });
+          connection.socket.send(JSON.stringify({ type: "finish" }));
+          expect(await connection.next()).toEqual({
+            type: "finished",
+            text: `${provider} transcript`,
+          });
+        } finally {
+          connection.socket.close();
+        }
+      },
+      provider === "disabled"
+        ? undefined
+        : {
+            startCloudStream: (selected, _options, wire) =>
+              Effect.succeed({
+                feed: (bytes) =>
+                  Effect.succeed({
+                    revision: 1,
+                    text: {
+                      committed: "",
+                      tentative:
+                        bytes.byteLength === 2 && wire?.audioEncoding === "pcm16" ? "word" : "",
+                    },
+                  }),
+                finish: Effect.succeed(`${selected} transcript`),
+              }),
+          },
+    ).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.live("acknowledges binary audio and returns the finalized transcript over a real socket", () => {
   const closed = Promise.withResolvers<void>();

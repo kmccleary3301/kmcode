@@ -65,4 +65,116 @@ describe("createEnvironmentTranscriber", () => {
       "This recording couldn’t be read",
     );
   });
+
+  it.each([true, false])(
+    "only retries failed WAV startup with consent: %s",
+    async (liveBatchRetry) => {
+      const transcriber = createEnvironmentTranscriber({
+        canSend: () => true,
+        liveBatchRetry,
+        prepare: async () => ({
+          locale: "auto",
+          start: async () => {
+            throw new Error("offline");
+          },
+        }),
+        decode: async () => new Uint8Array([2, 4]),
+        upload: async () => "retry succeeded",
+      });
+      const options = { signal: new AbortController().signal };
+      const prepared = await transcriber.prepare(options);
+      const start = prepared.start?.("audio.wav", options);
+      if (!liveBatchRetry) {
+        await expect(start).rejects.toThrow("offline");
+        return;
+      }
+      await start;
+      await expect(prepared.transcribe("audio.wav", options)).resolves.toBe("retry succeeded");
+    },
+  );
+
+  it("does not retry a silent successful stream even with consent", async () => {
+    const transcriber = createEnvironmentTranscriber({
+      canSend: () => true,
+      liveBatchRetry: true,
+      prepare: async () => ({ locale: "auto", start: async () => async () => "" }),
+      decode: async () => new Uint8Array([2, 4]),
+      upload: async () => "unwanted retry",
+    });
+    const options = { signal: new AbortController().signal };
+    const prepared = await transcriber.prepare(options);
+    await prepared.start?.("audio.wav", options);
+    await expect(prepared.transcribe("audio.wav", options)).resolves.toBe("");
+  });
+
+  it("uses a granted live stream result instead of uploading the recording again", async () => {
+    let finishCalls = 0;
+    let uploadCalls = 0;
+    const finish = async () => {
+      finishCalls++;
+      return "streamed words";
+    };
+    const transcriber = createEnvironmentTranscriber({
+      canSend: () => true,
+      prepare: async () => ({ locale: "auto", start: async () => finish }),
+      decode: async () => new Uint8Array([0, 0]),
+      upload: async () => {
+        uploadCalls++;
+        return "batch words";
+      },
+    });
+    const signal = new AbortController().signal;
+    const prepared = await transcriber.prepare({ signal });
+    await prepared.start?.("/tmp/live.pcm", { signal });
+    await expect(prepared.transcribe("/tmp/live.pcm", { signal })).resolves.toBe("streamed words");
+    expect(finishCalls).toBe(1);
+    expect(uploadCalls).toBe(0);
+  });
+
+  it("does not turn a live failure into paid batch transcription without opt-in", async () => {
+    let uploadCalls = 0;
+    const transcriber = createEnvironmentTranscriber({
+      canSend: () => true,
+      prepare: async () => ({
+        locale: "auto",
+        start: async () => async () => {
+          throw new Error("stream failed");
+        },
+      }),
+      decode: async () => new Uint8Array(new Int16Array([10, 20]).buffer),
+      upload: async () => {
+        uploadCalls++;
+        return "batch words";
+      },
+    });
+    const signal = new AbortController().signal;
+    const prepared = await transcriber.prepare({ signal });
+    await prepared.start?.("/tmp/live.pcm", { signal });
+    await expect(prepared.transcribe("/tmp/live.pcm", { signal })).rejects.toThrow("stream failed");
+    expect(uploadCalls).toBe(0);
+  });
+
+  it("uses the configured same-provider batch path only after explicit live retry opt-in", async () => {
+    let uploadCalls = 0;
+    const transcriber = createEnvironmentTranscriber({
+      canSend: () => true,
+      liveBatchRetry: true,
+      prepare: async () => ({
+        locale: "auto",
+        start: async () => async () => {
+          throw new Error("stream failed");
+        },
+      }),
+      decode: async () => new Uint8Array(new Int16Array([10, 20]).buffer),
+      upload: async () => {
+        uploadCalls++;
+        return "batch words";
+      },
+    });
+    const signal = new AbortController().signal;
+    const prepared = await transcriber.prepare({ signal });
+    await prepared.start?.("/tmp/live.pcm", { signal });
+    await expect(prepared.transcribe("/tmp/live.pcm", { signal })).resolves.toBe("batch words");
+    expect(uploadCalls).toBe(1);
+  });
 });

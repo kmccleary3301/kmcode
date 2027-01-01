@@ -16,6 +16,8 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as Socket from "effect/socket/Socket";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SpeechService from "./SpeechService.ts";
+import { CloudSpeech } from "./CloudSpeech.ts";
+import { runOmpVoiceSocket } from "./ompVoice.ts";
 
 // A recording client streams audio continuously; behind a proxy a vanished
 // client never closes the server side, so silence is the only sign it is gone.
@@ -30,6 +32,7 @@ const decodeCommand = Schema.decodeUnknownEffect(Schema.fromJsonString(SpeechStr
 export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
   socket: Socket.Socket,
   speech: Pick<SpeechService.SpeechService["Service"], "startStream">,
+  cloud?: Pick<CloudSpeech["Service"], "startCloudStream">,
 ) {
   const scope = yield* Scope.Scope;
   const writer = yield* socket.writer;
@@ -49,14 +52,17 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
         if (Buffer.byteLength(data, "utf8") > SPEECH_MAX_OPTIONS_BYTES)
           return yield* fail("Invalid speech stream command.");
         const command = yield* decodeCommand(data);
-        if (command.type === "start") {
+        if (command.type === "start" || command.type === "cloudStart") {
           if (stream) return yield* fail("Speech stream already started.");
-          stream = yield* speech
-            .startStream(command.options, {
-              audioEncoding: command.audioEncoding,
-              partialText: command.partialText,
-            })
-            .pipe(Scope.provide(scope));
+          const wire = { audioEncoding: command.audioEncoding, partialText: command.partialText };
+          if (command.type === "cloudStart") {
+            if (!cloud) return yield* fail("Cloud streaming is unavailable.");
+            stream = yield* cloud
+              .startCloudStream(command.cloudProvider, command.options, wire)
+              .pipe(Scope.provide(scope));
+          } else {
+            stream = yield* speech.startStream(command.options, wire).pipe(Scope.provide(scope));
+          }
           yield* send({ type: "ready" });
           return;
         }
@@ -73,8 +79,8 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
         yield* send({ type: "update", ...update });
       }
     }).pipe(
-      Effect.catch((cause) =>
-        Effect.logError("live transcription operation failed", { cause }).pipe(
+      Effect.catch(() =>
+        Effect.logError("live transcription operation failed").pipe(
           Effect.andThen(fail("Live transcription failed. Please try recording again.")),
         ),
       ),
@@ -121,6 +127,7 @@ export const speechStreamRouteLayer = Layer.unwrap(
   Effect.gen(function* () {
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const speech = yield* SpeechService.SpeechService;
+    const cloud = yield* CloudSpeech;
     return HttpRouter.add(
       "GET",
       SPEECH_STREAM_PATH,
@@ -132,8 +139,15 @@ export const speechStreamRouteLayer = Layer.unwrap(
         if (session._tag === "Failure") return HttpServerResponse.empty({ status: 401 });
         if (!session.success.scopes.includes(AuthOrchestrationOperateScope))
           return HttpServerResponse.empty({ status: 403 });
+        const mode = new URL(request.url, "http://localhost").searchParams.get("mode");
         const socket = yield* request.upgrade;
-        yield* runSpeechSocket(socket, speech).pipe(Effect.scoped);
+        if (mode === "omp") {
+          yield* runOmpVoiceSocket(socket, session.success.subject === "desktop-bootstrap").pipe(
+            Effect.scoped,
+          );
+        } else {
+          yield* runSpeechSocket(socket, speech, cloud).pipe(Effect.scoped);
+        }
         return HttpServerResponse.empty();
       }),
     );

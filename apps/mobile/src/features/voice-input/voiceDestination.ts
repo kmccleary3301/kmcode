@@ -85,17 +85,21 @@ export function chooseVoiceDestination(
   saveGrant(destination);
 }
 
-export function setLiveVoiceGrant(grant: VoiceGrant, live: boolean) {
-  if (grant.destination.kind !== "environment" || appAtomRegistry.get(voiceGrantAtom) !== grant)
-    return;
-  saveGrant(grant.destination, live);
+export type VoiceOptions = Omit<VoiceGrant, "id" | "destination">;
+
+export function updateVoiceGrant(grant: VoiceGrant, changes: VoiceOptions) {
+  if (appAtomRegistry.get(voiceGrantAtom) !== grant) return;
+  const { destination, id: _id, ...options } = grant;
+  const next = { ...options, ...changes };
+  if (!next.live) delete next.dictationRetryFailedStream;
+  saveGrant(destination, next);
 }
 
-function saveGrant(destination: VoiceTranscriptionDestination | null, live = false) {
+function saveGrant(destination: VoiceTranscriptionDestination | null, options: VoiceOptions = {}) {
   choiceRevision++;
   // A failed change must not leave the old destination armed in this session.
   appAtomRegistry.set(choice, null);
-  const grant = destination && { id: uuidv4(), destination, ...(live && { live }) };
+  const grant = destination && { ...options, id: uuidv4(), destination };
   writeVoiceGrant(grant);
   appAtomRegistry.set(choice, grant);
 }
@@ -194,7 +198,9 @@ function environmentTranscriber(
   prepared: PreparedConnection,
   canSend: () => boolean,
   live: boolean,
+  grant: VoiceGrant,
   cloud?: CloudDestination,
+  projectName?: string,
 ) {
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
@@ -202,9 +208,46 @@ function environmentTranscriber(
   const useM4a = mode === "decode" || (mode === "passthrough" && provider !== undefined);
   return createEnvironmentTranscriber({
     canSend,
+    failedStartNeedsRetryOptIn: provider === "openai" || provider === "gemini",
     prepare: async (signal) => {
       if (provider) {
         await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
+        if (live && (provider === "openai" || provider === "gemini")) {
+          return {
+            locale: "auto",
+            async start(
+              uri: string,
+              {
+                signal: streamSignal,
+                onPreview,
+              }: {
+                readonly signal: AbortSignal;
+                readonly onPreview?: (text: string) => void;
+              },
+            ) {
+              const url = await runSpeech(
+                getEnvironmentSpeechStreamUrl(prepared),
+                streamSignal,
+                canSend,
+              );
+              throwIfVoiceTranscriptionAborted(streamSignal);
+              const stream = openSpeechStream({
+                url,
+                signal: streamSignal,
+                canSend,
+                options: transcriptionOptions(grant, projectName),
+                cloudProvider: provider,
+                audioEncoding: "pcm16",
+                onText: ({ committed, tentative }) => onPreview?.(committed + tentative),
+                onError: () => onPreview?.(""),
+              });
+              return followLivePcm(uri, streamSignal, {
+                ...stream,
+                feed: (bytes) => stream.feed(new Float32Array(speechPcm16ToFloat32(bytes).buffer)),
+              });
+            },
+          };
+        }
         return "auto";
       }
       const status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
@@ -225,7 +268,7 @@ function environmentTranscriber(
               languages: status.languages,
               supportsLanguageDetection: status.supportsLanguageDetection ?? false,
             },
-            "auto",
+            transcriptionOptions(grant, projectName).speechLanguage,
           )
         : "auto";
       if (!live || !(status.supportsStreaming || status.supportsBufferedStreaming)) return locale;
@@ -243,7 +286,7 @@ function environmentTranscriber(
             url,
             signal,
             canSend,
-            options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+            options: transcriptionOptions(grant, projectName),
             audioEncoding: status.supportsStreamPcm16 ? "pcm16" : "float32",
             onText: ({ committed, tentative }) => onPreview?.(committed + tentative),
             onError: () => onPreview?.(""),
@@ -257,6 +300,8 @@ function environmentTranscriber(
     },
     readM4a: useM4a ? (uri) => new File(uri).bytes() : undefined,
     decode: (uri) => (uri.endsWith(".pcm") ? new File(uri).bytes() : decodeRecording(uri)),
+    retryFailedStart: () =>
+      (provider === "openai" || provider === "gemini") && grant.dictationRetryFailedStream === true,
     upload: async (pcm, signal) =>
       (
         await runSpeech(
@@ -265,14 +310,14 @@ function environmentTranscriber(
                 prepared,
                 provider,
                 pcm,
-                DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+                transcriptionOptions(grant, projectName),
                 canSend,
                 model,
               )
             : transcribeEnvironmentPcm(
                 prepared,
                 pcm,
-                DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+                transcriptionOptions(grant, projectName),
                 canSend,
               ),
           signal,
@@ -280,6 +325,18 @@ function environmentTranscriber(
         )
       ).text,
   });
+}
+
+function transcriptionOptions(preferences: VoiceOptions, projectName?: string) {
+  const projectHint =
+    preferences.dictationProjectNameHint === true ? projectName?.trim() : undefined;
+  return {
+    ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+    ...(preferences.dictationLanguage && preferences.dictationLanguage !== "auto"
+      ? { speechLanguage: preferences.dictationLanguage }
+      : {}),
+    ...(projectHint ? { speechHints: [projectHint.slice(0, 50)] } : {}),
+  };
 }
 
 const speechAtom = <A, E>(
@@ -330,16 +387,20 @@ export const voiceRouteAtom = Atom.make((get) => {
   );
   const connection = get(connectionAtom);
   const registry = get.registry;
-  const stream = !cloud && grant.live === true && hasLiveVoiceCapture;
+  const stream = grant.live === true && hasLiveVoiceCapture;
   return {
     ...(stream ? { stream } : {}),
     transcriber:
       connection &&
-      environmentTranscriber(
-        connection,
-        () => registry.get(voiceGrantAtom) === grant && registry.get(connectionAtom) === connection,
-        stream,
-        cloud,
-      ),
+      ((projectName?: string) =>
+        environmentTranscriber(
+          connection,
+          () =>
+            registry.get(voiceGrantAtom) === grant && registry.get(connectionAtom) === connection,
+          stream,
+          grant,
+          cloud,
+          projectName,
+        )),
   };
 });

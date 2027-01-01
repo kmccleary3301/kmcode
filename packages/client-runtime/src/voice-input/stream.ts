@@ -17,6 +17,7 @@ const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechStreamE
 export function openSpeechStream(input: {
   readonly url: string;
   readonly options: SpeechTranscriptionOptions;
+  readonly cloudProvider?: "openai" | "gemini" | undefined;
   /** PCM16 only when the environment's speech status advertises `supportsStreamPcm16`. */
   readonly audioEncoding?: SpeechAudioEncoding;
   /** False asks the environment to acknowledge audio without transcript text. */
@@ -117,7 +118,9 @@ export function openSpeechStream(input: {
     if (!closed)
       socket.send(
         JSON.stringify({
-          type: "start",
+          ...(input.cloudProvider
+            ? { type: "cloudStart", cloudProvider: input.cloudProvider }
+            : { type: "start" }),
           options: input.options,
           ...(input.audioEncoding === "pcm16" ? { audioEncoding: "pcm16" } : {}),
           ...(input.partialText === false ? { partialText: false } : {}),

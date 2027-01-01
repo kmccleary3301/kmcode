@@ -237,7 +237,7 @@ export function CloudVoiceConfiguration({
           environmentId: id,
           model: currentModel ?? DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
         }
-      : { kind: "cloud", provider: provider as "openai" | "xai", environmentId: id };
+      : { kind: "cloud", provider, environmentId: id };
   const enable = () => chooseAudioDestination(destination());
   const canSubmit = routed ? keyReady && (!active || keyChanged) : credential !== undefined;
 

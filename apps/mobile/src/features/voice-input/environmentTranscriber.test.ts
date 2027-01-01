@@ -76,3 +76,108 @@ it("uploads an odd-length M4A intact and rechecks the grant after reading it", a
   expect(upload).toHaveBeenCalledTimes(1);
   expect(decode).not.toHaveBeenCalled();
 });
+
+it("uses a granted live stream result instead of uploading the recording again", async () => {
+  const finish = vi.fn(async () => "streamed words");
+  const start = vi.fn(async () => finish);
+  const upload = vi.fn(async () => "batch words");
+  const transcriber = createEnvironmentTranscriber({
+    canSend: () => true,
+    prepare: async () => ({ locale: "auto", start }),
+    decode: async () => new Uint8Array([0, 0]),
+    upload,
+  });
+  const options = { signal: new AbortController().signal };
+  const recording = await transcriber.prepare(options);
+  await recording.start?.("file:///voice.pcm", options);
+  await expect(recording.transcribe("file:///voice.pcm", options)).resolves.toBe("streamed words");
+  expect(finish).toHaveBeenCalledOnce();
+  expect(upload).not.toHaveBeenCalled();
+});
+
+it("retries a failed opted-in stream with the same finished recording", async () => {
+  const upload = vi.fn(async () => "batch result");
+  const transcriber = createEnvironmentTranscriber({
+    canSend: () => true,
+    prepare: async () => ({
+      locale: "en",
+      start: async () => async () => Promise.reject(new Error("stream failed")),
+    }),
+    retryFailedStart: () => true,
+    failedStartNeedsRetryOptIn: true,
+    decode: async () => new Uint8Array([0, 0]),
+    upload,
+  });
+  const options = { signal: new AbortController().signal };
+  const recording = await transcriber.prepare(options);
+  await recording.start?.("file:///same-capture.pcm", options);
+  await expect(recording.transcribe("file:///same-capture.pcm", options)).resolves.toBe(
+    "batch result",
+  );
+  expect(upload).toHaveBeenCalledOnce();
+});
+
+it("does not upload when paid retry is revoked during decoding", async () => {
+  const upload = vi.fn(async () => "unwanted retry");
+  let retry = true;
+  const transcriber = createEnvironmentTranscriber({
+    canSend: () => true,
+    prepare: async () => ({ locale: "auto", start: async () => async () => null }),
+    failedStartNeedsRetryOptIn: true,
+    retryFailedStart: () => retry,
+    decode: async () => {
+      retry = false;
+      return new Uint8Array([1, 0]);
+    },
+    upload,
+  });
+  const options = { signal: new AbortController().signal };
+  const recording = await transcriber.prepare(options);
+  await recording.start?.("voice.wav", options);
+  await expect(recording.transcribe("voice.wav", options)).rejects.toMatchObject({
+    code: "transcription-failed",
+  });
+  expect(upload).not.toHaveBeenCalled();
+});
+
+it("does not retry a failed stream without opt-in", async () => {
+  const upload = vi.fn(async () => "batch result");
+  const transcriber = createEnvironmentTranscriber({
+    canSend: () => true,
+    prepare: async () => ({
+      locale: "en",
+      start: async () => async () => Promise.reject(new Error("stream failed")),
+    }),
+    failedStartNeedsRetryOptIn: true,
+    decode: async () => new Uint8Array([0, 0]),
+    upload,
+  });
+  const options = { signal: new AbortController().signal };
+  const recording = await transcriber.prepare(options);
+  await recording.start?.("file:///same-capture.pcm", options);
+  await expect(recording.transcribe("file:///same-capture.pcm", options)).rejects.toThrow(
+    "stream failed",
+  );
+  expect(upload).not.toHaveBeenCalled();
+});
+
+it("does not batch retry a stream with no result unless opted in", async () => {
+  const upload = vi.fn(async () => "batch result");
+  const transcriber = createEnvironmentTranscriber({
+    canSend: () => true,
+    prepare: async () => ({
+      locale: "en",
+      start: async () => async () => null,
+    }),
+    failedStartNeedsRetryOptIn: true,
+    decode: async () => new Uint8Array([0, 0]),
+    upload,
+  });
+  const options = { signal: new AbortController().signal };
+  const recording = await transcriber.prepare(options);
+  await recording.start?.("file:///same-capture.pcm", options);
+  await expect(recording.transcribe("file:///same-capture.pcm", options)).rejects.toMatchObject({
+    code: "transcription-failed",
+  });
+  expect(upload).not.toHaveBeenCalled();
+});

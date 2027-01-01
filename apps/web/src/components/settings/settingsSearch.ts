@@ -777,6 +777,12 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "live-voice",
+    title: msg("Live voice"),
+    to: "/settings/voice",
+    searchTerms: [msg("OMP conversation Codex GPT-Live speaking voice double tap")],
+  },
+  {
     id: "read-aloud",
     title: msg("Read aloud"),
     to: "/settings/voice",

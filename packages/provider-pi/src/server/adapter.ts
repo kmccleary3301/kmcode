@@ -32,6 +32,7 @@ import {
   type ProviderInstanceId,
   type MessageId,
   type OrchestrationV2ProviderTurnTokenUsage,
+  type ThreadId,
   type TurnTokenUsage,
 } from "@t3tools/contracts";
 import type { OmpSettings, PiSettings } from "../settings.ts";
@@ -89,7 +90,24 @@ import {
   type PiRpcConnection,
   PiRpcError,
   type PiRpcRecord,
+  type PiRpcTimeoutError,
 } from "./rpc.ts";
+import {
+  isOmpVoiceNativeFrameType,
+  normalizeSdpAnswer,
+  OmpVoiceError,
+  parseOmpVoiceNativeEvent,
+  registerOmpVoiceSession,
+  unregisterOmpVoiceSession,
+  type OmpVoiceAvailability,
+  type OmpVoiceLease,
+  type OmpVoiceLeaseEndReason,
+  type OmpVoiceLeaseRequest,
+  type OmpVoiceMode,
+  type OmpVoiceNativeEvent,
+  type OmpVoiceSessionRegistration,
+  type OmpVoiceStopResult,
+} from "./ompVoiceBridge.ts";
 import {
   buildPiRpcLaunch,
   materializePiT3McpExtension,
@@ -140,6 +158,11 @@ const SETTLE_PROBE_MAX_ATTEMPTS = 3;
 const SETTLE_PROBE_RETRY_DELAY = Duration.millis(100);
 /** pi-subagents batches an idle parent's completion wake for up to 1 s by default. */
 const PI_ASYNC_COMPLETION_WAKE_GRACE = Duration.seconds(5);
+const OMP_VOICE_PROBE_TIMEOUT_MS = 5_000;
+const OMP_VOICE_START_TIMEOUT_MS = 40_000;
+const OMP_VOICE_LIVE_STOP_TIMEOUT_MS = 10_000;
+const OMP_VOICE_DICTATION_STOP_TIMEOUT_MS = 30_000;
+const OMP_VOICE_TEARDOWN_STOP_TIMEOUT_MS = 5_000;
 
 const PiProviderCapabilities = {
   runtimePolicy: { enforcement: "client-boundary" },
@@ -983,9 +1006,340 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         ProviderAdapter.ProviderAdapterProtocolError
       > | null = null;
       let closed = false;
+      interface ActiveOmpVoiceLease {
+        readonly threadId: ThreadId;
+        readonly providerThreadId: OrchestrationV2ProviderThread["id"];
+        readonly mode: OmpVoiceMode;
+        readonly captureId: string | undefined;
+        readonly connection: PiRpcConnection;
+        readonly events: Queue.Queue<OmpVoiceNativeEvent, Cause.Done>;
+        readonly ended: Deferred.Deferred<OmpVoiceLeaseEndReason>;
+        started: boolean;
+        terminalReceived: boolean;
+        stopStarted: boolean;
+      }
+      let activeVoiceLease: ActiveOmpVoiceLease | null = null;
+      let registeredVoiceThreadId: ThreadId | null = null;
+      const pendingVoiceBarriers = new Set<Deferred.Deferred<void>>();
+
+      const resolvePendingVoiceBarriers = Effect.sync(() => {
+        for (const barrier of pendingVoiceBarriers) {
+          Deferred.doneUnsafe(barrier, Exit.void);
+        }
+        pendingVoiceBarriers.clear();
+      });
+
+      // Voice teardown and barrier helpers share the enclosing adapter span.
+      const closeActiveVoiceLease = Effect.fnUntraced(function* (reason: OmpVoiceLeaseEndReason) {
+        yield* resolvePendingVoiceBarriers;
+        const lease = activeVoiceLease;
+        if (lease === null) return;
+        activeVoiceLease = null;
+        yield* Queue.end(lease.events);
+        yield* Deferred.succeed(lease.ended, reason);
+      });
+
+      const isVoiceSessionAvailableFor = (threadId: ThreadId) =>
+        driver === "omp" &&
+        !closed &&
+        !stopRequested &&
+        !runtimeRetired &&
+        !unsolicitedActivityDetected &&
+        !registrationInProgress &&
+        rollbackBarrier === null &&
+        threadState !== null &&
+        threadState.providerThread.appThreadId === threadId;
+
+      const drainVoiceEvents = Effect.fnUntraced(function* (targetConnection: PiRpcConnection) {
+        if (closed || runtimeRetired || connection !== targetConnection) return;
+        const barrier = yield* Deferred.make<void>();
+        pendingVoiceBarriers.add(barrier);
+        const queued = yield* Queue.offer(targetConnection.events, {
+          type: "t3.voice_barrier",
+          barrier,
+        });
+        if (!queued) {
+          pendingVoiceBarriers.delete(barrier);
+          return;
+        }
+        yield* Deferred.await(barrier).pipe(
+          Effect.ensuring(Effect.sync(() => pendingVoiceBarriers.delete(barrier))),
+        );
+      });
+
+      const mapVoiceRpcError = (error: PiRpcError | PiRpcTimeoutError): OmpVoiceError => {
+        if (error._tag === "PiRpcTimeoutError") {
+          return new OmpVoiceError({ reason: "timeout" });
+        }
+        if (
+          error.operation === "read" ||
+          error.operation === "write" ||
+          error.operation === "terminate"
+        ) {
+          return new OmpVoiceError({ reason: "session_closed" });
+        }
+        return new OmpVoiceError({
+          reason: "rpc_failed",
+          ...(error.detail === undefined ? {} : { userMessage: error.detail }),
+        });
+      };
+
+      const ompVoiceRegistration: OmpVoiceSessionRegistration | null =
+        driver !== "omp"
+          ? null
+          : {
+              probe: Effect.fn("PiAdapter.ompVoiceProbe")(function* (
+                threadId: ThreadId,
+                allowHostMic: boolean,
+              ) {
+                if (!isVoiceSessionAvailableFor(threadId)) {
+                  return { live: false, dictation: false } satisfies OmpVoiceAvailability;
+                }
+                const stateData = yield* request(
+                  { type: "get_state" },
+                  OMP_VOICE_PROBE_TIMEOUT_MS,
+                ).pipe(Effect.orElseSucceed(() => undefined));
+                if (stateData === undefined || !isVoiceSessionAvailableFor(threadId)) {
+                  return { live: false, dictation: false } satisfies OmpVoiceAvailability;
+                }
+                return {
+                  live: true,
+                  dictation: allowHostMic && recordField(stateData, "dictationAvailable") === true,
+                } satisfies OmpVoiceAvailability;
+              }),
+              acquireLease: Effect.fn("PiAdapter.ompVoiceAcquireLease")(function* (
+                leaseRequest: OmpVoiceLeaseRequest,
+              ) {
+                if (leaseRequest.mode === "dictation" && !leaseRequest.allowHostMic) {
+                  return yield* new OmpVoiceError({ reason: "host_mic_forbidden" });
+                }
+                if (!isVoiceSessionAvailableFor(leaseRequest.threadId)) {
+                  return yield* new OmpVoiceError({ reason: "thread_not_attached" });
+                }
+                if (activeVoiceLease !== null) {
+                  return yield* new OmpVoiceError({ reason: "busy" });
+                }
+                const state = threadState;
+                if (state === null) {
+                  return yield* new OmpVoiceError({ reason: "thread_not_attached" });
+                }
+                const boundConnection = connection;
+                const leaseEvents = yield* Queue.unbounded<OmpVoiceNativeEvent, Cause.Done>();
+                const leaseEnded = yield* Deferred.make<OmpVoiceLeaseEndReason>();
+                const leaseState: ActiveOmpVoiceLease = {
+                  threadId: leaseRequest.threadId,
+                  providerThreadId: state.providerThread.id,
+                  mode: leaseRequest.mode,
+                  captureId: leaseRequest.mode === "dictation" ? leaseRequest.captureId : undefined,
+                  connection: boundConnection,
+                  events: leaseEvents,
+                  ended: leaseEnded,
+                  started: false,
+                  terminalReceived: false,
+                  stopStarted: false,
+                };
+
+                const sendStop = Effect.fnUntraced(function* (
+                  timeoutMs: number,
+                ): Effect.fn.Return<OmpVoiceStopResult> {
+                  if (leaseState.stopStarted) return {};
+                  leaseState.stopStarted = true;
+                  if (
+                    !leaseState.started ||
+                    leaseState.terminalReceived ||
+                    closed ||
+                    runtimeRetired ||
+                    connection !== boundConnection
+                  ) {
+                    yield* drainVoiceEvents(boundConnection);
+                    yield* Queue.end(leaseEvents);
+                    return {};
+                  }
+                  const stopCommand =
+                    leaseState.mode === "live"
+                      ? ({ type: "live_stop" } as const)
+                      : ({ type: "dictation_stop" } as const);
+                  const response = yield* boundConnection
+                    .request(stopCommand, timeoutMs)
+                    .pipe(Effect.orElseSucceed(() => undefined));
+                  yield* drainVoiceEvents(boundConnection);
+                  yield* Queue.end(leaseEvents);
+                  const text = recordString(response, "text");
+                  return text === undefined ? {} : { text };
+                });
+
+                yield* Effect.acquireRelease(
+                  Effect.sync(() => {
+                    activeVoiceLease = leaseState;
+                  }),
+                  () =>
+                    sendStop(OMP_VOICE_TEARDOWN_STOP_TIMEOUT_MS).pipe(
+                      Effect.andThen(
+                        Effect.gen(function* () {
+                          if (activeVoiceLease === leaseState) activeVoiceLease = null;
+                          yield* Queue.end(leaseEvents);
+                          yield* Deferred.succeed(leaseEnded, "stopped");
+                        }),
+                      ),
+                      Effect.ignore,
+                      Effect.uninterruptible,
+                    ),
+                );
+
+                const verifyActive = () =>
+                  Effect.suspend(() => {
+                    if (
+                      activeVoiceLease !== leaseState ||
+                      closed ||
+                      runtimeRetired ||
+                      connection !== boundConnection ||
+                      threadState?.providerThread.appThreadId !== leaseState.threadId
+                    ) {
+                      return Effect.fail(new OmpVoiceError({ reason: "session_closed" }));
+                    }
+                    return Effect.void;
+                  });
+
+                return {
+                  threadId: leaseState.threadId,
+                  mode: leaseState.mode,
+                  ...(leaseState.captureId === undefined
+                    ? {}
+                    : { captureId: leaseState.captureId }),
+                  events: leaseEvents,
+                  ended: leaseEnded,
+                  connectLive: Effect.fn("PiAdapter.ompVoiceConnectLive")(
+                    function* (connectInput) {
+                      if (leaseState.mode !== "live") {
+                        return yield* new OmpVoiceError({ reason: "invalid_request" });
+                      }
+                      if (connectInput.sdpOffer.trim().length === 0) {
+                        return yield* new OmpVoiceError({
+                          reason: "invalid_request",
+                          userMessage: "SDP offer must not be empty.",
+                        });
+                      }
+                      yield* verifyActive();
+                      const trimmedVoice = connectInput.voice?.trim();
+                      leaseState.started = true;
+                      const response = yield* boundConnection
+                        .request(
+                          {
+                            type: "live_connect",
+                            sdpOffer: connectInput.sdpOffer,
+                            ...(trimmedVoice ? { voice: trimmedVoice } : {}),
+                          },
+                          OMP_VOICE_START_TIMEOUT_MS,
+                        )
+                        .pipe(
+                          Effect.tapError(() =>
+                            drainVoiceEvents(boundConnection).pipe(
+                              Effect.andThen(Queue.end(leaseEvents)),
+                            ),
+                          ),
+                          Effect.mapError(mapVoiceRpcError),
+                        );
+                      yield* drainVoiceEvents(boundConnection);
+                      yield* verifyActive();
+                      const sdpAnswer = normalizeSdpAnswer(response);
+                      if (sdpAnswer === undefined) {
+                        yield* sendStop(OMP_VOICE_TEARDOWN_STOP_TIMEOUT_MS);
+                        return yield* new OmpVoiceError({
+                          reason: "rpc_failed",
+                          userMessage: "Oh My Pi returned an invalid SDP answer.",
+                        });
+                      }
+                      return { sdpAnswer };
+                    },
+                    (effect) => effect.pipe(Effect.tapError(() => Queue.end(leaseEvents))),
+                  ),
+                  startDictation: Effect.fn("PiAdapter.ompVoiceStartDictation")(
+                    function* (dictationInput) {
+                      if (leaseState.mode !== "dictation") {
+                        return yield* new OmpVoiceError({ reason: "invalid_request" });
+                      }
+                      if (
+                        dictationInput.captureId.trim().length === 0 ||
+                        dictationInput.captureId !== leaseState.captureId
+                      ) {
+                        return yield* new OmpVoiceError({ reason: "invalid_request" });
+                      }
+                      yield* verifyActive();
+                      leaseState.started = true;
+                      yield* boundConnection
+                        .request(
+                          { type: "dictation_start", captureId: dictationInput.captureId },
+                          OMP_VOICE_START_TIMEOUT_MS,
+                        )
+                        .pipe(
+                          Effect.tapError(() =>
+                            drainVoiceEvents(boundConnection).pipe(
+                              Effect.andThen(Queue.end(leaseEvents)),
+                            ),
+                          ),
+                          Effect.mapError(mapVoiceRpcError),
+                        );
+                      yield* drainVoiceEvents(boundConnection);
+                      yield* verifyActive();
+                    },
+                    (effect) => effect.pipe(Effect.tapError(() => Queue.end(leaseEvents))),
+                  ),
+                  stop: sendStop(
+                    leaseState.mode === "live"
+                      ? OMP_VOICE_LIVE_STOP_TIMEOUT_MS
+                      : OMP_VOICE_DICTATION_STOP_TIMEOUT_MS,
+                  ).pipe(
+                    Effect.tap(() => Deferred.succeed(leaseEnded, "stopped")),
+                    Effect.uninterruptible,
+                  ),
+                } satisfies OmpVoiceLease;
+              }),
+            };
+
+      const syncOmpVoiceRegistration = () => {
+        if (ompVoiceRegistration === null) return;
+        const nextThreadId =
+          closed || stopRequested || runtimeRetired || unsolicitedActivityDetected
+            ? null
+            : (threadState?.providerThread.appThreadId ?? null);
+        if (registeredVoiceThreadId === nextThreadId) return;
+        if (registeredVoiceThreadId !== null) {
+          unregisterOmpVoiceSession(registeredVoiceThreadId, ompVoiceRegistration);
+        }
+        registeredVoiceThreadId = nextThreadId;
+        if (nextThreadId !== null) {
+          registerOmpVoiceSession(nextThreadId, ompVoiceRegistration);
+        }
+      };
+
+      const dispatchOmpVoiceFrame = Effect.fnUntraced(function* (
+        sourceConnection: PiRpcConnection,
+        event: PiRpcRecord,
+      ) {
+        const lease = activeVoiceLease;
+        if (
+          lease === null ||
+          lease.connection !== sourceConnection ||
+          threadState === null ||
+          threadState.providerThread.appThreadId !== lease.threadId
+        ) {
+          return;
+        }
+        const parsed = parseOmpVoiceNativeEvent(event, lease.mode, lease.captureId);
+        if (parsed === undefined) return;
+        yield* Queue.offer(lease.events, parsed);
+        if (parsed.type === "live_end" || parsed.type === "dictation_end") {
+          lease.terminalReceived = true;
+          yield* Queue.end(lease.events);
+          yield* Deferred.succeed(lease.ended, "native_end");
+        }
+      });
+
       yield* Effect.addFinalizer(() =>
         Effect.gen(function* () {
           closed = true;
+          syncOmpVoiceRegistration();
+          yield* closeActiveVoiceLease("session_closed");
           sessionEntity = { ...sessionEntity, extensionStatuses: [] };
           pendingWake = null;
           if (pendingPromptResponsesDrained !== null)
@@ -1224,6 +1578,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       ) {
         const exclusively = (effect: Effect.Effect<void>) =>
           options.permitHeld === true ? effect : sessionEventPermit.withPermits(1)(effect);
+        yield* closeActiveVoiceLease("session_closed");
         yield* Scope.close(started.scope, Exit.void);
         yield* exclusively(cancelPendingPrompts(yield* DateTime.now));
         started = yield* startConnection(options.sessionPath).pipe(
@@ -3130,6 +3485,12 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         yield* connection.terminate;
       });
 
+      const isOmpTerminalAgentEnd = (event: PiRpcRecord) =>
+        driver === "omp" &&
+        event["type"] === "agent_end" &&
+        event["willRetry"] !== true &&
+        (event["isTerminal"] === true || event["awaitingAsyncWork"] === true);
+
       const handleSessionEvent = Effect.fnUntraced(function* (event: PiRpcRecord) {
         if (event["type"] === "t3.extension_status_reset") {
           const reset = extensionStatusReset;
@@ -3193,7 +3554,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         ) {
           pendingWake.events.push(event);
           if (event["type"] === "agent_start") yield* updateProviderSession("running", null);
-          if (event["type"] === "agent_settled") yield* updateProviderSession("ready", null);
+          if (event["type"] === "agent_settled" || isOmpTerminalAgentEnd(event))
+            yield* updateProviderSession("ready", null);
           return;
         }
         const state = threadState;
@@ -3246,7 +3608,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   threadId: state.providerThread.appThreadId,
                   providerThreadId: state.providerThread.id,
                   driver,
-                  detail: null,
+                  detail: activeVoiceLease?.mode === "live" ? "Live voice delegation" : null,
                   delivery: "adapter_buffered",
                   dispatchIfCurrent: (dispatch) =>
                     sessionEventPermit.withPermits(1)(
@@ -3617,12 +3979,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             return;
           }
           case "agent_end": {
-            if (
-              driver !== "omp" ||
-              turn === null ||
-              event["willRetry"] === true ||
-              (event["isTerminal"] !== true && event["awaitingAsyncWork"] !== true)
-            ) {
+            if (turn === null || !isOmpTerminalAgentEnd(event)) {
               return;
             }
             if (turn.interrupted) {
@@ -3637,6 +3994,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             }
             turn.settleWhenIdle = true;
             turn.settleProbeGeneration += 1;
+            if (
+              turn.adoptedWake &&
+              pendingPromptResponses.some(
+                (pending) =>
+                  pending.providerTurnId === turn.providerTurn.id && pending.kind === "turn_start",
+              )
+            )
+              return;
             yield* scheduleSettleProbe(turn, true);
             return;
           }
@@ -3916,6 +4281,15 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             }),
           );
           if (event === undefined || activeConnection !== connection) continue;
+          if (event["type"] === "t3.voice_barrier") {
+            const barrier = event["barrier"] as Deferred.Deferred<void> | undefined;
+            if (barrier !== undefined) yield* Deferred.succeed(barrier, undefined);
+            continue;
+          }
+          if (driver === "omp" && isOmpVoiceNativeFrameType(event["type"])) {
+            yield* dispatchOmpVoiceFrame(activeConnection, event);
+            continue;
+          }
           yield* sessionEventPermit.withPermits(1)(
             Effect.gen(function* () {
               if (activeConnection !== connection) return;
@@ -3971,6 +4345,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 state !== null &&
                 state.activeTurn === null &&
                 pendingWake === null &&
+                activeVoiceLease === null &&
                 piAsyncRuns.size === 0 &&
                 asyncCompletionWakeHolds.size === 0 &&
                 openTools.size === 0 &&
@@ -3981,6 +4356,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 extensionStatusReset === null &&
                 pendingPromptResponsesDrained === null;
               closed = true;
+              syncOmpVoiceRegistration();
+              yield* closeActiveVoiceLease("session_closed");
               yield* interruptOpenOmpWork();
               openTools.clear();
               if (pendingPromptResponsesDrained !== null)
@@ -4595,6 +4972,24 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         function* (threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput, publish = true) {
           if (rollbackBarrier !== null)
             return yield* protocolError("Cannot register a Pi thread during rollback");
+          if (activeVoiceLease !== null) {
+            const state = threadState;
+            const existing = threadInput.existingProviderThread;
+            const resumeId = existing?.nativeThreadRef?.nativeId;
+            const currentNativeId = state?.providerThread.nativeThreadRef?.nativeId;
+            const sameAttachedThread =
+              state !== null &&
+              state.providerThread.appThreadId === threadInput.threadId &&
+              (resumeId == null ||
+                (currentNativeId != null &&
+                  path.resolve(cwd, resumeId) === path.resolve(cwd, currentNativeId)));
+            if (sameAttachedThread && !threadInput.forceNewNativeThread) {
+              return state.providerThread;
+            }
+            return yield* protocolError(
+              "Cannot switch OMP threads while a voice session is active",
+            );
+          }
           if (threadState !== null && threadState.activeTurn !== null) {
             return yield* protocolError("Cannot register a Pi thread while a turn is active");
           }
@@ -4638,6 +5033,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             lastNativeThreadId = resumeId ?? lastNativeThreadId;
             // Failed lifecycle operations can still change native sessions; invalidate bindings and defaults.
             threadState = null;
+            syncOmpVoiceRegistration();
             appliedModel = null;
             appliedThinking = null;
             appliedSessionName = null;
@@ -4745,6 +5141,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           ) {
             // A wake arriving during the reads still owns this same-session binding.
             threadState.providerThread = providerThread;
+            syncOmpVoiceRegistration();
           } else {
             if (pendingWake !== null) {
               return yield* protocolError(
@@ -4757,6 +5154,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               settledTurn: null,
               supersededSessionFiles: new Set(),
             };
+            syncOmpVoiceRegistration();
           }
           const baselineEntries = yield* request({ type: "get_entries" }).pipe(
             Effect.orElseSucceed(() => undefined),
@@ -5013,6 +5411,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         hasPendingBackgroundWork: Effect.sync(
           () =>
             pendingWake !== null ||
+            activeVoiceLease !== null ||
             piAsyncRuns.size > 0 ||
             hasOpenOmpSubagentTasks() ||
             asyncCompletionWakeHolds.size > 0 ||
@@ -5022,6 +5421,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           Effect.sync(
             () =>
               (pendingWake !== null && pendingWake.state.providerThread.id === providerThread.id) ||
+              (activeVoiceLease !== null &&
+                activeVoiceLease.providerThreadId === providerThread.id) ||
               hasOutlivedOpenTools(providerThread.id) ||
               hasOpenOmpSubagentTasks(providerThread.id) ||
               (probe?.includeSubagents === true &&
@@ -5260,8 +5661,13 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 yield* updateProviderSession("running", null);
                 if (wake !== null) {
                   for (const event of wake.events) {
-                    if (!continuation && event["type"] === "agent_settled") {
-                      activeTurn.nativeAborted = event["aborted"] === true;
+                    if (
+                      !continuation &&
+                      (event["type"] === "agent_settled" || isOmpTerminalAgentEnd(event))
+                    ) {
+                      if (event["type"] === "agent_settled") {
+                        activeTurn.nativeAborted = event["aborted"] === true;
+                      }
                       activeTurn.settleWhenIdle = true;
                       continue;
                     }
@@ -5588,6 +5994,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           function* (rollbackInput) {
             if (registrationInProgress)
               return yield* protocolError("Cannot roll back a Pi thread during registration");
+            if (activeVoiceLease !== null)
+              return yield* protocolError("Cannot roll back while an OMP voice session is active");
             // A fresh runtime (restart or idle release) must load the persisted session before forking.
             // Unpublished: the rollback service persists the returned snapshot.
             if (
@@ -5896,12 +6304,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     Effect.onError(() =>
                       Effect.sync(() => {
                         threadState = null;
+                        syncOmpVoiceRegistration();
                       }),
                     ),
                   );
                   const forkSessionFile = stateSessionFile(forkState);
                   if (forkSessionFile === undefined) {
                     threadState = null;
+                    syncOmpVoiceRegistration();
                     return yield* protocolError("Pi fork did not return a persisted session file");
                   }
                   const entriesData = yield* request({ type: "get_entries" }).pipe(
@@ -5920,6 +6330,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                       )
                     ) {
                       threadState = null;
+                      syncOmpVoiceRegistration();
                       return yield* protocolError(
                         "Pi rollback could not verify the retained session head",
                       );
@@ -5990,6 +6401,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         ),
         forkThread: Effect.fn("PiAdapter.forkThread")(
           function* (forkInput) {
+            if (activeVoiceLease !== null) {
+              return yield* protocolError("Cannot fork while an OMP voice session is active");
+            }
             if (threadState?.activeTurn != null) {
               return yield* protocolError("Cannot fork while a Pi turn is active");
             }

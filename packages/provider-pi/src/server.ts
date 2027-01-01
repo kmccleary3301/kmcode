@@ -17,3 +17,12 @@ export {
 } from "./server/rpc.ts";
 export { buildPiRpcLaunch, resolvePiLaunchArgs } from "./server/mcpInjection.ts";
 export { piToolTurnItemFields, type PiToolTurnItemFields } from "./server/PiToolTurnItem.ts";
+export {
+  acquireOmpVoiceLease,
+  OmpVoiceError,
+  probeOmpThreadVoice,
+  type OmpVoiceAvailability,
+  type OmpVoiceLease,
+  type OmpVoiceLeaseRequest,
+  type OmpVoiceNativeEvent,
+} from "./server/ompVoiceBridge.ts";

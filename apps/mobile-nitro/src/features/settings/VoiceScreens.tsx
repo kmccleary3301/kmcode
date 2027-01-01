@@ -70,6 +70,7 @@ import {
   pendingCloudVoiceChoice,
   removeVoiceModel,
   selectVoiceModel,
+  updateVoiceConsent,
   setCloudVoiceKey,
   unloadVoiceModel,
   voiceBenchmarksAtom,
@@ -829,6 +830,49 @@ export function VoiceScreen() {
           />
         </GroupedSection>
       )}
+
+      {grant ? (
+        <GroupedSection>
+          <ToggleRow
+            title={m(msg("Use project names as recognition hints"))}
+            description={m(
+              msg(
+                "Sends the current project name with dictation settings to the selected transcription provider.",
+              ),
+            )}
+            value={grant.projectHint === true}
+            onChange={(projectHint) => void updateVoiceConsent(grant, { projectHint })}
+          />
+        </GroupedSection>
+      ) : null}
+      {grant &&
+      destination?.kind === "cloud" &&
+      (destination.provider === "openai" || destination.provider === "gemini") ? (
+        <GroupedSection>
+          <ToggleRow
+            title={m(msg("Stream while recording"))}
+            description={m(
+              msg(
+                "Send microphone audio to the selected cloud provider as you speak, even if you later cancel.",
+              ),
+            )}
+            value={grant.live === true}
+            onChange={(live) => void updateVoiceConsent(grant, { live })}
+          />
+          {grant.live ? (
+            <ToggleRow
+              title={m(msg("Retry failed live transcription"))}
+              description={m(
+                msg(
+                  "After live transcription fails, send the same recording to the selected provider for a paid batch transcription. This is off by default.",
+                ),
+              )}
+              value={grant.liveBatchRetry === true}
+              onChange={(liveBatchRetry) => void updateVoiceConsent(grant, { liveBatchRetry })}
+            />
+          ) : null}
+        </GroupedSection>
+      ) : null}
 
       {permission === "undetermined" || permission === "denied" ? (
         <GroupedSection

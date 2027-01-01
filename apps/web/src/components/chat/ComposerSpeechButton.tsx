@@ -2,7 +2,7 @@ import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { msg, useGT, useMessages } from "gt-react";
 import { MicIcon, XIcon } from "lucide-react";
-import { useEffect, useEffectEvent, type PointerEvent } from "react";
+import { useEffect, useEffectEvent, useRef, type PointerEvent } from "react";
 
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
@@ -92,6 +92,7 @@ type SpeechControlsProps = {
   download?: DownloadProgress | undefined;
   onStart(): void;
   onStop(): void;
+  onHold?: () => { release(): void; cancel(): void };
   /** Called when the pointer or focus reaches the idle mic, so the model loads before a press. */
   onPrewarm?: (() => void) | undefined;
 };
@@ -104,6 +105,11 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   const gt = useGT();
   const m = useMessages();
   const { phase } = props.state;
+  const hold = useRef<ReturnType<NonNullable<SpeechControlsProps["onHold"]>> | null>(null);
+  const press = useRef<{ pointer: number; started: number } | null>(null);
+  const suppressClick = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- never leave a pointer-owned recording running if the button disappears
+  useEffect(() => () => hold.current?.cancel(), []);
   if (phase === "error" && !props.floatingStatus) return null;
   const download = props.rawAudio ? null : (props.download ?? null);
   const recording = phase === "recording";
@@ -128,9 +134,24 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
             m,
           ).status ?? "");
   const showsShortcut = (idle || recording) && props.shortcutLabel;
-  const onClick = () => {
-    if (recording) props.onStop();
-    else if (idle && !props.disabled) props.onStart();
+  const onPress = (event: PointerEvent<HTMLButtonElement>) => {
+    keepFocus(event);
+    if (!event.isPrimary || event.button !== 0) return;
+    suppressClick.current = false;
+    if (!props.onHold || !idle || props.disabled || retries) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    press.current = { pointer: event.pointerId, started: performance.now() };
+    hold.current = props.onHold();
+    suppressClick.current = true;
+  };
+  const endPress = (event: PointerEvent<HTMLButtonElement>) => {
+    if (press.current?.pointer !== event.pointerId) return;
+    const duration = performance.now() - press.current.started;
+    press.current = null;
+    const capture = hold.current;
+    hold.current = null;
+    if (event.type !== "pointerup") capture?.cancel();
+    else if (duration >= 300) capture?.release();
   };
 
   return (
@@ -145,10 +166,20 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
           aria-busy={!idle && !recording ? true : undefined}
           aria-disabled={!idle && !recording ? true : undefined}
           disabled={idle && props.disabled}
-          onPointerDown={keepFocus}
+          onPointerDown={onPress}
+          onPointerUp={endPress}
+          onPointerCancel={endPress}
+          onLostPointerCapture={endPress}
           onPointerEnter={idle ? props.onPrewarm : undefined}
           onFocus={idle ? props.onPrewarm : undefined}
-          onClick={onClick}
+          onClick={(event) => {
+            if (event.detail && suppressClick.current) {
+              suppressClick.current = false;
+              return;
+            }
+            if (recording) props.onStop();
+            else if (idle && !props.disabled) props.onStart();
+          }}
         />
       }
       label={

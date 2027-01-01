@@ -111,6 +111,8 @@ const dictationEnabledAtom = Atom.make((get) => {
   return false;
 });
 
+export const liveMicrophoneAtom = Atom.make(false).pipe(Atom.keepAlive);
+
 export const voiceInputAvailableAtom = Atom.make((get) => {
   if (!get(dictationEnabledAtom)) return false;
   if (getNativeShowcaseScene() !== null) return true;
@@ -174,10 +176,13 @@ export const voiceInputAtom = Atom.make((get) => {
     recorder,
     recordingDurationMillis: () => recorder.getStatus()?.durationMillis,
     canStart: (rawAudio) =>
-      rawAudio ? registry.get(rawAudioChoiceAtom) === true : registry.get(voiceInputAvailableAtom),
-    getTranscriber: () => {
+      !registry.get(liveMicrophoneAtom) &&
+      (rawAudio
+        ? registry.get(rawAudioChoiceAtom) === true
+        : registry.get(voiceInputAvailableAtom)),
+    getTranscriber: (projectName) => {
       const route = registry.get(voiceRouteAtom);
-      if (route) return route.transcriber;
+      if (route) return route.transcriber?.(projectName) ?? null;
       const transcriber = registry.get(localVoiceTranscriberAtom);
       return transcriber === "checking" ? null : transcriber;
     },
@@ -252,14 +257,16 @@ export const voiceInputAtom = Atom.make((get) => {
 export function useGlobalVoiceInput() {
   const { session, audioLevels } = useAtomValue(voiceInputAtom);
   const isTranscriberAvailable = useAtomValue(voiceInputAvailableAtom);
+  const inCall = useAtomValue(liveMicrophoneAtom);
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const m = useMessages();
   return {
     ...snapshot,
     state: resolveVoiceInputState(snapshot.state, m),
     ownerFocused: snapshot.ownerKey !== null && snapshot.focusedOwners.has(snapshot.ownerKey),
-    isAvailable: isTranscriberAvailable,
-    canRetry: !snapshot.rawAudio && isTranscriberAvailable,
+    inCall,
+    isAvailable: !inCall && isTranscriberAvailable,
+    canRetry: !inCall && !snapshot.rawAudio && isTranscriberAvailable,
     audioLevels,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session,

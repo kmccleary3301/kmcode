@@ -17,6 +17,7 @@ const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: n
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0);
 
 export type VoiceInputTarget = {
+  readonly projectNameHint?: string | undefined;
   readonly ownerKey: string;
   readonly label?: string;
   /** Brings the draft being dictated into back on screen. */
@@ -56,8 +57,12 @@ export type VoiceInputSessionDependencies = Omit<
   | "onStateChange"
   | "onPreview"
   | "getRecordingHandler"
+  | "getTranscriber"
   | "canStart"
 > & {
+  readonly getTranscriber: (
+    projectName?: string,
+  ) => ReturnType<VoiceInputControllerDependencies["getTranscriber"]>;
   readonly canStart: (rawAudio: boolean) => boolean;
   /** Reads the live recorder, or null when it is not capturing. */
   readonly sampleRecording: () => VoiceRecordingSample | null;
@@ -131,6 +136,7 @@ export class VoiceInputSession {
     this.controller = new VoiceInputController({
       ...dependencies,
       retryFailedRecording: true,
+      getTranscriber: () => dependencies.getTranscriber(this.target?.projectNameHint),
       canStart: () => dependencies.canStart(this.snapshot.rawAudio),
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
       onPreview: (text) => this.setPreview(text.trim()),
@@ -238,6 +244,19 @@ export class VoiceInputSession {
       focusedOwners,
       pendingSendOwnerKey: this.pendingSend?.ownerKey ?? null,
     });
+  }
+
+  /** Release belongs to this press, not a later recording in another editor. */
+  hold(start: () => void) {
+    if (voiceInputBlocksSubmission(this.controller.currentState)) return;
+    start();
+    const target = this.target;
+    if (!target || !voiceInputBlocksSubmission(this.controller.currentState)) return;
+    return () => {
+      if (this.target !== target) return;
+      if (this.controller.currentState.phase === "preparing") this.controller.cancel();
+      else if (this.controller.currentState.phase === "recording") void this.controller.stop();
+    };
   }
 
   cancel(ownerKey: string | null): void {

@@ -19,7 +19,7 @@ These destinations apply to dictation. With **Raw audio**, the WAV can upload to
 - **Web and desktop**: When T3 Code runs on the computer you are using (the desktop app, or a browser on `localhost`), the first microphone press picks that computer, downloads its speech model once, and keeps your audio there. Anywhere else, dictation waits until you choose a destination in **Settings → Voice → Transcribe with**, which is also where you change it:
   - **On this Mac (Apple Speech)** (macOS 26+ desktop): Transcribes locally on your Mac (silence filtering and filler removal unavailable; dictionary applies only with cleanup enabled).
   - **A connected environment**: Sends audio over your authenticated connection to transcribe locally on that host and discards the audio. Never silently fails over to another host.
-  - **Cloud providers (OpenAI, Grok Voice Transcribe, OpenRouter, ElevenLabs)**: Configure an API key (or [secret reference](./secrets.md)) on an environment to forward recordings to that provider. For OpenRouter you can choose **Sign in with OpenRouter** instead of pasting a key. Dictation starts on a default OpenRouter model; each user can pick another from its live STT catalog in **Settings → Voice**, and T3 Code requests zero data retention.
+  - **Cloud providers (OpenAI, Gemini, Grok Voice Transcribe, OpenRouter, ElevenLabs)**: Configure an API key (or [secret reference](./secrets.md)) on an environment to forward recordings to that provider. Your coding subscription doesn't pay for API transcription. OpenRouter also supports **Sign in with OpenRouter** and a choice of transcription models. T3 Code requests zero data retention from OpenRouter.
 - **Mobile (iOS and Android)**: Transcribes on-device by default (iOS 26+ or Android 12+ with compatible Google speech services; first use may download a speech model, then works offline). To transcribe on a paired environment or cloud provider instead, configure **Settings → Voice → Transcribe on**. Keep T3 Code open while dictating on Android.
 
 ## Where settings live
@@ -27,6 +27,18 @@ These destinations apply to dictation. With **Raw audio**, the WAV can upload to
 To hide the microphone and disable the shortcut, open **Settings → Voice**. On web and desktop, set **Transcribe with** to **Off** and turn off **Raw audio**. If you leave **Raw audio** on, you can still record for supported models. On mobile, turning off **Enable dictation** disables both modes. Read aloud stays available.
 
 **Settings → Voice** shows what most people change: **Transcribe with**, the model in use (with a **Download** button if it isn't on disk yet), **Language**, **Your dictionary**, **Clean up transcripts**, and **Raw audio** (off by default). Everything else is under **Advanced**: Microphone, Recognition, Models, the project dictionary, and cleanup options. Settings search opens **Advanced** for you.
+
+## Talk to the agent
+
+In an active Oh My Pi (OMP) thread, choose the waveform next to the microphone, then **Start call**. Live uses OMP’s voice provider and sends it audio and thread context. It can answer aloud and give work to the current coding agent without switching the coding model. Calls may consume your provider allowance. The ordinary microphone still dictates into a draft.
+
+Speak over a reply to interrupt it. Mute the microphone or silence the speaker independently. Dismiss the panel to type while connected. Reopen it to end the call, or press `Esc` on desktop. End the call before starting another on the same thread from a paired phone. The phone uses its own microphone; work still runs on the connected computer.
+
+Under **Settings → Voice → Conversation** on desktop, keep OMP’s default voice, choose a custom voice, or disable Live. Double-tap starts a call without confirmation only if you enable that shortcut. If OMP also offers **Dictate with OMP**, that uses the desktop microphone and OMP’s own transcription settings, not the normal dictation destination.
+
+## Cloud dictation and privacy
+
+OpenAI and Gemini receive the finished recording by default. **Streaming transcription** sends audio as you speak instead. **Retry failed cloud streaming** authorizes one more upload of the recording to the same provider, which may cost extra. Both are opt-in. Local dictation never switches to a paid service on its own. Dictionary terms go to the chosen transcription service; sharing the project name as an extra hint is optional.
 
 ## Set up a local transcription model
 
@@ -38,6 +50,7 @@ The **Model** line downloads the selected model. To pick another, open **Advance
 ## Dictate and shortcuts
 
 - Press the microphone button or `mod+shift+d` to start (`Esc` discards; max recording length: **5 minutes**). While you record, the microphone becomes **Stop**: press it or the shortcut again to put the transcript in your draft without sending.
+- On desktop and phone, hold the microphone to record and release to finish, or tap once to start and once to stop. Releasing before the microphone is ready cancels the hold.
 - Configure tap vs. hold behavior in **Settings → Voice → Advanced → Dictation shortcut** (**Auto**, **Hold**, or **Toggle**), or remap the chord in [Keybindings](./keybindings.md).
 - Pressing **Send** (or Save/Comment/Submit) while recording finishes transcription and submits automatically.
 

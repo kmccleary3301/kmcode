@@ -4,7 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
   chooseVoiceDestination,
-  setLiveVoiceGrant,
+  updateVoiceGrant,
   voiceGrantAtom,
   voiceRouteAtom,
 } from "./voiceDestination";
@@ -107,11 +107,11 @@ it.each(["secure store", "marker"])(
       expect(await readVoiceGrant()).toBeNull();
       expect(appAtomRegistry.get(voiceRouteAtom)?.stream).toBeUndefined();
       const original = appAtomRegistry.get(voiceGrantAtom)!;
-      setLiveVoiceGrant(original, true);
+      updateVoiceGrant(original, { live: true });
       expect((await readVoiceGrant())?.live).toBe(true);
       expect(appAtomRegistry.get(voiceRouteAtom)?.stream).toBe(true);
       chooseVoiceDestination(host);
-      setLiveVoiceGrant(original, true);
+      updateVoiceGrant(original, { live: true });
       expect((await readVoiceGrant())?.live).toBeUndefined();
       expect(appAtomRegistry.get(voiceRouteAtom)?.stream).toBeUndefined();
       const old = { saved, marker };
@@ -141,6 +141,30 @@ it.each(["secure store", "marker"])(
   },
 );
 
+it("does not carry paid retry or a project name grant to a different provider", () => {
+  const host = EnvironmentId.make("my-server");
+  chooseVoiceDestination(host, "gemini");
+  try {
+    updateVoiceGrant(appAtomRegistry.get(voiceGrantAtom)!, {
+      live: true,
+      dictationProjectNameHint: true,
+      dictationRetryFailedStream: true,
+    });
+    const granted = appAtomRegistry.get(voiceGrantAtom)!;
+    expect(granted.dictationRetryFailedStream).toBe(true);
+    updateVoiceGrant(granted, { live: false });
+    expect(appAtomRegistry.get(voiceGrantAtom)?.dictationRetryFailedStream).toBeUndefined();
+    chooseVoiceDestination(host, "openai");
+    updateVoiceGrant(granted, { live: true });
+    const selected = appAtomRegistry.get(voiceGrantAtom)!;
+    expect(selected.dictationProjectNameHint).toBeUndefined();
+    expect(selected.live).toBeUndefined();
+    expect(selected.dictationRetryFailedStream).toBeUndefined();
+  } finally {
+    chooseVoiceDestination(null);
+  }
+});
+
 it("keeps local as the default and never reuses consent for an offline or reselected host", async () => {
   const unmount = appAtomRegistry.mount(voiceRouteAtom);
   try {
@@ -150,12 +174,12 @@ it("keeps local as the default and never reuses consent for an offline or resele
     expect(appAtomRegistry.get(voiceRouteAtom)).toEqual({ transcriber: null });
     const host = EnvironmentId.make("my-server");
     chooseVoiceDestination(host);
-    const first = appAtomRegistry.get(voiceRouteAtom)?.transcriber;
+    const first = appAtomRegistry.get(voiceRouteAtom)?.transcriber?.();
     expect(first).toBeTruthy();
     chooseVoiceDestination(null);
     expect(appAtomRegistry.get(voiceRouteAtom)).toBeNull();
     chooseVoiceDestination(host);
-    const current = appAtomRegistry.get(voiceRouteAtom)?.transcriber;
+    const current = appAtomRegistry.get(voiceRouteAtom)?.transcriber?.();
     await expect(first!.prepare({ signal: new AbortController().signal })).rejects.toThrow(
       "Your transcription choice changed.",
     );
@@ -185,7 +209,7 @@ it("keeps local as the default and never reuses consent for an offline or resele
       ["https://my-server.test/api/voice/transcribe", "error"],
     ]);
     chooseVoiceDestination(host, "openai");
-    const cloud = appAtomRegistry.get(voiceRouteAtom)!.transcriber!;
+    const cloud = appAtomRegistry.get(voiceRouteAtom)!.transcriber!();
     mocks.fetch.mockResolvedValueOnce(Response.json({ openai: false, xai: true }));
     const missingKey = await cloud.prepare(options);
     await expect(missingKey.start?.("file:///voice.m4a", options)).rejects.toMatchObject({
@@ -201,7 +225,7 @@ it("keeps local as the default and never reuses consent for an offline or resele
     mocks.fetch
       .mockResolvedValueOnce(Response.json({ openai: true, xai: true }))
       .mockResolvedValueOnce(Response.json({ text: "cloud" }));
-    const next = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!.prepare(options);
+    const next = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!().prepare(options);
     await expect(next.transcribe("file:///voice.m4a", options)).resolves.toBe("cloud");
     mocks.fetch.mockResolvedValueOnce(
       Response.json(
@@ -232,7 +256,7 @@ it("keeps local as the default and never reuses consent for an offline or resele
     mocks.fetch
       .mockResolvedValueOnce(Response.json({ openai: true, xai: true, openrouter: true }))
       .mockResolvedValueOnce(Response.json({ text: "routed" }));
-    const routed = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!.prepare(options);
+    const routed = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!().prepare(options);
     await expect(routed.transcribe("file:///voice.m4a", options)).resolves.toBe("routed");
     const upload = new URL(String(mocks.fetch.mock.lastCall![0]));
     expect(upload.pathname).toBe("/api/voice/cloud/openrouter/transcribe");
@@ -269,7 +293,7 @@ it("streams only after opt-in, replaces partials and uses the final result witho
   const options = { signal: controller.signal, onPreview };
   try {
     chooseVoiceDestination(EnvironmentId.make("live"));
-    setLiveVoiceGrant(appAtomRegistry.get(voiceGrantAtom)!, true);
+    updateVoiceGrant(appAtomRegistry.get(voiceGrantAtom)!, { live: true });
     mocks.fetch
       .mockClear()
       .mockResolvedValueOnce(
@@ -301,7 +325,7 @@ it("streams only after opt-in, replaces partials and uses the final result witho
       },
       close() {},
     });
-    const recording = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!.prepare(options);
+    const recording = await appAtomRegistry.get(voiceRouteAtom)!.transcriber!().prepare(options);
     const uri = "file:///dictation-live.pcm";
     await recording.start?.(uri, options);
     expect(mocks.open).toHaveBeenCalledOnce();

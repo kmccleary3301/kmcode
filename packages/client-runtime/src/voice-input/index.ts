@@ -1,5 +1,6 @@
 export {
   VoiceInputController,
+  resolveTranscriptCommit,
   MICROPHONE_PERMISSION_ERROR,
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
@@ -38,6 +39,11 @@ export {
   updateEnvironmentSpeechModelUnloadTimeout,
 } from "./environment.ts";
 export { openSpeechStream } from "./stream.ts";
+export {
+  openSpeechConversation,
+  type SpeechConversationCommand,
+  type SpeechConversationEvent,
+} from "@t3tools/shared/speechConversation";
 export {
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,

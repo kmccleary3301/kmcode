@@ -66,6 +66,38 @@ function createSession(
 describe("global voice input", () => {
   beforeEach(() => resetVoiceInputGlobalsForTests());
 
+  it("cancels a hold released during setup and never stops a later recording", async () => {
+    const { session, recorder } = createSession();
+    const target = () => createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 });
+    let preparing: Promise<void> | undefined;
+    const release = session.hold(() => {
+      preparing = session.start(target());
+    });
+    release?.();
+    await preparing;
+    expect(recorder.record).not.toHaveBeenCalled();
+    await session.start(target());
+    release?.();
+    expect(session.controller.currentState.phase).toBe("recording");
+    await session.controller.stop();
+  });
+
+  it("finishes the held recording on release without sending it", async () => {
+    const { session, recorder } = createSession();
+    const commit = vi.fn();
+    let ready: Promise<void> | undefined;
+    const release = session.hold(() => {
+      ready = session.start(
+        createVoiceInputTarget("draft", () => "", commit, { start: 0, end: 0 }),
+      );
+    });
+    await ready;
+    release?.();
+    await vi.waitFor(() => expect(commit).toHaveBeenCalledOnce());
+    expect(recorder.stop).toHaveBeenCalledOnce();
+    expect(session.getSnapshot().pendingSendOwnerKey).toBeNull();
+  });
+
   it.each(["complete"])(
     "protects recording from inline playback and releases its session after %s",
     async (outcome) => {

@@ -11,6 +11,7 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
+    "./speechConversation": "./src/speechConversation.ts",
     "./settings": {
       "types": "./src/settings.ts",
       "import": "./src/settings.ts"

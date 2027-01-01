@@ -34,8 +34,10 @@ import {
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import {
   bindAudioGrant,
+  cloudStreamingFor,
   readCleanupGrant,
   readRawAudioChoice,
+  readProjectSpeechHints,
   useRawAudioChoice,
 } from "./voiceConsent";
 import { msg } from "gt-react";
@@ -155,8 +157,11 @@ export class VoiceInputSession {
       hasAudioConsent,
       getStatusListener: () => this.onSpeechStatus,
       getStreamingEnabled: () =>
-        this.target?.readContext().clientSettings.speechStreaming ??
-        DEFAULT_CLIENT_SETTINGS.speechStreaming,
+        key.cloudProvider
+          ? cloudStreamingFor(key.grantId) !== undefined
+          : (this.target?.readContext().clientSettings.speechStreaming ??
+            DEFAULT_CLIENT_SETTINGS.speechStreaming),
+      canRetryCloud: () => cloudStreamingFor(key.grantId) === "retry" && hasAudioConsent(),
       getTranscriptionOptions: (): SpeechTranscriptionOptions => {
         const context = this.target?.readContext();
         if (!context) throw new Error(m(msg("Voice input has no draft to record into.")));
@@ -167,7 +172,7 @@ export class VoiceInputSession {
         const { speechCustomWords, speechHints } = resolveSpeechVocabulary({
           personal: settings.speechCustomWords,
           project: context.projectWords,
-          hints: [cue, context.projectName ?? ""],
+          hints: [cue, readProjectSpeechHints() ? (context.projectName ?? "") : ""],
         });
         recordingPreferences = {
           cleanupGrant,
@@ -346,7 +351,7 @@ export class VoiceInputSession {
     target: VoiceInputTarget,
     onSpeechStatus?: (status: EnvironmentSpeechStatus) => void,
   ): Promise<void> {
-    if (this.disposed) return Promise.resolve();
+    if (this.disposed || liveVoiceOwner !== null) return Promise.resolve();
     const busyElsewhere =
       voiceInputBlocksSubmission(this.controller.currentState) &&
       this.target?.ownerKey !== target.ownerKey;
@@ -433,6 +438,25 @@ export class VoiceInputSession {
 
 const sessions = new Map<VoiceInputSession, number>();
 const registryListeners = new Set<() => void>();
+
+// Live owns the same physical mic as every retained editor, even in a thread pop-out.
+let liveVoiceOwner: symbol | null = null;
+
+export function acquireLiveVoice() {
+  if (liveVoiceOwner !== null || hasActiveVoiceInputMatching(() => true)) return null;
+  const owner = Symbol();
+  liveVoiceOwner = owner;
+  for (const listener of registryListeners) listener();
+  return () => {
+    if (liveVoiceOwner !== owner) return;
+    liveVoiceOwner = null;
+    for (const listener of registryListeners) listener();
+  };
+}
+
+export function useLiveVoiceActive() {
+  return useSyncExternalStore(subscribeRegistry, () => liveVoiceOwner !== null);
+}
 
 export function hasActiveVoiceInput(ownerKey: string): boolean {
   for (const session of sessions.keys()) {

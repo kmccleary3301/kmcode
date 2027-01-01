@@ -36,7 +36,8 @@ import {
   voiceGrantAtom,
   hasEnvironmentVoiceCapture,
   hasLiveVoiceCapture,
-  setLiveVoiceGrant,
+  updateVoiceGrant,
+  type VoiceOptions,
   voiceSpeechStatusAtom,
 } from "../voice-input/voiceDestination";
 import {
@@ -137,10 +138,10 @@ const UNAVAILABLE_EXPLANATION =
 function saveDestination(
   id: EnvironmentId | null,
   m: M,
-  streaming?: { grant: VoiceGrant; live: boolean },
+  change?: { grant: VoiceGrant; options: VoiceOptions },
 ) {
   try {
-    if (streaming) setLiveVoiceGrant(streaming.grant, streaming.live);
+    if (change) updateVoiceGrant(change.grant, change.options);
     else chooseVoiceDestination(id);
   } catch {
     Dialog.alert(
@@ -227,15 +228,17 @@ function EnvironmentMethodSections({
         />
       </SettingsSection>
       {grant &&
-      destination?.kind === "environment" &&
+      (destination?.kind === "environment" ||
+        (destination?.kind === "cloud" &&
+          (destination.provider === "openai" || destination.provider === "gemini"))) &&
       hasLiveVoiceCapture &&
-      (canStream || grant.live) ? (
+      (destination.kind === "cloud" || canStream || grant.live) ? (
         <SettingsSection>
           <SettingsSwitchRow
-            label={gt`Live transcription`}
-            subtitle={gt`Send audio to ${{ environment: environment.label }} as you speak, even if you later cancel.`}
+            label={gt`Stream while recording`}
+            subtitle={gt`Send microphone audio to ${{ environment: environment.label }} as you speak, even if you later cancel.`}
             value={grant.live === true}
-            onValueChange={(live) => saveDestination(id, m, { grant, live })}
+            onValueChange={(live) => saveDestination(id, m, { grant, options: { live } })}
           />
         </SettingsSection>
       ) : null}
@@ -284,6 +287,12 @@ export function SettingsVoiceRouteScreen() {
   const insets = useSafeAreaInsets();
   const { permission, request: requestPermission } = useMicrophonePermission();
   const destination = grant?.destination;
+  const setRecognition = (options: VoiceOptions) => {
+    if (grant) saveDestination(grant.destination.environmentId, m, { grant, options });
+  };
+  const cloudStreamRetryAvailable =
+    destination?.kind === "cloud" &&
+    (destination.provider === "openai" || destination.provider === "gemini");
   const status = !destination ? (
     <VoiceStatusRow
       label={gt`On-device transcription`}
@@ -324,6 +333,52 @@ export function SettingsVoiceRouteScreen() {
             onValueChange={(dictationEnabled) => void savePreferences({ dictationEnabled })}
           />
         </SettingsSection>
+        {grant ? (
+          <SettingsSection title={gt`Recognition`}>
+            <ListChoiceRow
+              label={gt`Automatic language`}
+              description={gt`Use the language detected by the transcription service.`}
+              selected={!grant.dictationLanguage || grant.dictationLanguage === "auto"}
+              onPress={() => setRecognition({ dictationLanguage: "auto" })}
+            />
+            {(
+              [
+                ["en", gt`English`],
+                ["es", gt`Spanish`],
+                ["fr", gt`French`],
+                ["de", gt`German`],
+                ["ja", gt`Japanese`],
+              ] as const
+            ).map(([language, label]) => (
+              <ListChoiceRow
+                key={language}
+                label={label}
+                selected={grant.dictationLanguage === language}
+                onPress={() => setRecognition({ dictationLanguage: language })}
+              />
+            ))}
+            <SettingsSwitchRow
+              label={gt`Include project name`}
+              subtitle={gt`Use the current project name as a recognition hint.`}
+              value={grant.dictationProjectNameHint === true}
+              onValueChange={(dictationProjectNameHint) =>
+                setRecognition({ dictationProjectNameHint })
+              }
+            />
+          </SettingsSection>
+        ) : null}
+        {cloudStreamRetryAvailable && grant?.live ? (
+          <SettingsSection>
+            <SettingsSwitchRow
+              label={gt`Retry failed stream as a recording`}
+              subtitle={gt`If streaming fails, send the finished recording to the same provider. This may incur another charge.`}
+              value={grant.dictationRetryFailedStream === true}
+              onValueChange={(dictationRetryFailedStream) =>
+                setRecognition({ dictationRetryFailedStream })
+              }
+            />
+          </SettingsSection>
+        ) : null}
         <SettingsSection title={gt`Transcribe on`}>
           <ListChoiceRow
             label={gt`This device`}

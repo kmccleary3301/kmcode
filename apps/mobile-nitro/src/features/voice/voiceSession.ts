@@ -125,6 +125,7 @@ const appleTranscriber: VoiceTranscriber = {
 };
 
 export type VoiceInputTarget = {
+  readonly projectName?: string | undefined;
   readonly ownerKey: string;
   readonly label: string;
   readonly readDraft: () => VoiceDraftSnapshot | null;
@@ -186,7 +187,10 @@ class GlobalVoiceSession {
   private readonly recorder: VoiceRecorder & { uri: string | null } = {
     uri: null,
     prepareToRecordAsync: async () => {
-      this.recorder.uri = await getNativeVoice().prepareRecording();
+      const route = appAtomRegistry.get(voiceRouteAtom);
+      this.recorder.uri = await getNativeVoice().prepareRecording(
+        !this.snapshot.rawAudio && route?.streamingPcm === true,
+      );
     },
     record: () => {
       getNativeVoice().startRecording();
@@ -311,7 +315,7 @@ class GlobalVoiceSession {
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
       getTranscriber: () => {
         const route = appAtomRegistry.get(voiceRouteAtom);
-        if (route !== null) return route.transcriber;
+        if (route !== null) return route.transcriber?.(this.target?.projectName) ?? null;
         return isLocalAppleSpeechAvailable() ? appleTranscriber : null;
       },
       requestPermission: async () => {

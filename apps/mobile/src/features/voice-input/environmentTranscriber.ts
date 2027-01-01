@@ -23,6 +23,8 @@ export function createEnvironmentTranscriber(input: {
   readonly readM4a?: ((path: string) => Promise<Uint8Array>) | undefined;
   readonly decode: (uri: string) => Promise<Uint8Array>;
   readonly upload: (pcm: SpeechUpload, signal: AbortSignal) => Promise<string>;
+  readonly retryFailedStart?: () => boolean;
+  readonly failedStartNeedsRetryOptIn?: boolean;
 }): VoiceTranscriber {
   function check(signal: AbortSignal) {
     throwIfVoiceTranscriptionAborted(signal);
@@ -38,6 +40,7 @@ export function createEnvironmentTranscriber(input: {
       check(signal);
       let prepared: PreparedEnvironment = { locale: "auto" };
       let finish: (() => Promise<string | null>) | undefined;
+      let retry = false;
       const ready = input.prepare(signal).then((resolved) => {
         check(signal);
         prepared = typeof resolved === "string" ? { locale: resolved } : resolved;
@@ -51,7 +54,12 @@ export function createEnvironmentTranscriber(input: {
           await ready;
           check(options.signal);
           if (prepared.start && (uri.endsWith(".pcm") || uri.endsWith(".wav"))) {
-            finish = await prepared.start(uri, options).catch(() => undefined);
+            finish = await prepared.start(uri, options).catch((error: unknown) => {
+              check(options.signal);
+              if (input.failedStartNeedsRetryOptIn && !input.retryFailedStart?.()) throw error;
+              retry = true;
+              return undefined;
+            });
             check(options.signal);
           }
           return null;
@@ -62,13 +70,29 @@ export function createEnvironmentTranscriber(input: {
           if (finish) {
             const complete = finish;
             finish = undefined;
-            const final = await complete();
-            check(signal);
-            if (final !== null) return final;
+            try {
+              const final = await complete();
+              check(signal);
+              if (final !== null) return final;
+            } catch (error) {
+              check(signal);
+              if (input.failedStartNeedsRetryOptIn && !input.retryFailedStart?.()) throw error;
+            }
+            retry = true;
           }
+          const checkRetry = () => {
+            if (retry && input.failedStartNeedsRetryOptIn && !input.retryFailedStart?.()) {
+              throw new VoiceTranscriptionError({
+                code: "transcription-failed",
+                ...translatableMessage(msg("Live transcription returned no result.")),
+              });
+            }
+          };
+          checkRetry();
           const m4a = uri.endsWith(".m4a") ? input.readM4a : undefined;
           const decoded = await (m4a ?? input.decode)(uri);
           check(signal);
+          checkRetry();
           if (!decoded.length || (!m4a && decoded.length % 2)) {
             throw new VoiceTranscriptionError({
               code: "transcription-failed",

@@ -38,6 +38,7 @@ const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 export function createBrowserVoiceInputPlatform(input: {
   readonly prepared: PreparedConnection;
   readonly cloudProvider?: CloudSpeechProvider | undefined;
+  readonly canRetryCloud?: () => boolean;
   /** The exact OpenRouter model the grant names; required with that provider. */
   readonly cloudModel?: CloudSpeechModelId | undefined;
   readonly hasAudioConsent: () => boolean;
@@ -107,6 +108,84 @@ export function createBrowserVoiceInputPlatform(input: {
         options,
       );
       throwIfVoiceTranscriptionAborted(options.signal);
+      if (
+        (input.cloudProvider === "openai" || input.cloudProvider === "gemini") &&
+        streamingEnabled
+      ) {
+        const url = canStream()
+          ? await runEnvironmentSpeech(
+              Effect.option(getEnvironmentSpeechStreamUrl(input.prepared)),
+              options,
+            )
+          : Option.none();
+        throwIfVoiceTranscriptionAborted(options.signal);
+        const retryAllowed = input.canRetryCloud?.() === true;
+        if (Option.isNone(url) || !canStream()) {
+          if (!retryAllowed)
+            throw new VoiceTranscriptionError({
+              code: "unavailable",
+              message: m(msg("Live transcription stopped. Record again to retry.")),
+            });
+        } else {
+          const captured: Float32Array[] = [];
+          let samples = 0;
+          let streamFailure = false;
+          const maxRetrySamples = TARGET_RATE * 60 * 5;
+          const stream = openSpeechStream({
+            url: url.value,
+            cloudProvider: input.cloudProvider,
+            audioEncoding: "pcm16",
+            canSend: input.hasAudioConsent,
+            options: recordingOptions,
+            signal: options.signal,
+            onText: input.onText,
+            onError: () => {
+              if (!input.hasAudioConsent() || !retryAllowed || samples > maxRetrySamples) {
+                input.onError(m(msg("Live transcription stopped. Record again to retry.")));
+              } else {
+                streamFailure = true;
+                input.onText({ committed: "", tentative: "" });
+              }
+            },
+          });
+          return {
+            locale: effectiveSpeechLanguage(cloudSpeechLanguages, recordingOptions.speechLanguage),
+            transcribe,
+            streaming: {
+              feed(pcm) {
+                samples += pcm.length;
+                if (retryAllowed && samples <= maxRetrySamples) captured.push(pcm);
+                else if (captured.length) captured.length = 0;
+                if (!streamFailure) stream.feed(pcm);
+              },
+              async finish({ signal }) {
+                try {
+                  return await stream.finish();
+                } catch (error) {
+                  throwIfVoiceTranscriptionAborted(signal);
+                  if (
+                    !retryAllowed ||
+                    !input.canRetryCloud?.() ||
+                    !streamFailure ||
+                    !captured.length ||
+                    !input.hasAudioConsent()
+                  )
+                    throw error;
+                  const audio = new Float32Array(samples);
+                  let offset = 0;
+                  for (const pcm of captured) {
+                    audio.set(pcm, offset);
+                    offset += pcm.length;
+                  }
+                  return transcribe(audio.buffer, { signal });
+                } finally {
+                  captured.length = 0;
+                }
+              },
+            },
+          };
+        }
+      }
       return {
         locale: effectiveSpeechLanguage(cloudSpeechLanguages, recordingOptions.speechLanguage),
         transcribe,

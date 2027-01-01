@@ -14,6 +14,7 @@ import {
 const AUDIO_KEY = "t3code:voice-audio-grant:v1";
 const CLEANUP_KEY = "t3code:voice-cleanup-grant:v1";
 const RAW_AUDIO_KEY = "t3code:voice-raw-audio:v1";
+const PROJECT_HINTS_KEY = "t3code:voice-project-hints:v1";
 const RawAudioChoice = Schema.NullOr(Schema.Boolean);
 
 /** Unset and false both dictate. Only unset still needs the first-use hint. */
@@ -22,6 +23,13 @@ export function useRawAudioChoice() {
 }
 export function readRawAudioChoice() {
   return readLocalStorageValue(RAW_AUDIO_KEY, null, RawAudioChoice);
+}
+/** Project names are recognition hints only when the person enables this device-local option. */
+export function useProjectSpeechHints() {
+  return useLocalStorage(PROJECT_HINTS_KEY, false, Schema.Boolean);
+}
+export function readProjectSpeechHints() {
+  return readLocalStorageValue(PROJECT_HINTS_KEY, false, Schema.Boolean);
 }
 // "device" is Apple Speech in the macOS desktop app. Audio stays on this device, so it stays out of the shared contract.
 const AudioDestination = Schema.Union([
@@ -33,6 +41,8 @@ const Grant = Schema.Struct({
   id: Schema.String,
   destination: AudioDestination,
   automatic: Schema.optional(Schema.Literal(true)),
+  // Existing grants authorize one finished recording, not ongoing uploads or another charge.
+  stream: Schema.optionalKey(Schema.Literals(["live", "retry"])),
 });
 const AudioGrant = Schema.NullOr(Grant);
 const sameGrant = Schema.toEquivalence(AudioGrant);
@@ -84,6 +94,27 @@ function replaceChoice(choice: AudioChoice, previous = readChoice()) {
 
 export function chooseAudioDestination(destination: AudioDestination | null) {
   replaceChoice(destination ? { id: randomUUID(), destination } : "off");
+}
+
+export function setCloudStreaming(grantId: string | null, stream: "live" | "retry" | null) {
+  const choice = readChoice();
+  const active = activeChoice(choice, readSaveMarker(pendingGrant(choice)?.id));
+  if (!active || active === "off" || active.id !== grantId || active.destination.kind !== "cloud")
+    return;
+  replaceChoice(
+    {
+      id: randomUUID(),
+      destination: active.destination,
+      ...(stream ? { stream } : {}),
+    },
+    choice,
+  );
+}
+
+export function cloudStreamingFor(grantId: string | null) {
+  const choice = readChoice();
+  const active = activeChoice(choice, readSaveMarker(pendingGrant(choice)?.id));
+  return active && active !== "off" && active.id === grantId ? active.stream : undefined;
 }
 
 export function chooseAutomaticAudio() {

@@ -1,4 +1,5 @@
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
+import { LiveVoiceSettings } from "./LiveVoiceSettings";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import {
@@ -81,6 +82,8 @@ import {
   chooseAudioDestination,
   chooseAutomaticAudio,
   chooseTranscriptCleanup,
+  setCloudStreaming,
+  useProjectSpeechHints,
   useCleanupGrant,
   useRawAudioChoice,
 } from "../../speech/voiceConsent";
@@ -1399,6 +1402,7 @@ function TranscriptionTest(props: {
 
 export function VoiceSettingsPanel() {
   const [rawAudio, setRawAudio] = useRawAudioChoice();
+  const [projectHints, setProjectHints] = useProjectSpeechHints();
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -1741,6 +1745,39 @@ export function VoiceSettingsPanel() {
             }
           />
         )}
+        {(destination.cloudProvider === "openai" || destination.cloudProvider === "gemini") && (
+          <>
+            <SettingsRow
+              title={gt`Streaming transcription`}
+              devicePreference
+              description={gt`Send audio to this provider while you speak instead of after you stop. Live rates may differ.`}
+              control={
+                <Switch
+                  aria-label={gt`Streaming transcription`}
+                  checked={!!destination.cloudStreaming}
+                  onCheckedChange={(checked) =>
+                    setCloudStreaming(destination.grantId, checked ? "live" : null)
+                  }
+                />
+              }
+            />
+            <SettingsRow
+              title={gt`Retry failed cloud streaming`}
+              devicePreference
+              description={gt`After a streaming failure, send the retained recording once more to the same provider. This may incur another charge.`}
+              control={
+                <Switch
+                  aria-label={gt`Retry failed cloud streaming`}
+                  disabled={!destination.cloudStreaming}
+                  checked={destination.cloudStreaming === "retry"}
+                  onCheckedChange={(checked) =>
+                    setCloudStreaming(destination.grantId, checked ? "retry" : "live")
+                  }
+                />
+              }
+            />
+          </>
+        )}
         {prepared ? (
           <SpeechModelSummaryRow
             prepared={prepared}
@@ -1801,6 +1838,17 @@ export function VoiceSettingsPanel() {
             />
           </div>
         </SettingsRow>
+        <SettingsRow
+          title={gt`Use project names as recognition hints`}
+          description={gt`Sends the current project name with dictation settings to the selected transcription provider.`}
+          control={
+            <Switch
+              aria-label={gt`Use project names as recognition hints`}
+              checked={projectHints}
+              onCheckedChange={setProjectHints}
+            />
+          }
+        />
         <SettingsRow
           {...setting("speech-post-processing")}
           title={gt`Clean up transcripts`}
@@ -2060,6 +2108,7 @@ export function VoiceSettingsPanel() {
           ) : null}
         </AdvancedSettings>
       </SettingsSection>
+      <LiveVoiceSettings />
       <ReadAloudSettingsSection />
     </SettingsPageContainer>
   );

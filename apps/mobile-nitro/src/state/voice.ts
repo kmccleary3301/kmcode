@@ -6,6 +6,7 @@ import {
   getCloudSpeechModels,
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
+  getEnvironmentSpeechStreamUrl,
   installEnvironmentSpeechModel,
   prewarmEnvironmentSpeech,
   removeEnvironmentSpeechModel,
@@ -14,6 +15,8 @@ import {
   setCloudSpeechKey,
   transcribeCloudPcm,
   transcribeEnvironmentPcm,
+  openSpeechStream,
+  wavPcmOffset,
   unloadEnvironmentSpeechModel,
   VoiceTranscriptionError,
 } from "@t3tools/client-runtime/voice-input";
@@ -26,7 +29,11 @@ import {
   type CloudSpeechModelId,
   type CloudSpeechProvider,
 } from "@t3tools/contracts/speech";
-import { voiceM4aMode, effectiveSpeechLanguage } from "@t3tools/shared/speech";
+import {
+  voiceM4aMode,
+  effectiveSpeechLanguage,
+  speechPcm16ToFloat32,
+} from "@t3tools/shared/speech";
 import { T3Voice } from "app-t3voice";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -103,6 +110,19 @@ export async function chooseVoiceDestination(
   const grant: VoiceGrant | null = destination && { id: randomUUID(), destination };
   await writeVoiceGrant(grant);
   appAtomRegistry.set(choice, grant);
+}
+
+export async function updateVoiceConsent(
+  grant: VoiceGrant,
+  change: Partial<Pick<VoiceGrant, "projectHint" | "live" | "liveBatchRetry">>,
+) {
+  if (appAtomRegistry.get(voiceGrantAtom) !== grant) return;
+  const revision = ++choiceRevision;
+  const next = { ...grant, ...change, id: randomUUID() };
+  if (!next.live) next.liveBatchRetry = false;
+  appAtomRegistry.set(choice, null);
+  await writeVoiceGrant(next);
+  if (choiceRevision === revision) appAtomRegistry.set(choice, next);
 }
 
 export function pendingCloudVoiceChoice(
@@ -213,16 +233,121 @@ function makeEnvironmentTranscriber(
   prepared: PreparedConnection,
   canSend: () => boolean,
   cloud?: CloudVoiceDestination,
+  live = false,
+  liveBatchRetry = false,
+  projectName?: string,
 ) {
+  const speechLanguage = (() => {
+    try {
+      return (
+        getNativeVoice().preferredLocales()[0] ?? Intl.DateTimeFormat().resolvedOptions().locale
+      );
+    } catch {
+      return "auto";
+    }
+  })();
+  const speechOptions = {
+    ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+    speechLanguage,
+    ...(projectName ? { speechHints: [projectName.slice(0, 50)] } : {}),
+  };
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
   const mode = voiceM4aMode(prepared.descriptor?.capabilities);
-  const useM4a = mode === "decode" || (mode === "passthrough" && provider !== undefined);
+  const useM4a = !live && (mode === "decode" || (mode === "passthrough" && provider !== undefined));
   return createEnvironmentTranscriber({
     canSend,
     prepare: async (signal) => {
       if (provider) {
         await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
+        if (live && (provider === "openai" || provider === "gemini")) {
+          return {
+            locale: "auto",
+            async start(
+              path: string,
+              {
+                signal: streamSignal,
+                onPreview,
+              }: {
+                readonly signal: AbortSignal;
+                readonly onPreview?: (text: string) => void;
+              },
+            ) {
+              const url = await runSpeech(
+                getEnvironmentSpeechStreamUrl(prepared),
+                streamSignal,
+                canSend,
+              );
+              const stream = openSpeechStream({
+                url,
+                signal: streamSignal,
+                canSend,
+                options: speechOptions,
+                cloudProvider: provider,
+                audioEncoding: "pcm16",
+                onText: ({ committed, tentative }) => onPreview?.(committed + tentative),
+                onError: () => onPreview?.(""),
+              });
+              let offset = path.endsWith(".wav") ? undefined : 0;
+              let fed = false;
+              let stopped = false;
+              let drainFailure: unknown;
+              let timer: ReturnType<typeof setTimeout> | undefined;
+              let pending = Promise.resolve();
+              async function drainAvailable(): Promise<boolean> {
+                if (streamSignal.aborted) return false;
+                if (offset === undefined) {
+                  const header = await getNativeVoice().readRecordingChunk(path, 0, 8192);
+                  if (streamSignal.aborted) return false;
+                  offset = wavPcmOffset(new Uint8Array(header))?.offset;
+                  if (offset === undefined) return false;
+                }
+                const bytes = new Uint8Array(
+                  await getNativeVoice().readRecordingChunk(path, offset, 32_000),
+                );
+                if (streamSignal.aborted || bytes.length === 0) return false;
+                stream.feed(new Float32Array(speechPcm16ToFloat32(bytes).buffer));
+                offset += bytes.length;
+                fed = true;
+                return true;
+              }
+              async function drainAllAvailable() {
+                while (await drainAvailable()) {}
+              }
+              function tick() {
+                pending = drainAllAvailable()
+                  .catch((error: unknown) => {
+                    drainFailure = error;
+                    stopped = true;
+                    stream.cancel();
+                  })
+                  .then(() => {
+                    if (!stopped && !streamSignal.aborted) timer = setTimeout(tick, 160);
+                  });
+              }
+              tick();
+              return async () => {
+                stopped = true;
+                if (timer !== undefined) clearTimeout(timer);
+                await pending;
+                try {
+                  if (drainFailure !== undefined) throw drainFailure;
+                  await drainAllAvailable();
+                  if (!fed)
+                    throw new VoiceTranscriptionError({
+                      code: "transcription-failed",
+                      ...translatableMessage(
+                        msg("This recording couldn’t be read. Try recording again."),
+                      ),
+                    });
+                  return await stream.finish();
+                } finally {
+                  stream.cancel();
+                }
+              };
+            },
+          };
+        }
         return "auto";
       }
       const status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
@@ -252,25 +377,14 @@ function makeEnvironmentTranscriber(
     readM4a: useM4a
       ? async (path) => new Uint8Array(await getNativeVoice().readRecording(path))
       : undefined,
+    liveBatchRetry,
     decode: async (path) => new Uint8Array(await getNativeVoice().decodeRecording(path)),
     upload: async (pcm, signal) =>
       (
         await runSpeech(
           provider
-            ? transcribeCloudPcm(
-                prepared,
-                provider,
-                pcm,
-                DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-                canSend,
-                model,
-              )
-            : transcribeEnvironmentPcm(
-                prepared,
-                pcm,
-                DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-                canSend,
-              ),
+            ? transcribeCloudPcm(prepared, provider, pcm, speechOptions, canSend, model)
+            : transcribeEnvironmentPcm(prepared, pcm, speechOptions, canSend),
           signal,
           canSend,
         )
@@ -291,11 +405,20 @@ export const voiceRouteAtom = Atom.make((get) => {
   return {
     transcriber:
       connection &&
-      makeEnvironmentTranscriber(
-        connection,
-        () => registry.get(voiceGrantAtom) === grant && registry.get(connectionAtom) === connection,
-        cloud,
-      ),
+      ((projectName?: string) =>
+        makeEnvironmentTranscriber(
+          connection,
+          () =>
+            registry.get(voiceGrantAtom) === grant && registry.get(connectionAtom) === connection,
+          cloud,
+          grant.live === true,
+          grant.liveBatchRetry === true,
+          grant.projectHint ? projectName?.trim() : undefined,
+        )),
+    streamingPcm:
+      grant.live === true &&
+      cloud?.kind === "cloud" &&
+      (cloud.provider === "openai" || cloud.provider === "gemini"),
   };
 }).pipe(Atom.withLabel("nitro:voice-route"));
 

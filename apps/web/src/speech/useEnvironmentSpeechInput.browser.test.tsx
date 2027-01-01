@@ -765,6 +765,35 @@ it("keeps a raw recording when the transcription connection changes", async () =
   }
 });
 
+it.each([true, false])(
+  "only includes the project name with explicit consent: %s",
+  async (allowed) => {
+    const key = "t3code:voice-project-hints:v1";
+    const previous = localStorage.getItem(key);
+    try {
+      setup({ destination: THREAD_ENV });
+      if (allowed) localStorage.setItem(key, "true");
+      else localStorage.removeItem(key);
+      mocks.projectWords = { example: [{ term: "Parakeet", aliases: ["pair a keet"] }] };
+      await using _screen = await render(
+        <Probe projectId="example" projectName="Private Project" />,
+      );
+      await act(() => mocks.voice.start());
+      await act(() => mocks.voice.stop());
+      expect(mocks.recordingOptions[0]?.speechCustomWords).toContainEqual({
+        term: "Parakeet",
+        aliases: ["pair a keet"],
+      });
+      expect(mocks.recordingOptions[0]?.speechHints ?? []).toEqual(
+        allowed ? ["Private Project"] : [],
+      );
+    } finally {
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+    }
+  },
+);
+
 it("revises provisional words without editing the draft or rerendering the recording editor", async () => {
   setup({ destination: THREAD_ENV });
   await using screen = await render(<Probe liveLine />);

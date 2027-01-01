@@ -133,11 +133,16 @@ function VoiceActionButton(props: {
   readonly loading?: boolean;
   readonly onPress: () => void;
   readonly onCancel?: (() => void) | undefined;
+  readonly holdToRecord?: boolean;
 }) {
   const { scale } = useAndroidControlSizing();
   const gt = useGT();
   const loading = props.loading === true;
   const touchIcon = useRef<AppSymbolName | null>(null);
+  const { session } = useAtomValue(voiceInputAtom);
+  const release = useRef<(() => void) | undefined>(undefined);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- finish a held capture if navigation removes its press target
+  useEffect(() => () => release.current?.(), []);
   const iconSize = Math.round((props.size === "large" ? 24 : 20) * scale);
 
   return (
@@ -155,7 +160,19 @@ function VoiceActionButton(props: {
       onAccessibilityAction={(event) => {
         if (event.nativeEvent.actionName === "cancel") props.onCancel?.();
       }}
-      onLongPress={props.onCancel}
+      delayLongPress={props.holdToRecord ? 280 : 500}
+      onLongPress={
+        props.holdToRecord
+          ? () => {
+              release.current = session.hold(props.onPress);
+            }
+          : props.onCancel
+      }
+      onPressOut={() => {
+        const finish = release.current;
+        release.current = undefined;
+        finish?.();
+      }}
       disabled={props.disabled && !loading}
       onTouchStart={() => {
         touchIcon.current = props.disabled ? null : props.icon;
@@ -295,6 +312,7 @@ export function ComposerDictationButton(props: {
       disabled={busy || (!recording && props.disabled)}
       icon={recording ? "stop.fill" : "mic"}
       loading={busy}
+      holdToRecord={!busy && !recording && !openSettings}
       onCancel={busy || recording ? props.onCancel : undefined}
       onPress={
         recording

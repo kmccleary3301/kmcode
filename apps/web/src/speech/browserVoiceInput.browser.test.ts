@@ -295,6 +295,64 @@ it.each(["retry", "revoked", "over limit"])(
   },
 );
 
+it.each(["allowed", "off", "revoked"] as const)(
+  "only retries failed live cloud dictation with current permission: %s",
+  async (permission) => {
+    using microphone = capture();
+    const socket = new EventTarget();
+    using _socket = stubGlobal(
+      "WebSocket",
+      class {
+        addEventListener = socket.addEventListener.bind(socket);
+        close() {}
+        send() {}
+      },
+    );
+    const sent: number[][] = [];
+    using _network = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (path === "/api/voice/cloud/keys") return Response.json({ openai: true, xai: false });
+      if (path.includes("/api/auth/websocket-ticket/"))
+        return Response.json({ ticket: "ticket", expiresAt: "2030-01-01T00:00:00.000Z" });
+      if (path === "/api/voice/cloud/openai/transcribe") {
+        const { pcm } = decodeSpeechPcmRequest(new Uint8Array(await request.arrayBuffer()));
+        sent.push([...new Float32Array(pcm.slice().buffer)]);
+        return Response.json({ text: "whole recording" });
+      }
+      throw new Error(`Unexpected audio destination ${path}`);
+    });
+    const abort = new AbortController();
+    using _abort = { [Symbol.dispose]: () => abort.abort() };
+    let retry = permission !== "off";
+    const platform = createBrowserVoiceInputPlatform({
+      prepared,
+      cloudProvider: "openai",
+      getStreamingEnabled: () => true,
+      canRetryCloud: () => retry,
+      hasAudioConsent: () => true,
+      getMicrophoneId: () => "",
+      getTranscriptionOptions: () => DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+      onLevel() {},
+      onText() {},
+      onError: vi.fn(),
+    });
+    const transcription = await platform.transcriber.prepare({ signal: abort.signal });
+    await platform.recorder.prepareToRecordAsync(abort.signal);
+    platform.recorder.record();
+    await vi.waitFor(() => expect(transcription.streaming).toBeDefined());
+    microphone.feed(new Float32Array([0.5]));
+    socket.dispatchEvent(new Event("close"));
+    microphone.feed(new Float32Array([0.25]));
+    if (permission === "revoked") retry = false;
+    await platform.recorder.stop();
+    const result = transcription.streaming!.finish({ signal: abort.signal });
+    if (permission === "allowed") await expect(result).resolves.toBe("whole recording");
+    else await expect(result).rejects.toThrow();
+    expect(sent).toEqual(permission === "allowed" ? [[0.5, 0.25]] : []);
+  },
+);
+
 it.each([
   { native: true, enabled: true, buffered: true, live: true },
   { native: true, enabled: false, buffered: true, live: false },

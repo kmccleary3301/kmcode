@@ -10,6 +10,10 @@ const MARKER_FILE = "voice-audio-grant-id";
 const Grant = Schema.Struct({
   id: Schema.NonEmptyString,
   destination: VoiceTranscriptionDestination,
+  live: Schema.optionalKey(Schema.Boolean),
+  projectHint: Schema.optionalKey(Schema.Boolean),
+  /** Explicit consent for a paid same-provider batch retry after live transcription fails. */
+  liveBatchRetry: Schema.optionalKey(Schema.Boolean),
 });
 export type VoiceGrant = typeof Grant.Type;
 const decodeGrant = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.NullOr(Grant)));

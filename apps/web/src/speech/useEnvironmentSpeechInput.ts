@@ -48,6 +48,7 @@ import {
 import {
   IDLE_VOICE_STATE,
   presentVoiceOwner,
+  useLiveVoiceActive,
   useRetainedVoiceInputSession,
   useVoiceInputSessionActivity,
   useVoiceInputSessionSnapshot,
@@ -195,7 +196,7 @@ export function useVoiceTranscriptionDestination() {
     ...(clientHost ? { clientHost: true } : {}),
     environmentId,
     ...(device ? { device: true, onDevice: locales.length > 0 } : {}),
-    ...(provider ? { cloudProvider: provider } : {}),
+    ...(provider ? { cloudProvider: provider, cloudStreaming: grant?.stream } : {}),
     ...(model ? { cloudModel: model } : {}),
     grantId: grant?.id ?? null,
     label: device
@@ -281,7 +282,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     ? Boolean(snapshot.target?.attachRecording)
     : !retryingDictation && rawAudioChoice === true && input.acceptsAudio === true;
   // One microphone: another draft's recording leaves this editor without voice input until it ends.
-  const busyElsewhere = !owns && voiceInputBlocksSubmission(snapshot.state);
+  const busyElsewhere =
+    useLiveVoiceActive() || (!owns && voiceInputBlocksSubmission(snapshot.state));
 
   const startRequestRef = useRef(0);
   const grantedPressRef = useRef<{

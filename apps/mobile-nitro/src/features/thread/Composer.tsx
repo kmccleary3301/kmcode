@@ -985,6 +985,7 @@ export const Composer = memo(function Composer(props: {
     dictationEnabled && maxAudioBytes !== undefined && audioModel?.supportsAudioInput === true;
   const canEdit = !uploading && !savingEdit && !handingOff;
   const dictation = useDictation({
+    projectName: project?.title,
     disabled: !canEdit,
     ownerKey: composerKey,
     recordingHandler:

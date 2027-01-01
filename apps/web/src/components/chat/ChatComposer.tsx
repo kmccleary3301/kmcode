@@ -3,6 +3,11 @@ import { copySnapshot } from "./copySnapshot";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
 import { VoiceInputSetup } from "./VoiceInputSetup";
+import { LiveVoiceControl } from "./LiveVoiceControl";
+import {
+  resolveTranscriptCommit,
+  type VoiceDraftSnapshot,
+} from "@t3tools/client-runtime/voice-input";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
@@ -2346,6 +2351,44 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedProviderStatus.models.some(
       (model) => model.slug === selectedModel && model.supportsAudioInput === true,
     );
+  const readVoiceDraft = useStableCallback((): VoiceDraftSnapshot => {
+    const snapshot = readComposerSnapshot();
+    return {
+      ownerKey: questionAttachmentTarget ?? composerDraftTargetKey,
+      text: snapshot.value,
+      selection: composerEditorRef.current?.readSelectionRange() ?? {
+        start: snapshot.expandedCursor,
+        end: snapshot.expandedCursor,
+      },
+    };
+  });
+  const commitVoiceDraft = useStableCallback((text: string, selection: { start: number }) => {
+    const snapshot = readComposerSnapshot();
+    const applied = applyPromptReplacement(0, snapshot.value.length, text, {
+      expectedText: snapshot.value,
+      focusEditorAfterReplace: false,
+    });
+    if (!applied) return;
+    const cursor = collapseExpandedComposerCursor(text, selection.start, isLiteralPendingAnswer);
+    setComposerCursor(cursor);
+    if (!hiddenThreadRef.current) {
+      window.requestAnimationFrame(() => {
+        if (!hiddenThreadRef.current) composerEditorRef.current?.focusAt(cursor);
+      });
+    }
+  });
+  const beginOmpDictation = useStableCallback(() => {
+    const captured = readVoiceDraft();
+    return (text: string) => {
+      const result = resolveTranscriptCommit(
+        captured,
+        readVoiceDraft(),
+        text,
+        settings.speechLanguage,
+      );
+      if (result.kind === "commit") commitVoiceDraft(result.text, result.selection);
+    };
+  });
   const speechInput = useEnvironmentSpeechInput({
     acceptsAudio,
     attachAudio: async (wav) => {
@@ -2373,31 +2416,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           // The route, not the draft target: a queued-message edit has a draft id but no route.
           open: openDraftRoute,
         },
-    readDraft: () => {
-      const snapshot = readComposerSnapshot();
-      return {
-        text: snapshot.value,
-        selection: composerEditorRef.current?.readSelectionRange() ?? {
-          start: snapshot.expandedCursor,
-          end: snapshot.expandedCursor,
-        },
-      };
-    },
-    commitDraft: (text, selection) => {
-      const snapshot = readComposerSnapshot();
-      const applied = applyPromptReplacement(0, snapshot.value.length, text, {
-        expectedText: snapshot.value,
-        focusEditorAfterReplace: false,
-      });
-      if (!applied) return;
-      const cursor = collapseExpandedComposerCursor(text, selection.start, isLiteralPendingAnswer);
-      setComposerCursor(cursor);
-      if (!hiddenThreadRef.current) {
-        window.requestAnimationFrame(() => {
-          if (!hiddenThreadRef.current) composerEditorRef.current?.focusAt(cursor);
-        });
-      }
-    },
+    readDraft: readVoiceDraft,
+    commitDraft: commitVoiceDraft,
   });
   const { blocksSubmission: voiceInputActive, submitAfterDictation } = speechInput;
   // Another question in the same card may still be recording or transcribing while on the last question.
@@ -2483,6 +2503,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
     (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
+  const startVoicePress = useStableCallback(() => {
+    const recording = speechInput.bindRecording();
+    const starting = speechInput.start();
+    return {
+      release: () => void starting.then(() => recording.stop()),
+      cancel: () => recording.cancel(),
+    };
+  });
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
     speech: speechInput,
@@ -2558,6 +2586,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             disabled={dictationDisabled || speechInput.busyElsewhere}
             onStart={() => void speechInput.start()}
             onPrewarm={speechInput.prewarm}
+            onHold={startVoicePress}
             onStop={() => void speechInput.stop()}
             onCancel={() => speechInput.cancel()}
             onSkipPostProcessing={() => speechInput.skipPostProcessing()}
@@ -5223,6 +5252,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
+                    {activeThreadId &&
+                    selectedProvider === "omp" &&
+                    multipleModelSelections === null &&
+                    !activePendingProgress &&
+                    !isEditingQueuedMessage &&
+                    !hiddenThread &&
+                    !dictationDisabled ? (
+                      <LiveVoiceControl
+                        key={JSON.stringify([environmentId, activeThreadId])}
+                        environmentId={environmentId}
+                        threadId={activeThreadId}
+                        beginDictation={beginOmpDictation}
+                        disabled={voiceInputActive || speechInput.busyElsewhere}
+                      />
+                    ) : null}
                     {speechControls}
                     <VoiceInputSetup
                       environmentId={speechInput.transcriptionEnvironmentId}

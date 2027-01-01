@@ -9,26 +9,37 @@ export const CloudSpeechApiKey = TrimmedNonEmptyString.check(
   Schema.isPattern(/^(?![a-z][a-z\d+.-]*:\/\/)[!-~]+$/i),
 );
 
-export const CloudSpeechProvider = Schema.Literals(["openai", "xai", "openrouter", "elevenlabs"]);
+export const CloudSpeechProvider = Schema.Literals([
+  "openai",
+  "xai",
+  "openrouter",
+  "elevenlabs",
+  "gemini",
+]);
 export type CloudSpeechProvider = typeof CloudSpeechProvider.Type;
+const CloudSpeechStreamProvider = Schema.Literals(["openai", "gemini"]);
+export type CloudSpeechStreamProvider = typeof CloudSpeechStreamProvider.Type;
 export const CLOUD_SPEECH_LABELS = {
   openai: "OpenAI",
   xai: "Grok Voice Transcribe",
   openrouter: "OpenRouter",
   elevenlabs: "ElevenLabs",
+  gemini: "Gemini",
 } as const;
 export const CLOUD_SPEECH_PROVIDER_NAMES = {
   openai: "OpenAI",
   xai: "xAI",
   openrouter: "OpenRouter",
   elevenlabs: "ElevenLabs",
+  gemini: "Gemini",
 } as const;
-/** Servers that predate OpenRouter report only the first two providers. */
+/** Servers that predate OpenRouter, ElevenLabs, or Gemini report only earlier providers. */
 export const CloudSpeechKeys = Schema.Struct({
   openai: Schema.Boolean,
   xai: Schema.Boolean,
   openrouter: Schema.optionalKey(Schema.Boolean),
   elevenlabs: Schema.optionalKey(Schema.Boolean),
+  gemini: Schema.optionalKey(Schema.Boolean),
 });
 export type CloudSpeechKeys = typeof CloudSpeechKeys.Type;
 
@@ -414,15 +425,24 @@ export const SPEECH_STREAM_MAX_CHUNK_BYTES = SPEECH_SAMPLE_RATE * 4;
 export const SpeechAudioEncoding = Schema.Literals(["float32", "pcm16"]);
 export type SpeechAudioEncoding = typeof SpeechAudioEncoding.Type;
 
+const SpeechStreamStartFields = {
+  options: SpeechTranscriptionOptions,
+  audioEncoding: SpeechAudioEncoding.pipe(
+    Schema.withDecodingDefault(Effect.succeed("float32" as const)),
+  ),
+  /** False acknowledges each chunk with `text: null`, for clients that show no live text. */
+  partialText: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+};
+
 export const SpeechStreamCommand = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("start"),
-    options: SpeechTranscriptionOptions,
-    audioEncoding: SpeechAudioEncoding.pipe(
-      Schema.withDecodingDefault(Effect.succeed("float32" as const)),
-    ),
-    /** False acknowledges each chunk with `text: null`, for clients that show no live text. */
-    partialText: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+    ...SpeechStreamStartFields,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("cloudStart"),
+    cloudProvider: CloudSpeechStreamProvider,
+    ...SpeechStreamStartFields,
   }),
   Schema.Struct({ type: Schema.Literal("finish") }),
 ]);

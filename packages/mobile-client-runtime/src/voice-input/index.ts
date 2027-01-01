@@ -1,3 +1,4 @@
+export { wavPcmOffset } from "./wav.ts";
 export {
   VoiceInputController,
   resolveVoiceInputState,
@@ -49,6 +50,11 @@ export {
   voiceAudioGrantSavedKey,
 } from "./destination.ts";
 export { openSpeechStream } from "./stream.ts";
+export {
+  openSpeechConversation,
+  type SpeechConversationCommand,
+  type SpeechConversationEvent,
+} from "@t3tools/shared/speechConversation";
 export {
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,

@@ -40,7 +40,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { Keyboard, Platform, View } from "react-native";
+import { Keyboard, Platform, Pressable, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -151,11 +151,12 @@ import {
   ComposerDictationLevelPill,
 } from "../voice-input/ComposerDictationControl";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
-import { rawAudioChoiceAtom } from "../voice-input/VoiceInputProvider";
+import { liveMicrophoneAtom, rawAudioChoiceAtom } from "../voice-input/VoiceInputProvider";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { attachVoiceRecording } from "../voice-input/rawAudio";
 import { hasEnvironmentVoiceCapture } from "../voice-input/voiceDestination";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
+import { ComposerLiveVoiceControl } from "../voice-input/LiveVoiceControl";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
 import { perfProbe } from "../development/perf-probe-hooks";
 import {
@@ -556,6 +557,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     props.selectedThread.projectId,
   );
   const rawAudioEnabled = useAtomValue(rawAudioChoiceAtom);
+  const inCall = useAtomValue(liveMicrophoneAtom);
+  const liveVoice = useRef<{ start(): void }>(null);
+  const supportsLive =
+    !props.isDraft &&
+    selectedProviderStatus?.driver === "omp" &&
+    props.canOperateThread &&
+    props.connectionState === "connected";
   const showingAudioHint = useRef(false);
   const closeInspectorSheet = use(InspectorSheetContext);
   const savePreferences = useAtomCommand(saveMobilePreferences);
@@ -599,6 +607,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             })
         : null,
     label: props.selectedThread.title || gt`Untitled thread`,
+    projectNameHint: project?.title,
     readDraftMessage: () => getComposerDraftSnapshot(composerDraftKey).text,
     waitForDraft: (signal) => waitForComposerContextImport(composerDraftKey, signal),
     readResetGeneration,
@@ -1132,6 +1141,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             paddingVertical: surfacePaddingVertical,
           }}
         >
+          {supportsLive ? (
+            <ComposerLiveVoiceControl
+              key={`${props.environmentId}:${props.selectedThread.id}`}
+              ref={liveVoice}
+              environmentId={props.environmentId}
+              threadId={props.selectedThread.id}
+              disabled={isSubmissionLocked}
+            />
+          ) : null}
           {showsCommandMenu ? dictationError : null}
           <ComposerAttachmentRoom
             key={attachmentRoomKey}
@@ -1403,6 +1421,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     {modelControl}
                   </Animated.View>
                 </LayoutAnimationConfig>
+                {supportsLive && !inCall ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`Start live voice`}
+                    disabled={isSubmissionLocked}
+                    onPress={() => liveVoice.current?.start()}
+                    className="size-9 items-center justify-center active:opacity-70"
+                    hitSlop={3}
+                  >
+                    <SymbolView name="waveform" size={17} tintColorClassName="accent-icon" />
+                  </Pressable>
+                ) : null}
                 <ComposerDictationButton
                   size={usesLargeControls ? "large" : "regular"}
                   state={voiceInput.state}

@@ -61,7 +61,7 @@ final class HybridT3Voice: HybridT3VoiceSpec {
     }
   }
 
-  func prepareRecording() throws -> any Promise<String> {
+  func prepareRecording(streamingPcm: Bool) throws -> any Promise<String> {
     return .async {
       if !self.sessionConfigured {
         let session = AVAudioSession.sharedInstance()
@@ -70,15 +70,27 @@ final class HybridT3Voice: HybridT3VoiceSpec {
         try session.setActive(true)
         self.sessionConfigured = true
       }
+      let format = streamingPcm ? "wav" : "m4a"
       let url = FileManager.default.temporaryDirectory
-        .appendingPathComponent("dictation-\(UUID().uuidString).m4a")
-      // The format apps/mobile records, which Apple's transcriber reads directly.
-      let recorder = try AVAudioRecorder(url: url, settings: [
-        AVFormatIDKey: kAudioFormatMPEG4AAC,
-        AVSampleRateKey: 16_000,
-        AVNumberOfChannelsKey: 1,
-        AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
-      ])
+        .appendingPathComponent("dictation-\(UUID().uuidString).\(format)")
+      let settings: [String: Any] = streamingPcm
+        ? [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: 16_000,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+          ]
+        : [
+            // Preserve the existing M4A recording used by non-streaming transcription.
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: 16_000,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
+          ]
+      let recorder = try AVAudioRecorder(url: url, settings: settings)
       recorder.isMeteringEnabled = true
       guard recorder.prepareToRecord() else { throw RuntimeError("Could not prepare the microphone") }
       self.recorder = recorder
@@ -122,6 +134,16 @@ final class HybridT3Voice: HybridT3VoiceSpec {
     return .async {
       let data = try Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe)
       return try ArrayBuffer.copy(data: data)
+    }
+  }
+
+  func readRecordingChunk(path: String, offset: Double, maxBytes: Double) throws -> any Promise<ArrayBuffer> {
+    return .async {
+      let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
+      defer { try? handle.close() }
+      try handle.seek(toOffset: UInt64(max(0, offset)))
+      let data = try handle.read(upToCount: min(64_000, max(0, Int(maxBytes)))) ?? Data()
+      return try ArrayBuffer.copy(data: data.prefix(data.count - data.count % 2))
     }
   }
 

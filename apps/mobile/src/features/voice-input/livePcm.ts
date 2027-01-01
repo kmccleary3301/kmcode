@@ -1,3 +1,4 @@
+import { wavPcmOffset } from "@t3tools/client-runtime/voice-input";
 import { File, FileMode, type FileHandle } from "expo-file-system";
 
 type LivePcmSink = {
@@ -5,31 +6,6 @@ type LivePcmSink = {
   finish(): Promise<string>;
   cancel(): void;
 };
-
-// AVAudioRecorder pads its WAV header. Locate the actual data chunk instead of assuming 44 bytes.
-async function wavData(file: FileHandle) {
-  file.offset = 0;
-  const bytes = await file.readBytes(8192);
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
-  if (view.getUint32(0) !== 0x52494646 || view.getUint32(8) !== 0x57415645) return null;
-  let pcm = false;
-  for (let pos = 12; pos + 8 <= bytes.length;) {
-    const tag = view.getUint32(pos);
-    const size = view.getUint32(pos + 4, true);
-    pos += 8;
-    if (tag === 0x666d7420) {
-      pcm =
-        size >= 16 &&
-        view.getUint16(pos, true) === 1 &&
-        view.getUint16(pos + 2, true) === 1 &&
-        view.getUint32(pos + 4, true) === 16000 &&
-        view.getUint16(pos + 14, true) === 16;
-    }
-    if (pcm && tag === 0x64617461) return { offset: pos, size };
-    pos += size + (size % 2);
-  }
-  return null;
-}
 
 /** Follow the recorder's own file so device routing, interruption and retry stay with one recorder.
  * Stop drains the last frames before asking for a final result. A failed stream leaves the file intact. */
@@ -60,7 +36,8 @@ export function followLivePcm(uri: string, signal: AbortSignal, sink: LivePcmSin
         if (final) close();
         return;
       }
-      const data = await wavData(file);
+      file.offset = 0;
+      const data = wavPcmOffset(await file.readBytes(8192));
       if (closed) return;
       if (!data || (offset !== undefined && offset !== data.offset)) return close();
       offset = data.offset;

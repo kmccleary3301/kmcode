@@ -35,8 +35,8 @@ export declare class T3Voice extends HybridObject {
   /** Keeps the display awake while recording. */
   setKeepAwake(enabled: boolean): void;
 
-  /** Prepares a new recording file; resolves its path. */
-  prepareRecording(): Promise<string>;
+  /** Prepares an M4A recording by default, or headerless PCM16 for live cloud streaming. */
+  prepareRecording(streamingPcm?: boolean): Promise<string>;
   /** Starts capturing into the prepared file until `stopRecording`. */
   startRecording(): void;
   stopRecording(): Promise<void>;
@@ -47,6 +47,8 @@ export declare class T3Voice extends HybridObject {
   deleteRecording(path: string): void;
   /** Original recording bytes for hosts accepting the native format. */
   readRecording(path: string): Promise<ArrayBuffer>;
+  /** Reads a bounded tail of the active recording for live transcription. */
+  readRecordingChunk(path: string, offset: number, maxBytes: number): Promise<ArrayBuffer>;
   /** Decodes a finished recording file into 16 kHz mono signed 16-bit little-endian PCM bytes. */
   decodeRecording(path: string): Promise<ArrayBuffer>;
 

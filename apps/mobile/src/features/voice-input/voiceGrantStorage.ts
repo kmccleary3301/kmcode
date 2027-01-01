@@ -13,6 +13,9 @@ const Grant = Schema.Struct({
   destination: VoiceTranscriptionDestination,
   // Older grants cover finished recordings only.
   live: Schema.optionalKey(Schema.Boolean),
+  dictationRetryFailedStream: Schema.optionalKey(Schema.Boolean),
+  dictationProjectNameHint: Schema.optionalKey(Schema.Boolean),
+  dictationLanguage: Schema.optionalKey(Schema.String),
 });
 export type VoiceGrant = typeof Grant.Type;
 const decodeGrant = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.NullOr(Grant)));

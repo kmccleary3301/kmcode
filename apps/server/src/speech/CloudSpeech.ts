@@ -17,6 +17,7 @@ import {
   type ServerSettingsError,
   type CloudSpeechKeys,
   type CloudSpeechProvider,
+  type CloudSpeechStreamProvider,
   EnvironmentSpeechTranscriptionResult,
   type SpeechAudioEncoding,
   type SpeechTranscriptionOptions,
@@ -36,14 +37,25 @@ import * as Stream from "effect/Stream";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import { isEncodableFormat, MAX_SYNTHESIS_BYTES, streamingMp3Encoder } from "./synthesisAudio.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
+import {
+  CloudSpeechWebSocketFactory,
+  geminiSpeechLanguageCode,
+  openCloudSpeechStream,
+} from "./cloudRealtimeStream.ts";
 import { applySpeechAliases, speechRecognitionWords } from "./customWords.ts";
 import { removeSpeechFillerWords } from "./fillerWords.ts";
-import { decodeSpeechPcm, SpeechInvalidAudioError } from "./SpeechService.ts";
+import {
+  decodeSpeechPcm,
+  SpeechInvalidAudioError,
+  type SpeechStream,
+  type SpeechStreamWire,
+} from "./SpeechService.ts";
 import { alignedWords, mp3Duration, type CharacterAlignment } from "./synthesisTimings.ts";
 
 const isSynthesisError = Schema.is(SpeechSynthesisError);
@@ -140,16 +152,22 @@ const endpoints = {
   xai: { url: "https://api.x.ai/v1/stt", model: "grok-voice-transcribe-2.0" },
   openrouter: { url: "https://openrouter.ai/api/v1/audio/transcriptions" },
   elevenlabs: { url: "https://api.elevenlabs.io/v1/speech-to-text", model: "scribe_v3" },
+  gemini: {
+    url: "https://generativelanguage.googleapis.com/v1beta/interactions",
+    model: "gemini-3.5-transcribe",
+  },
 };
 const ELEVENLABS_API = "https://api.elevenlabs.io";
 const ELEVENLABS_DEFAULT_MODEL = "eleven_multilingual_v2";
 // George, a premade voice every account has, as in ElevenLabs' own examples.
 const ELEVENLABS_DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb";
-// ElevenLabs authenticates with its own header rather than a bearer token.
+// ElevenLabs and Gemini authenticate with provider-specific headers rather than bearer tokens.
 const authorize = (provider: CloudSpeechProvider, key: string) =>
   provider === "elevenlabs"
     ? HttpClientRequest.setHeader("xi-api-key", key)
-    : HttpClientRequest.bearerToken(Redacted.make(key));
+    : provider === "gemini"
+      ? HttpClientRequest.setHeader("x-goog-api-key", key)
+      : HttpClientRequest.bearerToken(Redacted.make(key));
 const OPENROUTER_CATALOG_URL =
   "https://openrouter.ai/api/v1/models?output_modalities=transcription&zdr=true";
 const isApiKey = Schema.is(CloudSpeechApiKey);
@@ -275,6 +293,83 @@ function openRouterBody(model: string, audio: ArrayBuffer, language: string) {
   });
 }
 
+function geminiAudioBody(
+  audio: ArrayBuffer,
+  language: string,
+  options: SpeechTranscriptionOptions,
+) {
+  const languageCode = geminiSpeechLanguageCode(language);
+  const customVocabulary = speechRecognitionWords(
+    options.speechHints,
+    options.speechCustomWords.map(({ term }) => term),
+  );
+  return HttpClientRequest.bodyJsonUnsafe({
+    model: endpoints.gemini.model,
+    store: false,
+    input: [
+      {
+        type: "audio",
+        data: Buffer.from(audio).toString("base64"),
+        mime_type: "audio/wav",
+      },
+    ],
+    generation_config: {
+      transcription_config: {
+        mode: {
+          type:
+            options.speechRemoveFillerWords && !options.speechCorrectionWord ? "smart" : "verbatim",
+        },
+        ...(languageCode ? { language_codes: [languageCode] } : {}),
+        ...(customVocabulary.length > 0 ? { custom_vocabulary: customVocabulary } : {}),
+      },
+    },
+  });
+}
+
+const GeminiInteractionTextPart = Schema.Struct({
+  type: Schema.optionalKey(Schema.String),
+  text: Schema.optionalKey(Schema.String),
+});
+const GeminiInteractionResponse = Schema.Struct({
+  output_text: Schema.optionalKey(Schema.String),
+  outputs: Schema.optionalKey(Schema.Array(GeminiInteractionTextPart)),
+  steps: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        content: Schema.optionalKey(Schema.Array(GeminiInteractionTextPart)),
+      }),
+    ),
+  ),
+});
+
+function extractGeminiTranscript(
+  payload: typeof GeminiInteractionResponse.Type,
+): string | undefined {
+  if (typeof payload.output_text === "string") return payload.output_text;
+  if (payload.outputs !== undefined) {
+    return payload.outputs
+      .filter(
+        (part) =>
+          (part.type === undefined || part.type === "text") && typeof part.text === "string",
+      )
+      .map((part) => part.text!)
+      .join("");
+  }
+  if (payload.steps !== undefined) {
+    return payload.steps
+      .flatMap((step) => step.content ?? [])
+      .filter(
+        (part) =>
+          (part.type === undefined || part.type === "text") && typeof part.text === "string",
+      )
+      .map((part) => part.text!)
+      .join("");
+  }
+  return undefined;
+}
+
+const DEFAULT_STREAM_WIRE: SpeechStreamWire = { audioEncoding: "float32", partialText: true };
+
 export class CloudSpeech extends Context.Service<
   CloudSpeech,
   {
@@ -300,6 +395,11 @@ export class CloudSpeech extends Context.Service<
       model?: string | undefined,
       encoding?: SpeechAudioEncoding,
     ) => Effect.Effect<string, CloudSpeechError | SpeechInvalidAudioError | ServerSettingsError>;
+    readonly startCloudStream: (
+      provider: CloudSpeechStreamProvider,
+      options: SpeechTranscriptionOptions,
+      wire?: SpeechStreamWire,
+    ) => Effect.Effect<SpeechStream, CloudSpeechError | ServerSettingsError, Scope.Scope>;
   }
 >()("t3/speech/CloudSpeech") {}
 
@@ -325,11 +425,12 @@ export const layer = Layer.effect(
       return key;
     });
     const configured = credentials.pipe(
-      Effect.map(({ openai, xai, openrouter, elevenlabs }) => ({
+      Effect.map(({ openai, xai, openrouter, elevenlabs, gemini }) => ({
         openai: Boolean(openai),
         xai: Boolean(xai),
         openrouter: Boolean(openrouter),
         elevenlabs: Boolean(elevenlabs),
+        gemini: Boolean(gemini),
       })),
     );
     const execute = (request: HttpClientRequest.HttpClientRequest) =>
@@ -822,7 +923,9 @@ export const layer = Layer.effect(
             ? openRouterBody(model!, audio, language)
             : provider === "elevenlabs"
               ? elevenLabsAudioBody(audio, language, options)
-              : audioBody(provider, audio, language, options),
+              : provider === "gemini"
+                ? geminiAudioBody(audio, language, options)
+                : audioBody(provider, audio, language, options),
         );
         const unavailable = () => new CloudSpeechError({ provider, reason: "unavailable" });
         // A catalog fetch or vault lookup may have outlived the credential it started with.
@@ -841,13 +944,20 @@ export const layer = Layer.effect(
                 ? "rate-limit"
                 : [401, 402, 403].includes(response.status)
                   ? "rejected-key"
-                  : response.status === 404 && provider === "openrouter"
+                  : response.status === 404 && (provider === "openrouter" || provider === "gemini")
                     ? "model-unavailable"
                     : "unavailable",
           });
-        const { text } = yield* HttpClientResponse.schemaBodyJson(
-          EnvironmentSpeechTranscriptionResult,
-        )(response).pipe(Effect.mapError(unavailable));
+        const text =
+          provider === "gemini"
+            ? yield* HttpClientResponse.schemaBodyJson(GeminiInteractionResponse)(response).pipe(
+                Effect.map(extractGeminiTranscript),
+                Effect.filterOrFail((value): value is string => value !== undefined, unavailable),
+                Effect.mapError(unavailable),
+              )
+            : (yield* HttpClientResponse.schemaBodyJson(EnvironmentSpeechTranscriptionResult)(
+                response,
+              ).pipe(Effect.mapError(unavailable))).text;
         const corrected = applySpeechAliases(text, options.speechCustomWords);
         return (
           options.speechRemoveFillerWords
@@ -863,6 +973,43 @@ export const layer = Layer.effect(
           }),
         ),
     );
-    return CloudSpeech.of({ configured, models, setKey, transcribe, synthesisModels, stream });
+    const startCloudStream: CloudSpeech["Service"]["startCloudStream"] = Effect.fn(
+      "CloudSpeech.startCloudStream",
+    )(function* (provider, options, wire = DEFAULT_STREAM_WIRE) {
+      const source = (yield* credentials)[provider];
+      if (!source) return yield* new CloudSpeechError({ provider, reason: "missing-key" });
+      const key = yield* resolveKey(
+        source,
+        (reason, cause) => new CloudSpeechError({ provider, reason, cause }),
+      );
+      // A vault lookup may have outlived the credential it started with.
+      const current = (yield* credentials)[provider];
+      if (!current || !sameCredential(source, current))
+        return yield* new CloudSpeechError({
+          provider,
+          reason: current ? "key-changed" : "missing-key",
+        });
+      const connect = yield* CloudSpeechWebSocketFactory;
+      const session = yield* Scope.fork(yield* Effect.scope);
+      return yield* openCloudSpeechStream({
+        provider,
+        apiKey: key,
+        options,
+        wire,
+        connect,
+      }).pipe(
+        Scope.provide(session),
+        Effect.onError((cause) => Scope.close(session, Exit.failCause(cause))),
+      );
+    });
+    return CloudSpeech.of({
+      configured,
+      models,
+      setKey,
+      transcribe,
+      startCloudStream,
+      synthesisModels,
+      stream,
+    });
   }),
 );

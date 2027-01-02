@@ -6972,6 +6972,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   : yield* storeViewedImage({
                       ...image,
                       threadId: context.projectionThreadId,
+                      viewedPath: payload.item.path,
                       attachmentsDir: serverConfig.attachmentsDir,
                     }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
               yield* emitProviderEvent({

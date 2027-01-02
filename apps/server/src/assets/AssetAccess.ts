@@ -50,7 +50,11 @@ import * as Stream from "effect/Stream";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
-import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
+import {
+  lastViewedImageId,
+  parseAttachmentFileExtension,
+  resolveAttachmentPathById,
+} from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -644,8 +648,9 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
 
   switch (input.resource._tag) {
     case "media-file": {
+      const resource = input.resource;
       let requestedPath = expandHomePath(
-        yield* toHostDrivePath(input.resource.path),
+        yield* toHostDrivePath(resource.path),
         yield* HostProcess.HomeDirectory,
       );
       if (!path.isAbsolute(requestedPath)) {
@@ -662,12 +667,37 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
           );
         requestedPath = path.resolve(workspaceRoot, requestedPath);
       }
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
       const finalized = yield* finalizeAbsoluteMediaFileAsset({
         requestedPath,
         workspaceRoot: input.workspaceRoot,
-        resource: input.resource,
+        resource,
         expiresAt,
-      });
+      }).pipe(
+        // Agents delete the pictures they look at; the thread keeps the last one it saw there.
+        Effect.catchTags({
+          AssetWorkspaceAssetNotFoundError: (notFound) => {
+            const viewedPaths = [resource.path, requestedPath];
+            if (input.workspaceRoot) {
+              viewedPaths.push(path.relative(input.workspaceRoot, requestedPath));
+            }
+            for (const viewedPath of viewedPaths) {
+              const attachmentId = lastViewedImageId(resource.threadId, viewedPath);
+              const kept =
+                attachmentId && resolveAttachmentPathById({ attachmentsDir, attachmentId });
+              if (kept) {
+                return finalizeAbsoluteMediaFileAsset({
+                  requestedPath: kept,
+                  workspaceRoot: undefined,
+                  resource,
+                  expiresAt,
+                });
+              }
+            }
+            return Effect.fail(notFound);
+          },
+        }),
+      );
       claims = finalized.claims;
       fileName = finalized.fileName;
       imageDimensions = finalized.imageDimensions;

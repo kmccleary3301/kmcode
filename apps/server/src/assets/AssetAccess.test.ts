@@ -30,6 +30,7 @@ import { vi } from "vite-plus/test";
 import * as AssetSigner from "./AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { storeViewedImage } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
@@ -400,6 +401,67 @@ describe("AssetAccess", () => {
           path: yield* fs.realPath(filePath),
         });
       }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("serves the last picture a thread saw at a path once its file is gone", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-viewed-image-" });
+      const threadId = ThreadId.make("thread-viewed");
+      const absolute = path.join(root, "shot.png");
+      const see = (viewedPath: string, text: string, mimeType: string) =>
+        storeViewedImage({
+          threadId,
+          viewedPath,
+          attachmentsDir,
+          mimeType,
+          bytes: new TextEncoder().encode(text),
+        });
+      const shown = (requested: string, thread = threadId) =>
+        Effect.gen(function* () {
+          const result = yield* issueAssetUrl({
+            resource: { _tag: "media-file", threadId: thread, path: requested },
+            workspaceRoot: root,
+          });
+          const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+          const separator = suffix.indexOf("/");
+          const asset = yield* resolveAsset(
+            suffix.slice(0, separator),
+            suffix.slice(separator + 1),
+          );
+          if (asset?.kind !== "file" || !("mimeType" in asset)) {
+            throw new Error("Expected a picture");
+          }
+          return [yield* fs.readFileString(asset.path), asset.mimeType];
+        });
+
+      expect((yield* Effect.flip(shown(absolute)))._tag).toBe("AssetWorkspaceAssetNotFoundError");
+      yield* see(absolute, "first", "image/png");
+      expect(yield* shown(absolute)).toEqual(["first", "image/png"]);
+      // The same path again, now in another format, then back: one picture remains for it.
+      yield* see(absolute, "second", "image/webp");
+      expect(yield* shown(absolute)).toEqual(["second", "image/webp"]);
+      yield* see(absolute, "first", "image/png");
+      yield* see(absolute, "first", "image/png");
+      expect(yield* shown(absolute)).toEqual(["first", "image/png"]);
+
+      yield* see("art/rel.png", "relative", "image/webp");
+      expect(yield* shown("art/rel.png")).toEqual(["relative", "image/webp"]);
+      expect(yield* shown(path.join(root, "art/rel.png"))).toEqual(["relative", "image/webp"]);
+
+      expect((yield* Effect.flip(shown(absolute, ThreadId.make("thread-other"))))._tag).toBe(
+        "AssetWorkspaceAssetNotFoundError",
+      );
+      yield* fs.writeFileString(absolute, "on disk");
+      expect(yield* shown(absolute)).toEqual(["on disk", "image/png"]);
+      // Three pictures, and one link per path.
+      const stored = (yield* fs.readDirectory(attachmentsDir)).filter((name) =>
+        name.startsWith("thread-viewed-"),
+      );
+      expect(stored).toHaveLength(5);
     }).pipe(Effect.provide(layerTest)),
   );
 

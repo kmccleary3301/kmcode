@@ -9,7 +9,9 @@ import {
   readComputerUseOutput,
   readToolOutputImage,
   toolOutputImageBlocks,
+  toolOutputImages,
 } from "@t3tools/shared/toolOutput";
+import * as Predicate from "effect/Predicate";
 
 const IMAGE_MIME_KEYS = ["mimeType", "mime_type", "media_type", "type"] as const;
 const IMAGE_BODY_KEYS = new Set(["data", "blob", "base64"]);
@@ -162,8 +164,33 @@ function computerUseOutput(
   return item.output;
 }
 
+/** Claude's own Read keeps its picture outside the content blocks. */
+function claudeReadImage(output: unknown): unknown {
+  return Predicate.isObject(output) && output.type === "image" && Predicate.isObject(output.file)
+    ? output.file.base64
+    : undefined;
+}
+
+/** The picture a finished view returned: what the agent saw, whatever became of the file since. */
+export function viewedImage(
+  item: OrchestrationV2TurnItem,
+): { readonly viewedPath: string; readonly bytes: Uint8Array } | undefined {
+  if (
+    item.type !== "dynamic_tool" ||
+    item.status !== "completed" ||
+    item.viewedImageAttachmentId !== undefined
+  )
+    return undefined;
+  const viewedPath = viewedImagePreviewPath(item.viewedImagePath);
+  if (viewedPath === undefined) return undefined;
+  const data = toolOutputImages(item.output)[0]?.data ?? claudeReadImage(item.output);
+  return isBase64Body(data) && data.length <= MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH
+    ? { viewedPath, bytes: Buffer.from(data, "base64") }
+    : undefined;
+}
+
 /** Image bytes are stored twice; retain only size-limited toolOutputImageBlocks that are served.
- * A viewedImagePath previews the file itself, so its item serves none; context handoffs skip tools. */
+ * A viewed image has its own copy or its file, so its item serves none; context handoffs skip tools. */
 export function stripUnservedToolOutputImageBytes(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2TurnItem {

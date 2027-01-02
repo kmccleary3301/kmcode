@@ -10,6 +10,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type ModelSelection,
   OrchestrationV2ProviderTurn,
+  type OrchestrationV2TurnItem,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
@@ -23,12 +24,16 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { storeViewedImage } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
 import {
   ProviderTurnAnalytics,
   type ProviderTurnAnalyticsContext,
@@ -42,7 +47,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeProviderFailureTurnItem } from "@t3tools/provider-core/server/failure";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
-import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
+import { stripUnservedToolOutputImageBytes, viewedImage } from "./toolOutputImageBytes.ts";
 import { boundFileChangeForStorage } from "./WireProjection.ts";
 
 export class ProviderEventNormalizeError extends Schema.TaggedError<ProviderEventNormalizeError>()(
@@ -263,15 +268,19 @@ export const layer: Layer.Layer<
   ProviderEventIngestorV2,
   never,
   | EventSink.EventSinkV2
+  | FileSystem.FileSystem
   | GitVcsDriver.GitVcsDriver
   | IdAllocator.IdAllocatorV2
   | ProjectionStore.ProjectionStoreV2
+  | ServerConfig.ServerConfig
   | ThreadCommandExecutor.ThreadCommandExecutor
   | ProviderInstanceRegistry.ProviderInstanceRegistry
 > = Layer.effect(
   ProviderEventIngestorV2,
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
     const git = yield* GitVcsDriver.GitVcsDriver;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -282,6 +291,20 @@ export const layer: Layer.Layer<
     const usageLimitResets = yield* UsageLimitResetFallback;
     const scope = yield* Effect.scope;
     const completedTurnAnalytics = new Set<string>();
+
+    // Agents clean up or overwrite the files they look at, so the thread keeps its own copy.
+    const keepViewedImage = Effect.fnUntraced(function* (item: OrchestrationV2TurnItem) {
+      const image = viewedImage(item);
+      const mimeType = image && imageMimeTypeFromBytes(image.bytes);
+      if (!image || !mimeType) return item;
+      const viewedImageAttachmentId = yield* storeViewedImage({
+        ...image,
+        mimeType,
+        threadId: item.threadId,
+        attachmentsDir,
+      }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
+      return viewedImageAttachmentId === undefined ? item : { ...item, viewedImageAttachmentId };
+    });
 
     const makeDomainEvent =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -738,7 +761,7 @@ export const layer: Layer.Layer<
                   type: "turn-item.updated",
                   threadId: input.event.turnItem.threadId,
                   payload: boundFileChangeForStorage(
-                    stripUnservedToolOutputImageBytes(input.event.turnItem),
+                    stripUnservedToolOutputImageBytes(yield* keepViewedImage(input.event.turnItem)),
                   ),
                   runId: input.event.turnItem.runId,
                   nodeId: input.event.turnItem.nodeId,

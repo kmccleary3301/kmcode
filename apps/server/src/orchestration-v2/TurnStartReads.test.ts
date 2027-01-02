@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import { lastViewedImageId } from "../attachmentStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -513,12 +514,15 @@ it.effect.each(["sqlite"] as const)(
           ],
         },
       });
-      assert.deepEqual((yield* store.getThreadAttachmentIds(threadId)).toSorted(), [
+      const lastViewedId = lastViewedImageId(threadId, "/tmp/shot.jpg");
+      assert.isNotNull(lastViewedId);
+      assert.sameMembers(Array.from(yield* store.getThreadAttachmentIds(threadId)), [
         "answer-document",
         "answer-image",
         "attachment:old",
         "message-file",
         viewedImageAttachmentId,
+        lastViewedId,
         recordingId,
       ]);
     }).pipe(Effect.provide(layerDatabase)),

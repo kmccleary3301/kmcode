@@ -11,13 +11,17 @@ import {
   ProviderSessionId,
   RunId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2PlanArtifact,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
+import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -50,7 +54,7 @@ const layer = (() => {
     ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer)),
   ).pipe(Layer.provide(database));
   const git = GitVcsDriver.layer.pipe(
-    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "ingest-plan-" })),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "ingest-plan-" })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   return ProviderEventIngestor.layer.pipe(
@@ -185,6 +189,104 @@ describe("ProviderEventIngestor message acceptance", () => {
       assert.isDefined(event.payload.agentAcceptedAt);
       yield* eventSink.write({ events });
       assert.deepEqual(yield* accept, []);
+    }).pipe(Effect.provide(layer)),
+  );
+});
+
+describe("ProviderEventIngestor viewed images", () => {
+  const first =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const second =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const ompRead = (data: string) => ({
+    content: [
+      { type: "text", text: "Read image file [image/png]" },
+      { type: "image", mimeType: "image/png", data },
+    ],
+  });
+  const claudeRead = (base64: string) => ({
+    type: "image",
+    file: { base64, type: "image/png", originalSize: 70 },
+  });
+
+  const view = (
+    id: string,
+    output: unknown,
+    change: Partial<Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>> = {},
+  ) =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const [event] = yield* ingestor.normalize({
+        providerSessionId: ProviderSessionId.make("provider-session:ingest-view"),
+        providerInstanceId: instanceId,
+        threadId,
+        runId: originRunId,
+        event: {
+          type: "turn_item.updated",
+          driver: ProviderDriverKind.make("omp"),
+          turnItem: {
+            id: TurnItemId.make(`turn-item:${id}`),
+            type: "dynamic_tool",
+            toolName: "read",
+            // No such file: the agent deleted it, or it never was on this machine.
+            input: { path: "/tmp/ingest-view/shot.png" },
+            viewedImagePath: "/tmp/ingest-view/shot.png",
+            output,
+            threadId,
+            runId: originRunId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: "read",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            ...change,
+          },
+        },
+      });
+      assert(event?.type === "turn-item.updated" && event.payload.type === "dynamic_tool");
+      assert.notInclude(JSON.stringify(event.payload), first);
+      return event.payload.viewedImageAttachmentId;
+    });
+
+  it.effect("keeps each picture the agent saw at one path, without its file", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const ids = [
+        yield* view("before", ompRead(first)),
+        yield* view("after", ompRead(second)),
+        yield* view("again", ompRead(first)),
+        yield* view("claude", claudeRead(first)),
+      ];
+      assert.equal(new Set(ids).size, 2);
+      assert.deepEqual([ids[2], ids[3]], [ids[0], ids[0]]);
+      for (const [attachmentId, data] of [
+        [ids[0], first],
+        [ids[1], second],
+      ] as const) {
+        assert.isDefined(attachmentId);
+        const file = resolveAttachmentPathById({ attachmentsDir, attachmentId });
+        assert.isNotNull(file);
+        assert.equal(Buffer.from(yield* fs.readFile(file)).toString("base64"), data);
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("leaves a view without a picture as it was", () =>
+    Effect.gen(function* () {
+      const text = Buffer.alloc(90, "not an image").toString("base64");
+      assert.isUndefined(yield* view("running", ompRead(second), { status: "running" }));
+      assert.isUndefined(yield* view("failed", "Path not found", { status: "failed" }));
+      assert.isUndefined(yield* view("text", ompRead(text)));
+      const kept = "thread-ingest-plan-0b9f6c1e-3c1d-4f7a-9d2e-5a6b7c8d9e0e";
+      assert.equal(yield* view("codex", ompRead(second), { viewedImageAttachmentId: kept }), kept);
     }).pipe(Effect.provide(layer)),
   );
 });

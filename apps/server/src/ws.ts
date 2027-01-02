@@ -4321,11 +4321,7 @@ export const layerWsRpc = (
               input.resource._tag === "native-app-icon" ||
               input.resource._tag === "environment-theme-background" ||
               input.resource._tag === "tool-output-image" ||
-              input.resource._tag === SOURCE_CONTROL_MEDIA_ASSET ||
-              // A network path is served only from the thread's project, looked up below.
-              (input.resource._tag === "media-file" &&
-                path.isAbsolute(input.resource.path) &&
-                !isNetworkPath(input.resource.path))
+              input.resource._tag === SOURCE_CONTROL_MEDIA_ASSET
             ) {
               return yield* issueAssetUrl({ resource: input.resource });
             }
@@ -4370,35 +4366,45 @@ export const layerWsRpc = (
             ) {
               return yield* issueAssetUrl({ resource: input.resource });
             }
-            const thread = yield* threadManagement
-              .getThreadRecords(input.resource.threadId, [])
-              .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new AssetWorkspaceContextResolutionError({
-                      resource: input.resource,
-                      cause,
-                    }),
-                ),
-              );
-            const project = yield* projectService.getById(thread.thread.projectId).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new AssetWorkspaceContextResolutionError({
-                    resource: input.resource,
-                    cause,
-                  }),
-              ),
-            );
-            if (Option.isNone(project)) {
-              return yield* new AssetWorkspaceContextNotFoundError({
-                resource: input.resource,
+            const resource = input.resource;
+            const issueFromThread = Effect.gen(function* () {
+              const thread = yield* threadManagement
+                .getThreadRecords(resource.threadId, [])
+                .pipe(
+                  Effect.mapError(
+                    (cause) => new AssetWorkspaceContextResolutionError({ resource, cause }),
+                  ),
+                );
+              const project = yield* projectService
+                .getById(thread.thread.projectId)
+                .pipe(
+                  Effect.mapError(
+                    (cause) => new AssetWorkspaceContextResolutionError({ resource, cause }),
+                  ),
+                );
+              if (Option.isNone(project)) {
+                return yield* new AssetWorkspaceContextNotFoundError({ resource });
+              }
+              return yield* issueAssetUrl({
+                resource,
+                workspaceRoot: thread.thread.worktreePath ?? project.value.workspaceRoot,
               });
-            }
-            return yield* issueAssetUrl({
-              resource: input.resource,
-              workspaceRoot: thread.thread.worktreePath ?? project.value.workspaceRoot,
             });
+            // A network path is served only from the thread's project.
+            if (
+              resource._tag === "media-file" &&
+              path.isAbsolute(resource.path) &&
+              !isNetworkPath(resource.path)
+            ) {
+              return yield* issueAssetUrl({ resource }).pipe(
+                Effect.catchTags({
+                  // The agent may have named a picture it saw relative to the thread's folder.
+                  AssetWorkspaceAssetNotFoundError: (notFound) =>
+                    issueFromThread.pipe(Effect.mapError(() => notFound)),
+                }),
+              );
+            }
+            return yield* issueFromThread;
           }),
         [WS_METHODS.assetsPersistChatAttachments]: (input) =>
           persistChatAttachments(input).pipe(Effect.map((attachments) => ({ attachments }))),

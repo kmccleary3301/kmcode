@@ -4127,7 +4127,8 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       assert.equal(ids[1], ids[2]);
       assert.notEqual(ids[2], ids[3]);
       const { attachmentsDir } = serverConfig;
-      assert.lengthOf(yield* fs.readDirectory(attachmentsDir), 3);
+      // Three pictures, and the last one seen at each of the two paths.
+      assert.lengthOf(yield* fs.readDirectory(attachmentsDir), 5);
       for (const [index, expected] of [larger, first, first, replacement].entries()) {
         const attachmentId = ids[index];
         assert.isDefined(attachmentId);

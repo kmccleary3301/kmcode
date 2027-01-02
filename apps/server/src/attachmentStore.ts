@@ -122,9 +122,15 @@ export function chatAttachmentStableKey(
   return `${messageId}:${index}:${attachmentContentHash(bytes)}`;
 }
 
+/** The last picture a thread's agent saw at a path, under the path as its tool call wrote it. */
+export function lastViewedImageId(threadId: string, viewedPath: string): string | null {
+  return createDeterministicAttachmentId(threadId, `viewed-image-path:${viewedPath}`);
+}
+
 export const storeViewedImage = Effect.fn("AttachmentStore.storeViewedImage")(
   function* (input: {
     readonly threadId: string;
+    readonly viewedPath: string;
     readonly attachmentsDir: string;
     readonly bytes: Uint8Array;
     readonly mimeType: string;
@@ -140,12 +146,36 @@ export const storeViewedImage = Effect.fn("AttachmentStore.storeViewedImage")(
     });
     if (!filePath) return;
     const fs = yield* FileSystem.FileSystem;
-    if (yield* fs.exists(filePath)) return id;
-    yield* fs.makeDirectory(input.attachmentsDir, { recursive: true });
     const partPath = `${filePath}.${NodeCrypto.randomUUID()}.part`;
-    yield* fs.writeFile(partPath, input.bytes, { flag: "wx" }).pipe(
-      Effect.andThen(fs.rename(partPath, filePath)),
-      Effect.onError(() => fs.remove(partPath, { force: true }).pipe(Effect.ignore)),
+    const removePart = fs.remove(partPath, { force: true }).pipe(Effect.ignore);
+    if (!(yield* fs.exists(filePath))) {
+      yield* fs.makeDirectory(input.attachmentsDir, { recursive: true });
+      yield* fs.writeFile(partPath, input.bytes, { flag: "wx" }).pipe(
+        Effect.andThen(fs.rename(partPath, filePath)),
+        Effect.onError(() => removePart),
+      );
+    }
+    const lastId = lastViewedImageId(input.threadId, input.viewedPath);
+    const lastPath =
+      lastId &&
+      resolveAttachmentRelativePath({
+        attachmentsDir: input.attachmentsDir,
+        relativePath: lastId + inferImageExtension(input),
+      });
+    if (!lastId || !lastPath) return id;
+    const replaced = resolveAttachmentPathById({
+      attachmentsDir: input.attachmentsDir,
+      attachmentId: lastId,
+    });
+    // A hard link, so the same picture takes no second space.
+    yield* fs.link(filePath, partPath).pipe(
+      Effect.andThen(fs.rename(partPath, lastPath)),
+      Effect.andThen(
+        replaced === null || replaced === lastPath ? Effect.void : fs.remove(replaced),
+      ),
+      // Renaming one link over another of the same file leaves both.
+      Effect.ensuring(removePart),
+      Effect.ignore,
     );
     return id;
   },

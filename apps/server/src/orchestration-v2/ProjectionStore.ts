@@ -118,10 +118,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
+import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { htmlRenderFromToolItem, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
-import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
+import { lastViewedImageId, threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
@@ -8920,7 +8921,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND item.type = 'dynamic_tool'
         AND (item.payload_json LIKE '%htmlRender%'
           OR item.payload_json LIKE ${`%${MCP_APP_OUTPUT_KEY}%`}
-          OR item.payload_json LIKE '%"viewedImageAttachmentId"%'
+          OR item.payload_json LIKE '%"viewedImagePath"%'
           OR item.payload_json LIKE '%preview_recording_stop%')
         AND ${runOrdinalBetween("item.run_id", from, through)}
     `,
@@ -8934,20 +8935,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND ${runOrdinalBetween("item.run_id", from, through)}
     `,
       ]);
+      const lastViewed = new Set<string>();
+      const renderItems = renders.map((row) => {
+        const item = parseEncodedPayload(row.payload_json);
+        const viewedPath = viewedImagePreviewPath(item.viewedImagePath);
+        const lastId = viewedPath === undefined ? null : lastViewedImageId(threadId, viewedPath);
+        if (lastId !== null) lastViewed.add(lastId);
+        return {
+          toolName: typeof item.toolName === "string" ? item.toolName : null,
+          viewedImageAttachmentId: item.viewedImageAttachmentId,
+          output: item.output,
+        };
+      });
       return [
         ...messages.map((row) => row.id),
         ...answerFiles.map((row) => row.id),
-        ...threadHtmlRenderAttachmentIds(
-          threadId,
-          renders.map((row) => {
-            const item = parseEncodedPayload(row.payload_json);
-            return {
-              toolName: typeof item.toolName === "string" ? item.toolName : null,
-              viewedImageAttachmentId: item.viewedImageAttachmentId,
-              output: item.output,
-            };
-          }),
-        ),
+        ...threadHtmlRenderAttachmentIds(threadId, renderItems),
+        ...lastViewed,
       ];
     });
 

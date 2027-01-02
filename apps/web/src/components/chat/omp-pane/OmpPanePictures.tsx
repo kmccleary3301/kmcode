@@ -8,15 +8,9 @@ import { useState } from "react";
 
 import { base64Bytes } from "~/lib/base64";
 import { observeResize } from "~/lib/observeResize";
-import { cn } from "~/lib/utils";
 
 import type { ExpandedImagePreview } from "../ExpandedImagePreview";
-import {
-  GALLERY_TILE_CLASS_NAME,
-  MOST_RATIO,
-  galleryRatios,
-  layoutGallery,
-} from "../mediaGalleryLayout";
+import { GALLERY_TILE_CLASS_NAME, galleryRatios, layoutGallery } from "../mediaGalleryLayout";
 
 /** Four base64 characters hold three bytes, so a whole number of groups stays valid. */
 const HEADER_CHARACTERS = Math.ceil(IMAGE_DIMENSIONS_HEADER_BYTES / 3) * 4;
@@ -67,18 +61,9 @@ export function OmpPanePictures({
       <div ref={measure} className="relative" style={{ height }}>
         {width === 0
           ? null
-          : pictures.map(({ src, name, ratio }, index) => {
+          : pictures.map(({ src, name }, index) => {
               const image = (
-                <img
-                  src={src}
-                  alt={name}
-                  className={cn(
-                    "size-full",
-                    ratio !== null && ratio <= MOST_RATIO
-                      ? "object-cover object-top"
-                      : "object-contain",
-                  )}
-                />
+                <img src={src} alt={name} className="size-full object-cover object-left-top" />
               );
               return (
                 // oxlint-disable-next-line react/no-array-index-key -- a finished call's pictures never move, and two can be equal

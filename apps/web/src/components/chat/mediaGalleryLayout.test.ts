@@ -5,25 +5,35 @@ import { galleryRatios, layoutGallery, type GalleryBox } from "./mediaGalleryLay
 describe("layoutGallery", () => {
   const desks = Array.from({ length: 30 }, () => 1.6);
   const mixed = desks.map((_, index) => [1.6, 0.46, 1, 1.78, 0.7, 8][index % 6]!);
-  const fullRows = (boxes: ReadonlyArray<GalleryBox>, width: number) =>
-    boxes.filter(({ top }) =>
-      boxes.some((box) => box.top === top && box.left + box.width === width),
-    );
+  const rowTops = (boxes: ReadonlyArray<GalleryBox>) => [...new Set(boxes.map(({ top }) => top))];
 
-  it("leaves full rows where they are as images join, but for a few times it lowers them all", () => {
+  it("moves only the last rows as images join, but for a few times it lowers them all", () => {
     for (const ratios of [desks, mixed]) {
       for (const width of [320, 736]) {
         let moves = 0;
         for (let count = 1; count < ratios.length; count += 1) {
-          const before = fullRows(layoutGallery(width, ratios.slice(0, count)).boxes, width);
+          const before = layoutGallery(width, ratios.slice(0, count)).boxes;
           const { boxes } = layoutGallery(width, ratios.slice(0, count + 1));
-          if (before.some((box, index) => box.top !== boxes[index]!.top)) {
-            moves += 1;
-          } else if (before.some((box, index) => box.left !== boxes[index]!.left)) {
-            moves += 1;
-          }
+          const settled = rowTops(before).slice(0, -3);
+          const moved = before.some(
+            (box, index) =>
+              settled.includes(box.top) &&
+              (box.top !== boxes[index]!.top || box.left !== boxes[index]!.left),
+          );
+          if (moved) moves += 1;
         }
         expect(moves).toBeLessThanOrEqual(4);
+      }
+    }
+  });
+
+  it("leaves no image alone at the end of more rows", () => {
+    for (const ratio of [0.46, 0.77, 1, 1.6]) {
+      for (let count = 2; count <= 20; count += 1) {
+        const ratios = Array.from({ length: count }, () => ratio);
+        const { boxes } = layoutGallery(736, ratios);
+        const last = boxes.at(-1)!;
+        if (rowTops(boxes).length > 1) expect(last.left + last.width).toBe(736);
       }
     }
   });

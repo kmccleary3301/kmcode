@@ -45,7 +45,6 @@ import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import {
   GALLERY_TILES,
   GALLERY_TILE_CLASS_NAME,
-  MOST_RATIO,
   galleryRatios,
   layoutGallery,
   type GalleryBox,
@@ -346,7 +345,6 @@ function MediaGallery({
                     ) : (
                       <GalleryImage
                         file={file}
-                        fits={known[index] !== null && ratios[index]! <= MOST_RATIO}
                         fades={moves}
                         threadRef={threadRef}
                         workspaceRoot={workspaceRoot}
@@ -376,7 +374,6 @@ function MediaGallery({
 
 function GalleryImage(props: {
   file: GalleryFile;
-  fits: boolean;
   fades: boolean;
   threadRef: ScopedThreadRef;
   workspaceRoot: string | undefined;
@@ -395,8 +392,7 @@ function GalleryImage(props: {
       workspaceRoot={props.workspaceRoot}
       framed={false}
       className={cn(
-        "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-        props.fits && "object-top",
+        "object-left-top focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
         fades && "transition-opacity duration-300 ease-out starting:opacity-0",
       )}
       style={{
@@ -404,7 +400,7 @@ function GalleryImage(props: {
         height: "100%",
         maxWidth: "none",
         maxHeight: "none",
-        objectFit: props.fits ? "cover" : "contain",
+        objectFit: "cover",
       }}
       onImageExpand={onImageExpand}
     />

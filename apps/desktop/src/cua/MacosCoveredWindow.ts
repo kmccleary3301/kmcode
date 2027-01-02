@@ -3,7 +3,7 @@
 import * as NodeChildProcess from "node:child_process";
 import type * as NodeStream from "node:stream";
 
-import type { DesktopScrollWindow } from "@kmcode/cua-core/desktop";
+import type { DesktopLaunch, DesktopScrollWindow } from "@kmcode/cua-core/desktop";
 
 /** Tells the worker where the native window helper is. */
 export const CUA_MACOS_HELPER_ENV = "T3_CUA_MACOS_HELPER";
@@ -101,5 +101,26 @@ export function createMacosWindowScroll(binaryPath: string): DesktopScrollWindow
         ["--scroll-window", ...[windowId, point.x, point.y, deltaX, deltaY].map(String)],
         (error) => resolve(error === null),
       );
+    });
+}
+
+/** Starts guarding the user's focus, and resolves to the function that ends it. */
+export type DesktopCuaFocusGuard = (launch: DesktopLaunch) => Promise<() => void>;
+
+/** Keeps the user's app in front while another opens, even one that comes forward by itself. */
+export function createMacosFocusGuard(binaryPath: string): DesktopCuaFocusGuard {
+  return (launch) =>
+    new Promise((resolve) => {
+      const target = launch.bundleId ?? launch.name ?? launch.urls?.[0];
+      const helper = NodeChildProcess.spawn(
+        binaryPath,
+        ["--keep-focus", ...(target !== undefined ? [target] : [])],
+        { stdio: ["pipe", "pipe", "ignore"] },
+      );
+      const guarding = () => resolve(() => helper.stdin.end());
+      helper.stdin.on("error", () => undefined);
+      helper.stdout.once("data", guarding);
+      helper.once("error", guarding);
+      helper.once("exit", guarding);
     });
 }

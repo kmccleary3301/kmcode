@@ -162,6 +162,9 @@ struct CuaLivePreviewMain {
       WindowOutline.run(windowId: windowId, writer: writer)
     }
     if argv.count == 2, argv[1] == "--hold-windows" { CoveredWindow.serve(writer: writer) }
+    if argv.count >= 2, argv[1] == "--keep-focus" {
+      FocusGuard.serve(target: argv.dropFirst(2).first, writer: writer)
+    }
     if argv.count == 7, argv[1] == "--scroll-window", let windowId = UInt32(argv[2]),
       let x = Double(argv[3]), let y = Double(argv[4]), let dx = Double(argv[5]),
       let dy = Double(argv[6])

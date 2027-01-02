@@ -37,7 +37,12 @@ import type {
   DesktopCuaWindowObservation,
   DesktopCuaWorkerMessage,
 } from "./DesktopCuaProcess.ts";
-import { CUA_MACOS_HELPER_ENV, createMacosWindowScroll } from "./MacosCoveredWindow.ts";
+import {
+  CUA_MACOS_HELPER_ENV,
+  createMacosFocusGuard,
+  createMacosWindowScroll,
+  type DesktopCuaFocusGuard,
+} from "./MacosCoveredWindow.ts";
 
 const DEFAULT_DRIVER_SPECIFIER = "@trycua/cua-driver";
 export const CUA_EXCLUDE_PIDS_ENV = "T3_CUA_EXCLUDE_PIDS";
@@ -83,6 +88,7 @@ export interface DesktopCuaWorkerRuntimeOptions {
   readonly embedded?: boolean | undefined;
   readonly captureFilter?: CuaDriverCaptureFilterInput | undefined;
   readonly scrollWindow?: DesktopScrollWindow | undefined;
+  readonly guardFocus?: DesktopCuaFocusGuard | undefined;
   readonly driver?: CuaDriverLike | undefined;
   readonly moduleFactories?: CuaDriverModuleFactories | undefined;
   readonly loadDriver?: ((specifier: string) => Promise<LoadedCuaDriverModule>) | undefined;
@@ -670,15 +676,21 @@ export function createDesktopCuaWorkerRuntime(
           return unavailableActionOutcome(state) as DesktopCuaResultMap[M];
         }
         const p = params as DesktopCuaParamsMap["launchApp"];
-        const outcome = await state.adapter.launchApp(
-          p.launch,
-          {
-            expectedControlGeneration: p.expectedControlGeneration,
-            ...(signal !== undefined ? { signal } : {}),
-          },
-          { deliveryMode: p.deliveryMode },
-        );
-        return sanitizeIpcValue(outcome) as DesktopCuaResultMap[M];
+        const endGuard =
+          p.deliveryMode === "foreground" ? undefined : await options?.guardFocus?.(p.launch);
+        try {
+          const outcome = await state.adapter.launchApp(
+            p.launch,
+            {
+              expectedControlGeneration: p.expectedControlGeneration,
+              ...(signal !== undefined ? { signal } : {}),
+            },
+            { deliveryMode: p.deliveryMode },
+          );
+          return sanitizeIpcValue(outcome) as DesktopCuaResultMap[M];
+        } finally {
+          endGuard?.();
+        }
       }
 
       case "invokeMenu": {
@@ -844,7 +856,12 @@ if (process.argv[2] === "serve" && isDirectWorkerEntry()) {
     createDesktopCuaWorkerRuntime({
       ...(driverSpecifier ? { driverSpecifier } : {}),
       ...(captureFilter !== undefined ? { captureFilter } : {}),
-      ...(macosHelperPath ? { scrollWindow: createMacosWindowScroll(macosHelperPath) } : {}),
+      ...(macosHelperPath
+        ? {
+            scrollWindow: createMacosWindowScroll(macosHelperPath),
+            guardFocus: createMacosFocusGuard(macosHelperPath),
+          }
+        : {}),
     }),
   );
 }

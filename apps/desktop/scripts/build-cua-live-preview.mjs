@@ -26,6 +26,7 @@ if (hostPlatform !== "darwin") {
   const sources = [
     "CoveredWindow.swift",
     "CuaLivePreview.swift",
+    "FocusGuard.swift",
     "SkyLight.swift",
     "WindowOutline.swift",
   ].map((file) => NodePath.resolve(root, file));

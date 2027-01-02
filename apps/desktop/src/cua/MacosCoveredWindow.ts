@@ -117,7 +117,45 @@ export function createMacosFocusGuard(binaryPath: string): DesktopCuaFocusGuard 
         ["--keep-focus", ...(target !== undefined ? [target] : [])],
         { stdio: ["pipe", "pipe", "ignore"] },
       );
-      const guarding = () => resolve(() => helper.stdin.end());
+      let resolved = false;
+      const guarding = () => {
+        if (resolved) return;
+        resolved = true;
+        resolve(() => helper.stdin.end());
+      };
+      helper.stdin.on("error", () => undefined);
+      helper.stdout.once("data", guarding);
+      helper.once("error", guarding);
+      helper.once("exit", guarding);
+    });
+}
+
+/** Guards user focus against a target PID stealing activation during background input. */
+export type DesktopCuaWindowFocusGuard = (pid: number) => Promise<() => void>;
+
+const DEFAULT_WINDOW_FOCUS_GUARD_TAIL_SECONDS = 0.35;
+
+/**
+ * Keeps the user's active app in front while sending background input (e.g., AXPress on Chromium
+ * web links) to another app's window.
+ */
+export function createMacosWindowFocusGuard(
+  binaryPath: string,
+  tailSeconds = DEFAULT_WINDOW_FOCUS_GUARD_TAIL_SECONDS,
+): DesktopCuaWindowFocusGuard {
+  return (pid) =>
+    new Promise((resolve) => {
+      const helper = NodeChildProcess.spawn(
+        binaryPath,
+        ["--keep-focus-pid", String(pid), "--tail", String(tailSeconds)],
+        { stdio: ["pipe", "pipe", "ignore"] },
+      );
+      let resolved = false;
+      const guarding = () => {
+        if (resolved) return;
+        resolved = true;
+        resolve(() => helper.stdin.end());
+      };
       helper.stdin.on("error", () => undefined);
       helper.stdout.once("data", guarding);
       helper.once("error", guarding);

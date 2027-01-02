@@ -1,10 +1,12 @@
 import AppKit
 
-/// Gives the keyboard straight back when an app that opens in the background takes it. Chrome and
-/// others come forward by themselves, whatever the launcher asked for.
+/// Gives the keyboard straight back when an app that opens or receives background input takes it.
+/// Chrome and others come forward by themselves on launch or AXPress, whatever was requested.
 enum FocusGuard {
   /// An app can show its first window after its launch is reported.
-  private static let tail = 3.0
+  private static let launchTail = 3.0
+  /// Background input (like AXPress on a web link) can trigger activation shortly after returning.
+  private static let inputTail = 0.35
   /// A click or a released Cmd+Tab this recent means that the user chose the app.
   private static let choiceAge = 0.3
 
@@ -16,6 +18,28 @@ enum FocusGuard {
     let linkApp = target.flatMap { URL(string: $0) }.flatMap {
       $0.scheme == nil ? nil : workspace.urlForApplication(toOpen: $0)
     }
+    runLoop(tail: launchTail, writer: writer) { app in
+      let opened =
+        !running.contains(app.processIdentifier) || (linkApp != nil && app.bundleURL == linkApp)
+        || target.map { isNamed(app, $0) } == true
+      return opened && (!app.isFinishedLaunching || !userJustChose())
+    }
+  }
+
+  /// Guards against a specific running process stealing activation during background input actions
+  /// (e.g., Chromium's AXPress activating the browser window when clicking a link).
+  static func servePid(_ targetPid: Int32, tail: Double?, writer: LineWriter) -> Never {
+    runLoop(tail: tail ?? inputTail, writer: writer) { app in
+      app.processIdentifier == targetPid && !userJustChose()
+    }
+  }
+
+  private static func runLoop(
+    tail: Double,
+    writer: LineWriter,
+    shouldRestore: @escaping (NSRunningApplication) -> Bool
+  ) -> Never {
+    let workspace = NSWorkspace.shared
     var front = workspace.frontmostApplication
 
     workspace.notificationCenter.addObserver(
@@ -25,12 +49,10 @@ enum FocusGuard {
         let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey]
           as? NSRunningApplication
       else { return }
-      let opened =
-        !running.contains(app.processIdentifier) || (linkApp != nil && app.bundleURL == linkApp)
-        || target.map { isNamed(app, $0) } == true
-      // Nobody can choose an app that is still starting.
-      if let front, opened, app != front, !app.isFinishedLaunching || !userJustChose() {
-        front.activate(options: [])
+      if let front, app != front, shouldRestore(app) {
+        if !front.activate(options: []) {
+          _ = front.activate(options: [.activateIgnoringOtherApps])
+        }
       } else {
         front = app
       }

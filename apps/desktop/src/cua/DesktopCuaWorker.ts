@@ -40,8 +40,10 @@ import type {
 import {
   CUA_MACOS_HELPER_ENV,
   createMacosFocusGuard,
+  createMacosWindowFocusGuard,
   createMacosWindowScroll,
   type DesktopCuaFocusGuard,
+  type DesktopCuaWindowFocusGuard,
 } from "./MacosCoveredWindow.ts";
 
 const DEFAULT_DRIVER_SPECIFIER = "@trycua/cua-driver";
@@ -89,6 +91,7 @@ export interface DesktopCuaWorkerRuntimeOptions {
   readonly captureFilter?: CuaDriverCaptureFilterInput | undefined;
   readonly scrollWindow?: DesktopScrollWindow | undefined;
   readonly guardFocus?: DesktopCuaFocusGuard | undefined;
+  readonly guardWindowFocus?: DesktopCuaWindowFocusGuard | undefined;
   readonly driver?: CuaDriverLike | undefined;
   readonly moduleFactories?: CuaDriverModuleFactories | undefined;
   readonly loadDriver?: ((specifier: string) => Promise<LoadedCuaDriverModule>) | undefined;
@@ -197,6 +200,7 @@ function serializeWindowObservation(obs: DesktopWindowObservation): DesktopCuaWi
     rootId: obs.rootId,
     ...(obs.appName !== undefined ? { appName: obs.appName } : {}),
     ...(obs.windowTitle !== undefined ? { windowTitle: obs.windowTitle } : {}),
+    ...(obs.isFrontmost !== undefined ? { isFrontmost: obs.isFrontmost } : {}),
     elements: obs.elements.map(serializeObservedElement),
     ...(obs.coordinateSpace !== undefined ? { coordinateSpace: obs.coordinateSpace } : {}),
     evidence: {
@@ -224,6 +228,13 @@ function parseWindowId(rawWindowId: string): bigint | undefined {
   } catch {
     return undefined;
   }
+}
+
+function extractWindowTargetPid(targetId: string): number | undefined {
+  const match = /^window:(\d+):/u.exec(targetId);
+  if (match?.[1] === undefined) return undefined;
+  const pid = Number.parseInt(match[1], 10);
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
 }
 
 function unavailableActionOutcome<TData>(
@@ -558,6 +569,11 @@ export function createDesktopCuaWorkerRuntime(
             : {}),
           ...(signal !== undefined ? { signal } : {}),
         };
+        const targetPid = extractWindowTargetPid(p.targetRef.targetId);
+        const endGuard =
+          p.deliveryMode === "foreground" || targetPid === undefined
+            ? undefined
+            : await options?.guardWindowFocus?.(targetPid);
         try {
           const outcome =
             p.mode === "coordinates"
@@ -583,6 +599,8 @@ export function createDesktopCuaWorkerRuntime(
             "driver_error",
             `click failed: ${errorMessage(error, "driver error")}`,
           ) as DesktopCuaResultMap[M];
+        } finally {
+          endGuard?.();
         }
       }
 
@@ -592,6 +610,9 @@ export function createDesktopCuaWorkerRuntime(
           return unavailableActionOutcome(state) as DesktopCuaResultMap[M];
         }
         const p = params as DesktopCuaParamsMap["typeText"];
+        const targetPid = extractWindowTargetPid(p.targetRef.targetId);
+        const endGuard =
+          targetPid === undefined ? undefined : await options?.guardWindowFocus?.(targetPid);
         try {
           const outcome = await state.adapter.typeText(
             p.targetRef,
@@ -617,6 +638,8 @@ export function createDesktopCuaWorkerRuntime(
             "driver_error",
             `typeText failed: ${errorMessage(error, "driver error")}`,
           ) as DesktopCuaResultMap[M];
+        } finally {
+          endGuard?.();
         }
       }
 
@@ -626,6 +649,9 @@ export function createDesktopCuaWorkerRuntime(
           return unavailableActionOutcome(state) as DesktopCuaResultMap[M];
         }
         const p = params as DesktopCuaParamsMap["pressKey"];
+        const targetPid = extractWindowTargetPid(p.targetRef.targetId);
+        const endGuard =
+          targetPid === undefined ? undefined : await options?.guardWindowFocus?.(targetPid);
         try {
           const outcome = await state.adapter.pressKey(
             p.targetRef,
@@ -651,6 +677,8 @@ export function createDesktopCuaWorkerRuntime(
             "driver_error",
             `pressKey failed: ${errorMessage(error, "driver error")}`,
           ) as DesktopCuaResultMap[M];
+        } finally {
+          endGuard?.();
         }
       }
 
@@ -699,6 +727,11 @@ export function createDesktopCuaWorkerRuntime(
           return unavailableActionOutcome(state) as DesktopCuaResultMap[M];
         }
         const p = params as DesktopCuaParamsMap["invokeMenu"];
+        const targetPid = extractWindowTargetPid(p.targetRef.targetId);
+        const endGuard =
+          p.deliveryMode === "foreground" || targetPid === undefined
+            ? undefined
+            : await options?.guardWindowFocus?.(targetPid);
         try {
           const outcome = await state.adapter.invokeMenu(
             p.targetRef,
@@ -724,6 +757,8 @@ export function createDesktopCuaWorkerRuntime(
             "driver_error",
             `invokeMenu failed: ${errorMessage(error, "driver error")}`,
           ) as DesktopCuaResultMap[M];
+        } finally {
+          endGuard?.();
         }
       }
     }
@@ -860,6 +895,7 @@ if (process.argv[2] === "serve" && isDirectWorkerEntry()) {
         ? {
             scrollWindow: createMacosWindowScroll(macosHelperPath),
             guardFocus: createMacosFocusGuard(macosHelperPath),
+            guardWindowFocus: createMacosWindowFocusGuard(macosHelperPath),
           }
         : {}),
     }),

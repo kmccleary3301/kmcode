@@ -56,6 +56,8 @@ const LEGACY_T3_CHAT_DARK_THEME_ID = "t3-chat-dark";
 
 export const ThemePreference = Schema.String;
 export type ThemePreference = typeof ThemePreference.Type;
+/** Shown until someone picks a theme. The boot script in index.html names it too. */
+export const DEFAULT_THEME_PREFERENCE: ThemePreference = "parchment";
 
 const THEME_COLOR_ROLE_SET: ReadonlySet<string> = new Set(THEME_COLOR_ROLES);
 export type ThemeColorOverrides = Readonly<Partial<Record<ThemeColorRole, string>>>;

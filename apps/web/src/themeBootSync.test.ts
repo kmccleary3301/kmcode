@@ -179,11 +179,24 @@ describe("index.html theme boot script catalog parity", () => {
     expect(result.backgroundColor).toBe(tokyoNight.colors.chrome);
   });
 
-  it("boots fresh/stock installs without inventing a t3-chat theme", () => {
-    const result = runBootScript({ prefersDark: true, storage: {} });
-    expect(result.themeId).toBeUndefined();
-    expect(result.isDark).toBe(true);
-    expect(result.colorScheme).toBe("dark");
+  it("boots a fresh install in Parchment, in the system's light or dark", () => {
+    const parchment = getThemeDefinition("parchment")!;
+    const light = runBootScript({ prefersDark: false, storage: {} });
+    expect(light.themeId).toBe("parchment");
+    expect(light.isDark).toBe(false);
+    expect(light.backgroundColor).toBe(parchment.colors.chrome);
+    const dark = runBootScript({ prefersDark: true, storage: {} });
+    expect(dark.themeId).toBe("parchment");
+    expect(dark.isDark).toBe(true);
+    expect(dark.backgroundColor).toBe(parchment.variants!.dark!.chrome);
+  });
+
+  it("keeps the stock look for someone who picked it, or whose theme is gone", () => {
+    for (const picked of ["system", "deleted-theme"]) {
+      const result = runBootScript({ prefersDark: true, storage: { "t3code:theme": picked } });
+      expect(result.themeId).toBeUndefined();
+      expect(result.isDark).toBe(true);
+    }
   });
 });
 
@@ -303,6 +316,14 @@ describe("useTheme runtime DOM parity and dark code surface tokens", () => {
 
     const { setTheme, setAppearanceMode, getThemeSnapshot } = await import("./hooks/useTheme");
     const parchment = getThemeDefinition("parchment")!;
+
+    // Nothing picked yet: Parchment, in this system's dark.
+    expect(getThemeSnapshot()).toMatchObject({
+      theme: "parchment",
+      resolvedTheme: "dark",
+      appearanceMode: "system",
+    });
+    expect(root.dataset.themeId).toBe("parchment");
 
     expect(setTheme("parchment")).toBe(true);
     expect(setAppearanceMode("light")).toBe(true);

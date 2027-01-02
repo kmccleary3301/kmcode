@@ -9,6 +9,7 @@ import {
   CUSTOM_THEMES_STORAGE_KEY,
   invalidateCustomThemes,
   canonicalThemePreference,
+  DEFAULT_THEME_PREFERENCE,
   getThemeDefinition,
   isKnownThemePreference,
   getThemePreferenceMode,
@@ -43,7 +44,7 @@ type DesktopThemeBridge = Pick<DesktopBridge, "setTheme">;
 const STORAGE_KEY = "t3code:theme";
 const MEDIA_QUERY = "(prefers-color-scheme: dark)";
 const DEFAULT_THEME_SNAPSHOT: ThemeSnapshot = {
-  theme: "system",
+  theme: DEFAULT_THEME_PREFERENCE,
   resolvedTheme: "light",
   systemDark: false,
   followSystem: true,
@@ -146,15 +147,17 @@ function getSystemDark() {
 }
 
 function readStoredFollowSystem(theme: Theme): boolean {
-  if (typeof window === "undefined") return theme === "system";
+  if (typeof window === "undefined") return true;
 
   try {
     const raw = window.localStorage.getItem(THEME_FOLLOW_SYSTEM_STORAGE_KEY);
     if (raw === "true") return true;
     if (raw === "false") return false;
-  } catch {}
-
-  return theme === "system";
+    // The default theme follows the system until a theme is picked.
+    return theme === "system" || window.localStorage.getItem(STORAGE_KEY) === null;
+  } catch {
+    return true;
+  }
 }
 
 function isThemePreferenceMode(value: string | null): value is ThemePreferenceMode {
@@ -198,10 +201,9 @@ export function readThemePreference(): Theme {
       cause,
     });
   }
-  if (raw !== null && isKnownThemePreference(raw)) {
-    return canonicalThemePreference(raw);
-  }
-  return DEFAULT_THEME_SNAPSHOT.theme;
+  if (raw === null) return DEFAULT_THEME_PREFERENCE;
+  // A picked theme that is gone, or not published yet, shows the stock look.
+  return isKnownThemePreference(raw) ? canonicalThemePreference(raw) : "system";
 }
 
 function writeThemePreference(theme: Theme): void {

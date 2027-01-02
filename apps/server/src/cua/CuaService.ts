@@ -1061,6 +1061,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
   const desktopWindows = new Map<string, TrackedDesktopWindow>();
   const desktopWindowLabels = new Map<string, string>();
   const threadSessions = new Map<string, Set<string>>();
+  const threadBySession = new Map<string, string>();
   const lastSessionByTargetKey = new Map<string, string>();
   const turnActivityBySession = new Map<string, MutableSessionTurnLedger>();
   const sessionTurnEpochs = new Map<string, number>();
@@ -1315,6 +1316,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
     const candidateThreadIds = new Set<string>();
     if (input.scope?.thread.threadId !== undefined) {
       candidateThreadIds.add(input.scope.thread.threadId);
+      threadBySession.set(input.sessionId, input.scope.thread.threadId);
     }
     if (input.observerId !== undefined && input.observerId.length > 0) {
       candidateThreadIds.add(input.observerId);
@@ -3214,16 +3216,25 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
               desktopEgressGate.exitSensitive("human_takeover");
             }
           }
+          const threadId = input.scope?.thread.threadId;
+          // Another agent's lease only matters when the release would end every agent's.
           const hasActiveDesktopLease = arbiter
             .listTargets()
-            .some((entry) => entry.surface === "desktop" && entry.owner !== null);
+            .some(
+              (entry) =>
+                entry.surface === "desktop" &&
+                entry.owner !== null &&
+                (threadId === undefined ||
+                  entry.owner === "human" ||
+                  entry.owner === input.sessionId),
+            );
           if (
             !hasActiveDesktopLease &&
             desktopLoadState.kind === "ready" &&
             desktopLoadState.adapter.endDesktopLease !== undefined
           ) {
             try {
-              await desktopLoadState.adapter.endDesktopLease("released");
+              await desktopLoadState.adapter.endDesktopLease("released", threadId);
             } catch {
               // Best-effort overlay teardown on release.
             }
@@ -3956,6 +3967,8 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
     sessionId: string,
     reason: "turn_ended" | "run_cancelled",
   ): Promise<CuaSessionCleanupReport> => {
+    const threadId = threadBySession.get(sessionId);
+    threadBySession.delete(sessionId);
     pruneSessionFromThreadTracking(sessionId);
     pruneLastSessionTargets(sessionId);
     await stopOwnedChromeServersForSession(sessionId);
@@ -3981,7 +3994,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
       desktopLoadState.adapter.endDesktopLease !== undefined
     ) {
       try {
-        await desktopLoadState.adapter.endDesktopLease(reason);
+        await desktopLoadState.adapter.endDesktopLease(reason, threadId);
       } catch {
         // Desktop lease teardown is best-effort and must never fail turn cleanup.
       }

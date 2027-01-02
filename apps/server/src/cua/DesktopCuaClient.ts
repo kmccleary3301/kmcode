@@ -228,7 +228,8 @@ export interface DesktopCuaAdapterLike {
   endHumanTakeover(): number | Promise<number>;
   setSensitiveLock?(reason?: string): Promise<void>;
   clearSensitiveLock?(reason?: string): Promise<void>;
-  endDesktopLease?(reason?: string, signal?: AbortSignal): Promise<void>;
+  /** Ends one thread's use of its window, or everyone's without a thread. */
+  endDesktopLease?(reason?: string, threadId?: string): Promise<void>;
   getDisclosureState?(signal?: AbortSignal): Promise<Readonly<Record<string, unknown>> | undefined>;
 }
 
@@ -1177,13 +1178,12 @@ export function createDesktopCuaBridgeClient(
       }
     },
 
-    endDesktopLease: async (reason, signal) => {
+    endDesktopLease: async (reason, threadId) => {
       try {
-        const result = await rpc<unknown>(
-          "endDesktopLease",
-          reason !== undefined ? { reason } : {},
-          signal,
-        );
+        const result = await rpc<unknown>("endDesktopLease", {
+          ...(reason !== undefined ? { reason } : {}),
+          ...(threadId !== undefined ? { threadId } : {}),
+        });
         if (isObjectRecord(result)) {
           syncControlGeneration(result.controlGeneration);
         }

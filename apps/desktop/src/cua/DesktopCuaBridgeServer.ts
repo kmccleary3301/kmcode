@@ -418,7 +418,10 @@ async function dispatchRpcMethod(
       return host.resumeAfterHumanTakeover();
 
     case "endDesktopLease":
-      return host.endLease(typeof params.reason === "string" ? params.reason : undefined);
+      return host.endLease(
+        typeof params.reason === "string" ? params.reason : undefined,
+        typeof params.threadId === "string" ? params.threadId : undefined,
+      );
 
     case "getDisclosureState":
       return host.getDisclosureState();
@@ -928,10 +931,10 @@ export const make = Effect.fn("DesktopCuaBridge.make")(function* (
       }
     };
 
+    let streamedTarget: DesktopCuaDisclosureTarget | undefined;
     const controller = yield* Effect.acquireRelease(
       Effect.sync(() => {
         let lastBroadcastStatus: string | undefined;
-        let streamedTarget: DesktopCuaDisclosureTarget | undefined;
         const created = createDesktopLivePreviewStreamController(handle.host, {
           transport: resolvedLivePreviewTransport,
           onFrame: (frame, session) => {
@@ -960,6 +963,7 @@ export const make = Effect.fn("DesktopCuaBridge.make")(function* (
             });
           },
           onFramesCleared: (reason) => {
+            streamedTarget = undefined;
             const state = created.getState();
             lastBroadcastStatus = state.status;
             emitLivePreviewEvent({
@@ -999,6 +1003,14 @@ export const make = Effect.fn("DesktopCuaBridge.make")(function* (
           if (disclosure.phase === "stopped" || disclosure.phase === "idle") {
             dismissedPreviewKey = undefined;
             return;
+          }
+          const streamedThreadId = streamedTarget?.threadId;
+          if (
+            streamedThreadId !== undefined &&
+            disclosure.target?.threadId !== streamedThreadId &&
+            disclosure.others?.some((other) => other.target.threadId === streamedThreadId) !== true
+          ) {
+            void controller.close("agent_finished");
           }
           if (
             disclosure.phase !== "seeing" ||

@@ -1385,4 +1385,95 @@ process.send("ready");
       NodeFS.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("keeps each agent's window and cursor until that agent is done with it", async () => {
+    const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "desktop-cua-agents-"));
+    const workerScript = NodePath.join(tmpDir, "mock-worker.cjs");
+    NodeFS.writeFileSync(
+      workerScript,
+      `
+const refusals = { 8: "screen_locked", 9: "target_not_found" };
+process.on("message", ({ type, id, method, params }) => {
+  if (type !== "request") return;
+  const reply = (result) => process.send({ type: "response", id, ok: true, result });
+  if (method === "dispose") {
+    reply({ disposed: true });
+    process.exit(0);
+  }
+  if (method !== "observeWindow") return reply({ status: "delivered" });
+  const refusalCode = refusals[params.windowId];
+  if (refusalCode) return reply({ status: "refused", refusalCode, message: "", retryable: false });
+  const ref = { surface: "desktop", hostId: "desktop-local", targetId: "window:" + params.pid + ":" + params.windowId, controlGeneration: 1, observationRevision: 1, rootId: "s1" };
+  reply({
+    status: "delivered",
+    data: {
+      targetRef: ref,
+      pid: params.pid,
+      windowId: String(params.windowId),
+      rootId: "s1",
+      elements: [{ opaqueRef: "s1:0", elementIndex: "0", rootId: "s1", fingerprint: { role: "Button", name: "OK" }, isPassword: false, frame: { x: 100, y: 100, width: 100, height: 50 } }],
+      coordinateSpace: { imageId: "s1", pixelWidth: 500, pixelHeight: 375, logicalOriginX: 100, logicalOriginY: 100, logicalWidth: 500, logicalHeight: 375, scale: 1, scrollX: 0, scrollY: 0, unit: "pixel" },
+      evidence: ref,
+    },
+  });
+});
+process.send("ready");
+`,
+      "utf8",
+    );
+    const host = trackHost(
+      createDesktopCuaHost({
+        workerPath: workerScript,
+        platform: "win32",
+        resolveDisplayScale: () => 1,
+      }),
+    );
+    const observe = async (threadId: string, windowId: string) => {
+      const outcome = await host.observeWindow(Number(windowId), windowId, { threadId });
+      return outcome.status === "delivered" ? outcome.data?.targetRef : undefined;
+    };
+    const using = () => {
+      const { phase, target, cursor, others = [] } = host.getDisclosureState();
+      const name = (agent: { target?: typeof target; cursor?: typeof cursor }) =>
+        `${agent.target?.threadId}:${agent.target?.windowId}${agent.cursor ? "+cursor" : ""}`;
+      return [phase, ...(target ? [name({ target, cursor })] : []), ...others.map(name)];
+    };
+
+    const first = await observe("a", "1");
+    await host.click({ targetRef: { ...first!, opaqueRef: "s1:0" } });
+    await observe("b", "2");
+    expect(using()).toEqual(["reading_controls", "b:2", "a:1+cursor"]);
+
+    // A window that could not be read is nobody's.
+    await observe("c", "8");
+    expect(using()).toEqual(["reading_controls", "b:2", "a:1+cursor"]);
+    await observe("c", "9");
+    expect(using().slice(1).toSorted()).toEqual(["a:1+cursor", "b:2"]);
+
+    // The first agent returns to its window, moves on, and the second finishes before it.
+    await observe("a", "1");
+    expect(using()).toEqual(["reading_controls", "a:1+cursor", "b:2"]);
+    await observe("a", "3");
+    expect(using()).toEqual(["reading_controls", "a:3", "b:2"]);
+    host.endLease("turn_ended", "b");
+    expect(using()).toEqual(["reading_controls", "a:3"]);
+    host.endLease("turn_ended", "b");
+    expect(using()).toEqual(["reading_controls", "a:3"]);
+
+    // The current agent finishing hands over to the other one, then nobody is left.
+    await observe("b", "2");
+    host.endLease("turn_ended", "b");
+    expect(using()).toEqual(["reading_controls", "a:3"]);
+    host.endLease("turn_ended", "a");
+    expect(using()).toEqual(["stopped"]);
+
+    // Two agents on one window share its outline, and a takeover pauses everyone.
+    await observe("a", "1");
+    await observe("b", "1");
+    expect(using()).toEqual(["reading_controls", "b:1"]);
+    await observe("a", "3");
+    host.interruptForHumanTakeover();
+    expect(using()).toEqual(["paused_human", "a:3"]);
+    NodeFS.rmSync(tmpDir, { recursive: true, force: true });
+  });
 });

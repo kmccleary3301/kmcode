@@ -158,6 +158,12 @@ export interface DesktopCuaDisclosureTarget {
   readonly threadId?: string | undefined;
 }
 
+export interface DesktopCuaAgentWindow {
+  readonly target: DesktopCuaDisclosureTarget;
+  /** Where the agent last acted in the window. */
+  readonly cursor?: DesktopCuaCursorEvent | undefined;
+}
+
 export interface DesktopCuaCursorEvent {
   readonly x: number;
   readonly y: number;
@@ -170,6 +176,8 @@ export interface DesktopCuaDisclosureState {
   readonly active: boolean;
   readonly target?: DesktopCuaDisclosureTarget | undefined;
   readonly cursor?: DesktopCuaCursorEvent | undefined;
+  /** Windows that other threads' agents are still using, the most recent last. */
+  readonly others?: ReadonlyArray<DesktopCuaAgentWindow> | undefined;
   readonly controlGeneration: number;
   readonly sensitiveReasons: ReadonlyArray<string>;
   readonly lastReason?: string | undefined;
@@ -210,7 +218,8 @@ export interface DesktopCuaHost {
   readonly subscribeDisclosure: (
     listener: (state: DesktopCuaDisclosureState) => void,
   ) => () => void;
-  readonly endLease: (reason?: string) => DesktopCuaDisclosureState;
+  /** Ends one thread's use of its window, or everyone's without a thread. */
+  readonly endLease: (reason?: string, threadId?: string) => DesktopCuaDisclosureState;
   /** Finds a window in the OS window list, in the same logical units as observations. */
   readonly locateWindow: (pid: number, windowId: string) => Promise<DesktopCuaWindowLocation>;
   /** Escape only interrupts the agent while the user is in the app it controls. */
@@ -417,6 +426,10 @@ export function applyWindowsDisplayScaleToCoordinateSpace(
   };
 }
 
+function isSameWindow(a: DesktopCuaDisclosureTarget, b: DesktopCuaDisclosureTarget): boolean {
+  return a.pid === b.pid && a.windowId === b.windowId;
+}
+
 function extractTargetBounds(
   coordinateSpace: CuaCoordinateSpace | undefined,
 ): DesktopCuaDisclosureTarget["bounds"] {
@@ -458,6 +471,7 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
   let disclosurePhase: DesktopCuaDisclosurePhase = "idle";
   let disclosureTarget: DesktopCuaDisclosureTarget | undefined;
   let disclosureCursor: DesktopCuaCursorEvent | undefined;
+  const otherAgents = new Map<string, DesktopCuaAgentWindow>();
   let disclosureLastReason: string | undefined;
   let disclosureUpdatedAtMs = now();
   const disclosureListeners = new Set<(state: DesktopCuaDisclosureState) => void>();
@@ -472,6 +486,7 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
     active: isActiveControlPhase(disclosurePhase),
     ...(disclosureTarget !== undefined ? { target: disclosureTarget } : {}),
     ...(disclosureCursor !== undefined ? { cursor: disclosureCursor } : {}),
+    ...(otherAgents.size > 0 ? { others: [...otherAgents.values()] } : {}),
     controlGeneration,
     sensitiveReasons: [...sensitiveReasons],
     ...(disclosureLastReason !== undefined ? { lastReason: disclosureLastReason } : {}),
@@ -518,6 +533,25 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
     return snapshot;
   };
 
+  /** Makes a window the current one, keeping the last one if another thread's agent is using it. */
+  const switchTarget = (next: DesktopCuaDisclosureTarget) => {
+    const previous = disclosureTarget;
+    if (previous === undefined || !isSameWindow(previous, next)) {
+      const resumed = next.threadId === undefined ? undefined : otherAgents.get(next.threadId);
+      if (previous?.threadId !== undefined && previous.threadId !== next.threadId) {
+        otherAgents.set(previous.threadId, { target: previous, cursor: disclosureCursor });
+      }
+      disclosureCursor =
+        resumed !== undefined && isSameWindow(resumed.target, next) ? resumed.cursor : undefined;
+    }
+    for (const [threadId, other] of otherAgents) {
+      if (threadId === next.threadId || isSameWindow(other.target, next)) {
+        otherAgents.delete(threadId);
+      }
+    }
+    disclosureTarget = next;
+  };
+
   const updateDisclosure = (patch: {
     readonly phase?: DesktopCuaDisclosurePhase | undefined;
     readonly target?: DesktopCuaDisclosureTarget | undefined;
@@ -528,11 +562,28 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
     readonly setLastReason?: boolean | undefined;
   }): DesktopCuaDisclosureState => {
     if (patch.phase !== undefined) disclosurePhase = patch.phase;
-    if (patch.setTarget === true) disclosureTarget = patch.target;
+    if (patch.target !== undefined) switchTarget(patch.target);
+    else if (patch.setTarget === true) disclosureTarget = undefined;
     if (patch.setCursor === true) disclosureCursor = patch.cursor;
     if (patch.setLastReason === true) disclosureLastReason = patch.lastReason;
     disclosureUpdatedAtMs = now();
     return emitDisclosure();
+  };
+
+  const endLease: DesktopCuaHost["endLease"] = (reason = "lease_ended", threadId) => {
+    if (threadId === undefined) otherAgents.clear();
+    else if (disclosureTarget?.threadId !== undefined && disclosureTarget.threadId !== threadId) {
+      return otherAgents.delete(threadId) ? emitDisclosure() : buildDisclosureState();
+    }
+    disclosureTarget = undefined;
+    disclosureCursor = undefined;
+    const next = [...otherAgents.values()].at(-1);
+    return updateDisclosure({
+      phase: next === undefined ? "stopped" : "reading_controls",
+      target: next?.target,
+      lastReason: reason,
+      setLastReason: true,
+    });
   };
 
   const toLogicalWindowBounds = (bounds: CuaDriverWindowBounds): DesktopCuaDisclosureBounds => {
@@ -629,6 +680,7 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
       cancelledRequests += 1;
     }
 
+    otherAgents.clear();
     updateDisclosure({
       phase: sensitiveReasons.size > 0 ? "paused_sensitive" : "paused_human",
       cursor: undefined,
@@ -860,15 +912,7 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
       targetRef.targetId === `window:${disclosureTarget.pid}:${disclosureTarget.windowId}`
     ) {
       trackedTargets.delete(targetRef.targetId);
-      updateDisclosure({
-        phase: "stopped",
-        target: undefined,
-        setTarget: true,
-        cursor: undefined,
-        setCursor: true,
-        lastReason: "target_not_found",
-        setLastReason: true,
-      });
+      endLease("target_not_found", disclosureTarget.threadId);
     }
     if (
       controlGeneration !== op.startGeneration &&
@@ -951,6 +995,7 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
     unregisterQuitHook?.();
     unregisterQuitHook = undefined;
 
+    otherAgents.clear();
     updateDisclosure({
       phase: "stopped",
       target: undefined,
@@ -1000,16 +1045,7 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
         disclosureListeners.delete(listener);
       };
     },
-    endLease: (reason) =>
-      updateDisclosure({
-        phase: "stopped",
-        target: undefined,
-        setTarget: true,
-        cursor: undefined,
-        setCursor: true,
-        lastReason: reason ?? "lease_ended",
-        setLastReason: true,
-      }),
+    endLease,
 
     locateWindow: async (pid, windowId) => {
       if (disposed || activeProcess?.alive !== true) return { status: "unknown" };
@@ -1233,7 +1269,6 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
           phase: nextPhase,
           target: provisionalTarget,
           setTarget: true,
-          ...(sameTarget ? {} : { cursor: undefined, setCursor: true }),
           lastReason: undefined,
           setLastReason: true,
         });
@@ -1323,16 +1358,10 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
       } else if (canDisclose) {
         if (outcome.status === "refused" && outcome.refusalCode === "target_not_found") {
           trackedTargets.delete(targetKey);
-          updateDisclosure({
-            phase: "stopped",
-            target: undefined,
-            setTarget: true,
-            cursor: undefined,
-            setCursor: true,
-            lastReason: "target_not_found",
-            setLastReason: true,
-          });
+          endLease("target_not_found", callOptions?.threadId);
         } else if (prevTarget !== undefined && isActiveControlPhase(prevPhase)) {
+          // This agent never got to use the window, so it must not stay listed with it.
+          if (disclosureTarget?.threadId !== prevTarget.threadId) disclosureTarget = undefined;
           updateDisclosure({
             phase: prevPhase,
             target: prevTarget,
@@ -1446,6 +1475,7 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
     setSensitiveLock: async (reason = "sensitive_interval") => {
       const normalized = reason.trim() || "sensitive_interval";
       sensitiveReasons.add(normalized);
+      otherAgents.clear();
       updateDisclosure({
         phase: "paused_sensitive",
         cursor: undefined,

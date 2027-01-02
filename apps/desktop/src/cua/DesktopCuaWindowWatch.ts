@@ -20,8 +20,8 @@ export interface DesktopCuaWindowFrame {
 }
 
 export interface DesktopCuaOutlineLook {
-  readonly borderColor: string;
-  readonly glowColor: string;
+  /** Red, green, and blue up to 255. Each agent has its own. */
+  readonly color: readonly [number, number, number];
   /** Relative to the window's top left corner. */
   readonly cursor?: DesktopCuaCursorEvent | undefined;
 }

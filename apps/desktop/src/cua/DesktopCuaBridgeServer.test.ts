@@ -243,9 +243,14 @@ function makeFakeDesktopCuaHost() {
           includeScreenshot: opts?.includeScreenshot,
         },
       });
+      const previous = disclosureState.target;
       emitDisclosure({
         phase: opts?.includeScreenshot === true ? "seeing" : "reading_controls",
         active: true,
+        others:
+          previous !== undefined && previous.threadId !== opts?.threadId
+            ? [{ target: previous }]
+            : [],
         target: {
           pid,
           windowId: String(windowId),

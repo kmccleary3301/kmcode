@@ -1,32 +1,8 @@
 import CoreGraphics
-import CoreImage
-import CoreMedia
 import Foundation
 import ImageIO
 import ScreenCaptureKit
 import UniformTypeIdentifiers
-
-private let scStreamErrorSystemStopped = -3821
-
-private final class ShutdownGate: @unchecked Sendable {
-  private let semaphore = DispatchSemaphore(value: 0)
-  private let lock = NSLock()
-  private var signaled = false
-
-  func signal() {
-    lock.lock()
-    let already = signaled
-    signaled = true
-    lock.unlock()
-    if !already {
-      semaphore.signal()
-    }
-  }
-
-  func wait() {
-    semaphore.wait()
-  }
-}
 
 private struct ReadyPayload: Encodable {
   let type = "ready"
@@ -52,7 +28,7 @@ private struct FramePayload: Encodable {
 
 private struct ErrorPayload: Encodable {
   let type = "error"
-  let kind: String
+  let kind = "transport_error"
   let code: Int
   let message: String
 }
@@ -76,133 +52,61 @@ final class LineWriter: @unchecked Sendable {
   }
 }
 
-private final class StreamHandler: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
-  private let writer: LineWriter
-  private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
-  private let jpegQuality: Double
-  private let cornerRadius: Double?
-  private let onTerminalStop: @Sendable () -> Void
-  private let lock = NSLock()
-  private var stopped = false
-  private var sequence = 0
+/// Takes pictures of one window, covered or not. A stream would be simpler, but macOS then puts its
+/// sharing badge over the window's own buttons, where the user and the agent both see it.
+private struct WindowCamera {
+  let window: SCWindow
+  let maxWidth: Double
+  private let filter: SCContentFilter
 
-  init(
-    writer: LineWriter,
-    jpegQuality: Double,
-    cornerRadius: Double?,
-    onTerminalStop: @escaping @Sendable () -> Void
-  ) {
-    self.writer = writer
-    self.jpegQuality = jpegQuality
-    self.cornerRadius = cornerRadius
-    self.onTerminalStop = onTerminalStop
+  init(window: SCWindow, maxWidth: Int) {
+    self.window = window
+    self.maxWidth = Double(maxWidth)
+    filter = SCContentFilter(desktopIndependentWindow: window)
   }
 
-  func markStopped() {
-    lock.lock()
-    stopped = true
-    lock.unlock()
+  /// Picture pixels per point.
+  func scale(for size: CGSize) -> Double {
+    var displayScale = 1.0
+    if #available(macOS 14.0, *) { displayScale = Double(filter.pointPixelScale) }
+    return min(displayScale, maxWidth / size.width)
   }
 
-  func stream(
-    _ stream: SCStream,
-    didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
-    of type: SCStreamOutputType
-  ) {
-    guard type == .screen, sampleBuffer.isValid else { return }
-
-    if let attachments = CMSampleBufferGetSampleAttachmentsArray(
-      sampleBuffer,
-      createIfNecessary: false
-    ) as? [[SCStreamFrameInfo: Any]],
-      let statusRaw = attachments.first?[.status] as? Int,
-      let status = SCFrameStatus(rawValue: statusRaw),
-      status != .complete
-    {
-      return
+  /// Nil when this picture failed but a later one may not, as while the window is minimizing.
+  func picture(of size: CGSize) async throws -> CGImage? {
+    guard #available(macOS 14.0, *) else {
+      return CGWindowListCreateImage(
+        .null, .optionIncludingWindow, window.windowID, [.boundsIgnoreFraming, .nominalResolution])
     }
-
-    lock.lock()
-    if stopped {
-      lock.unlock()
-      return
+    let scale = scale(for: size)
+    let config = SCStreamConfiguration()
+    config.width = Int((size.width * scale).rounded())
+    config.height = Int((size.height * scale).rounded())
+    config.showsCursor = false
+    do {
+      return try await SCScreenshotManager.captureImage(
+        contentFilter: filter, configuration: config)
+    } catch let error as SCStreamError where error.code == .userDeclined {
+      throw error
+    } catch {
+      return nil
     }
-    sequence += 1
-    let currentSequence = sequence
-    lock.unlock()
-
-    guard let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-    let width = CVPixelBufferGetWidth(imageBuffer)
-    let height = CVPixelBufferGetHeight(imageBuffer)
-    guard width > 0, height > 0 else { return }
-
-    let ciImage = CIImage(cvPixelBuffer: imageBuffer)
-    let rect = CGRect(x: 0, y: 0, width: width, height: height)
-    guard let cgImage = ciContext.createCGImage(ciImage, from: rect) else { return }
-
-    let jpegData = NSMutableData()
-    guard
-      let destination = CGImageDestinationCreateWithData(
-        jpegData as CFMutableData,
-        UTType.jpeg.identifier as CFString,
-        1,
-        nil
-      )
-    else { return }
-    // The default backdrop is white, which shows as a pale fringe on a dark window's corners.
-    let options: [CFString: Any] = [
-      kCGImageDestinationLossyCompressionQuality: jpegQuality,
-      kCGImageDestinationBackgroundColor: CGColor(gray: 0, alpha: 1),
-    ]
-    CGImageDestinationAddImage(destination, cgImage, options as CFDictionary)
-    guard CGImageDestinationFinalize(destination) else { return }
-
-    lock.lock()
-    let isStopped = stopped
-    lock.unlock()
-    if isStopped { return }
-
-    let timestampMs = Int64(Date().timeIntervalSince1970 * 1000.0)
-    writer.write(
-      FramePayload(
-        dataBase64: (jpegData as Data).base64EncodedString(),
-        width: width,
-        height: height,
-        cornerRadius: cornerRadius,
-        timestampMs: timestampMs,
-        sequence: currentSequence
-      )
-    )
   }
+}
 
-  func stream(_ stream: SCStream, didStopWithError error: Error) {
-    lock.lock()
-    if stopped {
-      lock.unlock()
-      return
-    }
-    stopped = true
-    lock.unlock()
-
-    let nsError = error as NSError
-    let kind: String
-    if nsError.domain == SCStreamErrorDomain && nsError.code == SCStreamError.userStopped.rawValue {
-      kind = "user_stopped"
-    } else if nsError.domain == SCStreamErrorDomain && nsError.code == scStreamErrorSystemStopped {
-      kind = "system_stopped"
-    } else {
-      kind = "transport_error"
-    }
-
-    writer.write(
-      ErrorPayload(
-        kind: kind,
-        code: nsError.code,
-        message: nsError.localizedDescription
-      )
-    )
-    onTerminalStop()
-  }
+private func jpeg(_ image: CGImage, quality: Double) -> Data? {
+  let data = NSMutableData()
+  guard
+    let destination = CGImageDestinationCreateWithData(
+      data, UTType.jpeg.identifier as CFString, 1, nil)
+  else { return nil }
+  // The default backdrop is white, which shows as a pale fringe on a dark window's corners.
+  let options: [CFString: Any] = [
+    kCGImageDestinationLossyCompressionQuality: quality,
+    kCGImageDestinationBackgroundColor: CGColor(gray: 0, alpha: 1),
+  ]
+  CGImageDestinationAddImage(destination, image, options as CFDictionary)
+  return CGImageDestinationFinalize(destination) ? data as Data : nil
 }
 
 private struct Arguments {
@@ -258,15 +162,23 @@ struct CuaLivePreviewMain {
       WindowOutline.run(windowId: windowId, writer: writer)
     }
 
+    func fail(_ code: Int, _ message: String) -> Never {
+      writer.write(ErrorPayload(code: code, message: message))
+      exit(1)
+    }
+
     guard let args = parseArguments() else {
-      writer.write(
-        ErrorPayload(
-          kind: "transport_error",
-          code: 2,
-          message: "Usage: t3-cua-live-preview --window-id <id> [--pid <pid>] [--fps <1-30>] [--max-width <px>] [--jpeg-quality <0.2-1.0>]"
-        )
+      fail(
+        2,
+        "Usage: t3-cua-live-preview --window-id <id> [--pid <pid>] [--fps <1-30>] [--max-width <px>] [--jpeg-quality <0.2-1.0>]"
       )
-      exit(2)
+    }
+
+    DispatchQueue.global(qos: .utility).async {
+      // The parent sends one line to stop. Its exit closes the pipe, which ends the read too.
+      _ = readLine()
+      writer.write(StoppedPayload(reason: "shutdown"))
+      exit(0)
     }
 
     do {
@@ -280,106 +192,52 @@ struct CuaLivePreviewMain {
             && (args.pid == 0 || candidate.owningApplication?.processID == args.pid)
         })
       else {
-        writer.write(
-          ErrorPayload(
-            kind: "transport_error",
-            code: 404,
-            message: "Target window \(args.windowId) (pid \(args.pid)) not found in SCShareableContent"
-          )
-        )
-        exit(1)
+        fail(
+          404,
+          "Target window \(args.windowId) (pid \(args.pid)) not found in SCShareableContent")
       }
 
-      let filter = SCContentFilter(desktopIndependentWindow: window)
-      let rawWidth = max(1, Int(window.frame.width.rounded()))
-      let rawHeight = max(1, Int(window.frame.height.rounded()))
-      var displayScale = 1.0
-      if #available(macOS 14.0, *) { displayScale = Double(filter.pointPixelScale) }
-      let scale = min(displayScale, Double(args.maxWidth) / Double(rawWidth))
-      let targetWidth = max(2, Int((Double(rawWidth) * scale).rounded()) & ~1)
-      let targetHeight = max(2, Int((Double(rawHeight) * scale).rounded()) & ~1)
-      let config = SCStreamConfiguration()
-      config.width = targetWidth
-      config.height = targetHeight
-      config.minimumFrameInterval = CMTime(value: 1, timescale: Int32(args.fps))
-      config.pixelFormat = kCVPixelFormatType_32BGRA
-      config.scalesToFit = true
-      config.showsCursor = false
-      config.capturesAudio = false
-      config.queueDepth = 3
-
-      let shutdownGate = ShutdownGate()
-      let signalShutdown: @Sendable () -> Void = {
-        shutdownGate.signal()
-      }
-
-      let handler = StreamHandler(
-        writer: writer,
-        jpegQuality: args.jpegQuality,
-        cornerRadius: windowCornerRadius(window.windowID).map { $0 * scale },
-        onTerminalStop: signalShutdown
-      )
-      let stream = SCStream(filter: filter, configuration: config, delegate: handler)
-      let outputQueue = DispatchQueue(label: "kmcode.cua-live-preview.capture")
-      try stream.addStreamOutput(handler, type: .screen, sampleHandlerQueue: outputQueue)
-
-      // Tear down on SIGTERM / SIGINT or stdin EOF / "stop" so streams never orphan.
-      signal(SIGTERM, SIG_IGN)
-      signal(SIGINT, SIG_IGN)
-      let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
-      termSource.setEventHandler(handler: signalShutdown)
-      termSource.resume()
-      let intSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
-      intSource.setEventHandler(handler: signalShutdown)
-      intSource.resume()
-
-      DispatchQueue.global(qos: .utility).async {
-        while let line = readLine() {
-          if line.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "stop" {
-            signalShutdown()
-            return
-          }
-        }
-        // EOF on stdin (parent exited or closed pipe).
-        signalShutdown()
-      }
-
-      try await stream.startCapture()
-
+      let camera = WindowCamera(window: window, maxWidth: args.maxWidth)
+      let initialScale = camera.scale(for: window.frame.size)
       writer.write(
         ReadyPayload(
           windowId: window.windowID,
           pid: window.owningApplication?.processID ?? args.pid,
-          width: targetWidth,
-          height: targetHeight,
+          width: Int((window.frame.width * initialScale).rounded()),
+          height: Int((window.frame.height * initialScale).rounded()),
           appName: window.owningApplication?.applicationName,
           windowTitle: window.title
         )
       )
 
-      await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-        DispatchQueue.global(qos: .userInitiated).async {
-          shutdownGate.wait()
-          continuation.resume()
+      let interval = Duration.seconds(1) / args.fps
+      var shown: CFData?
+      var sequence = 0
+      while true {
+        let next = ContinuousClock.now + interval
+        guard let size = windowFrame(args.windowId)?.size else { fail(404, "The window closed") }
+        if let image = try await camera.picture(of: size),
+          let pixels = image.dataProvider?.data, pixels != shown,
+          let data = jpeg(image, quality: args.jpegQuality)
+        {
+          shown = pixels
+          sequence += 1
+          writer.write(
+            FramePayload(
+              dataBase64: data.base64EncodedString(),
+              width: image.width,
+              height: image.height,
+              cornerRadius: windowCornerRadius(args.windowId).map { $0 * camera.scale(for: size) },
+              timestampMs: Int64(Date().timeIntervalSince1970 * 1000),
+              sequence: sequence
+            )
+          )
         }
+        try await Task.sleep(until: next, clock: .continuous)
       }
-
-      handler.markStopped()
-      try? await stream.stopCapture()
-      termSource.cancel()
-      intSource.cancel()
-      writer.write(StoppedPayload(reason: "shutdown"))
-      exit(0)
     } catch {
       let nsError = error as NSError
-      writer.write(
-        ErrorPayload(
-          kind: "transport_error",
-          code: nsError.code,
-          message: nsError.localizedDescription
-        )
-      )
-      exit(1)
+      fail(nsError.code, nsError.localizedDescription)
     }
   }
 }

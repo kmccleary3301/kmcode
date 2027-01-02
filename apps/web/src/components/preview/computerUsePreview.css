@@ -43,10 +43,6 @@
     opacity: 1;
     pointer-events: auto;
   }
-  /* The controls take its place; a narrow window has no room for both. */
-  [data-computer-stack]:is(:hover, :focus-within) [data-computer-live-badge] {
-    opacity: 0;
-  }
   [data-computer-controls] button:hover {
     background: #ffffff24;
   }
@@ -57,10 +53,6 @@
 @media (pointer: coarse), (hover: none) {
   [data-computer-controls] {
     pointer-events: auto;
-  }
-  [data-computer-live-badge] {
-    top: auto;
-    bottom: 8px;
   }
   [data-computer-controls] button {
     width: 36px;
@@ -98,8 +90,7 @@
       opacity 150ms ease;
     animation: computer-screen-in 220ms var(--ease-appear);
   }
-  [data-computer-controls],
-  [data-computer-live-badge] {
+  [data-computer-controls] {
     transition: opacity 140ms ease;
   }
   [data-computer-controls] button {

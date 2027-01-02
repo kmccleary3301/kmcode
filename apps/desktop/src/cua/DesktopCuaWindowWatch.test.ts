@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { createMacosWindowWatch, type DesktopCuaWindowFrame } from "./DesktopCuaWindowWatch.ts";
 
 const TARGET = { pid: 42, windowId: "7" };
-const LOOK = { borderColor: "rgba(1, 2, 3, 1)", glowColor: "rgba(4, 5, 6, 1)" };
+const LOOK = { color: [1, 2, 3] } as const;
 
 describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("createMacosWindowWatch", () => {
   let dir: string;

@@ -241,7 +241,7 @@ describe("DesktopCuaDisclosure", () => {
 
     const calcBounds = { x: 100, y: 80, width: 400, height: 500 };
 
-    // 1. Reading controls -> HUD + blue padded border + live Tray.
+    // 1. Reading controls -> HUD + border in the agent's color + live Tray.
     fakeHost.emit({
       phase: "reading_controls",
       active: true,
@@ -271,9 +271,8 @@ describe("DesktopCuaDisclosure", () => {
       overlayCreated: 1,
       overlayVisible: true,
       lastOverlayPayload: {
-        phase: "reading_controls",
         bounds: calcBounds,
-        borderColor: "rgba(59, 130, 246, 0.92)",
+        color: [59, 130, 246],
       },
       trayCreated: 1,
       trayActive: true,
@@ -305,7 +304,7 @@ describe("DesktopCuaDisclosure", () => {
     expect(mock.snapshot().lastHudPayload?.label).toBe("Seeing");
     expect(mock.snapshot().lastTrayPayload?.tooltip).toBe("KMCode CUA: Seeing Calculator");
 
-    // 3. Acting -> indigo/violet border + software cursor positioned relative to padded overlay bounds.
+    // 3. Acting -> software cursor positioned relative to the window.
     fakeHost.emit({
       phase: "acting",
       active: true,
@@ -324,8 +323,7 @@ describe("DesktopCuaDisclosure", () => {
 
     expect(mock.snapshot().lastHudPayload?.label).toBe("Acting");
     expect(mock.snapshot().lastOverlayPayload).toMatchObject({
-      phase: "acting",
-      borderColor: "rgba(99, 102, 241, 0.95)",
+      color: [59, 130, 246],
       cursor: {
         x: 250 - 100,
         y: 310 - 80,
@@ -397,8 +395,7 @@ describe("DesktopCuaDisclosure", () => {
         canTakeOver: false,
       },
       lastOverlayPayload: {
-        phase: "paused_human",
-        borderColor: "rgba(245, 158, 11, 0.92)",
+        color: [245, 158, 11],
       },
     });
     expect(mock.snapshot().lastOverlayPayload?.cursor).toBeUndefined();
@@ -497,6 +494,77 @@ describe("DesktopCuaDisclosure", () => {
     controller.dispose();
   });
 
+  it("gives agents working at the same time their own outline and color", () => {
+    const fakeHost = createFakeDisclosureHost();
+    const mock = createMockDisclosurePlatform();
+    const watches = new Map<
+      string,
+      {
+        readonly onFrame: (frame: DesktopCuaWindowFrame | undefined) => void;
+        look?: DesktopCuaOutlineLook;
+        stopped: boolean;
+      }
+    >();
+    const controller = createDesktopCuaDisclosureController(fakeHost.host, {
+      platform: mock.platform,
+      watchWindow: (target, onFrame) => {
+        const watch: NonNullable<ReturnType<typeof watches.get>> = { onFrame, stopped: false };
+        watches.set(target.windowId, watch);
+        return {
+          stop: () => {
+            watch.stopped = true;
+          },
+          draw: (look) => {
+            watch.look = look;
+            return true;
+          },
+        };
+      },
+    });
+    const bounds = { x: 100, y: 80, width: 400, height: 500 };
+    const first = { pid: 1, windowId: "101", threadId: "thread-a", bounds };
+    const second = { pid: 2, windowId: "202", threadId: "thread-b", bounds };
+    const cursor = { x: 150, y: 90, kind: "click", timestampMs: 1_002 } as const;
+    const state: DesktopCuaDisclosureState = {
+      phase: "acting",
+      active: true,
+      target: first,
+      cursor,
+      controlGeneration: 1,
+      sensitiveReasons: [],
+      updatedAtMs: 1_001,
+    };
+    const blue = [59, 130, 246];
+    const pink = [236, 72, 153];
+
+    fakeHost.emit(state);
+    fakeHost.emit({
+      ...state,
+      target: second,
+      cursor: undefined,
+      others: [{ target: first, cursor }],
+    });
+    expect(watches.get("101")).toMatchObject({
+      stopped: false,
+      look: { color: blue, cursor: { x: 50, y: 10 } },
+    });
+    expect(watches.get("202")!.look).toEqual({ color: pink });
+
+    // Only the current agent's window decides where the HUD and Escape apply.
+    watches.get("101")!.onFrame({ bounds, onScreen: true, active: true });
+    expect(fakeHost.targetActiveCalls).toEqual([]);
+    expect(mock.snapshot().hudVisible).toBe(false);
+
+    // Pausing the second agent leaves it alone in amber, and its color comes back.
+    fakeHost.emit({ ...state, phase: "paused_human", target: second, cursor: undefined });
+    expect(watches.get("101")!.stopped).toBe(true);
+    expect(watches.get("202")!.look).toEqual({ color: [245, 158, 11] });
+    fakeHost.emit({ ...state, target: second, cursor: undefined });
+    expect(watches.get("202")!.look).toEqual({ color: pink });
+    controller.dispose();
+    expect(watches.get("202")!.stopped).toBe(true);
+  });
+
   it("lets the watch draw the outline and keeps the HUD and Escape out of the user's other apps", () => {
     const fakeHost = createFakeDisclosureHost();
     const mock = createMockDisclosurePlatform();
@@ -551,7 +619,7 @@ describe("DesktopCuaDisclosure", () => {
     });
     expect(watches).toHaveLength(1);
     expect(watches[0]!.looks.at(-1)).toMatchObject({
-      borderColor: "rgba(99, 102, 241, 0.95)",
+      color: [59, 130, 246],
       cursor: { x: 50, y: 10, kind: "click" },
     });
     expect(mock.snapshot()).toMatchObject({ overlayCreated: 0, hudVisible: false });

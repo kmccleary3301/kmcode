@@ -245,7 +245,6 @@ interface FrameImage {
   readonly targetKey: string;
   readonly src: string;
   readonly dimensions: PreviewMiniPlayerSize | undefined;
-  readonly liveLabel?: string | undefined;
   /** In the image's own pixels, for a window captured without transparent corners. */
   readonly cornerRadius?: number | undefined;
 }
@@ -259,13 +258,10 @@ function ComputerFrameAssets(
     close: () => void;
   },
 ) {
-  const gt = useGT();
   const first = useFrameAsset(props.thread, props.frames[0]);
   const second = useFrameAsset(props.thread, props.frames[1]);
   const images: FrameImage[] = [];
   if (props.liveFrame !== null) {
-    const label = props.liveFrame.appName ?? props.liveFrame.windowTitle;
-    const liveWord = gt`Live`;
     images.push({
       targetKey: `live:${props.liveFrame.leaseId}`,
       src: `data:${props.liveFrame.mimeType};base64,${props.liveFrame.dataBase64}`,
@@ -273,7 +269,6 @@ function ComputerFrameAssets(
         props.liveFrame.width > 0 && props.liveFrame.height > 0
           ? { width: props.liveFrame.width, height: props.liveFrame.height }
           : undefined,
-      liveLabel: label ? `${liveWord} · ${label}` : liveWord,
       cornerRadius: props.liveFrame.cornerRadius,
     });
   }
@@ -471,15 +466,6 @@ export function ComputerPreviewStack({
           <Maximize2Icon />
         </button>
       </div>
-      {front.liveLabel ? (
-        <div
-          data-computer-live-badge
-          className="pointer-events-none absolute top-2 right-2 z-20 flex max-w-[calc(100%-1rem)] items-center gap-1.5 rounded-full bg-black/75 px-2 py-0.5 text-3xs font-medium tracking-wide text-white shadow-sm"
-        >
-          <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />
-          <span className="max-w-32 truncate">{front.liveLabel}</span>
-        </div>
-      ) : null}
       {corners.map((corner) => (
         <div
           key={corner}

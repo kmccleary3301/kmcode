@@ -116,21 +116,6 @@ it("drags without opening, resizes from the opposite corner, and fits a narrowed
   expect(bounds().right).toBeLessThanOrEqual(280);
 });
 
-it("displays the live badge for streaming desktop frames", async () => {
-  await using screen = await render(
-    <ComputerPreviewStack
-      images={[{ ...a, targetKey: "live:desktop:42:9001", liveLabel: "LIVE · Calculator" }]}
-      container={container}
-      home={home}
-      open={vi.fn()}
-      close={vi.fn()}
-      obstacle={null}
-    />,
-  );
-  const badge = screen.container.querySelector("[data-computer-live-badge]");
-  expect(badge?.textContent).toContain("LIVE · Calculator");
-});
-
 it("drags past the chat column to the edges of the pane and stays there for the next turn", async () => {
   const pane = { width: 1000, height: 700 };
   const stack = (
@@ -229,7 +214,6 @@ it("shows a live window only in the thread using it, clipped to the window's own
   await screen.rerender(chat("working"));
   await act(() => emit({ ...frame, sequence: 2 }));
   const image = layer.querySelector("img")!;
-  expect(layer.textContent).toContain("Calculator");
   const scale = image.getBoundingClientRect().width / frame.width;
   expect(Number.parseFloat(getComputedStyle(image).borderTopLeftRadius)).toBeGreaterThanOrEqual(
     frame.cornerRadius * scale,

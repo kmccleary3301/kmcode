@@ -138,6 +138,25 @@ describe("row glide", () => {
     },
   );
 
+  it("fills the space a fold left while the reader scrolls, and does not add to it", async () => {
+    using glided = list([...five, "reply"]);
+    const end = glided.viewport.appendChild(document.createElement("div"));
+    end.dataset.timelineEndSpace = "";
+    await seen();
+    const rows = [...five.slice(0, -1), "reply"];
+    glided.show(rows);
+    await seen();
+    expect(end.offsetHeight).toBe(ROW);
+    for (const id of ["f", "g"]) {
+      glided.viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: 40 }));
+      rows.push(id);
+      glided.show(rows);
+      await seen();
+      expect(end.offsetHeight).toBe(0);
+    }
+    expect(glided.viewport.scrollTop).toBe(2 * ROW);
+  });
+
   it("keeps a replay advance even when a fold clamps it before the scroll event", async () => {
     using glided = list([...five, "step"], true, true);
     const end = glided.viewport.appendChild(document.createElement("div"));

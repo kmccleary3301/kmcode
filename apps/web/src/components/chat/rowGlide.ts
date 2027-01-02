@@ -585,10 +585,11 @@ export function createRowGlide(
     else endSpace.style.paddingBottom = room;
     slack = amount;
   };
-  const trim = () => {
+  /** Gives back what the reader has scrolled away from, and what `filled` of it rows now take. */
+  const trim = (filled = 0) => {
     if (!slack) return;
     const gap = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    reserve(Math.max(0, slack - Math.floor(gap)));
+    reserve(Math.max(0, slack - Math.max(Math.floor(gap), Math.round(filled))));
   };
   let height = 0;
   let frame = "";
@@ -978,8 +979,12 @@ export function createRowGlide(
           brought = revealed(toggle, -Math.min(short, toggle.given)) - before;
         }
         reserve(Math.max(0, short + Math.min(0, Math.round(toggle.reveal.now))));
-      } else if (resized || now < readerUntil || !isLive()) trim();
-      else if (!keepEnd()) reserve(0);
+      } else if (resized || now < readerUntil || !isLive()) {
+        // The list follows its end here too. Room that stayed would move on with it, and grow with
+        // each fold, so that the reader could scroll on into nothing.
+        const first = rows.findLast(({ id }) => (before.get(id) ?? Infinity) <= scroll);
+        trim(delta - (first ? first.top - before.get(first.id)! : 0));
+      } else if (!keepEnd()) reserve(0);
       else if (endSpace && scroll > 0) {
         // Locate the first visible row in the old layout. Its panel may already be shorter.
         const first = [...before].findLast(([, top]) => top <= scroll)?.[0];

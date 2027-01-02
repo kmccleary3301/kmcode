@@ -1243,7 +1243,7 @@ new file mode 100644
 index 0000000..070ba78
 --- /dev/null
 +++ b/android/src/main/java/com/swmansion/rnscreens/react/module/PageMotion.kt
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,97 @@
 +package com.swmansion.rnscreens.react.module
 +
 +import android.animation.Animator
@@ -1302,8 +1302,9 @@ index 0000000..070ba78
 +            }
 +        }
 +        if (!enabled) UiThreadUtil.runOnUiThread {
-+            sheets.keys.toList().forEach { if (it.isStarted) it.end() }
-+            pages.keys.toList().forEach { if (!it.hasEnded()) it.restrictDuration(0L) }
++            // Not toList(): it asks for the only entry by size, and the collector can take it in between.
++            ArrayList(sheets.keys).forEach { if (it.isStarted) it.end() }
++            ArrayList(pages.keys).forEach { if (!it.hasEnded()) it.restrictDuration(0L) }
 +        }
 +    }
 +

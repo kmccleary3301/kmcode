@@ -323,7 +323,13 @@ export class TranscriptArrivals {
       return this.successor.wait;
     const wait = this.waiting;
     if (!this.live || !wait || index !== wait.index) return null;
-    if (row.type !== "activity-group" && row.type !== "work-toggle" && !isReply(row)) return null;
+    if (
+      row.type !== "activity-group" &&
+      row.type !== "opened-media" &&
+      row.type !== "work-toggle" &&
+      !isReply(row)
+    )
+      return null;
     const runId = row.type === "message" ? row.message.runId : row.runId;
     return (wait.row.runId === null || wait.row.runId === runId) &&
       (!this.known.has(row.id) || row.id === wait.row.id || row.id === LIVE_ACTIVITY_ROW_ID)

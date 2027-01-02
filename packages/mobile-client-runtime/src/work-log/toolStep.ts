@@ -3,9 +3,11 @@ import { mFallback, msg, part, plural, type M, type Msg } from "gt-i18n";
 import { resolveT3McpToolDefinition } from "@t3tools/mobile-shared/t3McpToolPresentation";
 import { fileChangeOperation } from "@t3tools/mobile-shared/toolActivity";
 import { toolMedia, type ToolMediaKind } from "@t3tools/mobile-shared/toolMedia";
+import { openedMediaNames } from "../mediaGallery.ts";
 import { commandHeadline } from "./commandLabel.ts";
 import {
   asRecord,
+  type OpenedMedia,
   type WorkLogPresentationEntry,
   resolveWorkEntryToolPresentation,
   workEntryDisplayIndicatesToolFailure,
@@ -52,6 +54,27 @@ const MEDIA_NOUNS: Record<ToolMediaKind, string | Msg> = {
   video: msg("a video"),
   audio: msg("a sound clip"),
 };
+
+/** The names a phone fits beside the verb. */
+const NAMES_LENGTH = 32;
+
+/** What a gallery of files of one kind says: their names, or how many there are. */
+export function openedMediaStep(media: ReadonlyArray<OpenedMedia>, resolve: M = mFallback) {
+  const { kind } = media[0]!;
+  const count = media.length;
+  const counted: Record<ToolMediaKind, () => string | Msg> = {
+    image: () =>
+      msg`${plural({ count }, { one: part`${{ count }} image`, other: part`${{ count }} images` })}`,
+    video: () =>
+      msg`${plural({ count }, { one: part`${{ count }} video`, other: part`${{ count }} videos` })}`,
+    audio: () =>
+      msg`${plural({ count }, { one: part`${{ count }} sound clip`, other: part`${{ count }} sound clips` })}`,
+  };
+  return {
+    verb: resolve(MEDIA_VERBS[kind][media.every(({ pending }) => pending) ? 0 : 1]),
+    object: openedMediaNames(media, NAMES_LENGTH) ?? resolve(counted[kind]()),
+  };
+}
 
 const TODO_VERBS: Record<string, readonly [active: string | Msg, settled: string | Msg]> = {
   init: [msg("Planning"), msg("Planned")],

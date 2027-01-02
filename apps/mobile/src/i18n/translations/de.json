@@ -12272,6 +12272,36 @@
   "86b5e67f9555d34e": "an image",
   "9b49c5ecb357e952": "a video",
   "d791e23304868391": "a sound clip",
+  "9cf39f9ece21e855": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Bild"],
+        "other": [["count"], " Bilder"]
+      }
+    ]
+  ],
+  "43c17fd826941664": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Video"],
+        "other": [["count"], " Videos"]
+      }
+    ]
+  ],
+  "a4e3e9632d9bb97c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Audioclip"],
+        "other": [["count"], " Audioclips"]
+      }
+    ]
+  ],
   "93222917228e794b": "Plane",
   "a9aa3cec035efa0b": "Geplant",
   "70911945d26264a6": "Ergänze Plan",
@@ -15240,6 +15270,7 @@
   "5576fbfe6ee82d77": "Threads werden geladen…",
   "234faf7d865dd9e7": "Thread-Nachrichten konnten nicht durchsucht werden",
   "de4527462589ccca": ["Keine Threads in ", ["project"]],
+  "1d804b33a12b4f39": "Datei nicht verfügbar",
   "660cc8dae49b790d": "Eingereihte Nachricht konnte nicht gesendet werden",
   "4fb2612d7b539d95": "Warteschlange konnte nicht fortgesetzt werden",
   "88fd7892a67d9bac": "Öffnet diese Nachricht zum Bearbeiten im Eingabefeld",
@@ -15874,9 +15905,9 @@
   "3a274bc7a9f1e810": "Live-Sprache starten?",
   "39895b9f94a3d61d": "OMP sendet Audio und Thread-Kontext an seinen Sprachanbieter. Anrufe können dein Kontingent nutzen und hier Aktionen starten.",
   "7c40039cb45a4405": "Aktualisiere die App auf einen Build mit Live-Sprache.",
+  "b9c4a61c74fe8aee": "Live-Sprache konnte nicht gestartet werden.",
   "db249d15d4347c59": "Verbindung zur Live-Sprache fehlgeschlagen.",
   "5c5d8871939f0d9d": "Live-Sprache wurde unerwartet beendet.",
-  "b9c4a61c74fe8aee": "Live-Sprache konnte nicht gestartet werden.",
   "8a4993972d03e395": "Sprache nicht verfügbar",
   "f73d09ecc7126fcb": "Live-Sprache erneut versuchen",
   "ef84de1d6d09d9da": "Stummgeschaltet",

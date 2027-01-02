@@ -3,6 +3,7 @@ import {
   IMAGE_DIMENSIONS_HEADER_BYTES,
   readImageDimensions,
 } from "@t3tools/shared/imageDimensions";
+import { galleryRatios, layoutGallery } from "@t3tools/shared/mediaGallery";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
@@ -10,7 +11,7 @@ import { base64Bytes } from "~/lib/base64";
 import { observeResize } from "~/lib/observeResize";
 
 import type { ExpandedImagePreview } from "../ExpandedImagePreview";
-import { GALLERY_TILE_CLASS_NAME, galleryRatios, layoutGallery } from "../mediaGalleryLayout";
+import { GALLERY_TILE_CLASS_NAME } from "../mediaGalleryTile";
 
 /** Four base64 characters hold three bytes, so a whole number of groups stays valid. */
 const HEADER_CHARACTERS = Math.ceil(IMAGE_DIMENSIONS_HEADER_BYTES / 3) * 4;

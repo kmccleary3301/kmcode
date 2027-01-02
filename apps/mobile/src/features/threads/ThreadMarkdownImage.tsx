@@ -7,9 +7,8 @@ import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { Image } from "expo-image";
-import { MOBILE_MOTION } from "../../lib/designTokens";
 import Animated from "react-native-reanimated";
-import { WAIT_IN } from "../../components/ui/Motion";
+import { fadeStyle, WAIT_IN } from "../../components/ui/Motion";
 import { T, useGT } from "gt-react-native";
 import { useContext, useId, useState, type ReactElement } from "react";
 import { fetch } from "expo/fetch";
@@ -135,6 +134,9 @@ export function ThreadMarkdownImageView(props: {
   readonly caption?: boolean | undefined;
   readonly knownSize?: { readonly width: number; readonly height: number } | undefined;
   readonly format?: "svg";
+  /** Covers exactly this much, with no name under it, instead of taking the picture's own shape. */
+  readonly frame?: ImageSize | undefined;
+  readonly onSize?: ((size: ImageSize) => void) | undefined;
   readonly actionsSource?: MediaActionsSource;
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }) {
@@ -177,7 +179,7 @@ export function ThreadMarkdownImageView(props: {
     AsyncResult.isFailure(svg);
   const placeholderWidth: ViewStyle["width"] =
     availableWidth > 0 ? Math.min(availableWidth, MARKDOWN_IMAGE_MAX_WIDTH) : "100%";
-  const frameStyle: ViewStyle = {
+  const frameStyle: ViewStyle = props.frame ?? {
     ...(displaySize ?? { width: placeholderWidth, aspectRatio: 16 / 9 }),
     ...(minimal ? { minWidth: 44, minHeight: 44 } : {}),
   };
@@ -203,7 +205,7 @@ export function ThreadMarkdownImageView(props: {
                   ? gt`Touch and hold for media actions`
                   : undefined
             }
-            className="items-center justify-center rounded-[10px] border border-border-subtle bg-md-code-bg"
+            className="items-center justify-center overflow-hidden rounded-[10px] border border-border-subtle bg-md-code-bg"
             style={frameStyle}
           >
             {failed ? (
@@ -250,8 +252,10 @@ export function ThreadMarkdownImageView(props: {
                   <ThreadMarkdownImageRequest
                     uri={props.uri}
                     cacheKey={props.cacheKey}
+                    covers={props.frame !== undefined}
                     onLoad={(size) => {
                       rememberImageSize(shapeKey, size);
+                      props.onSize?.(size);
                       // Only the first decode counts: later loads report the bitmap
                       // downsampled for the current frame (969 vs 970 wide), so keeping
                       // them resizes the frame, which reloads the image, and so on.
@@ -269,7 +273,7 @@ export function ThreadMarkdownImageView(props: {
           </PresentationSource>
         </GalleryPresentationSource>
       )}
-      {props.alt && props.caption !== false ? (
+      {props.alt && props.caption !== false && props.frame === undefined ? (
         <Text selectable className="text-xs text-foreground-muted">
           {props.alt}
         </Text>
@@ -296,6 +300,7 @@ function GalleryPresentationSource(props: {
 function ThreadMarkdownImageRequest(props: {
   readonly uri: string;
   readonly cacheKey: string | undefined;
+  readonly covers: boolean;
   readonly onLoad: (sourceSize: ImageSize) => void;
   readonly onError: () => void;
 }) {
@@ -303,19 +308,22 @@ function ThreadMarkdownImageRequest(props: {
 
   return (
     <>
-      <Image
-        source={{ uri: props.uri, cacheKey: props.cacheKey }}
-        contentFit="contain"
-        transition={MOBILE_MOTION.swap}
-        cachePolicy="memory-disk"
-        accessible={false}
-        onLoad={(event) => {
-          setLoaded(true);
-          props.onLoad(event.source);
-        }}
-        onError={props.onError}
-        style={{ width: "100%", height: "100%" }}
-      />
+      {/* The picture loads again for each size it gets. Only its first look fades in. */}
+      <Animated.View style={[StyleSheet.absoluteFill, fadeStyle(loaded)]}>
+        <Image
+          source={{ uri: props.uri, cacheKey: props.cacheKey }}
+          contentFit={props.covers ? "cover" : "contain"}
+          contentPosition={props.covers ? "top left" : "center"}
+          cachePolicy="memory-disk"
+          accessible={false}
+          onLoad={(event) => {
+            setLoaded(true);
+            props.onLoad(event.source);
+          }}
+          onError={props.onError}
+          style={{ width: "100%", height: "100%" }}
+        />
+      </Animated.View>
       {loaded ? null : <ThreadMarkdownImageLoading />}
     </>
   );
@@ -343,6 +351,20 @@ function ThreadMarkdownSvg(props: { readonly ast: JsxAST | null }) {
   );
 }
 
+/** Names a picture whatever its revision. */
+export function imageShapeKey(
+  resource: Extract<
+    AssetResource,
+    { readonly _tag: "attachment" | "media-file" | "draft-workspace-file" | "tool-output-image" }
+  >,
+): string {
+  return resource._tag === "attachment"
+    ? `attachment:${resource.attachmentId}`
+    : resource._tag === "tool-output-image"
+      ? `tool-output:${resource.itemId}:${resource.index}`
+      : `workspace:${resource.path}`;
+}
+
 export function ThreadMarkdownImage(props: {
   readonly environmentId: EnvironmentId;
   readonly resource: Extract<
@@ -354,6 +376,8 @@ export function ThreadMarkdownImage(props: {
   /** The size its message recorded, used until the asset URL brings the file's own. */
   readonly storedSize?: { readonly width: number; readonly height: number } | undefined;
   readonly srcFragment?: string;
+  readonly frame?: ImageSize | undefined;
+  readonly onSize?: ((size: ImageSize) => void) | undefined;
   readonly actionsSource?: MediaActionsSource;
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }) {
@@ -365,12 +389,7 @@ export function ThreadMarkdownImage(props: {
     props.resource,
     props.resource._tag === "media-file" ? workspaceMutationId : undefined,
   );
-  const resourceKey =
-    props.resource._tag === "attachment"
-      ? `attachment:${props.resource.attachmentId}`
-      : props.resource._tag === "tool-output-image"
-        ? `tool-output:${props.resource.itemId}:${props.resource.index}`
-        : `workspace:${props.resource.path}`;
+  const resourceKey = imageShapeKey(props.resource);
   // The view keeps the first decoded size per key, so a file edited in place needs a
   // new key; a re-signed URL for the same revision must not get one.
   const sourceKey =
@@ -410,6 +429,8 @@ export function ThreadMarkdownImage(props: {
       }
       alt={props.alt}
       caption={props.caption}
+      frame={props.frame}
+      onSize={props.onSize}
       actionsSource={props.actionsSource}
       onPressPreview={(source) => {
         const { uri: _uri, ...rest } = source as FilePreviewSource & { uri?: string };

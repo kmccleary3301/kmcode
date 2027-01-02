@@ -81,6 +81,10 @@ vi.mock("expo-audio", () => ({
   setIsAudioActiveAsync: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("expo-image", () => ({ Image: () => null }));
+vi.mock("react-native-reanimated", () => ({
+  default: { View: ({ children }: { children?: ReactNode }) => children },
+}));
+vi.mock("../components/ui/Motion", () => ({ fadeStyle: () => ({}) }));
 vi.mock("../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 vi.mock("../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../components/ui/RaisedSurface", () => ({

@@ -853,6 +853,24 @@ describe("deriveWorkspaceMutationId", () => {
     ).toBe(JSON.stringify(["mcp", null]));
   });
 
+  it("stays the same while the agent only reads and searches", () => {
+    const edit = item("edit", "file_change", "completed");
+    const tool = (toolName: string, status: string) =>
+      ({
+        item: { id: TurnItemId.make(toolName), type: "dynamic_tool", toolName, status },
+      }) as unknown as ThreadStructureVisibleTurnItem;
+    const before = deriveWorkspaceMutationId([edit], null);
+    expect(
+      deriveWorkspaceMutationId(
+        [tool("grep", "running"), edit, tool("read", "completed"), tool("Read", "running")],
+        null,
+      ),
+    ).toBe(before);
+    expect(deriveWorkspaceMutationId([edit, tool("mcp__files__read", "completed")], null)).not.toBe(
+      before,
+    );
+  });
+
   it("changes when an earlier background tool finishes after a later one", () => {
     const running = [
       item("background-write", "command_execution", "running"),

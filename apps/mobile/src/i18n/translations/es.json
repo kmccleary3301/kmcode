@@ -12229,6 +12229,36 @@
   "86b5e67f9555d34e": "an image",
   "9b49c5ecb357e952": "a video",
   "d791e23304868391": "a sound clip",
+  "9cf39f9ece21e855": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " imagen"],
+        "other": [["count"], " imágenes"]
+      }
+    ]
+  ],
+  "43c17fd826941664": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vídeo"],
+        "other": [["count"], " vídeos"]
+      }
+    ]
+  ],
+  "a4e3e9632d9bb97c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " clip de audio"],
+        "other": [["count"], " clips de audio"]
+      }
+    ]
+  ],
   "93222917228e794b": "Planificando",
   "a9aa3cec035efa0b": "Planificó",
   "70911945d26264a6": "Añadiendo al plan",
@@ -15195,6 +15225,7 @@
   "5576fbfe6ee82d77": "Cargando hilos…",
   "234faf7d865dd9e7": "No se pudo buscar en los mensajes de los hilos",
   "de4527462589ccca": ["No hay hilos en ", ["project"]],
+  "1d804b33a12b4f39": "Archivo no disponible",
   "660cc8dae49b790d": "No se pudo enviar el mensaje en cola",
   "4fb2612d7b539d95": "No se pudo reanudar la cola",
   "88fd7892a67d9bac": "Abre este mensaje en el cuadro de mensaje para editarlo",
@@ -15836,9 +15867,9 @@
   "3a274bc7a9f1e810": "¿Iniciar voz en directo?",
   "39895b9f94a3d61d": "OMP envía audio y contexto del hilo a su proveedor de voz. Las llamadas pueden consumir tu cuota e iniciar tareas aquí.",
   "7c40039cb45a4405": "Actualiza la aplicación a una versión compatible con voz en directo.",
+  "b9c4a61c74fe8aee": "No se pudo iniciar la voz en directo.",
   "db249d15d4347c59": "No se pudo conectar la voz en directo.",
   "5c5d8871939f0d9d": "La voz en directo terminó inesperadamente.",
-  "b9c4a61c74fe8aee": "No se pudo iniciar la voz en directo.",
   "8a4993972d03e395": "Voz no disponible",
   "f73d09ecc7126fcb": "Volver a intentar voz en directo",
   "ef84de1d6d09d9da": "Silenciado",

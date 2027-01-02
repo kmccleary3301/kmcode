@@ -474,6 +474,8 @@ export type ViewedImageRenderer = (
   storedSize: AssetImageDimensions | undefined,
   /** Defaults to the feed's content width, which an expanded row spans. */
   availableWidth?: number,
+  /** Covers exactly this much instead of taking the picture's own shape. */
+  frame?: AssetImageDimensions & { readonly onSize: (size: AssetImageDimensions) => void },
 ) => ReactNode;
 
 export type RenderReasoning = (

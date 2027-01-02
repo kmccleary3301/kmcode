@@ -4549,6 +4549,78 @@ it("names the running command while a Read sent with it waits its turn", () => {
   });
 });
 
+it("stands one gallery for files of a kind opened in a row, and leaves the rest as steps", () => {
+  const at = "2026-06-20T00:00:02.000Z";
+  const tool = (ordinal: number, input: Record<string, unknown>, fields = {}) => ({
+    ...base(`item-${ordinal}`, at, ordinal),
+    type: "dynamic_tool" as const,
+    toolName: "read",
+    input,
+    output: "",
+    ...fields,
+  });
+  const image = (ordinal: number, name: string, fields = {}) =>
+    tool(ordinal, { path: `/shots/${name}` }, { viewedImagePath: `/shots/${name}`, ...fields });
+  const watch = (ordinal: number, name: string) =>
+    tool(ordinal, { path: `/clips/${name}` }, { toolName: "video_view" });
+  const present = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
+    deriveThreadFeedPresentation(
+      buildThreadFeed([userMessage(), ...items].map((item, position) => projected(item, position))),
+      { runId, status: "running", startedAt: at, completedAt: null },
+      new Set(),
+      new Set(),
+      at,
+      false,
+      undefined,
+      {
+        minimal: true,
+        individualToolRows: true,
+        toolCallVisibility: "showAll",
+        revealedMessageId: null,
+      },
+    );
+  const step = (id: string) => id.slice(id.lastIndexOf(":") + 1);
+  const shape = (rows: ReturnType<typeof present>) =>
+    rows.flatMap((row) =>
+      row.type === "opened-media"
+        ? [`${step(row.id)}: ${row.media.map(({ path }) => path.split("/").at(-1)).join(" ")}`]
+        : row.type === "activity-group" || row.type === "thinking"
+          ? [row.type === "thinking" ? row.type : step(row.id)]
+          : [],
+    );
+  const running = { status: "running" as const, completedAt: null };
+  expect(
+    shape(
+      present([
+        image(1, "a.png"),
+        image(2, "b.png"),
+        // Opened again, it is still one picture.
+        image(3, "a.png"),
+        watch(4, "c.mp4"),
+        image(5, "d.png"),
+        // Read as its source, so the step says more than the picture.
+        image(6, "logo.svg"),
+        image(7, "gone.png", { status: "failed" as const }),
+        image(8, "e.png"),
+      ]),
+    ),
+  ).toEqual([
+    "item-1: a.png b.png",
+    "item-4: c.mp4",
+    "item-5: d.png",
+    "item-6",
+    "item-7",
+    "item-8: e.png",
+    "thinking",
+  ]);
+  // The first file says what is going on. Later ones add no row, so the wait under them stays put.
+  expect(shape(present([image(1, "a.png", running)]))).toEqual(["item-1: a.png"]);
+  expect(shape(present([image(1, "a.png"), image(2, "b.png", running)]))).toEqual([
+    "item-1: a.png b.png",
+    "thinking",
+  ]);
+});
+
 it("holds back a run-less reply's footer only while run-less work is active", () => {
   const imported = { runId: null, streaming: false };
   const idle = { unsettledRunId: null, runlessWorkActive: false };

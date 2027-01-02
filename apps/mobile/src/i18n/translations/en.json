@@ -12021,6 +12021,36 @@
   "86b5e67f9555d34e": "an image",
   "9b49c5ecb357e952": "a video",
   "d791e23304868391": "a sound clip",
+  "9cf39f9ece21e855": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " image"],
+        "other": [["count"], " images"]
+      }
+    ]
+  ],
+  "43c17fd826941664": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " video"],
+        "other": [["count"], " videos"]
+      }
+    ]
+  ],
+  "a4e3e9632d9bb97c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " sound clip"],
+        "other": [["count"], " sound clips"]
+      }
+    ]
+  ],
   "93222917228e794b": "Planning",
   "a9aa3cec035efa0b": "Planned",
   "70911945d26264a6": "Adding to plan",
@@ -14942,6 +14972,7 @@
   "5576fbfe6ee82d77": "Loading threads…",
   "234faf7d865dd9e7": "Couldn't search thread messages",
   "de4527462589ccca": ["No threads in ", ["project"]],
+  "1d804b33a12b4f39": "File unavailable",
   "660cc8dae49b790d": "Could not send queued message",
   "4fb2612d7b539d95": "Could not resume queue",
   "88fd7892a67d9bac": "Opens this message in the composer for editing",
@@ -15569,9 +15600,9 @@
   "3a274bc7a9f1e810": "Start live voice?",
   "39895b9f94a3d61d": "OMP sends audio and thread context to its voice provider. Calls can use your allowance and start work here.",
   "7c40039cb45a4405": "Update the app to a build with live voice support.",
+  "b9c4a61c74fe8aee": "Could not start live voice.",
   "db249d15d4347c59": "Could not connect live voice.",
   "5c5d8871939f0d9d": "Live voice ended unexpectedly.",
-  "b9c4a61c74fe8aee": "Could not start live voice.",
   "8a4993972d03e395": "Voice unavailable",
   "f73d09ecc7126fcb": "Try live voice again",
   "ef84de1d6d09d9da": "Muted",

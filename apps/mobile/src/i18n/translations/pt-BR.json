@@ -12212,6 +12212,36 @@
   "86b5e67f9555d34e": "an image",
   "9b49c5ecb357e952": "a video",
   "d791e23304868391": "a sound clip",
+  "9cf39f9ece21e855": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " imagem"],
+        "other": [["count"], " imagens"]
+      }
+    ]
+  ],
+  "43c17fd826941664": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vídeo"],
+        "other": [["count"], " vídeos"]
+      }
+    ]
+  ],
+  "a4e3e9632d9bb97c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " clipe de áudio"],
+        "other": [["count"], " clipes de áudio"]
+      }
+    ]
+  ],
   "93222917228e794b": "Planejando",
   "a9aa3cec035efa0b": "Planejou",
   "70911945d26264a6": "Adicionando ao plano",
@@ -15173,6 +15203,7 @@
   "5576fbfe6ee82d77": "Carregando threads…",
   "234faf7d865dd9e7": "Não foi possível pesquisar nas mensagens das threads",
   "de4527462589ccca": ["Nenhuma thread em ", ["project"]],
+  "1d804b33a12b4f39": "Arquivo indisponível",
   "660cc8dae49b790d": "Não foi possível enviar a mensagem na fila",
   "4fb2612d7b539d95": "Não foi possível retomar a fila",
   "88fd7892a67d9bac": "Abre esta mensagem no editor de mensagens para edição",
@@ -15811,9 +15842,9 @@
   "3a274bc7a9f1e810": "Iniciar voz ao vivo?",
   "39895b9f94a3d61d": "O OMP envia áudio e o contexto da conversa ao provedor de voz. As chamadas podem consumir sua franquia e iniciar tarefas aqui.",
   "7c40039cb45a4405": "Atualize o app para uma versão compatível com voz ao vivo.",
+  "b9c4a61c74fe8aee": "Não foi possível iniciar a voz ao vivo.",
   "db249d15d4347c59": "Não foi possível conectar a voz ao vivo.",
   "5c5d8871939f0d9d": "A voz ao vivo foi encerrada inesperadamente.",
-  "b9c4a61c74fe8aee": "Não foi possível iniciar a voz ao vivo.",
   "8a4993972d03e395": "Voz indisponível",
   "f73d09ecc7126fcb": "Tentar voz ao vivo novamente",
   "ef84de1d6d09d9da": "Silenciado",

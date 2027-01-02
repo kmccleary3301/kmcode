@@ -7,10 +7,12 @@ import { useIsFocused } from "@react-navigation/native";
 import type { VideoThumbnail } from "expo-video";
 import { useState } from "react";
 import { StyleSheet } from "react-native";
+import Animated from "react-native-reanimated";
 
 import type { DraftComposerFileAttachment } from "../lib/composerImages";
 import { loadLocalAttachmentPreview } from "../lib/localAttachmentPreview";
 import { cachedVideoThumbnail, loadVideoThumbnail } from "../lib/videoThumbnails";
+import { fadeStyle } from "./ui/Motion";
 
 interface VideoThumbnailTarget {
   readonly cacheKey: string;
@@ -58,15 +60,22 @@ export function VideoThumbnailImage(props: {
   // iOS draws a frame object the moment its prop is set, with the contentFit the view has then,
   // and a later contentFit never refits it. Send the frame after mount so contentFit is set first.
   const [laidOut, setLaidOut] = useState(false);
+  // One that was not ready yet fades in.
+  const [shown, setShown] = useState(Boolean(props.poster ?? thumbnail));
   return (
-    <Image
-      onLayout={() => setLaidOut(true)}
-      source={laidOut ? (props.poster ?? thumbnail) : null}
-      onLoad={({ source: { width, height } }) => props.onSize?.({ width, height })}
-      style={StyleSheet.absoluteFill}
-      contentFit={props.contentFit ?? "cover"}
-      recyclingKey={cacheKey}
-      accessible={false}
-    />
+    <Animated.View style={[StyleSheet.absoluteFill, fadeStyle(shown)]}>
+      <Image
+        onLayout={() => setLaidOut(true)}
+        source={laidOut ? (props.poster ?? thumbnail) : null}
+        onLoad={({ source: { width, height } }) => {
+          setShown(true);
+          props.onSize?.({ width, height });
+        }}
+        style={StyleSheet.absoluteFill}
+        contentFit={props.contentFit ?? "cover"}
+        recyclingKey={cacheKey}
+        accessible={false}
+      />
+    </Animated.View>
   );
 }

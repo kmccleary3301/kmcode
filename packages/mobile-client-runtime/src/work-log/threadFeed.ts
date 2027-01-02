@@ -68,8 +68,11 @@ import {
   toolGroupSummaryKind,
   workEntryMediaLabel,
   latestRunningWork,
+  workEntriesOpenedMedia,
   workEntriesViewedImages,
+  workEntryShownMedia,
   type ToolGroupSummaryKind,
+  type OpenedMedia,
   type ViewedImage,
   type WorkLogPresentationEntry,
   type WorkLogToolLifecycleStatus,
@@ -296,6 +299,8 @@ export type ThreadFeedEntry = ThreadFeedEntryContent & {
   readonly historyEndOrdinal?: number | undefined;
 };
 
+type OpenedMediaRow = Extract<ThreadFeedEntry, { readonly type: "opened-media" }>;
+
 export function feedEntryHistoryEndOrdinal(entry: ThreadFeedEntry): number | undefined {
   if (entry.type === "message") return entry.message.projectedItem?.item.ordinal;
   if (entry.type === "activity-group") {
@@ -366,6 +371,16 @@ type ThreadFeedEntryContent =
       readonly createdAt: string;
       readonly runId: RunId | null;
       readonly images: ReadonlyArray<ViewedImage>;
+    }
+  | {
+      /** Stands for the steps that opened its files, in a feed whose steps each have their own row. */
+      readonly type: "opened-media";
+      readonly id: string;
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      /** One or more, all of one kind. */
+      readonly media: ReadonlyArray<OpenedMedia>;
+      readonly historyEndOrdinal: number | undefined;
     }
   | {
       readonly type: "run-fold";
@@ -518,6 +533,11 @@ const individualActivityRows = new WeakMap<
     readonly row: ThreadFeedActivityGroup;
     readonly media: Extract<ThreadFeedEntry, { type: "viewed-images" }> | null;
   }
+>();
+/** Keyed by the first step, so a gallery keeps its identity until one of its steps changes. */
+const openedMediaRows = new WeakMap<
+  ThreadFeedActivity,
+  { readonly steps: ReadonlyArray<ThreadFeedActivity>; readonly row: OpenedMediaRow }
 >();
 const presentedActivityGroupsCache = new WeakMap<
   ThreadFeedActivityGroup,
@@ -2076,7 +2096,7 @@ const trailingReasoningGroups = new WeakMap<ThreadFeedActivityGroup, ThreadFeedA
 function settleSupersededReasoning(
   entry: Exclude<
     ThreadFeedEntry,
-    { readonly type: "run-fold" | "work-toggle" | "thinking" | "viewed-images" }
+    { readonly type: "run-fold" | "work-toggle" | "thinking" | "viewed-images" | "opened-media" }
   >,
   tail: boolean,
 ) {
@@ -2664,7 +2684,7 @@ export function deriveThreadFeedPresentation(
   const retainedFeed: Array<
     Exclude<
       ThreadFeedEntry,
-      { readonly type: "run-fold" | "work-toggle" | "thinking" | "viewed-images" }
+      { readonly type: "run-fold" | "work-toggle" | "thinking" | "viewed-images" | "opened-media" }
     >
   > = [];
   const retainedFeedIndices: number[] = [];
@@ -2715,7 +2735,8 @@ export function deriveThreadFeedPresentation(
       entry.type === "run-fold" ||
       entry.type === "work-toggle" ||
       entry.type === "thinking" ||
-      entry.type === "viewed-images"
+      entry.type === "viewed-images" ||
+      entry.type === "opened-media"
     )
       continue;
     const runId = feedEntryRunId(entry);
@@ -3072,8 +3093,10 @@ export function deriveThreadFeedPresentation(
     !replyIsStreaming &&
     !(
       (display.individualToolRows || display.minimal) &&
-      lastContentRow?.type === "activity-group" &&
-      lastContentRow.activities[0]?.live
+      // A gallery takes the next file without a new row, so "Thinking" stays under it meanwhile.
+      (lastContentRow?.type === "opened-media"
+        ? lastContentRow.media.every(({ pending }) => pending)
+        : lastContentRow?.type === "activity-group" && lastContentRow.activities[0]?.live)
     ) &&
     (activeRunId === null || !compactionCommandRunIds.has(activeRunId)) &&
     !result.some(
@@ -3189,6 +3212,7 @@ function isWorkLogFeedRow(row: ThreadFeedEntry | undefined): boolean {
     row !== undefined &&
     (row.type === "work-toggle" ||
       row.type === "thinking" ||
+      row.type === "opened-media" ||
       (row.type === "activity-group" &&
         !isContextCompactionActivityGroup(row) &&
         !isContextHandoffActivityGroup(row) &&
@@ -3292,6 +3316,7 @@ function minimalCategory(step: ThreadFeedActivity, held: ReadonlySet<string>) {
     step.lifecycleStatus !== "completed" ||
     step.workEntry.questionAnswer ||
     step.workEntry.viewedImagePath ||
+    workEntryShownMedia(step.workEntry) ||
     isWaitTool(item)
   )
     return "individual";
@@ -3319,11 +3344,50 @@ function minimalGroupEnd(
   return end;
 }
 
+/** The steps from `start` on that opened files of one kind, with nothing visible between them. */
+function openedMediaSteps(
+  steps: readonly ThreadFeedActivity[],
+  start: number,
+  showRunning: boolean,
+): readonly ThreadFeedActivity[] {
+  const first = steps[start]!;
+  const kind = first.prominent ? null : workEntryShownMedia(first.workEntry);
+  if (kind === null) return [];
+  const opened = [first];
+  for (let i = start + 1; i < steps.length; i++) {
+    const step = steps[i]!;
+    if (!visibleWorkStep(step, showRunning)) continue;
+    if (step.prominent || workEntryShownMedia(step.workEntry) !== kind) break;
+    opened.push(step);
+  }
+  return opened;
+}
+
+function openedMediaRow(steps: readonly ThreadFeedActivity[]): OpenedMediaRow {
+  const first = steps[0]!;
+  const cached = openedMediaRows.get(first);
+  if (
+    cached?.steps.length === steps.length &&
+    cached.steps.every((step, index) => step === steps[index])
+  )
+    return cached.row;
+  const row: OpenedMediaRow = {
+    type: "opened-media",
+    id: first.id,
+    createdAt: first.createdAt,
+    runId: first.runId,
+    media: workEntriesOpenedMedia(steps.map(({ workEntry }) => workEntry)),
+    historyEndOrdinal: steps.at(-1)!.projectedItem.item.ordinal,
+  };
+  openedMediaRows.set(first, { steps, row });
+  return row;
+}
+
 function appendPresentedFeedEntry(
   result: ThreadFeedEntry[],
   entry: Exclude<
     ThreadFeedEntry,
-    { readonly type: "run-fold" | "work-toggle" | "thinking" | "viewed-images" }
+    { readonly type: "run-fold" | "work-toggle" | "thinking" | "viewed-images" | "opened-media" }
   >,
   expandedWorkGroupIds: ReadonlySet<string>,
   activeRunId: RunId | null,
@@ -3380,6 +3444,12 @@ function appendPresentedFeedEntry(
     for (let i = 0; i < steps.length; i++) {
       const step = steps[i]!;
       if (!visibleWorkStep(step, showRunning)) continue;
+      const opened = openedMediaSteps(steps, i, showRunning);
+      if (opened.length > 0) {
+        result.push(openedMediaRow(opened));
+        i = steps.indexOf(opened.at(-1)!, i);
+        continue;
+      }
       if (held) {
         const end = minimalGroupEnd(steps, i, held);
         if (end > i + 1) {

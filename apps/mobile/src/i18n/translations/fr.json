@@ -12282,6 +12282,36 @@
   "86b5e67f9555d34e": "an image",
   "9b49c5ecb357e952": "a video",
   "d791e23304868391": "a sound clip",
+  "9cf39f9ece21e855": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " image"],
+        "other": [["count"], " images"]
+      }
+    ]
+  ],
+  "43c17fd826941664": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vidéo"],
+        "other": [["count"], " vidéos"]
+      }
+    ]
+  ],
+  "a4e3e9632d9bb97c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " extrait audio"],
+        "other": [["count"], " extraits audio"]
+      }
+    ]
+  ],
   "93222917228e794b": "Planification de",
   "a9aa3cec035efa0b": "Planifié",
   "70911945d26264a6": "Ajout au plan",
@@ -15248,6 +15278,7 @@
   "5576fbfe6ee82d77": "Chargement des fils…",
   "234faf7d865dd9e7": "Impossible de rechercher dans les messages des fils",
   "de4527462589ccca": ["Aucun fil dans ", ["project"]],
+  "1d804b33a12b4f39": "Fichier indisponible",
   "660cc8dae49b790d": "Impossible d’envoyer le message en file d’attente",
   "4fb2612d7b539d95": "Impossible de reprendre la file d’attente",
   "88fd7892a67d9bac": "Ouvre ce message dans la zone de saisie pour le modifier",
@@ -15883,9 +15914,9 @@
   "3a274bc7a9f1e810": "Démarrer la voix en direct ?",
   "39895b9f94a3d61d": "OMP envoie l’audio et le contexte du fil à son fournisseur vocal. Les appels peuvent utiliser votre quota et lancer des tâches ici.",
   "7c40039cb45a4405": "Mettez l’application à jour pour utiliser la voix en direct.",
+  "b9c4a61c74fe8aee": "Impossible de démarrer la voix en direct.",
   "db249d15d4347c59": "Impossible de connecter la voix en direct.",
   "5c5d8871939f0d9d": "La voix en direct s’est arrêtée de manière inattendue.",
-  "b9c4a61c74fe8aee": "Impossible de démarrer la voix en direct.",
   "8a4993972d03e395": "Voix indisponible",
   "f73d09ecc7126fcb": "Réessayer la voix en direct",
   "ef84de1d6d09d9da": "Muet",

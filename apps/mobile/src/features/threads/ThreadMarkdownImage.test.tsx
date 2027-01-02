@@ -91,7 +91,10 @@ vi.mock("../../native/CodeBlockFrame", async () => ({
   MarkdownImageAvailableWidthContext: (await import("react")).createContext(0),
   useMinimalThreadMarkdown: () => harness.minimal,
 }));
-vi.mock("../../components/ui/Motion", () => ({ WAIT_IN: undefined }));
+vi.mock("../../components/ui/Motion", () => ({
+  fadeStyle: () => ({}),
+  WAIT_IN: undefined,
+}));
 vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,

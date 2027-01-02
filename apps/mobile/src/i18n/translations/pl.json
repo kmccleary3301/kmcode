@@ -13081,6 +13081,42 @@
   "86b5e67f9555d34e": "an image",
   "9b49c5ecb357e952": "a video",
   "d791e23304868391": "a sound clip",
+  "9cf39f9ece21e855": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " obrazy"],
+        "many": [["count"], " obrazów"],
+        "one": [["count"], " obraz"],
+        "other": [["count"], " obrazów"]
+      }
+    ]
+  ],
+  "43c17fd826941664": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " filmy"],
+        "many": [["count"], " filmów"],
+        "one": [["count"], " film"],
+        "other": [["count"], " filmu"]
+      }
+    ]
+  ],
+  "a4e3e9632d9bb97c": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " klipy dźwiękowe"],
+        "many": [["count"], " klipów dźwiękowych"],
+        "one": [["count"], " klip dźwiękowy"],
+        "other": [["count"], " klipu dźwiękowego"]
+      }
+    ]
+  ],
   "93222917228e794b": "Planowanie",
   "a9aa3cec035efa0b": "Zaplanowano",
   "70911945d26264a6": "Dodawanie do planu",
@@ -16307,6 +16343,7 @@
   "5576fbfe6ee82d77": "Ładowanie wątków…",
   "234faf7d865dd9e7": "Nie udało się przeszukać wiadomości wątku",
   "de4527462589ccca": ["Brak wątków w ", ["project"]],
+  "1d804b33a12b4f39": "Plik niedostępny",
   "660cc8dae49b790d": "Nie udało się wysłać wiadomości z kolejki",
   "4fb2612d7b539d95": "Nie udało się wznowić kolejki",
   "88fd7892a67d9bac": "Otwiera tę wiadomość w composerze do edycji",
@@ -16975,9 +17012,9 @@
   "3a274bc7a9f1e810": "Rozpocząć głos na żywo?",
   "39895b9f94a3d61d": "OMP wysyła dźwięk i kontekst wątku do swojego dostawcy usług głosowych. Rozmowy mogą zużywać dostępny limit i uruchamiać zadania tutaj.",
   "7c40039cb45a4405": "Zaktualizuj aplikację do wersji obsługującej głos na żywo.",
+  "b9c4a61c74fe8aee": "Nie można uruchomić głosu na żywo.",
   "db249d15d4347c59": "Nie można połączyć z głosem na żywo.",
   "5c5d8871939f0d9d": "Głos na żywo został nieoczekiwanie zakończony.",
-  "b9c4a61c74fe8aee": "Nie można uruchomić głosu na żywo.",
   "8a4993972d03e395": "Głos niedostępny",
   "f73d09ecc7126fcb": "Ponów próbę głosu na żywo",
   "ef84de1d6d09d9da": "Wyciszono",

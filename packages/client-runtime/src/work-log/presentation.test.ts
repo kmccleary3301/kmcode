@@ -25,7 +25,6 @@ import {
   workEntryDisplayIndicatesToolFailure,
   workEntryIndicatesToolFailure,
   workEntryIndicatesToolSuccess,
-  openedMediaNames,
   workEntriesOpenedMedia,
   workEntriesViewedImages,
   workEntryShownMedia,
@@ -230,28 +229,6 @@ describe("workEntriesViewedImages", () => {
       alt: "100%.png",
       srcFragment: "",
     });
-  });
-
-  it("names a few images and counts the rest", () => {
-    const names = (...files: string[]) =>
-      openedMediaNames(files.map((path) => ({ kind: "image", path, pending: false })));
-    expect(names("/a/1.png", "/a/2.png", "~/b/3.png", "/a/4.png")).toBe(
-      "1.png, 2.png, 3.png, 4.png",
-    );
-    expect(names("/a/1.png", "/a/2.png", "/a/3.png", "/a/4.png", "/a/5.png")).toBeNull();
-    // The same name twice says nothing about which is which.
-    expect(names("/before/home.png", "/after/home.png")).toBeNull();
-    expect(names("/a/native-omp-01a2a9db-a3fb-73cb-settings-light.png", "/a/2.png")).toBe(
-      "native-omp-01…-light.png, 2.png",
-    );
-    expect(
-      names(
-        "/a/settings-panel-wide-light-1.png",
-        "/a/settings-panel-wide-light-2.png",
-        "/a/settings-panel-wide-light-3.png",
-      ),
-    ).toBeNull();
-    expect(names(`/a/${"🎞️".repeat(40)}.png`)).toMatch(/^[^\uFFFD]+….+\.png$/u);
   });
 
   it("lets the picture stand for a step only where it says everything", () => {

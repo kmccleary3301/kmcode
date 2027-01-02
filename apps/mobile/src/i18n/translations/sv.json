@@ -12130,6 +12130,36 @@
   "86b5e67f9555d34e": "an image",
   "9b49c5ecb357e952": "a video",
   "d791e23304868391": "a sound clip",
+  "9cf39f9ece21e855": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " bild"],
+        "other": [["count"], " bilder"]
+      }
+    ]
+  ],
+  "43c17fd826941664": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " video"],
+        "other": [["count"], " videor"]
+      }
+    ]
+  ],
+  "a4e3e9632d9bb97c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ljudklipp"],
+        "other": [["count"], " ljudklipp"]
+      }
+    ]
+  ],
   "93222917228e794b": "Planerar",
   "a9aa3cec035efa0b": "Planerade",
   "70911945d26264a6": "Lägger till i planen",
@@ -15052,6 +15082,7 @@
   "5576fbfe6ee82d77": "Läser in trådar…",
   "234faf7d865dd9e7": "Kunde inte söka i trådmeddelanden",
   "de4527462589ccca": ["Inga trådar i ", ["project"]],
+  "1d804b33a12b4f39": "Filen är inte tillgänglig",
   "660cc8dae49b790d": "Kunde inte skicka köat meddelande",
   "4fb2612d7b539d95": "Kunde inte återuppta kön",
   "88fd7892a67d9bac": "Öppnar meddelandet i inmatningsfältet för redigering",
@@ -15678,9 +15709,9 @@
   "3a274bc7a9f1e810": "Starta liveröst?",
   "39895b9f94a3d61d": "OMP skickar ljud och trådens sammanhang till sin rösttjänst. Samtal kan använda ditt saldo och starta arbete här.",
   "7c40039cb45a4405": "Uppdatera appen till en version med stöd för liveröst.",
+  "b9c4a61c74fe8aee": "Det gick inte att starta liveröst.",
   "db249d15d4347c59": "Det gick inte att ansluta till liveröst.",
   "5c5d8871939f0d9d": "Liverösten avslutades oväntat.",
-  "b9c4a61c74fe8aee": "Det gick inte att starta liveröst.",
   "8a4993972d03e395": "Röst inte tillgänglig",
   "f73d09ecc7126fcb": "Försök med liveröst igen",
   "ef84de1d6d09d9da": "Ljud av",

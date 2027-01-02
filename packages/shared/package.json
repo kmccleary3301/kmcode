@@ -425,6 +425,10 @@
       "types": "./src/previewViewport.ts",
       "import": "./src/previewViewport.ts"
     },
+    "./mediaGallery": {
+      "types": "./src/mediaGallery.ts",
+      "import": "./src/mediaGallery.ts"
+    },
     "./mediaPreview": {
       "types": "./src/mediaPreview.ts",
       "import": "./src/mediaPreview.ts"

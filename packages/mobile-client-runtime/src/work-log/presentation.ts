@@ -784,6 +784,60 @@ function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
     : path;
 }
 
+export interface OpenedMedia {
+  readonly kind: ToolMediaKind;
+  readonly path: string;
+  /** Only running steps opened it. An image may not exist yet; show a placeholder, not a request. */
+  readonly pending: boolean;
+  readonly dimensions?: AssetImageDimensions | undefined;
+  /** When it was opened: a bare name can mean the last upload before this. */
+  readonly ordinal?: number | undefined;
+}
+
+function openedMediaOf(entry: WorkLogPresentationEntry) {
+  const image = viewedImagePathOf(entry);
+  if (image !== null) return { kind: "image", path: image } as const;
+  const media = workEntryMedia(entry);
+  return media?.path !== undefined && media.kind !== "image"
+    ? { kind: media.kind, path: media.path }
+    : null;
+}
+
+/**
+ * The media that says all there is to say about a step, so a gallery can stand for it. An SVG is
+ * read as its source, and a failed step has an error to show.
+ */
+export function workEntryShownMedia(entry: WorkLogPresentationEntry): ToolMediaKind | null {
+  const opened = openedMediaOf(entry);
+  return opened === null ||
+    /\.svg$/iu.test(opened.path) ||
+    workEntryDisplayIndicatesToolFailure(entry)
+    ? null
+    : opened.kind;
+}
+
+/** Distinct media the agent opened across steps, in order. */
+export function workEntriesOpenedMedia(
+  entries: ReadonlyArray<WorkLogPresentationEntry>,
+): OpenedMedia[] {
+  const media = new Map<string, OpenedMedia>();
+  for (const entry of entries) {
+    if (workEntryDisplayIndicatesToolFailure(entry)) continue;
+    const opened = openedMediaOf(entry);
+    if (opened === null) continue;
+    const key = `${opened.kind}:${opened.path}`;
+    const known = media.get(key);
+    const pending = entry.toolLifecycleStatus === "inProgress";
+    media.set(key, {
+      ...opened,
+      pending: (known?.pending ?? true) && pending,
+      dimensions: workEntryViewedImageDimensions(entry) ?? known?.dimensions,
+      ordinal: known?.ordinal ?? entry.structuredPayload?.ordinal,
+    });
+  }
+  return [...media.values()];
+}
+
 /** Distinct images the agent opened across a tool group, in viewing order. */
 export function workEntriesViewedImagePaths(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
@@ -825,6 +879,14 @@ export interface ViewedImageAsset {
   readonly srcFragment: string;
 }
 
+/**
+ * The host expands `~` in a path a tool reported. Markdown blocks it: a link the model writes
+ * never means the home folder of the machine that shows it.
+ */
+export function homeMediaResource(path: string, threadId: ThreadId) {
+  return /^~[/\\]/u.test(path) ? ({ _tag: "media-file", threadId, path } as const) : null;
+}
+
 export function resolveViewedImageAsset(
   path: string,
   input: {
@@ -832,6 +894,8 @@ export function resolveViewedImageAsset(
     readonly workspaceRoot?: string | null | undefined;
   },
 ): ViewedImageAsset | null {
+  const home = homeMediaResource(path, input.threadId);
+  if (home) return { resource: home, alt: fileDisplayName(path), srcFragment: "" };
   const attachment = VIEWED_IMAGE_ATTACHMENT.exec(path);
   if (attachment) {
     const source = viewedImageMarkdownSource(path.slice(attachment[0].length));

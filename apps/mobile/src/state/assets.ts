@@ -20,6 +20,7 @@ import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -81,12 +82,7 @@ export function useImageAssetUrlState(
   return state._tag === "Success" ? state : (next?.state ?? state);
 }
 
-function useDerivedAssetUrlState(
-  environmentId: EnvironmentId | null,
-  resource: AssetResource | null,
-  revision: string | null | undefined,
-  requiresConnection: boolean,
-): AssetUrlState {
+function useFileAccess(environmentId: EnvironmentId | null) {
   const fileAccessSession = useEnvironmentQuery(
     environmentId === null ? null : environmentSession.sessionStateAtom(environmentId),
   );
@@ -101,15 +97,75 @@ function useDerivedAssetUrlState(
     },
     messages,
   );
+  return { fileAccess, connectionPhase: fileEnvironment.connection?.phase ?? "available" };
+}
+
+function assetUrlAtom(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  revision: string | null | undefined,
+) {
+  return revision === undefined
+    ? assetEnvironment.createUrl({ environmentId, input: { resource } })
+    : revisionedAssetUrl({ environmentId, input: { resource }, revision });
+}
+
+// Plain-object keys compare structurally (Effect `Equal`/`Hash`).
+const assetImageSizesAtom = Atom.family(
+  (key: {
+    readonly environmentId: EnvironmentId;
+    readonly resources: ReadonlyArray<AssetResource | null>;
+    readonly revision: string | null | undefined;
+  }) =>
+    Atom.make((get) => {
+      const sizes = key.resources.map((resource) => {
+        if (resource === null) return null;
+        const result = get(
+          assetUrlAtom(
+            key.environmentId,
+            resource,
+            resource._tag === "media-file" ? key.revision : undefined,
+          ),
+        );
+        return AsyncResult.isSuccess(result) ? (result.value.imageDimensions ?? null) : null;
+      });
+      // A URL that renews brings the sizes that are already known.
+      const previous = Option.getOrNull(get.self<typeof sizes>());
+      return previous?.every((size, index) => size === sizes[index]) ? previous : sizes;
+    }).pipe(Atom.withLabel("asset-image-sizes")),
+);
+
+/** The size of each image as its host reports it, from the same requests that bring their URLs. */
+export function useAssetImageSizes(
+  environmentId: EnvironmentId,
+  resources: ReadonlyArray<AssetResource | null>,
+  revision: string | null | undefined,
+) {
+  const { fileAccess } = useFileAccess(environmentId);
+  return useAtomValue(
+    assetImageSizesAtom({
+      environmentId,
+      resources: resources.map((resource) =>
+        blockedAssetUrlState(resource, fileAccess) === null ? resource : null,
+      ),
+      revision,
+    }),
+  );
+}
+
+function useDerivedAssetUrlState(
+  environmentId: EnvironmentId | null,
+  resource: AssetResource | null,
+  revision: string | null | undefined,
+  requiresConnection: boolean,
+): AssetUrlState {
+  const { fileAccess, connectionPhase } = useFileAccess(environmentId);
   const blocked = blockedAssetUrlState(resource, fileAccess);
   const preparedConnection = usePreparedConnection(environmentId);
-  const connectionPhase = fileEnvironment.connection?.phase ?? "available";
   const result = useAtomValue(
     blocked !== null || environmentId === null || resource === null
       ? EMPTY_ASSET_URL_ATOM
-      : revision === undefined
-        ? assetEnvironment.createUrl({ environmentId, input: { resource } })
-        : revisionedAssetUrl({ environmentId, input: { resource }, revision }),
+      : assetUrlAtom(environmentId, resource, revision),
   );
   const shared =
     blocked ??

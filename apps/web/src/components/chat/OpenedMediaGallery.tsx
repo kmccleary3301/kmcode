@@ -1,10 +1,17 @@
 import {
-  openedMediaNames,
   resolveViewedImageAsset,
   type OpenedMedia,
   type ViewedImageAsset,
 } from "@t3tools/client-runtime/work-log/presentation";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import {
+  GALLERY_TILES,
+  galleryRatios,
+  layoutGallery,
+  openedFiles,
+  openedMediaNames,
+  type GalleryBox,
+} from "@t3tools/shared/mediaGallery";
 import { fileDisplayName } from "@t3tools/shared/path";
 import type { ToolMediaKind } from "@t3tools/shared/toolMedia";
 import { msg, part, plural, useGT, useMessages } from "gt-react";
@@ -42,13 +49,7 @@ import {
   assetMediaActionsSource,
 } from "./ChatMarkdownMedia";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
-import {
-  GALLERY_TILES,
-  GALLERY_TILE_CLASS_NAME,
-  galleryRatios,
-  layoutGallery,
-  type GalleryBox,
-} from "./mediaGalleryLayout";
+import { GALLERY_TILE_CLASS_NAME } from "./mediaGalleryTile";
 import { openedMediaSource } from "./openedMediaSource";
 import { RollingText } from "./RollingText";
 import { TimelineArrivalCtx } from "./timelineArrival";
@@ -217,10 +218,10 @@ function useShownFiles(key: string, files: ReadonlyArray<GalleryFile>, limit: nu
   };
 }
 
-/** Each file's width over height, or null until it is known. A pending image may not exist yet. */
+/** Each file's width over height, or null until it is known. */
 function useKnownRatios(files: ReadonlyArray<GalleryFile>, threadRef: ScopedThreadRef) {
   const { environmentId } = threadRef;
-  const images = files.filter(({ kind, pending }) => kind === "image" && !pending);
+  const images = files.filter(({ kind }) => kind === "image");
   const videos = files.filter(({ kind }) => kind === "video");
   const imageRatios = useAssetImageRatios(
     environmentId,
@@ -276,7 +277,11 @@ function MediaGallery({
 }) {
   const gt = useGT();
   const { workspaceRoot, onImageExpand } = use(TimelineRowCtx);
-  const { shown, rest, moves, showAll } = useShownFiles(`opened-media:${id}`, files, GALLERY_TILES);
+  const { shown, rest, moves, showAll } = useShownFiles(
+    `opened-media:${id}`,
+    openedFiles(files),
+    GALLERY_TILES,
+  );
   const known = useKnownRatios(shown, threadRef);
   const placed = shown.slice(0, usePlacedCount(known, moves));
   const ratios = galleryRatios(known.slice(0, placed.length));
@@ -386,7 +391,6 @@ function GalleryImage(props: {
     <ChatMarkdownAssetImage
       environmentId={props.threadRef.environmentId}
       resource={file.resource}
-      pending={file.pending}
       alt={file.alt}
       srcFragment={file.srcFragment ?? ""}
       workspaceRoot={props.workspaceRoot}

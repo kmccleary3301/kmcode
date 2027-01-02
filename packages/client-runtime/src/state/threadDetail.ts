@@ -3,6 +3,7 @@ import type {
   OrchestrationV2ThreadProjection,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { classifyToolActivity } from "@t3tools/shared/toolActivity";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { sameData } from "./sameData.ts";
@@ -52,9 +53,9 @@ const EMPTY_CHECKPOINT_SUMMARIES: ReadonlyArray<ThreadCheckpointSummary> = Objec
 
 /**
  * Changes when the agent may have changed the workspace, so file views and host images refresh.
- * File tools are explicit; commands, MCP or dynamic tools and subagents are included because
- * they can mutate the workspace without reporting the paths they touched. Tools still running
- * before the latest settled one are counted, so a background tool that finishes late changes it.
+ * Commands, subagents and MCP or dynamic tools count, unless they only read or search: a Read must
+ * not ask again for every image on screen. Tools still running before the latest settled one are
+ * counted, so a background tool that finishes late changes it.
  */
 export function deriveWorkspaceMutationId(
   visibleTurnItems: ReadonlyArray<ThreadStructureVisibleTurnItem>,
@@ -72,6 +73,10 @@ export function deriveWorkspaceMutationId(
       item.type !== "subagent"
     ) {
       continue;
+    }
+    if (item.type === "dynamic_tool") {
+      const action = classifyToolActivity({ data: { toolName: item.toolName } });
+      if (action === "read" || action === "search") continue;
     }
     if (item.status === "pending" || item.status === "running" || item.status === "waiting") {
       if (itemId !== null) unsettledBefore += 1;

@@ -286,6 +286,7 @@ vi.mock("react-native-reanimated", () => {
   };
   return {
     ReduceMotion: { System: "system" },
+    withTiming: (value: unknown) => value,
     useSharedValue: () => ({ set() {} }),
     default: { View: ({ children }: { children?: ReactNode }) => children },
     LayoutAnimationConfig: ({ children }: { children?: ReactNode }) => children,

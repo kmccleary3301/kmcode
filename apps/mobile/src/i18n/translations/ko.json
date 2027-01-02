@@ -11587,6 +11587,33 @@
   "86b5e67f9555d34e": "an image",
   "9b49c5ecb357e952": "a video",
   "d791e23304868391": "a sound clip",
+  "9cf39f9ece21e855": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["이미지 ", ["count"], "개"]
+      }
+    ]
+  ],
+  "43c17fd826941664": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["동영상 ", ["count"], "개"]
+      }
+    ]
+  ],
+  "a4e3e9632d9bb97c": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["오디오 클립 ", ["count"], "개"]
+      }
+    ]
+  ],
   "93222917228e794b": "계획 중",
   "a9aa3cec035efa0b": "계획함",
   "70911945d26264a6": "계획에 추가 중",
@@ -14340,6 +14367,7 @@
   "5576fbfe6ee82d77": "스레드 불러오는 중…",
   "234faf7d865dd9e7": "스레드 메시지를 검색할 수 없습니다",
   "de4527462589ccca": [["project"], "에 스레드가 없습니다"],
+  "1d804b33a12b4f39": "파일을 사용할 수 없음",
   "660cc8dae49b790d": "대기 중인 메시지를 보낼 수 없습니다",
   "4fb2612d7b539d95": "대기열을 재개할 수 없습니다",
   "88fd7892a67d9bac": "이 메시지를 입력창에서 열어 편집합니다",
@@ -14940,9 +14968,9 @@
   "3a274bc7a9f1e810": "Start live voice?",
   "39895b9f94a3d61d": "OMP sends audio and thread context to its voice provider. Calls can use your allowance and start work here.",
   "7c40039cb45a4405": "Update the app to a build with live voice support.",
+  "b9c4a61c74fe8aee": "Could not start live voice.",
   "db249d15d4347c59": "Could not connect live voice.",
   "5c5d8871939f0d9d": "Live voice ended unexpectedly.",
-  "b9c4a61c74fe8aee": "Could not start live voice.",
   "8a4993972d03e395": "Voice unavailable",
   "f73d09ecc7126fcb": "Try live voice again",
   "ef84de1d6d09d9da": "Muted",

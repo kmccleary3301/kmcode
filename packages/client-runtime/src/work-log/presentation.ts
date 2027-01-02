@@ -1269,38 +1269,6 @@ export function workEntriesOpenedMedia(
   return [...media.values()];
 }
 
-const OPENED_MEDIA_NAMES = 4;
-const OPENED_MEDIA_NAMES_LENGTH = 64;
-const OPENED_MEDIA_NAME_LENGTH = 24;
-const LONE_MEDIA_NAME_LENGTH = 48;
-
-/** Cuts a long name in its middle: the start says what it is, the end tells it from its siblings. */
-function shortenedFileName(name: string, length: number): string {
-  const characters = Array.from(name);
-  if (characters.length <= length) return name;
-  const extension = /\.[a-z0-9]{1,5}$/iu.exec(name)?.[0] ?? "";
-  const tail = Math.floor(length / 4);
-  const end = characters.length - extension.length;
-  return `${characters.slice(0, length - extension.length - tail - 1).join("")}…${characters
-    .slice(end - tail, end)
-    .join("")}${extension}`;
-}
-
-/** What a gallery calls its files: their names, or null when only a count reads well. */
-export function openedMediaNames(media: ReadonlyArray<OpenedMedia>): string | null {
-  if (media.length > OPENED_MEDIA_NAMES) return null;
-  const names = media.map(({ path }) =>
-    shortenedFileName(
-      fileDisplayName(path),
-      media.length === 1 ? LONE_MEDIA_NAME_LENGTH : OPENED_MEDIA_NAME_LENGTH,
-    ),
-  );
-  const list = names.join(", ");
-  return new Set(names).size < names.length || Array.from(list).length > OPENED_MEDIA_NAMES_LENGTH
-    ? null
-    : list;
-}
-
 /** Distinct images the agent opened across a tool group, in viewing order. */
 export function workEntriesViewedImagePaths(
   entries: ReadonlyArray<WorkLogPresentationEntry>,

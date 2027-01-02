@@ -33,6 +33,9 @@ export function WorkLogBlock({
   );
 }
 
+/** How far in {@link StepRail} holds its content. */
+export const STEP_RAIL_INSET = 24;
+
 /** What a line opened hangs from a rail under its icon, so it reads as part of that line. */
 export function StepRail({ children, enabled = true }: { children: ReactNode; enabled?: boolean }) {
   if (!enabled) return children;
@@ -161,7 +164,7 @@ const styles = StyleSheet.create({
   // The icon slot is 24 wide inside 2 of row padding.
   rail: { left: 13.5, width: 1 },
   // Under the middle of a 16 wide icon. What it holds starts where the words of the line do.
-  stepRail: { marginStart: 7.5, borderStartWidth: 1, paddingStart: 15.5 },
+  stepRail: { marginStart: 7.5, borderStartWidth: 1, paddingStart: STEP_RAIL_INSET - 8.5 },
   // Yoga leaves scroll contents unconstrained along the vertical axis, even at height zero.
   clip: { overflow: "scroll" },
   body: { flexShrink: 0 },

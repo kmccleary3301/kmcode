@@ -1,5 +1,5 @@
 import { useGT } from "gt-react-native";
-import { createContext, useContext } from "react";
+import { createContext, useContext, type ComponentProps } from "react";
 import { MediaVideoPlayer } from "../../components/MediaVideoPlayer";
 import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
 import {
@@ -19,6 +19,8 @@ export function ThreadMarkdownVideo(props: {
   readonly thumbnailVisible?: boolean;
   readonly onPlaybackStart?: () => void;
   readonly borderRadius?: number;
+  readonly frame?: ComponentProps<typeof MediaVideoPlayer>["frame"];
+  readonly onSize?: ComponentProps<typeof MediaVideoPlayer>["onSize"];
 }) {
   const gt = useGT();
   const { source } = props;
@@ -58,6 +60,8 @@ export function ThreadMarkdownVideo(props: {
       }
       actionsSource={source.actionsSource}
       borderRadius={props.borderRadius}
+      frame={props.frame}
+      onSize={props.onSize}
     />
   );
 }

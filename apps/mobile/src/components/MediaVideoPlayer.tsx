@@ -10,11 +10,23 @@ import { PresentationSource } from "./ui/NativePresentation";
 import { StartedVideo, STARTS_IN_PLACE } from "./StartedVideo";
 import { VideoThumbnailImage } from "./VideoThumbnailImage";
 import { useMediaActions } from "../state/mediaActions";
+import { rememberImageSize, seenImageSize } from "../features/threads/markdownImageSize";
 import { fitVideoFrame } from "../lib/videoFrameFit";
 import { mediaTime, useMediaPreview } from "../lib/useMediaPreview";
+import { cn } from "../lib/cn";
 import { useShownValue } from "../lib/useShownValue";
 import { type MediaActionsSource } from "../lib/mediaActionsSource";
 import { MediaActionsMenu } from "./MediaActionsMenu";
+
+/** An inline video takes its own shape within this, as an inline image does. */
+const INLINE_MAX_SIDE = 480;
+const UNKNOWN_RATIO = 16 / 9;
+const COMPACT_FRAME_HEIGHT = 120;
+
+interface VideoSize {
+  readonly width: number;
+  readonly height: number;
+}
 
 interface MediaVideoPlayerProps {
   readonly uri: string | null;
@@ -25,8 +37,11 @@ interface MediaVideoPlayerProps {
   readonly visible?: boolean;
   readonly unavailable?: boolean;
   readonly unavailableDetail?: string | undefined;
-  /** Fill the parent and size the frame to the video's shape instead of a fixed 16:9 slot. */
+  /** Fill the parent and fit the video in it instead of standing inline. */
   readonly fitToVideo?: boolean;
+  /** Covers exactly this much, with no name over it. */
+  readonly frame?: VideoSize | undefined;
+  readonly onSize?: ((size: VideoSize) => void) | undefined;
   readonly onPlaybackStart?: () => void;
   /** Follows a player that opens over the page. */
   readonly onOpenChange?: (open: boolean) => void;
@@ -62,7 +77,7 @@ function VideoActionBar(props: {
           ? "mt-1 flex-row items-center justify-end"
           : "mt-1 flex-row items-center justify-start"
       }
-      style={{ width: "100%", maxWidth: props.maxWidth ?? 480 }}
+      style={{ width: "100%", maxWidth: props.maxWidth ?? INLINE_MAX_SIDE }}
     >
       {saveToLibrary ? (
         <Pressable
@@ -191,8 +206,9 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   const unavailableText = props.unavailableDetail
     ? gt`Video unavailable. ${{ detail: props.unavailableDetail }}`
     : gt`Video unavailable`;
-  const [videoSize, setVideoSize] = useState<{ width: number; height: number } | null>(null);
-  const [bounds, setBounds] = useState<{ width: number; height: number } | null>(null);
+  // Known from the start once seen, so the page does not move when it opens again.
+  const [videoSize, setVideoSize] = useState(() => seenImageSize(props.thumbnailKey));
+  const [bounds, setBounds] = useState<VideoSize | null>(null);
   const thumbnailSource =
     isFocused &&
     props.thumbnailVisible !== false &&
@@ -204,8 +220,16 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
     props.thumbnailKey,
     useMediaPreview(props.resolvePlaybackUri ? thumbnailSource : null, "video"),
   );
-  const fittedFrame =
-    props.fitToVideo && videoSize && bounds ? fitVideoFrame(videoSize, bounds, 480) : null;
+  const ratio = videoSize ? videoSize.width / videoSize.height : UNKNOWN_RATIO;
+  const frameStyle = props.frame ??
+    (props.fitToVideo && videoSize && bounds
+      ? fitVideoFrame(videoSize, bounds, INLINE_MAX_SIDE)
+      : null) ?? {
+      width: "100%" as const,
+      maxWidth: Math.min(INLINE_MAX_SIDE, INLINE_MAX_SIDE * ratio),
+      aspectRatio: ratio,
+    };
+  const compact = props.frame !== undefined && props.frame.height < COMPACT_FRAME_HEIGHT;
 
   const poster = (
     <MediaActionsMenu media={mediaActions} style={{ flex: 1 }}>
@@ -236,27 +260,50 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
             cacheKey={props.thumbnailKey}
             source={thumbnailSource}
             poster={preview?.poster}
-            onSize={props.fitToVideo ? setVideoSize : undefined}
-            contentFit="contain"
+            onSize={(size) => {
+              if (size.width <= 0 || size.height <= 0) return;
+              rememberImageSize(props.thumbnailKey, size);
+              setVideoSize(size);
+              props.onSize?.(size);
+            }}
+            contentFit={props.fitToVideo ? "contain" : "cover"}
           />
         ) : null}
         {props.unavailable ? (
-          <AppText className="text-center text-sm text-white/80">{unavailableText}</AppText>
+          <AppText className="text-center text-sm text-foreground-muted">{unavailableText}</AppText>
         ) : props.uri === null ? (
-          <AppActivityIndicator color="#ffffff" accessibilityLabel={gt`Loading video`} />
+          <AppActivityIndicator accessibilityLabel={gt`Loading video`} />
         ) : (
-          <View className="size-12 items-center justify-center rounded-full border border-white/30 bg-black/60 pl-0.5">
-            <SymbolView name="play.fill" size={22} tintColor="#ffffff" type="monochrome" />
+          <View
+            className={cn(
+              "items-center justify-center rounded-full border border-white/30 bg-black/60 pl-0.5",
+              compact ? "size-9" : "size-12",
+            )}
+          >
+            <SymbolView
+              name="play.fill"
+              size={compact ? 16 : 22}
+              tintColor="#ffffff"
+              type="monochrome"
+            />
           </View>
         )}
         {props.uri !== null && !props.unavailable ? (
-          <View className="absolute inset-x-2 bottom-2 flex-row items-center justify-between gap-2">
-            <AppText
-              className="min-w-0 shrink overflow-hidden rounded-md bg-black/60 px-2 py-1 text-xs text-white"
-              numberOfLines={1}
-            >
-              {props.name}
-            </AppText>
+          <View
+            className={cn(
+              "absolute flex-row items-center gap-2",
+              compact ? "inset-x-1 bottom-1" : "inset-x-2 bottom-2",
+              props.frame ? "justify-end" : "justify-between",
+            )}
+          >
+            {props.frame ? null : (
+              <AppText
+                className="min-w-0 shrink overflow-hidden rounded-md bg-black/60 px-2 py-1 text-xs text-white"
+                numberOfLines={1}
+              >
+                {props.name}
+              </AppText>
+            )}
             {preview && preview.duration > 0 ? (
               <AppText
                 numberOfLines={1}
@@ -291,9 +338,12 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   const frame = (
     <View
       collapsable={false}
-      className="overflow-hidden rounded-[10px] bg-black"
+      className={cn(
+        "overflow-hidden rounded-[10px]",
+        started && STARTS_IN_PLACE ? "bg-black" : "bg-md-code-bg",
+      )}
       style={[
-        fittedFrame ?? { width: "100%", maxWidth: 480, aspectRatio: 16 / 9 },
+        frameStyle,
         props.borderRadius === undefined ? null : { borderRadius: props.borderRadius },
       ]}
     >
@@ -323,7 +373,7 @@ function MediaVideoPlayerContent(props: MediaVideoPlayerProps) {
   ) : null;
   if (!props.fitToVideo) {
     return actionBar ? (
-      <View style={{ width: "100%", maxWidth: 480 }}>
+      <View style={{ width: "100%", maxWidth: INLINE_MAX_SIDE }}>
         {frame}
         {actionBar}
       </View>

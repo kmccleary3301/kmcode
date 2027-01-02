@@ -164,12 +164,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
-import { markdownImageSizeKey, viewedImageMarkdownSource } from "@t3tools/shared/markdownLinks";
-import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
-import {
-  contextCompactionTokenCounts,
-  resolveViewedImageAsset,
-} from "@t3tools/client-runtime/work-log/presentation";
+import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
+import { contextCompactionTokenCounts } from "@t3tools/client-runtime/work-log/presentation";
 import {
   renderCodexInlineDirectivesAsMarkdown,
   splitCodexArtifactTemplateMarkdown,
@@ -263,6 +259,8 @@ import {
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { inlineFilePreviewKind, isPdfFile } from "../../lib/filePreview";
 import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
+import { openedImage, openedMediaPreview } from "./openedMediaPreview";
+import { ThreadOpenedMedia, type ThreadOpenedMediaProps } from "./ThreadOpenedMedia";
 import { flattenThemeColor, themeColorWithContrast } from "../../lib/mobileTheme";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
@@ -2757,6 +2755,7 @@ function renderFeedEntry(
     readonly markdownLinkHandlers: MarkdownLinkHandlers;
     readonly renderMarkdownImage: MarkdownImageRenderer;
     readonly renderViewedImage: ViewedImageRenderer;
+    readonly resolveOpenedMedia: ThreadOpenedMediaProps["resolvePreview"];
     readonly renderReasoning: RenderReasoning;
     readonly iconSubtleColor: string | import("react-native").ColorValue;
     readonly replyActionSize: { readonly button: number; readonly icon: number };
@@ -3003,6 +3002,24 @@ function renderFeedEntry(
           </View>
         ) : null}
       </View>
+    );
+  }
+
+  if (entry.type === "opened-media") {
+    return (
+      <ThreadOpenedMedia
+        entry={entry}
+        environmentId={props.environmentId}
+        threadId={props.threadId}
+        workspaceRoot={props.workspaceRoot}
+        contentWidth={props.contentWidth}
+        rowSizing={props.workRowSizing}
+        iconSubtleColor={iconSubtleColor}
+        renderImage={props.renderViewedImage}
+        resolvePreview={props.resolveOpenedMedia}
+        onPressPreview={props.onPressPreview}
+        onPlaybackStart={props.onPlaybackStart}
+      />
     );
   }
 
@@ -5409,50 +5426,38 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     path,
     storedSize,
     availableWidth = contentWidth,
+    frame,
   ) => {
-    const viewedImage = resolveViewedImageAsset(path, {
+    const viewedImage = openedImage(path, {
+      environmentId: props.environmentId,
       threadId: props.threadId,
       workspaceRoot: props.workspaceRoot,
     });
     if (!viewedImage) return null;
-    const { resource, alt } = viewedImage;
-    const fileActions =
-      resource._tag === "media-file"
-        ? resolveMarkdownMediaPreview(viewedImageMarkdownSource(path), {
-            environmentId: props.environmentId,
-            threadId: props.threadId,
-            workspaceRoot: props.workspaceRoot,
-            imageEmbed: true,
-          })?.source.actionsSource
-        : undefined;
-    const actionsSource =
-      resource._tag === "attachment"
-        ? {
-            environmentId: props.environmentId,
-            name: alt,
-            mimeType:
-              mediaMimeTypeFromExtension(alt.slice(alt.lastIndexOf("."))) ??
-              "application/octet-stream",
-            resource,
-          }
-        : fileActions && "resource" in fileActions
-          ? { ...fileActions, resource }
-          : undefined;
     return (
       <MarkdownImageAvailableWidthContext value={availableWidth}>
         <ThreadMarkdownImage
           environmentId={props.environmentId}
-          resource={resource}
-          alt={alt}
+          resource={viewedImage.resource}
+          alt={viewedImage.alt}
           caption={!minimal}
+          frame={frame}
+          onSize={frame?.onSize}
           storedSize={storedSize}
           srcFragment={viewedImage.srcFragment}
-          actionsSource={actionsSource}
+          actionsSource={viewedImage.actionsSource}
           onPressPreview={onPressPreview}
         />
       </MarkdownImageAvailableWidthContext>
     );
   };
+  const resolveOpenedMedia: ThreadOpenedMediaProps["resolvePreview"] = (file) =>
+    openedMediaPreview(file, {
+      environmentId: props.environmentId,
+      threadId: props.threadId,
+      workspaceRoot: props.workspaceRoot,
+      feed: props.feed,
+    });
   const markdownStyles = useMarkdownStyles();
   const reasoningColor = theme["--color-foreground-muted"];
   const reasoningStyles: MarkdownStyleSet = {
@@ -7076,6 +7081,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             markdownLinkHandlers,
             renderMarkdownImage,
             renderViewedImage,
+            resolveOpenedMedia,
             renderReasoning,
             iconSubtleColor,
             replyActionSize,

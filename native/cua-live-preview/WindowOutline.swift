@@ -284,7 +284,8 @@ final class WindowOutline {
 
   static func run(windowId: UInt32, writer: LineWriter) -> Never {
     let app = NSApplication.shared
-    app.setActivationPolicy(.accessory)
+    // macOS never makes a background-only process the front app.
+    app.setActivationPolicy(.prohibited)
     // A covered window would otherwise let App Nap slow the process down.
     let activity = ProcessInfo.processInfo.beginActivity(
       options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
@@ -315,8 +316,19 @@ final class WindowOutline {
       exit(0)
     }
     outline.sync()
-    withExtendedLifetime((outline, activity)) { app.run() }
-    exit(0)
+    // NSApplication.run() asks macOS to bring this process to the front, which can take the keyboard
+    // from the user. A plain run loop misses window events, so the outline would trail its window.
+    while true {
+      withExtendedLifetime((outline, activity)) {
+        autoreleasepool {
+          if let event = app.nextEvent(
+            matching: .any, until: .distantFuture, inMode: .default, dequeue: true)
+          {
+            app.sendEvent(event)
+          }
+        }
+      }
+    }
   }
 
   private func show(_ look: OutlineLook) {

@@ -346,8 +346,8 @@ export function startDesktopCuaProcess(
   let worker: NodeChildProcess.ChildProcess;
   try {
     worker = NodeChildProcess.fork(workerPath, ["serve"], {
-      // Electron's default macOS Helper lacks the main app's Accessibility and Screen Recording grants.
-      execPath: process.execPath,
+      // No execPath: Electron picks its Helper, which macOS covers with this app's permissions.
+      // The main binary would show up as a second copy of the app in the Dock and app switcher.
       env: {
         ...process.env,
         ...options?.env,

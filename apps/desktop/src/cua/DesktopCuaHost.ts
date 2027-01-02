@@ -130,8 +130,23 @@ export interface HumanTakeoverReceipt {
 
 export interface HumanTakeoverResumeReceipt {
   readonly controlGeneration: number;
-  readonly paused: false;
+  readonly paused: boolean;
 }
+
+/** What ended a pause. Pauses it does not end stay. */
+export interface DesktopCuaPauseEnd {
+  /** Ends the pause that `interruptForHumanTakeover` began with this reason. */
+  readonly reason?: string | undefined;
+  /** Ends what the user stopped before they wrote this message. */
+  readonly messageSentAtMs?: number | undefined;
+}
+
+/** These end with an agent's release, the unlock, or the wake, not with the user's next message. */
+const PAUSES_A_MESSAGE_KEEPS: ReadonlySet<string> = new Set([
+  "human_takeover",
+  "lock-screen",
+  "suspend",
+]);
 
 export type DesktopCuaDisclosurePhase =
   | "idle"
@@ -283,7 +298,10 @@ export interface DesktopCuaHost {
     readonly reason?: string | undefined;
     readonly sensitive?: boolean | undefined;
   }) => HumanTakeoverReceipt;
-  readonly resumeAfterHumanTakeover: () => Promise<HumanTakeoverResumeReceipt>;
+  /** Ends every pause, or only those that `ended` covers. */
+  readonly resumeAfterHumanTakeover: (
+    ended?: DesktopCuaPauseEnd,
+  ) => Promise<HumanTakeoverResumeReceipt>;
   readonly dispose: () => Promise<void>;
 }
 
@@ -488,6 +506,8 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
   let disposePromise: Promise<void> | undefined;
   let controlGeneration = 1;
   let pausedForHumanTakeover = false;
+  /** Every pause in force, by its reason, with when it began. */
+  const pauses = new Map<string, number>();
   const sensitiveReasons = new Set<string>();
   const inFlightOps = new Set<TrackedInFlightOp>();
 
@@ -711,6 +731,7 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
     const reason = interruptOptions?.reason ?? "human_takeover";
     controlGeneration += 1;
     pausedForHumanTakeover = true;
+    pauses.set(reason, now());
     if (interruptOptions?.sensitive === true) {
       sensitiveReasons.add("human_takeover");
     }
@@ -750,6 +771,17 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
       cancelledRequests,
       reason,
     };
+  };
+
+  /** Told to the agent, which can only wait or tell the user. */
+  const pausedMessage = (): string => {
+    if (pauses.has("lock-screen") || pauses.has("suspend")) {
+      return "Computer use is paused while the computer is locked or asleep. It works again after the user unlocks it.";
+    }
+    if (pauses.has("human_takeover")) {
+      return "Computer use is paused for a human takeover. Release it and observe again before acting.";
+    }
+    return "The user stopped computer use. It works again after their next message. Do not retry; say what is left to do.";
   };
 
   const onGlobalEscape = () => {
@@ -851,11 +883,9 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
       return refusedOutcome("disconnected", "Desktop CUA host has been disposed");
     }
     if (pausedForHumanTakeover) {
-      return refusedOutcome(
-        "stale_control_generation",
-        "Agent desktop input is paused for human takeover; call resumeAfterHumanTakeover() and re-observe before acting",
-        { details: { pausedForHumanTakeover: true, controlGeneration } },
-      );
+      return refusedOutcome("stale_control_generation", pausedMessage(), {
+        details: { pausedForHumanTakeover: true, controlGeneration },
+      });
     }
     if (callOptions?.signal?.aborted) {
       return refusedOutcome("cancelled", "Desktop action cancelled before dispatch");
@@ -1637,7 +1667,24 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
 
     interruptForHumanTakeover,
 
-    resumeAfterHumanTakeover: async () => {
+    resumeAfterHumanTakeover: async (ended) => {
+      if (ended === undefined) {
+        pauses.clear();
+      } else {
+        const { reason, messageSentAtMs } = ended;
+        const endedOne = reason !== undefined && pauses.delete(reason);
+        let endedStop = false;
+        if (messageSentAtMs !== undefined) {
+          for (const [stop, sinceMs] of pauses) {
+            if (PAUSES_A_MESSAGE_KEEPS.has(stop) || sinceMs > messageSentAtMs) continue;
+            endedStop = pauses.delete(stop);
+          }
+        }
+        // A new generation makes every agent observe again, so nothing changes until all ended.
+        if (pauses.size > 0 || (!endedOne && !endedStop)) {
+          return { controlGeneration, paused: pausedForHumanTakeover };
+        }
+      }
       pausedForHumanTakeover = false;
       sensitiveReasons.delete("human_takeover");
       controlGeneration += 1;

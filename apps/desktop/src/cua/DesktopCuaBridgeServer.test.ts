@@ -380,8 +380,8 @@ function makeFakeDesktopCuaHost() {
       };
     },
 
-    resumeAfterHumanTakeover: async () => {
-      calls.push({ method: "resumeAfterHumanTakeover", args: {} });
+    resumeAfterHumanTakeover: async (ended) => {
+      calls.push({ method: "resumeAfterHumanTakeover", args: ended });
       pausedForHumanTakeover = false;
       sensitiveReasons.delete("human_takeover");
       controlGeneration += 1;
@@ -804,7 +804,6 @@ describe("DesktopCuaBridgeServer", () => {
 
         expect(powerMonitor.listenerCount("lock-screen")).toBe(1);
         expect(powerMonitor.listenerCount("suspend")).toBe(1);
-        expect(powerMonitor.listenerCount("unlock-screen")).toBe(0);
         expect(bridge.host.pausedForHumanTakeover).toBe(false);
         expect(bridge.host.getControlGeneration()).toBe(1);
 
@@ -836,36 +835,44 @@ describe("DesktopCuaBridgeServer", () => {
           },
         });
 
-        // Unlocking the OS screen MUST NOT auto-resume automation or clear sensitive lock
+        // The unlock ends the lock's pause and no other.
         powerMonitor.emit("unlock-screen");
-        expect(bridge.host.pausedForHumanTakeover).toBe(true);
-        expect(bridge.host.getControlGeneration()).toBe(2);
-        expect(fake.calls.some((call) => call.method === "resumeAfterHumanTakeover")).toBe(false);
+        expect(fake.calls).toContainEqual({
+          method: "resumeAfterHumanTakeover",
+          args: { reason: "lock-screen" },
+        });
 
-        // Suspend also hard-pauses and bumps controlGeneration
         powerMonitor.emit("suspend");
         expect(bridge.host.pausedForHumanTakeover).toBe(true);
-        expect(bridge.host.getControlGeneration()).toBe(3);
+        powerMonitor.emit("resume");
+        expect(fake.calls).toContainEqual({
+          method: "resumeAfterHumanTakeover",
+          args: { reason: "suspend" },
+        });
 
-        // Only explicit human resume clears the pause and sensitive lock
+        const messageSentAtMs = 1_800_000_000_000;
         const resumed = yield* Effect.promise(() =>
           sendHttpRequest({
             url: bridge.url,
             headers: { Authorization: `Bearer ${bridge.token}` },
-            body: JSON.stringify({ method: "resumeAfterHumanTakeover", params: {} }),
+            body: JSON.stringify({
+              method: "resumeAfterHumanTakeover",
+              params: { messageSentAtMs },
+            }),
           }),
         );
         expect(resumed.statusCode).toBe(200);
-        expect(resumed.json).toMatchObject({
-          ok: true,
-          result: { controlGeneration: 4, paused: false },
+        expect(fake.calls).toContainEqual({
+          method: "resumeAfterHumanTakeover",
+          args: { messageSentAtMs },
         });
-        expect(bridge.host.pausedForHumanTakeover).toBe(false);
 
         // Closing the Scope automatically removes powerMonitor listeners
         yield* Scope.close(scope, Exit.void);
         expect(powerMonitor.listenerCount("lock-screen")).toBe(0);
         expect(powerMonitor.listenerCount("suspend")).toBe(0);
+        expect(powerMonitor.listenerCount("unlock-screen")).toBe(0);
+        expect(powerMonitor.listenerCount("resume")).toBe(0);
 
         const callsBeforePostCloseEmit = fake.calls.length;
         powerMonitor.emit("lock-screen");

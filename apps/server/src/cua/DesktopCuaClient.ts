@@ -240,6 +240,8 @@ export interface DesktopCuaAdapterLike {
     readonly reason?: string | undefined;
   }): number | Promise<number>;
   endHumanTakeover(): number | Promise<number>;
+  /** Ends what the user stopped with Escape or Stop before they wrote this message. */
+  endUserStop?(messageSentAtMs: number): Promise<void>;
   setSensitiveLock?(reason?: string): Promise<void>;
   clearSensitiveLock?(reason?: string): Promise<void>;
   /** Ends one thread's use of its window, or everyone's without a thread. */
@@ -255,7 +257,10 @@ export interface DesktopCuaBridgeClient extends DesktopCuaAdapterLike {
     readonly reason?: string | undefined;
     readonly sensitive?: boolean | undefined;
   }) => Promise<DesktopCuaBridgeTakeoverReceipt>;
-  readonly resumeAfterHumanTakeover: () => Promise<DesktopCuaBridgeResumeReceipt>;
+  readonly resumeAfterHumanTakeover: (ended: {
+    readonly reason?: string | undefined;
+    readonly messageSentAtMs?: number | undefined;
+  }) => Promise<DesktopCuaBridgeResumeReceipt>;
 }
 
 export interface DesktopCuaBridgeClientOptions {
@@ -853,8 +858,10 @@ export function createDesktopCuaBridgeClient(
     return receipt;
   };
 
-  const resumeAfterHumanTakeover: DesktopCuaBridgeClient["resumeAfterHumanTakeover"] = async () => {
-    const receipt = await rpc<DesktopCuaBridgeResumeReceipt>("resumeAfterHumanTakeover", {});
+  const resumeAfterHumanTakeover: DesktopCuaBridgeClient["resumeAfterHumanTakeover"] = async (
+    ended,
+  ) => {
+    const receipt = await rpc<DesktopCuaBridgeResumeReceipt>("resumeAfterHumanTakeover", ended);
     syncControlGeneration(receipt.controlGeneration);
     return receipt;
   };
@@ -1190,10 +1197,18 @@ export function createDesktopCuaBridgeClient(
       egressGate.exitSensitive("human_takeover");
       controlGeneration += 1;
       try {
-        const receipt = await resumeAfterHumanTakeover();
+        const receipt = await resumeAfterHumanTakeover({ reason: "human_takeover" });
         return receipt.controlGeneration;
       } catch {
         return controlGeneration;
+      }
+    },
+
+    endUserStop: async (messageSentAtMs) => {
+      try {
+        await resumeAfterHumanTakeover({ messageSentAtMs });
+      } catch {
+        // The stop lives in the desktop app, so one that does not answer has none to end.
       }
     },
 

@@ -474,7 +474,16 @@ async function dispatchRpcMethod(
       });
 
     case "resumeAfterHumanTakeover":
-      return host.resumeAfterHumanTakeover();
+      return host.resumeAfterHumanTakeover(
+        typeof params.reason === "string" || typeof params.messageSentAtMs === "number"
+          ? {
+              ...(typeof params.reason === "string" ? { reason: params.reason } : {}),
+              ...(typeof params.messageSentAtMs === "number"
+                ? { messageSentAtMs: params.messageSentAtMs }
+                : {}),
+            }
+          : undefined,
+      );
 
     case "endDesktopLease":
       return host.endLease(
@@ -1140,13 +1149,19 @@ export const make = Effect.fn("DesktopCuaBridge.make")(function* (
       }
     };
 
-    // Hard-pause native desktop automation and engage sensitive egress lock on OS
-    // lock-screen / suspend. Never auto-resume on unlock-screen or resume.
+    // Locking or sleeping pauses agents and blocks what they can read, and only that pause ends
+    // with the unlock or wake. A stop by the user stays.
     yield* powerMonitor.value.onSimpleEvent("lock-screen", () => {
       pauseOnPowerEvent("lock-screen");
     });
     yield* powerMonitor.value.onSimpleEvent("suspend", () => {
       pauseOnPowerEvent("suspend");
+    });
+    yield* powerMonitor.value.onSimpleEvent("unlock-screen", () => {
+      void handle.host.resumeAfterHumanTakeover({ reason: "lock-screen" });
+    });
+    yield* powerMonitor.value.onSimpleEvent("resume", () => {
+      void handle.host.resumeAfterHumanTakeover({ reason: "suspend" });
     });
   }
 

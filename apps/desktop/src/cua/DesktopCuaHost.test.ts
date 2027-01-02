@@ -588,6 +588,62 @@ describe("DesktopCuaHost & DesktopCuaProcess", () => {
     expect(resumedList.status).toBe("delivered");
   });
 
+  it("lifts a pause only for what ends it", async () => {
+    let time = 1_000;
+    const host = trackHost(
+      createDesktopCuaHost({ workerPath: testWorkerPath, platform: "darwin", now: () => time }),
+    );
+
+    // A message with nothing stopped must not make every agent observe again.
+    await host.resumeAfterHumanTakeover({ messageSentAtMs: time });
+    expect(host.getControlGeneration()).toBe(1);
+
+    // A message written before Escape may be sent or edited after it.
+    host.interruptForHumanTakeover({ reason: "operator_escape" });
+    await host.resumeAfterHumanTakeover({ messageSentAtMs: time - 1 });
+    expect(host.pausedForHumanTakeover).toBe(true);
+    await host.resumeAfterHumanTakeover({ messageSentAtMs: time + 1 });
+    expect(host.pausedForHumanTakeover).toBe(false);
+
+    // A message from the phone does not reach past the lock screen, nor the unlock past Escape.
+    host.interruptForHumanTakeover({ reason: "operator_escape" });
+    host.interruptForHumanTakeover({ reason: "lock-screen", sensitive: true });
+    await host.resumeAfterHumanTakeover({ reason: "lock-screen" });
+    expect(host.pausedForHumanTakeover).toBe(true);
+    host.interruptForHumanTakeover({ reason: "lock-screen", sensitive: true });
+    time += 10;
+    await host.resumeAfterHumanTakeover({ messageSentAtMs: time });
+    expect(host.pausedForHumanTakeover).toBe(true);
+    expect(host.getDisclosureState().sensitiveReasons).toEqual(["human_takeover"]);
+    await host.resumeAfterHumanTakeover({ reason: "lock-screen" });
+    expect(host.pausedForHumanTakeover).toBe(false);
+    expect(host.getDisclosureState().sensitiveReasons).toEqual([]);
+
+    // An agent's own takeover ends with its release, which cannot undo the user's stop.
+    host.interruptForHumanTakeover({ reason: "human_takeover" });
+    await host.resumeAfterHumanTakeover({ messageSentAtMs: time });
+    expect(host.pausedForHumanTakeover).toBe(true);
+    host.interruptForHumanTakeover({ reason: "hud_stop" });
+    await host.resumeAfterHumanTakeover({ reason: "human_takeover" });
+    expect(host.pausedForHumanTakeover).toBe(true);
+    const refused = await host.launchApp(
+      {
+        surface: "desktop",
+        hostId: "desktop-local",
+        targetId: "desktop",
+        controlGeneration: host.getControlGeneration(),
+        observationRevision: 0,
+      },
+      { name: "Calculator" },
+    );
+    expect(refused).toMatchObject({
+      status: "refused",
+      message: expect.stringContaining("after their next message"),
+    });
+    await host.resumeAfterHumanTakeover({ messageSentAtMs: time });
+    expect(host.pausedForHumanTakeover).toBe(false);
+  });
+
   it("bumps controlGeneration on interruptForHumanTakeover(), cancels in-flight & queued ops with unknown, and pauses input until resumed", async () => {
     const slowStartedPath = NodePath.join(tempDir, "slow-started.flag");
     const slowAbortedPath = NodePath.join(tempDir, "slow-aborted.flag");

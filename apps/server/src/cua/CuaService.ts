@@ -382,6 +382,8 @@ export interface CuaServiceShape {
     target: ArbiterTargetDescriptor,
     disposition: TargetReleaseDisposition,
   ) => Effect.Effect<ReleaseTargetResult>;
+  /** The user wrote a message, which ends a stop they put on desktop computer use before it. */
+  readonly onUserMessage: (sentAtMs: number) => Effect.Effect<void>;
   readonly onTurnEnded: (sessionId: string) => Effect.Effect<CuaSessionCleanupReport>;
   readonly onRunCancelled: (sessionId: string) => Effect.Effect<CuaSessionCleanupReport>;
   readonly getLastTurnReceipt: (
@@ -4013,6 +4015,14 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
     },
   );
 
+  const onUserMessage: CuaServiceShape["onUserMessage"] = Effect.fn("CuaService.onUserMessage")(
+    function* (sentAtMs) {
+      if (desktopLoadState.kind !== "ready") return;
+      const { adapter } = desktopLoadState;
+      yield* Effect.promise(async () => adapter.endUserStop?.(sentAtMs));
+    },
+  );
+
   const finalizeSessionTurnAsync = async (
     sessionId: string,
     reason: "turn_ended" | "run_cancelled",
@@ -4187,6 +4197,7 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
     getDocs,
     takeHumanControl,
     releaseTarget,
+    onUserMessage,
     onTurnEnded,
     onRunCancelled,
     getLastTurnReceipt,

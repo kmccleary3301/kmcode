@@ -15,6 +15,7 @@ import {
   unknownOutcome,
   transformCoordinatePoint,
   validateTargetRef,
+  type CoordinateTransformResult,
   type CuaActionOutcome,
   type CuaCoordinateSpace,
   type CuaCoordinateUnit,
@@ -601,7 +602,47 @@ export interface DesktopWindowObservation {
   readonly windowTitle?: string | undefined;
   readonly elements: ReadonlyArray<DesktopObservedElement>;
   readonly coordinateSpace?: CuaCoordinateSpace | undefined;
+  /** Why the observation may not match what the window would show now. */
+  readonly warning?: string | undefined;
   readonly evidence: CuaRawEvidence;
+}
+
+/** Scrolls by logical pixels, right and down if positive, at an element, a point, or the middle. */
+export interface DesktopScroll {
+  readonly deltaX?: number | undefined;
+  readonly deltaY?: number | undefined;
+  readonly point?: CuaPoint | undefined;
+  readonly unit?: CuaCoordinateUnit | undefined;
+}
+
+/** `point` is in logical units from the window's top left corner. Resolves to whether it was sent. */
+export type DesktopScrollWindow = (scroll: {
+  readonly windowId: bigint;
+  readonly point: CuaPoint;
+  readonly deltaX: number;
+  readonly deltaY: number;
+}) => Promise<boolean>;
+
+export interface DesktopLaunch {
+  /** The app's name, or the path of its bundle. */
+  readonly name?: string | undefined;
+  readonly bundleId?: string | undefined;
+  readonly urls?: ReadonlyArray<string> | undefined;
+  readonly args?: ReadonlyArray<string> | undefined;
+  readonly newInstance?: boolean | undefined;
+}
+
+export interface DesktopLaunchedApp {
+  readonly pid: number;
+  readonly appName?: string | undefined;
+  readonly bundleId?: string | undefined;
+  /** Whether the app is the one the user is working in now. */
+  readonly active: boolean;
+  readonly windows: ReadonlyArray<{
+    readonly windowId: string;
+    readonly title: string;
+    readonly isOnScreen: boolean;
+  }>;
 }
 
 export interface DesktopObservation {
@@ -617,6 +658,8 @@ export interface NativeDesktopAdapterOptions {
   readonly egressGate?: CuaEgressGate | undefined;
   readonly moduleFactories?: CuaDriverModuleFactories | undefined;
   readonly captureFilter?: CuaDriverCaptureFilterInput | undefined;
+  /** Sends wheel events to a window that the driver's own scroll would not reach. */
+  readonly scrollWindow?: DesktopScrollWindow | undefined;
 }
 
 export function normalizeNativeEffect(
@@ -847,6 +890,31 @@ function checkForbiddenWindowTarget(windowMeta: {
   return undefined;
 }
 
+function parseLaunchedApp(json: string | undefined): DesktopLaunchedApp | undefined {
+  const launched = parseJsonRecord(json);
+  const pid = readOptionalNumber(launched, "pid");
+  if (launched === undefined || pid === undefined) return undefined;
+  const windows = Array.isArray(launched["windows"])
+    ? (launched["windows"] as ReadonlyArray<Record<string, unknown>>)
+    : [];
+  return {
+    pid,
+    appName: readOptionalString(launched, "name"),
+    bundleId: readOptionalString(launched, "bundle_id"),
+    active: launched["active"] === true,
+    windows: windows.map((window) => ({
+      windowId: String(window["window_id"]),
+      title: readOptionalString(window, "title") ?? "",
+      isOnScreen: window["is_on_screen"] === true,
+    })),
+  };
+}
+
+const MAX_SCROLL_DELTA = 20_000;
+/** What browsers scroll for one notch of a mouse wheel. */
+const WHEEL_NOTCH_PIXELS = 100;
+const MAX_WHEEL_NOTCHES = 50;
+
 interface TrackedWindowState {
   readonly pid: number;
   readonly windowId: bigint;
@@ -874,6 +942,7 @@ export class NativeDesktopAdapter {
   private readonly driver: CuaDriverLike;
   private readonly moduleFactories: CuaDriverModuleFactories | undefined;
   private readonly defaultCaptureFilter: CuaDriverCaptureFilter | undefined;
+  private readonly scrollWindow: DesktopScrollWindow | undefined;
 
   private controlGeneration = 1;
   private observationRevision = 0;
@@ -887,6 +956,7 @@ export class NativeDesktopAdapter {
     this.egressGate = options.egressGate ?? new CuaEgressGate();
     this.moduleFactories = options.moduleFactories;
     this.defaultCaptureFilter = normalizeCaptureFilter(options.captureFilter);
+    this.scrollWindow = options.scrollWindow;
   }
 
   static async fromPackage(options?: {
@@ -1651,7 +1721,7 @@ export class NativeDesktopAdapter {
 
   /** Only the driver's JSON tools can send keyboard input to one element instead of the focus. */
   private callInputTool(
-    name: "click" | "type_text" | "press_key",
+    name: "click" | "type_text" | "press_key" | "scroll",
     tracked: TrackedWindowState,
     input: Readonly<Record<string, unknown>>,
     signal: AbortSignal | undefined,
@@ -1859,6 +1929,215 @@ export class NativeDesktopAdapter {
           return this.mapToolResult(result);
         } catch (error) {
           const mapped = mapThrownDriverToolError<CuaDriverToolResult>(error);
+          if (mapped !== undefined) return mapped;
+          throw error;
+        }
+      },
+    );
+  }
+
+  async scroll(
+    ref: CuaTargetRef,
+    scroll: DesktopScroll,
+    ctx: CuaDispatchContext,
+  ): Promise<CuaActionOutcome<CuaDriverToolResult>> {
+    const tracked = this.trackedWindows.get(ref.targetId);
+    if (tracked === undefined) {
+      return refusedOutcome("target_not_found", `Window target "${ref.targetId}" not observed`);
+    }
+
+    const forbidden = checkForbiddenWindowTarget({
+      appName: tracked.appName,
+      bundleId: tracked.bundleId,
+      title: tracked.windowTitle,
+      url: tracked.url,
+      elevated: tracked.elevated,
+    });
+    if (forbidden !== undefined) return forbidden;
+
+    const invalid = this.validateInputRef(ref, tracked);
+    if (invalid !== undefined) return invalid;
+
+    const deltaX = Math.round(scroll.deltaX ?? 0);
+    const deltaY = Math.round(scroll.deltaY ?? 0);
+    if (
+      (deltaX === 0 && deltaY === 0) ||
+      !(Math.max(Math.abs(deltaX), Math.abs(deltaY)) <= MAX_SCROLL_DELTA)
+    ) {
+      return refusedOutcome(
+        "invalid_argument",
+        `Scroll requires deltaX or deltaY in pixels, up to ${MAX_SCROLL_DELTA}`,
+      );
+    }
+    const space = tracked.coordinateSpace;
+    if (space === undefined) {
+      return refusedOutcome(
+        "missing_coordinate_frame",
+        `Scroll in "${ref.targetId}" requires observing the window first`,
+      );
+    }
+    const toUnit = this.scrollWindow !== undefined ? "logical" : "pixel";
+    const at = this.resolveScrollPoint(ref, scroll, tracked, space, toUnit);
+    if (!at.ok) return at.outcome;
+
+    return dispatchWithAbortGuard(
+      ctx,
+      () => ({
+        controlGeneration: this.controlGeneration,
+        observationRevision: tracked.observationRevision,
+      }),
+      async () => {
+        if (this.scrollWindow !== undefined) {
+          const sent = await this.scrollWindow({
+            windowId: tracked.windowId,
+            point: {
+              x: at.point.x - space.logicalOriginX,
+              y: at.point.y - space.logicalOriginY,
+            },
+            deltaX,
+            deltaY,
+          });
+          return sent
+            ? mapNativeEffectToOutcome({
+                effect: "unverifiable",
+                summary: "Scrolled. Observe the window to see what moved.",
+              })
+            : refusedOutcome("target_not_found", "The window is gone; list windows again");
+        }
+        try {
+          let outcome: CuaActionOutcome<CuaDriverToolResult> | undefined;
+          for (const [delta, forward, back] of [
+            [deltaY, "down", "up"],
+            [deltaX, "right", "left"],
+          ] as const) {
+            if (delta === 0) continue;
+            outcome = this.mapToolResult(
+              await this.callInputTool(
+                "scroll",
+                tracked,
+                {
+                  window_id: Number(tracked.windowId),
+                  x: at.point.x,
+                  y: at.point.y,
+                  direction: delta > 0 ? forward : back,
+                  amount: Math.min(
+                    MAX_WHEEL_NOTCHES,
+                    Math.max(1, Math.round(Math.abs(delta) / WHEEL_NOTCH_PIXELS)),
+                  ),
+                },
+                ctx.signal,
+              ),
+            );
+            if (outcome.status === "refused") return outcome;
+          }
+          return outcome!;
+        } catch (error) {
+          const mapped = mapThrownDriverToolError<CuaDriverToolResult>(error);
+          if (mapped !== undefined) return mapped;
+          throw error;
+        }
+      },
+    );
+  }
+
+  /** The point to scroll at: the given one, the visible part of the element, or the middle. */
+  private resolveScrollPoint(
+    ref: CuaTargetRef,
+    scroll: DesktopScroll,
+    tracked: TrackedWindowState,
+    space: CuaCoordinateSpace,
+    toUnit: CuaCoordinateUnit,
+  ): CoordinateTransformResult {
+    if (scroll.point !== undefined) {
+      return transformCoordinatePoint(space, scroll.point, scroll.unit ?? space.unit, toUnit);
+    }
+    const window: CuaDriverWindowBounds = {
+      x: space.logicalOriginX,
+      y: space.logicalOriginY,
+      width: space.logicalWidth,
+      height: space.logicalHeight,
+    };
+    const frame =
+      ref.opaqueRef !== undefined ? tracked.elementsByRef.get(ref.opaqueRef)?.frame : window;
+    const left = Math.max(window.x, frame?.x ?? Infinity);
+    const top = Math.max(window.y, frame?.y ?? Infinity);
+    const right = Math.min(window.x + window.width, frame ? frame.x + frame.width : 0);
+    const bottom = Math.min(window.y + window.height, frame ? frame.y + frame.height : 0);
+    if (left >= right || top >= bottom) {
+      return {
+        ok: false,
+        outcome: refusedOutcome(
+          "invalid_argument",
+          `Element "${ref.opaqueRef}" is not in view, so it cannot be scrolled; scroll its parent or pass x and y`,
+        ),
+      };
+    }
+    const middle = { x: (left + right) / 2, y: (top + bottom) / 2 };
+    return transformCoordinatePoint(space, middle, "logical", toUnit);
+  }
+
+  /** Opens an app behind the user's windows, or in front of them with foreground delivery. */
+  async launchApp(
+    launch: DesktopLaunch,
+    ctx: CuaDispatchContext,
+    options?: { readonly deliveryMode?: "background" | "foreground" | undefined },
+  ): Promise<CuaActionOutcome<DesktopLaunchedApp>> {
+    for (const url of [undefined, ...(launch.urls ?? [])]) {
+      const forbidden = checkForbiddenWindowTarget({
+        appName: launch.name?.replace(/^.*\//u, "").replace(/\.app\/?$/iu, ""),
+        bundleId: launch.bundleId,
+        url,
+      });
+      if (forbidden !== undefined) return forbidden;
+    }
+
+    return dispatchWithAbortGuard(
+      ctx,
+      () => ({ controlGeneration: this.controlGeneration }),
+      async () => {
+        const callTool = (name: string, input: Readonly<Record<string, unknown>>) =>
+          this.driver.callTool(
+            name,
+            JSON.stringify({
+              ...input,
+              ...(this.session !== undefined ? { session: this.session } : {}),
+            }),
+            ctx.signal !== undefined ? { signal: ctx.signal } : undefined,
+          );
+        try {
+          const result = await callTool("launch_app", {
+            ...(launch.name !== undefined ? { name: launch.name } : {}),
+            ...(launch.bundleId !== undefined ? { bundle_id: launch.bundleId } : {}),
+            ...(launch.urls !== undefined ? { urls: launch.urls } : {}),
+            ...(launch.args !== undefined ? { additional_arguments: launch.args } : {}),
+            ...(launch.newInstance === true ? { creates_new_application_instance: true } : {}),
+          });
+          const launched = parseLaunchedApp(result.structuredJson);
+          if (launched === undefined) {
+            const outcome = this.mapToolResult(result);
+            return outcome.status === "refused"
+              ? outcome
+              : unknownOutcome("unverifiable", outcome.message ?? "The app did not report back");
+          }
+          if (options?.deliveryMode !== "foreground") {
+            return deliveredOutcome({
+              data: launched,
+              message: launched.active
+                ? `${launched.appName ?? "The app"} came to the front by itself`
+                : undefined,
+              nativeStatus: "launched",
+            });
+          }
+          const fronted = this.mapToolResult(
+            await callTool("bring_to_front", { pid: launched.pid }),
+          );
+          return deliveredOutcome({
+            data: { ...launched, active: fronted.status === "delivered" },
+            message: fronted.status === "delivered" ? undefined : fronted.message,
+            nativeStatus: "launched",
+          });
+        } catch (error) {
+          const mapped = mapThrownDriverToolError<DesktopLaunchedApp>(error);
           if (mapped !== undefined) return mapped;
           throw error;
         }

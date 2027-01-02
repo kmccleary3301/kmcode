@@ -27,6 +27,8 @@ const CuaDesktopActionSchema = Schema.Literals([
   "click",
   "type",
   "press",
+  "scroll",
+  "launch",
   "invoke_menu",
   "takeover",
   "release",
@@ -179,7 +181,7 @@ export const CuaBatchTool = Tool.make("cua_batch", {
 
 export const CuaDesktopTool = Tool.make("cua_desktop", {
   description:
-    "Native desktop actions (permissions, observe, click, type, press, menu, takeover, release).",
+    "Native desktop actions (permissions, observe, click, type, press, scroll, launch, menu, takeover, release). Covered windows work. launch opens an app or URL behind the user's windows; never use the shell for that.",
   parameters: Schema.Struct({
     action: CuaDesktopActionSchema,
     pid: Schema.optional(Schema.Int),
@@ -194,6 +196,13 @@ export const CuaDesktopTool = Tool.make("cua_desktop", {
     key: Schema.optional(Schema.String),
     modifiers: Schema.optional(Schema.Array(Schema.String)),
     path: Schema.optional(Schema.Array(Schema.String)),
+    deltaX: Schema.optional(Schema.Number),
+    deltaY: Schema.optional(Schema.Number),
+    name: Schema.optional(Schema.String),
+    bundleId: Schema.optional(Schema.String),
+    urls: Schema.optional(Schema.Array(Schema.String)),
+    args: Schema.optional(Schema.Array(Schema.String)),
+    newInstance: Schema.optional(Schema.Boolean),
     deliveryMode: Schema.optional(Schema.Literals(["background", "foreground"])),
     includeScreenshot: Schema.optional(Schema.Boolean),
     forceFullDiff: Schema.optional(Schema.Boolean),
@@ -226,7 +235,7 @@ export const CuaDesktopTool = Tool.make("cua_desktop", {
   .annotate(Tool.OpenWorld, true)
   .annotate(Tool.Meta, {
     "anthropic/searchHint":
-      "computer use native desktop click type press menu, macOS window accessibility tree AX permissions takeover",
+      "computer use native desktop click type press scroll menu, launch open app browser in background, macOS window accessibility tree AX permissions takeover",
   })
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 

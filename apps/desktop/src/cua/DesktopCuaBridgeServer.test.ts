@@ -323,6 +323,22 @@ function makeFakeDesktopCuaHost() {
       });
     },
 
+    scroll: async (targetRef, scroll) => {
+      calls.push({ method: "scroll", args: { targetRef, scroll } });
+      return deliveredOutcome({ data: { text: "Scrolled" }, nativeStatus: "confirmed" });
+    },
+
+    launchApp: async (targetRef, launch, opts) => {
+      calls.push({
+        method: "launchApp",
+        args: { targetRef, launch, deliveryMode: opts?.deliveryMode },
+      });
+      return deliveredOutcome({
+        data: { pid: 101, active: false, windows: [] },
+        nativeStatus: "launched",
+      });
+    },
+
     invokeMenu: async (targetRef, path, opts) => {
       calls.push({
         method: "invokeMenu",

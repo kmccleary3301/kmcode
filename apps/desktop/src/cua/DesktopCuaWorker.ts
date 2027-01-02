@@ -19,6 +19,7 @@ import {
   type CuaDriverWindowInfo,
   type DesktopObservedElement,
   type DesktopPermissionPreflight,
+  type DesktopScrollWindow,
   type DesktopWindowObservation,
   type LoadedCuaDriverModule,
 } from "@kmcode/cua-core/desktop";
@@ -36,6 +37,7 @@ import type {
   DesktopCuaWindowObservation,
   DesktopCuaWorkerMessage,
 } from "./DesktopCuaProcess.ts";
+import { CUA_MACOS_HELPER_ENV, createMacosWindowScroll } from "./MacosCoveredWindow.ts";
 
 const DEFAULT_DRIVER_SPECIFIER = "@trycua/cua-driver";
 export const CUA_EXCLUDE_PIDS_ENV = "T3_CUA_EXCLUDE_PIDS";
@@ -80,6 +82,7 @@ export interface DesktopCuaWorkerRuntimeOptions {
   readonly session?: string | undefined;
   readonly embedded?: boolean | undefined;
   readonly captureFilter?: CuaDriverCaptureFilterInput | undefined;
+  readonly scrollWindow?: DesktopScrollWindow | undefined;
   readonly driver?: CuaDriverLike | undefined;
   readonly moduleFactories?: CuaDriverModuleFactories | undefined;
   readonly loadDriver?: ((specifier: string) => Promise<LoadedCuaDriverModule>) | undefined;
@@ -245,6 +248,7 @@ export function createDesktopCuaWorkerRuntime(
             session: options.session,
             egressGate,
             moduleFactories: options.moduleFactories,
+            scrollWindow: options.scrollWindow,
             ...(options.captureFilter !== undefined
               ? { captureFilter: options.captureFilter }
               : {}),
@@ -283,6 +287,7 @@ export function createDesktopCuaWorkerRuntime(
           session: options?.session,
           egressGate,
           moduleFactories: loaded,
+          scrollWindow: options?.scrollWindow,
           ...(options?.captureFilter !== undefined ? { captureFilter: options.captureFilter } : {}),
         });
         syncAdapterGeneration(adapter, controlGeneration);
@@ -643,6 +648,39 @@ export function createDesktopCuaWorkerRuntime(
         }
       }
 
+      case "scroll": {
+        const state = await ensureDriver();
+        if (state.state !== "ready") {
+          return unavailableActionOutcome(state) as DesktopCuaResultMap[M];
+        }
+        const p = params as DesktopCuaParamsMap["scroll"];
+        const outcome = await state.adapter.scroll(p.targetRef, p.scroll, {
+          expectedControlGeneration: p.expectedControlGeneration,
+          ...(p.expectedObservationRevision !== undefined
+            ? { expectedObservationRevision: p.expectedObservationRevision }
+            : {}),
+          ...(signal !== undefined ? { signal } : {}),
+        });
+        return sanitizeIpcValue(outcome) as DesktopCuaResultMap[M];
+      }
+
+      case "launchApp": {
+        const state = await ensureDriver();
+        if (state.state !== "ready") {
+          return unavailableActionOutcome(state) as DesktopCuaResultMap[M];
+        }
+        const p = params as DesktopCuaParamsMap["launchApp"];
+        const outcome = await state.adapter.launchApp(
+          p.launch,
+          {
+            expectedControlGeneration: p.expectedControlGeneration,
+            ...(signal !== undefined ? { signal } : {}),
+          },
+          { deliveryMode: p.deliveryMode },
+        );
+        return sanitizeIpcValue(outcome) as DesktopCuaResultMap[M];
+      }
+
       case "invokeMenu": {
         const state = await ensureDriver();
         if (state.state !== "ready") {
@@ -801,10 +839,12 @@ function isDirectWorkerEntry(): boolean {
 if (process.argv[2] === "serve" && isDirectWorkerEntry()) {
   const driverSpecifier = process.env.T3_CUA_DRIVER_SPECIFIER?.trim();
   const captureFilter = parseCaptureFilterFromEnv(process.env);
+  const macosHelperPath = process.env[CUA_MACOS_HELPER_ENV];
   attachDesktopCuaWorkerIpc(
     createDesktopCuaWorkerRuntime({
       ...(driverSpecifier ? { driverSpecifier } : {}),
       ...(captureFilter !== undefined ? { captureFilter } : {}),
+      ...(macosHelperPath ? { scrollWindow: createMacosWindowScroll(macosHelperPath) } : {}),
     }),
   );
 }

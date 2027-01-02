@@ -1421,16 +1421,29 @@ process.send("ready");
 `,
       "utf8",
     );
+    const held = new Set<string>();
     const host = trackHost(
       createDesktopCuaHost({
         workerPath: workerScript,
         platform: "win32",
         resolveDisplayScale: () => 1,
+        windowHolder: {
+          hold: async (windowId) => {
+            if (windowId === "4") return false;
+            held.add(windowId);
+            return true;
+          },
+          release: (windowId) => held.delete(windowId),
+          dispose: () => undefined,
+        },
       }),
     );
     const observe = async (threadId: string, windowId: string) => {
       const outcome = await host.observeWindow(Number(windowId), windowId, { threadId });
-      return outcome.status === "delivered" ? outcome.data?.targetRef : undefined;
+      if (outcome.status !== "delivered") return undefined;
+      // Only an app that could not be woken makes the picture doubtful.
+      expect(outcome.data?.warning !== undefined).toBe(windowId === "4");
+      return outcome.data?.targetRef;
     };
     const using = () => {
       const { phase, target, cursor, others = [] } = host.getDisclosureState();
@@ -1449,6 +1462,7 @@ process.send("ready");
     expect(using()).toEqual(["reading_controls", "b:2", "a:1+cursor"]);
     await observe("c", "9");
     expect(using().slice(1).toSorted()).toEqual(["a:1+cursor", "b:2"]);
+    expect([...held]).toEqual(["1", "2"]);
 
     // The first agent returns to its window, moves on, and the second finishes before it.
     await observe("a", "1");
@@ -1457,6 +1471,7 @@ process.send("ready");
     expect(using()).toEqual(["reading_controls", "a:3", "b:2"]);
     host.endLease("turn_ended", "b");
     expect(using()).toEqual(["reading_controls", "a:3"]);
+    expect([...held]).toEqual(["1", "3"]);
     host.endLease("turn_ended", "b");
     expect(using()).toEqual(["reading_controls", "a:3"]);
 
@@ -1464,8 +1479,10 @@ process.send("ready");
     await observe("b", "2");
     host.endLease("turn_ended", "b");
     expect(using()).toEqual(["reading_controls", "a:3"]);
+    await observe("a", "4");
     host.endLease("turn_ended", "a");
     expect(using()).toEqual(["stopped"]);
+    expect([...held]).toEqual([]);
 
     // Two agents on one window share its outline, and a takeover pauses everyone.
     await observe("a", "1");

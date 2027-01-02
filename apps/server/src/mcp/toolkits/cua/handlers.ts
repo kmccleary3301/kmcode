@@ -311,6 +311,13 @@ const handlers = {
         ...(input.key !== undefined ? { key: input.key } : {}),
         ...(input.modifiers !== undefined ? { modifiers: input.modifiers } : {}),
         ...(input.path !== undefined ? { path: input.path } : {}),
+        ...(input.deltaX !== undefined ? { deltaX: input.deltaX } : {}),
+        ...(input.deltaY !== undefined ? { deltaY: input.deltaY } : {}),
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.bundleId !== undefined ? { bundleId: input.bundleId } : {}),
+        ...(input.urls !== undefined ? { urls: input.urls } : {}),
+        ...(input.args !== undefined ? { args: input.args } : {}),
+        ...(input.newInstance !== undefined ? { newInstance: input.newInstance } : {}),
         ...(input.deliveryMode !== undefined ? { deliveryMode: input.deliveryMode } : {}),
         ...(input.includeScreenshot !== undefined
           ? { includeScreenshot: input.includeScreenshot }

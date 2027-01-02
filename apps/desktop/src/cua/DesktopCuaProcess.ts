@@ -18,7 +18,10 @@ import type {
   CuaDriverAppInfo,
   CuaDriverToolResult,
   CuaDriverWindowBounds,
+  DesktopLaunch,
+  DesktopLaunchedApp,
   DesktopPermissionPreflight,
+  DesktopScroll,
 } from "@kmcode/cua-core/desktop";
 
 const DEFAULT_READY_TIMEOUT_MS = 5_000;
@@ -72,6 +75,8 @@ export interface DesktopCuaWindowObservation {
   readonly windowTitle?: string | undefined;
   readonly elements: ReadonlyArray<DesktopCuaObservedElement>;
   readonly coordinateSpace?: CuaCoordinateSpace | undefined;
+  /** Why the observation may not match what the window would show now. */
+  readonly warning?: string | undefined;
   readonly evidence: CuaRawEvidence;
 }
 
@@ -144,6 +149,17 @@ export interface DesktopCuaParamsMap {
     readonly expectedControlGeneration: number;
     readonly expectedObservationRevision?: number | undefined;
   };
+  readonly scroll: {
+    readonly targetRef: CuaTargetRef;
+    readonly scroll: DesktopScroll;
+    readonly expectedControlGeneration: number;
+    readonly expectedObservationRevision?: number | undefined;
+  };
+  readonly launchApp: {
+    readonly launch: DesktopLaunch;
+    readonly expectedControlGeneration: number;
+    readonly deliveryMode?: "background" | "foreground" | undefined;
+  };
   readonly invokeMenu: {
     readonly targetRef: CuaTargetRef;
     readonly path: ReadonlyArray<string>;
@@ -171,6 +187,8 @@ export interface DesktopCuaResultMap {
   readonly click: CuaActionOutcome<CuaDriverActionResult>;
   readonly typeText: CuaActionOutcome<CuaDriverToolResult>;
   readonly pressKey: CuaActionOutcome<CuaDriverToolResult>;
+  readonly scroll: CuaActionOutcome<CuaDriverToolResult>;
+  readonly launchApp: CuaActionOutcome<DesktopLaunchedApp>;
   readonly invokeMenu: CuaActionOutcome<CuaDriverToolResult>;
   readonly setSensitiveLock: DesktopCuaSensitiveLockResult;
   readonly clearSensitiveLock: DesktopCuaSensitiveLockResult;

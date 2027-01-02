@@ -20,6 +20,9 @@ import type {
   CuaDriverAppInfo,
   CuaDriverToolResult,
   CuaDriverWindowBounds,
+  DesktopLaunch,
+  DesktopLaunchedApp,
+  DesktopScroll,
 } from "@kmcode/cua-core/desktop";
 
 import {
@@ -37,6 +40,7 @@ import {
   type DesktopCuaWindowInfo,
   type DesktopCuaWindowObservation,
 } from "./DesktopCuaProcess.ts";
+import type { DesktopCuaWindowHolder } from "./MacosCoveredWindow.ts";
 
 export type DesktopCuaWindowIdInput = string | number | bigint;
 
@@ -79,6 +83,11 @@ export interface DesktopCuaPressKeyOptions extends DesktopCuaCallOptions {
 }
 
 export interface DesktopCuaInvokeMenuOptions extends DesktopCuaCallOptions {
+  readonly deliveryMode?: "background" | "foreground" | undefined;
+}
+
+export interface DesktopCuaLaunchAppOptions extends DesktopCuaCallOptions {
+  /** Foreground puts the app in front of the user. Background leaves it behind their windows. */
   readonly deliveryMode?: "background" | "foreground" | undefined;
 }
 
@@ -200,6 +209,8 @@ export interface DesktopCuaHostOptions {
   readonly excludePids?: ReadonlyArray<number> | undefined;
   readonly excludeBundleIds?: ReadonlyArray<string> | undefined;
   readonly globalShortcut?: DesktopCuaGlobalShortcutAdapter | undefined;
+  /** Keeps the windows that agents use awake while others cover them. */
+  readonly windowHolder?: DesktopCuaWindowHolder | undefined;
   readonly now?: (() => number) | undefined;
   readonly resolveDisplayScale?:
     | ((bounds: CuaDriverWindowBounds) => number | undefined)
@@ -251,6 +262,16 @@ export interface DesktopCuaHost {
     key: string,
     options?: DesktopCuaPressKeyOptions,
   ) => Promise<CuaActionOutcome<CuaDriverToolResult>>;
+  readonly scroll: (
+    targetRef: CuaTargetRef,
+    scroll: DesktopScroll,
+    options?: DesktopCuaCallOptions,
+  ) => Promise<CuaActionOutcome<CuaDriverToolResult>>;
+  readonly launchApp: (
+    targetRef: CuaTargetRef,
+    launch: DesktopLaunch,
+    options?: DesktopCuaLaunchAppOptions,
+  ) => Promise<CuaActionOutcome<DesktopLaunchedApp>>;
   readonly invokeMenu: (
     targetRef: CuaTargetRef,
     path: ReadonlyArray<string>,
@@ -328,6 +349,8 @@ function computeMissingPermissions(
 const CUA_EXCLUDE_PIDS_ENV = "T3_CUA_EXCLUDE_PIDS";
 const CUA_EXCLUDE_BUNDLE_IDS_ENV = "T3_CUA_EXCLUDE_BUNDLE_IDS";
 const ESCAPE_ACCELERATOR = "Escape";
+const ASLEEP_WARNING =
+  "The app believes nobody can see this window, so it may have stopped updating it and this may be old. That happens when a window is minimized, hidden, or on another desktop.";
 
 function isActiveControlPhase(phase: DesktopCuaDisclosurePhase): boolean {
   return phase === "reading_controls" || phase === "seeing" || phase === "acting";
@@ -476,6 +499,8 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
   let disclosureUpdatedAtMs = now();
   const disclosureListeners = new Set<(state: DesktopCuaDisclosureState) => void>();
   const trackedTargets = new Map<string, TrackedTargetDisclosureMeta>();
+  /** The thread each window is held awake for. */
+  const heldWindows = new Map<string, string | undefined>();
 
   let disclosureTargetActive = true;
   let escapeShortcutRegistered = false;
@@ -520,8 +545,26 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
     }
   };
 
+  /** Resolves to false if the window's app has stopped drawing it. */
+  const holdWindow = async (windowId: string, threadId: string | undefined): Promise<boolean> => {
+    if (options?.windowHolder === undefined) return true;
+    const awake = heldWindows.has(windowId) || (await options.windowHolder.hold(windowId));
+    if (awake) heldWindows.set(windowId, threadId);
+    return awake;
+  };
+
+  const releaseUnusedWindows = () => {
+    for (const [windowId, threadId] of heldWindows) {
+      if (disclosureTarget !== undefined && disclosureTarget.threadId === threadId) continue;
+      if (threadId !== undefined && otherAgents.has(threadId)) continue;
+      heldWindows.delete(windowId);
+      options?.windowHolder?.release(windowId);
+    }
+  };
+
   const emitDisclosure = (): DesktopCuaDisclosureState => {
     syncEscapeShortcut();
+    releaseUnusedWindows();
     const snapshot = buildDisclosureState();
     for (const listener of Array.from(disclosureListeners)) {
       try {
@@ -791,7 +834,9 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
     }
   };
 
-  const runMutation = async <M extends "click" | "typeText" | "pressKey" | "invokeMenu">(
+  const runMutation = async <
+    M extends "click" | "typeText" | "pressKey" | "scroll" | "launchApp" | "invokeMenu",
+  >(
     method: M,
     targetRef: CuaTargetRef,
     params: DesktopCuaParamsMap[M],
@@ -1005,6 +1050,7 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
       lastReason: "disposed",
       setLastReason: true,
     });
+    options?.windowHolder?.dispose();
 
     const proc = activeProcess;
     if (proc !== undefined) {
@@ -1248,6 +1294,13 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
     observeWindow: async (pid, windowId, callOptions) => {
       const normalizedWindowId = normalizeWindowId(windowId);
       const targetKey = `window:${pid}:${normalizedWindowId}`;
+      // Before the outline shows, because waking a window moves it for an instant.
+      const awake =
+        disposed ||
+        pausedForHumanTakeover ||
+        sensitiveReasons.size > 0 ||
+        callOptions?.signal?.aborted === true ||
+        (await holdWindow(normalizedWindowId, callOptions?.threadId));
       const canDisclose = !disposed && sensitiveReasons.size === 0 && !callOptions?.signal?.aborted;
       const startGeneration = controlGeneration;
       const prevPhase = disclosurePhase;
@@ -1299,7 +1352,7 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
       }
 
       if (outcome.status === "delivered" && outcome.data !== undefined) {
-        const rawObs = outcome.data;
+        const rawObs = awake ? outcome.data : { ...outcome.data, warning: ASLEEP_WARNING };
         const normalizedSpace =
           rawObs.coordinateSpace !== undefined
             ? applyWindowsDisplayScaleToCoordinateSpace(
@@ -1349,7 +1402,7 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
           target: enrichedTarget,
           setTarget: true,
         });
-        if (obs !== rawObs) {
+        if (obs !== outcome.data) {
           return {
             ...outcome,
             data: obs,
@@ -1454,6 +1507,43 @@ export function createDesktopCuaHost(options?: DesktopCuaHostOptions): DesktopCu
         syncEscapeShortcut();
       }
     },
+
+    scroll: (targetRef, scroll, callOptions) => {
+      const space = trackedTargets.get(targetRef.targetId)?.coordinateSpace;
+      let at = scroll;
+      if (scroll.point !== undefined && scroll.unit === "logical" && space !== undefined) {
+        // As with clicks, only pixels mean the same to the worker.
+        const pixel = transformCoordinatePoint(space, scroll.point, "logical", "pixel");
+        if (!pixel.ok) return Promise.resolve(pixel.outcome);
+        at = { ...scroll, point: pixel.point, unit: "pixel" };
+      }
+      return runMutation(
+        "scroll",
+        targetRef,
+        {
+          targetRef,
+          scroll: at,
+          expectedControlGeneration: targetRef.controlGeneration,
+          expectedObservationRevision: targetRef.observationRevision,
+        },
+        callOptions,
+        { cursorKind: "move", point: scroll.point, unit: scroll.unit },
+      );
+    },
+
+    launchApp: (targetRef, launch, callOptions) =>
+      runMutation(
+        "launchApp",
+        targetRef,
+        {
+          launch,
+          expectedControlGeneration: targetRef.controlGeneration,
+          ...(callOptions?.deliveryMode !== undefined
+            ? { deliveryMode: callOptions.deliveryMode }
+            : {}),
+        },
+        callOptions,
+      ),
 
     invokeMenu: (targetRef, path, callOptions) =>
       runMutation(

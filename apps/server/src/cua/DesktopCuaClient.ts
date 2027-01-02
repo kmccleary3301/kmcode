@@ -31,6 +31,9 @@ import type {
   CuaDriverToolResult,
   CuaDriverWindowBounds,
   CuaDriverWindowInfo,
+  DesktopLaunch,
+  DesktopLaunchedApp,
+  DesktopScroll,
 } from "@kmcode/cua-core";
 
 export const DESKTOP_CUA_BRIDGE_URL_ENV = "T3_DESKTOP_CUA_BRIDGE_URL";
@@ -141,6 +144,7 @@ interface WireDesktopWindowObservation {
   readonly windowTitle?: string | undefined;
   readonly elements: ReadonlyArray<WireDesktopObservedElement>;
   readonly coordinateSpace?: CuaCoordinateSpace | undefined;
+  readonly warning?: string | undefined;
   readonly evidence: CuaRawEvidence;
 }
 
@@ -215,6 +219,16 @@ export interface DesktopCuaAdapterLike {
     ctx: CuaDispatchContext,
     modifiers?: ReadonlyArray<string>,
   ): Promise<CuaActionOutcome<CuaDriverToolResult>>;
+  scroll(
+    ref: CuaTargetRef,
+    scroll: DesktopScroll,
+    ctx: CuaDispatchContext,
+  ): Promise<CuaActionOutcome<CuaDriverToolResult>>;
+  launchApp(
+    launch: DesktopLaunch,
+    ctx: CuaDispatchContext,
+    options?: { readonly deliveryMode?: "background" | "foreground" | undefined },
+  ): Promise<CuaActionOutcome<DesktopLaunchedApp>>;
   invokeMenu(
     ref: CuaTargetRef,
     path: ReadonlyArray<string>,
@@ -378,6 +392,7 @@ function deserializeWindowObservation(
     ...(wire.windowTitle !== undefined ? { windowTitle: wire.windowTitle } : {}),
     elements: wire.elements.map(deserializeObservedElement),
     ...(wire.coordinateSpace !== undefined ? { coordinateSpace: wire.coordinateSpace } : {}),
+    ...(wire.warning !== undefined ? { warning: wire.warning } : {}),
     evidence: {
       ...wire.evidence,
       ...(wire.evidence.text !== undefined
@@ -1103,6 +1118,36 @@ export function createDesktopCuaBridgeClient(
             targetRef: ref,
             key,
             ...(modifiers !== undefined ? { modifiers: [...modifiers] } : {}),
+          },
+          ctx.signal,
+        ),
+      ),
+
+    scroll: (ref, scroll, ctx) =>
+      dispatchMutation(ctx, () =>
+        rpc<CuaActionOutcome<CuaDriverToolResult>>(
+          "scroll",
+          { targetRef: ref, ...scroll },
+          ctx.signal,
+        ),
+      ),
+
+    launchApp: (launch, ctx, launchOptions) =>
+      dispatchMutation(ctx, () =>
+        rpc<CuaActionOutcome<DesktopLaunchedApp>>(
+          "launchApp",
+          {
+            targetRef: {
+              surface: "desktop",
+              hostId: remoteHostId,
+              targetId: "desktop",
+              controlGeneration,
+              observationRevision,
+            } satisfies CuaTargetRef,
+            ...launch,
+            ...(launchOptions?.deliveryMode !== undefined
+              ? { deliveryMode: launchOptions.deliveryMode }
+              : {}),
           },
           ctx.signal,
         ),

@@ -161,6 +161,15 @@ struct CuaLivePreviewMain {
     if argv.count == 3, argv[1] == "--outline-window", let windowId = UInt32(argv[2]) {
       WindowOutline.run(windowId: windowId, writer: writer)
     }
+    if argv.count == 2, argv[1] == "--hold-windows" { CoveredWindow.serve(writer: writer) }
+    if argv.count == 7, argv[1] == "--scroll-window", let windowId = UInt32(argv[2]),
+      let x = Double(argv[3]), let y = Double(argv[4]), let dx = Double(argv[5]),
+      let dy = Double(argv[6])
+    {
+      let sent = CoveredWindow.scroll(
+        windowId, at: CGPoint(x: x, y: y), by: CGVector(dx: dx, dy: dy))
+      exit(sent ? 0 : 1)
+    }
 
     func fail(_ code: Int, _ message: String) -> Never {
       writer.write(ErrorPayload(code: code, message: message))

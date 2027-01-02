@@ -1697,6 +1697,122 @@ describe("NativeDesktopAdapter (Stage 1 Native Desktop)", () => {
     expect(calls).toEqual([insert]);
   });
 
+  it("scrolls at the part of an element that is in view", async () => {
+    const baseDriver = createMockCuaDriverForFixture(createInitialFixtureState());
+    const windowBounds = { x: 100, y: 50, width: 400, height: 300 };
+    let frame = { x: 100, y: -2000, w: 400, h: 5000 };
+    const calls: Array<unknown> = [];
+    const scrolled: Array<unknown> = [];
+    const driver: CuaDriverLike = {
+      ...baseDriver,
+      getWindowState: async (input) => {
+        const base = await baseDriver.getWindowState(input);
+        return {
+          ...base,
+          windowBounds,
+          screenshotWidth: 800,
+          screenshotHeight: 600,
+          elements: base.elements?.slice(0, 1).map((el) => ({ ...el, frame })),
+        };
+      },
+      async callTool(name, argumentsJson) {
+        calls.push([name, JSON.parse(argumentsJson)]);
+        return { text: "ok", action: { effect: 0, summary: "ok" } };
+      },
+    };
+    const scroll = async (
+      adapter: NativeDesktopAdapter,
+      input: Parameters<NativeDesktopAdapter["scroll"]>[1],
+      atElement = false,
+    ) => {
+      const observed = await adapter.observeWindow(4242, 9001n);
+      if (observed.status !== "delivered" || observed.data === undefined) throw new Error("unseen");
+      const { targetRef, elements } = observed.data;
+      const ref = atElement ? { ...targetRef, opaqueRef: elements[0]!.opaqueRef } : targetRef;
+      const outcome = await adapter.scroll(ref, input, {
+        expectedControlGeneration: ref.controlGeneration,
+      });
+      return outcome.status === "refused" ? outcome.refusalCode : outcome.status;
+    };
+    const mac = new NativeDesktopAdapter({
+      driver,
+      scrollWindow: async (input) => {
+        scrolled.push(input);
+        return true;
+      },
+    });
+
+    // A long page reaches far past the window, so its own middle is not in it.
+    await scroll(mac, { deltaY: 300 }, true);
+    frame = { x: 400, y: 250, w: 400, h: 400 };
+    await scroll(mac, { deltaX: -40 }, true);
+    await scroll(mac, { deltaY: 300, point: { x: 20, y: 40 } });
+    const window = { windowId: 9001n };
+    expect(scrolled.splice(0)).toEqual([
+      { ...window, point: { x: 200, y: 150 }, deltaX: 0, deltaY: 300 },
+      { ...window, point: { x: 350, y: 250 }, deltaX: -40, deltaY: 0 },
+      { ...window, point: { x: 10, y: 20 }, deltaX: 0, deltaY: 300 },
+    ]);
+
+    frame = { x: 100, y: 900, w: 400, h: 50 };
+    expect(await scroll(mac, { deltaY: 300 }, true)).toBe("invalid_argument");
+    expect(await scroll(mac, {})).toBe("invalid_argument");
+    expect(await scroll(mac, { deltaY: Number.NaN })).toBe("invalid_argument");
+    expect(await scroll(mac, { deltaY: 1e9 })).toBe("invalid_argument");
+    expect(await scroll(mac, { deltaY: 1, point: { x: 900, y: 0 } })).toBe("out_of_bounds");
+    expect(scrolled).toEqual([]);
+
+    // Elsewhere the driver takes notches at a pixel of the screenshot, one direction at a time.
+    await scroll(new NativeDesktopAdapter({ driver }), { deltaX: -40, deltaY: 250 });
+    const at = { pid: 4242, window_id: 9001, x: 400, y: 300 };
+    expect(calls).toEqual([
+      ["scroll", { ...at, direction: "down", amount: 3 }],
+      ["scroll", { ...at, direction: "left", amount: 1 }],
+    ]);
+  });
+
+  it("opens apps behind the user's windows unless asked, and never a payment approval", async () => {
+    const calls: Array<unknown> = [];
+    const adapter = new NativeDesktopAdapter({
+      driver: {
+        ...createMockCuaDriverForFixture(createInitialFixtureState()),
+        async callTool(name, argumentsJson) {
+          const input = JSON.parse(argumentsJson);
+          calls.push([name, input]);
+          if (input.name === "Nope") {
+            const structuredJson = JSON.stringify({ effect: "refused" });
+            return { text: "not installed", isError: true, structuredJson };
+          }
+          const windows = [{ window_id: 7, title: "Notes", is_on_screen: true }];
+          const launched = { pid: 42, name: "Notes", active: false, windows };
+          return { text: "ok", structuredJson: JSON.stringify(launched) };
+        },
+      },
+    });
+    const ctx = { expectedControlGeneration: adapter.getControlGeneration() };
+
+    const launched = await adapter.launchApp({ name: "Notes" }, ctx);
+    expect(launched.status === "delivered" && launched.data).toMatchObject({
+      pid: 42,
+      active: false,
+      windows: [{ windowId: "7", title: "Notes", isOnScreen: true }],
+    });
+    expect(calls.splice(0)).toEqual([["launch_app", { name: "Notes" }]]);
+
+    await adapter.launchApp({ name: "Notes" }, ctx, { deliveryMode: "foreground" });
+    expect(calls.splice(0)).toEqual([
+      ["launch_app", { name: "Notes" }],
+      ["bring_to_front", { pid: 42 }],
+    ]);
+
+    expect((await adapter.launchApp({ name: "Nope" }, ctx)).status).toBe("refused");
+    calls.length = 0;
+    const urls = ["https://example.com", "https://app.link.com/approve"];
+    expect((await adapter.launchApp({ urls }, ctx)).status).toBe("refused");
+    expect((await adapter.launchApp({ bundleId: "com.stripe.link" }, ctx)).status).toBe("refused");
+    expect(calls).toEqual([]);
+  });
+
   it("reports element frames as width and height", async () => {
     const baseDriver = createMockCuaDriverForFixture(createInitialFixtureState());
     const adapter = new NativeDesktopAdapter({

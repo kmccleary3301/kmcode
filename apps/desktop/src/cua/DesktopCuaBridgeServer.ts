@@ -34,6 +34,7 @@ import {
   type DesktopCuaHostOptions,
 } from "./DesktopCuaHost.ts";
 import { createMacosWindowWatch, createPollingWindowWatch } from "./DesktopCuaWindowWatch.ts";
+import { CUA_MACOS_HELPER_ENV, createMacosWindowHolder } from "./MacosCoveredWindow.ts";
 import {
   createDesktopLivePreviewStreamController,
   type DesktopLivePreviewStreamController,
@@ -61,6 +62,8 @@ export type DesktopCuaBridgeMethod =
   | "click"
   | "typeText"
   | "pressKey"
+  | "scroll"
+  | "launchApp"
   | "invokeMenu"
   | "setSensitiveLock"
   | "clearSensitiveLock"
@@ -382,6 +385,62 @@ async function dispatchRpcMethod(
           ? { modifiers: params.modifiers as ReadonlyArray<string> }
           : {}),
       });
+    }
+
+    case "scroll": {
+      const targetRef = requireTargetRef(params, "scroll");
+      const { deltaX, deltaY, point, unit } = params;
+      if (
+        [deltaX, deltaY].some((delta) => delta !== undefined && typeof delta !== "number") ||
+        (point !== undefined &&
+          (!isObjectRecord(point) || typeof point.x !== "number" || typeof point.y !== "number"))
+      ) {
+        throw new RpcBadRequestError({
+          detail: 'Method "scroll" requires numeric "deltaX", "deltaY", and "point" { x, y }',
+        });
+      }
+      return host.scroll(
+        targetRef,
+        {
+          deltaX: deltaX as number | undefined,
+          deltaY: deltaY as number | undefined,
+          point: point as CuaPoint | undefined,
+          unit: unit as CuaCoordinateUnit | undefined,
+        },
+        callOptions,
+      );
+    }
+
+    case "launchApp": {
+      const targetRef = requireTargetRef(params, "launchApp");
+      const { name, bundleId, urls, args, newInstance } = params;
+      if (
+        [name, bundleId].some((value) => value !== undefined && typeof value !== "string") ||
+        [urls, args].some(
+          (value) =>
+            value !== undefined &&
+            (!Array.isArray(value) || value.some((item) => typeof item !== "string")),
+        )
+      ) {
+        throw new RpcBadRequestError({
+          detail:
+            'Method "launchApp" requires string "name" or "bundleId" and string arrays "urls" and "args"',
+        });
+      }
+      return host.launchApp(
+        targetRef,
+        {
+          name: name as string | undefined,
+          bundleId: bundleId as string | undefined,
+          urls: urls as ReadonlyArray<string> | undefined,
+          args: args as ReadonlyArray<string> | undefined,
+          newInstance: newInstance === true,
+        },
+        {
+          ...callOptions,
+          deliveryMode: readOptionalDeliveryMode(params.deliveryMode, "launchApp"),
+        },
+      );
     }
 
     case "invokeMenu": {
@@ -838,11 +897,28 @@ export const make = Effect.fn("DesktopCuaBridge.make")(function* (
     await controller.close(reason);
   };
 
+  const macosHelperPath = Option.isSome(contextEnvironment)
+    ? resolveMacosCuaLivePreviewBinaryPath({
+        platform: contextEnvironment.value.platform,
+        isPackaged: contextEnvironment.value.isPackaged,
+        resourcesPath: contextEnvironment.value.resourcesPath,
+        rootDir: contextEnvironment.value.rootDir,
+        arch: contextEnvironment.value.processArch,
+      })
+    : undefined;
+
   const resolvedHostOptions: DesktopCuaHostOptions | undefined =
     options?.host !== undefined
       ? undefined
       : {
+          ...(macosHelperPath !== undefined
+            ? { windowHolder: createMacosWindowHolder(macosHelperPath) }
+            : {}),
           ...options?.hostOptions,
+          workerEnv: {
+            [CUA_MACOS_HELPER_ENV]: macosHelperPath,
+            ...options?.hostOptions?.workerEnv,
+          },
           excludePids: [...(options?.hostOptions?.excludePids ?? []), process.pid],
           ...(options?.hostOptions?.resolveDisplayScale !== undefined
             ? { resolveDisplayScale: options.hostOptions.resolveDisplayScale }
@@ -882,16 +958,6 @@ export const make = Effect.fn("DesktopCuaBridge.make")(function* (
           hudPreloadPath: resolvedHudPreloadPath,
         })
       : undefined);
-
-  const macosHelperPath = Option.isSome(contextEnvironment)
-    ? resolveMacosCuaLivePreviewBinaryPath({
-        platform: contextEnvironment.value.platform,
-        isPackaged: contextEnvironment.value.isPackaged,
-        resourcesPath: contextEnvironment.value.resourcesPath,
-        rootDir: contextEnvironment.value.rootDir,
-        arch: contextEnvironment.value.processArch,
-      })
-    : undefined;
 
   if (disclosurePlatform !== undefined) {
     const polling = createPollingWindowWatch(handle.host);

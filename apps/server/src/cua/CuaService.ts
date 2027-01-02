@@ -225,6 +225,8 @@ export type CuaDesktopActionName =
   | "click"
   | "type"
   | "press"
+  | "scroll"
+  | "launch"
   | "invoke_menu"
   | "takeover"
   | "release";
@@ -246,6 +248,13 @@ export interface CuaDesktopActionInput {
   readonly key?: string | undefined;
   readonly modifiers?: ReadonlyArray<string> | undefined;
   readonly path?: ReadonlyArray<string> | undefined;
+  readonly deltaX?: number | undefined;
+  readonly deltaY?: number | undefined;
+  readonly name?: string | undefined;
+  readonly bundleId?: string | undefined;
+  readonly urls?: ReadonlyArray<string> | undefined;
+  readonly args?: ReadonlyArray<string> | undefined;
+  readonly newInstance?: boolean | undefined;
   readonly deliveryMode?: "background" | "foreground" | undefined;
   readonly includeScreenshot?: boolean | undefined;
   readonly forceFullDiff?: boolean | undefined;
@@ -2739,6 +2748,12 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
             return adapter.typeText(baseRef, step.value, dispatchCtx);
           case "press":
             return adapter.pressKey(baseRef, step.key, dispatchCtx, step.modifiers);
+          case "scroll":
+            return adapter.scroll(
+              step.ref !== undefined ? { ...baseRef, opaqueRef: step.ref } : baseRef,
+              { deltaX: step.deltaX, deltaY: step.deltaY, point: step.point },
+              dispatchCtx,
+            );
           case "invokeMenu":
             return adapter.invokeMenu(baseRef, step.path, dispatchCtx);
           case "fillSecretRef": {
@@ -3541,6 +3556,41 @@ export const makeCuaService = Effect.fn("CuaService.make")(function* (
                   );
                 }
                 return adapter.pressKey(targetRef, input.key, dispatchCtx, input.modifiers);
+              }
+              case "scroll":
+                return adapter.scroll(
+                  targetRef,
+                  {
+                    deltaX: input.deltaX,
+                    deltaY: input.deltaY,
+                    ...(input.x !== undefined && input.y !== undefined
+                      ? { point: { x: input.x, y: input.y }, unit: input.pointUnit }
+                      : {}),
+                  },
+                  dispatchCtx,
+                );
+              case "launch": {
+                if (
+                  input.name === undefined &&
+                  input.bundleId === undefined &&
+                  (input.urls === undefined || input.urls.length === 0)
+                ) {
+                  return refusedOutcome(
+                    "invalid_argument",
+                    "cua_desktop launch requires name, bundleId, or urls",
+                  );
+                }
+                return adapter.launchApp(
+                  {
+                    name: input.name,
+                    bundleId: input.bundleId,
+                    urls: input.urls,
+                    args: input.args,
+                    newInstance: input.newInstance,
+                  },
+                  dispatchCtx,
+                  { deliveryMode: input.deliveryMode },
+                );
               }
               case "invoke_menu": {
                 if (input.path === undefined || input.path.length === 0) {

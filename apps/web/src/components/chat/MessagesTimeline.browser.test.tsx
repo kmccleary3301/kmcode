@@ -51,7 +51,7 @@ import {
   type PendingApproval,
   deriveTimelineEntriesFromVisibleTurnItems,
 } from "../../session-logic";
-import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
+import { OpenedMediaTimelineRow } from "./OpenedMediaGallery";
 import { thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
 import { wordsHast } from "~/markdown/wordsHast";
 import { TimelineRowCtx } from "./timelineRowContext";
@@ -1598,6 +1598,7 @@ describe("MessagesTimeline work rows", () => {
     ["video_view", `/home/me/userdata/attachments/${videoId}.mov`, "recording.mov"],
   ])("plays a watched video on demand for %s %s", async (toolName, path, name) => {
     setup();
+    const onImageExpand = vi.fn();
     using _threadAtom = vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(
       Atom.make({
         projection: {
@@ -1640,17 +1641,19 @@ describe("MessagesTimeline work rows", () => {
         ],
         optimisticMessages: [],
       }),
-      { workspaceRoot: "/repo" },
+      { workspaceRoot: "/repo", onImageExpand },
     );
-    await click(screen.button(/^Watched /));
     const play = await vi.waitFor(() => screen.button(`Play ${name}`));
     expect(screen.container.textContent).not.toContain("JPEG frame marker");
     expect(screen.container.querySelector("video[src], video[autoplay]")).toBeNull();
     await click(play);
-    expect(screen.container.querySelector("video")?.getAttribute("src")).toBe(stubbedAsset.url);
+    expect(onImageExpand).toHaveBeenCalledExactlyOnceWith({
+      index: 0,
+      images: [expect.objectContaining({ name, type: "video" })],
+    });
   });
 
-  it("keeps queued actions clickable after opening a watched video and a long thought", async () => {
+  it("keeps queued actions clickable beside a watched video after opening a long thought", async () => {
     setup();
     stubbedAsset.url = "/watched-source.mov";
     onTestFinished(() => {
@@ -1703,19 +1706,18 @@ describe("MessagesTimeline work rows", () => {
       },
     );
     // The live step swaps its summary for "Thought" while open.
-    for (const name of [/^Watched /, /^(Thought$|Review this step)/]) {
-      const disclosure = screen.getByRole("button", { name }).first();
-      await expect.element(disclosure).toBeVisible();
-      if (disclosure.element().getAttribute("aria-expanded") === "true") await disclosure.click();
-      await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");
-      await disclosure.click();
-      await expect.element(disclosure).toHaveAttribute("aria-expanded", "true");
-      await screen.getByRole("button", { name: "Edit citation" }).click();
-      await disclosure.click();
-      await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");
-      await screen.getByRole("button", { name: "Edit follow-up" }).click();
-    }
-    expect(actions.mock.calls).toEqual([["citation"], ["follow-up"], ["citation"], ["follow-up"]]);
+    const disclosure = screen.getByRole("button", { name: /^(Thought$|Review this step)/ }).first();
+    await expect.element(screen.getByRole("button", { name: "Play recording.mov" })).toBeVisible();
+    await expect.element(disclosure).toBeVisible();
+    if (disclosure.element().getAttribute("aria-expanded") === "true") await disclosure.click();
+    await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");
+    await disclosure.click();
+    await expect.element(disclosure).toHaveAttribute("aria-expanded", "true");
+    await screen.getByRole("button", { name: "Edit citation" }).click();
+    await disclosure.click();
+    await expect.element(disclosure).toHaveAttribute("aria-expanded", "false");
+    await screen.getByRole("button", { name: "Edit follow-up" }).click();
+    expect(actions.mock.calls).toEqual([["citation"], ["follow-up"]]);
   });
 
   it("keeps an unknown watched video attachment unavailable", async () => {
@@ -1734,7 +1736,6 @@ describe("MessagesTimeline work rows", () => {
         optimisticMessages: [],
       }),
     );
-    await click(screen.button(/^Watched /));
     await vi.waitFor(() => expect(screen.text()).toContain("Video unavailable"));
     expect(screen.container.querySelector("video")).toBeNull();
   });
@@ -3040,16 +3041,20 @@ describe("MessagesTimeline attachments", () => {
           {
             threadRef: { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") },
             workspaceRoot: "/repo",
+            workGroupViewState: { expandedEntries: new Set() },
             onImageExpand,
           } as never
         }
       >
-        <ViewedImagesTimelineRow
+        <OpenedMediaTimelineRow
           row={{
-            kind: "viewed-images",
+            kind: "opened-media",
             id: "viewed",
             createdAt: CREATED_AT,
-            images: ["/repo/first.png", "/repo/second.png", "/repo/third.png"].map((path) => ({
+            runId: null,
+            titled: true,
+            media: ["/repo/first.png", "/repo/second.png", "/repo/third.png"].map((path) => ({
+              kind: "image",
               path,
               pending: false,
             })),

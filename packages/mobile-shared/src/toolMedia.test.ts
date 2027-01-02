@@ -9,6 +9,7 @@ describe("toolMedia", () => {
     ["read", { path: "/tmp/shot.png:raw" }, "image", "/tmp/shot.png"],
     ["Read", { file_path: "/tmp/photo.JPG" }, "image", "/tmp/photo.JPG"],
     ["read", { path: "/tmp/clip.mp4" }, "video", "/tmp/clip.mp4"],
+    ["read", { path: "/tmp/clip.mov:0-0.15" }, "video", "/tmp/clip.mov"],
     ["read", { path: "/tmp/talk.mp3" }, "audio", "/tmp/talk.mp3"],
     ["video_view", { path: "clip.mov", fps: 2 }, "video", "clip.mov"],
     ["video_view", { path: "talk.wav" }, "audio", "talk.wav"],

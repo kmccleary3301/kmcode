@@ -25,6 +25,8 @@ interface MediaVideoPlayerProps {
   readonly videoClassName?: string | undefined;
   readonly stateClassName?: string | undefined;
   readonly style?: CSSProperties | undefined;
+  /** A CSS length. Set, the player takes the video's own shape, up to this height. */
+  readonly maxHeight?: string | undefined;
   readonly copyMarkdown?: string | undefined;
   readonly onRetry?: (() => Promise<unknown>) | undefined;
   readonly actionsSource?: MediaActionSource | undefined;
@@ -43,6 +45,7 @@ export function MediaVideoPlayer({
   videoClassName,
   stateClassName,
   style,
+  maxHeight,
   copyMarkdown,
   onRetry,
   actionsSource,
@@ -61,6 +64,26 @@ export function MediaVideoPlayer({
   const failed = src !== null ? failedSrc === src : sourceFailed;
   const started = !onOpen && (playbackSource !== null || autoPlay);
   const preview = useMediaPreview(visible && !failed && !autoPlay ? src : null, "video");
+  // Kept while a renewed URL loads its preview again, so the player holds its size and picture.
+  const [cover, setCover] = useState<{ poster: string | null; shape: number | null }>({
+    poster: null,
+    shape: null,
+  });
+  if (preview?.poster && preview.poster !== cover.poster) {
+    setCover({ poster: preview.poster, shape: preview.shape });
+  }
+  const tallest = style?.maxHeight ?? maxHeight;
+  const shaped =
+    cover.shape !== null && tallest !== undefined && !style?.aspectRatio && !autoPlay && !failed;
+  const shapedStyle = shaped
+    ? {
+        ...style,
+        aspectRatio: cover.shape!,
+        width: `min(100%, calc(${tallest} * ${cover.shape}))`,
+        height: "auto",
+      }
+    : style;
+  const shapedClassName = shaped && "aspect-auto size-full max-h-none max-w-none";
 
   // Re-signing must not reload a loaded source. A changed file returns to its cover once paused.
   if (
@@ -136,7 +159,7 @@ export function MediaVideoPlayer({
     <span
       ref={observeCover}
       className={cn("relative inline-block align-middle", className)}
-      style={style}
+      style={shapedStyle}
       data-markdown-copy={copyMarkdown}
     >
       {failed && !onOpen ? (
@@ -170,16 +193,24 @@ export function MediaVideoPlayer({
         <video
           ref={attachVideo}
           src={src}
-          poster={preview?.poster}
+          poster={cover.poster ?? undefined}
           aria-label={label || gt`Video preview`}
           autoPlay
           controls
           playsInline
           className={cn(
-            "block aspect-video max-h-full w-full bg-black object-contain",
+            "block aspect-video max-h-full w-full",
+            shaped ? "object-cover" : "bg-black object-contain",
             videoClassName,
+            shapedClassName,
           )}
-          style={style}
+          style={shaped ? undefined : style}
+          onLoadedMetadata={({ currentTarget: { videoWidth, videoHeight } }) => {
+            // A cover without a picture learns the shape here.
+            if (videoWidth > 0 && videoHeight > 0) {
+              setCover((current) => ({ ...current, shape: videoWidth / videoHeight }));
+            }
+          }}
           onPlay={() => {
             setPlaying(true);
             if (!playbackSource) setPlaybackSource({ src, revision });
@@ -220,26 +251,26 @@ export function MediaVideoPlayer({
             else if (src) start(src);
           }}
           className={cn(
-            "group/video relative grid aspect-video max-h-full w-full cursor-pointer place-items-center overflow-hidden rounded-lg bg-muted text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-default",
+            "group/video @container/video relative grid aspect-video max-h-full w-full cursor-pointer place-items-center overflow-hidden rounded-lg bg-muted text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-default",
             videoClassName,
             onOpen ? "size-full" : "aspect-video w-full",
             stateClassName,
-            preview?.poster && "bg-black",
+            shapedClassName,
           )}
-          style={style}
+          style={shaped ? undefined : style}
         >
           <video
             aria-label={label || gt`Video preview`}
             aria-hidden
-            poster={preview?.poster}
+            poster={cover.poster ?? undefined}
             playsInline
             preload="none"
-            className="pointer-events-none absolute inset-0 size-full object-contain"
+            className="pointer-events-none absolute inset-0 size-full object-cover"
           />
           <span
             className={cn(
-              "relative flex size-11 items-center justify-center rounded-full shadow-md ring-1 transition-transform ease-disclosure motion-safe:group-hover/video:scale-105 motion-safe:group-active/video:scale-95 motion-reduce:transition-none",
-              preview?.poster
+              "relative flex size-11 @max-[7rem]/video:size-7 items-center justify-center rounded-full shadow-md ring-1 transition-transform ease-disclosure motion-safe:group-hover/video:scale-105 motion-safe:group-active/video:scale-95 motion-reduce:transition-none",
+              cover.poster
                 ? "bg-black/55 text-white ring-white/35"
                 : "bg-message-action text-message-action-foreground ring-border/40",
             )}
@@ -247,13 +278,16 @@ export function MediaVideoPlayer({
             {!src && !onOpen ? (
               <Spinner size="md" aria-hidden />
             ) : (
-              <PlayIcon aria-hidden className="ml-0.5 size-5 fill-current" />
+              <PlayIcon
+                aria-hidden
+                className="ml-0.5 size-5 fill-current @max-[7rem]/video:ml-px @max-[7rem]/video:size-3.5"
+              />
             )}
           </span>
           {preview && preview.duration > 0 && (
             <span
               dir="ltr"
-              className="absolute right-2 bottom-2 rounded-md bg-black/70 px-1.5 py-0.5 text-2xs leading-4 font-semibold text-white tabular-nums"
+              className="absolute right-2 bottom-2 @max-[7rem]/video:right-1 @max-[7rem]/video:bottom-1 @max-[3.5rem]/video:hidden rounded-md bg-black/70 px-1.5 py-0.5 text-2xs leading-4 font-semibold text-white tabular-nums"
             >
               {mediaTime(preview.duration)}
             </span>

@@ -312,6 +312,7 @@ function ChatMarkdownVideo(props: {
       label={props.alt}
       originalUrl={props.originalUrl}
       style={props.style}
+      maxHeight="30rem"
       copyMarkdown={props.copyMarkdown}
       className={cn(
         CHAT_MARKDOWN_MEDIA_LAYOUT_CLASS_NAME,

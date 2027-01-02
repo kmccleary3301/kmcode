@@ -91,6 +91,7 @@ function PullRequestHostMedia({
       src={src === null ? null : src + markdownImageSourceFragment(url)}
       originalUrl={url}
       label={label ?? gt`Pull request video`}
+      maxHeight="30rem"
       className="w-full"
       videoClassName="rounded-lg border border-border/60"
       onRetry={refreshAssetUrl}
@@ -227,6 +228,7 @@ function PullRequestBodySegmentView({
       src={segment.url}
       originalUrl={segment.url}
       label={segment.label ?? gt`Pull request video`}
+      maxHeight="30rem"
       className="w-full"
       videoClassName="rounded-lg border border-border/60"
     />

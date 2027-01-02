@@ -11492,6 +11492,37 @@
   ],
   "d951cb8c12ccd52e": "Abrir en…",
   "88c91fd12cf0f7d7": "Elegir editor",
+  "9cf39f9ece21e855": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " imagen"],
+        "other": [["count"], " imágenes"]
+      }
+    ]
+  ],
+  "43c17fd826941664": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vídeo"],
+        "other": [["count"], " vídeos"]
+      }
+    ]
+  ],
+  "a4e3e9632d9bb97c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " clip de audio"],
+        "other": [["count"], " clips de audio"]
+      }
+    ]
+  ],
+  "97979066245a093e": ["Mostrar ", ["count"], " más"],
   "cdda050d769e26c1": "Mostrar u ocultar el panel de detalles del hilo",
   "635f510f4af6bde9": ["Mostrar u ocultar los detalles del hilo (", ["shortcut"], ")"],
   "5dbd0ec36daececc": "Mostrar u ocultar los detalles del hilo",
@@ -12192,7 +12223,6 @@
   "b4f7b1026cc9d789": "Cargando repositorios...",
   "649cf2b56d20bc6c": "Los repositorios aparecen aquí cuando este hilo los modifica.",
   "712008dc3d24f18f": "Este hilo aún no tiene worktrees de repositorio.",
-  "97979066245a093e": ["Mostrar ", ["count"], " más"],
   "04abeda4a56d909d": "Otros repositorios...",
   "320889a026aa8c2a": ["Añadiendo un worktree de ", ["name"], "..."],
   "e89974d6fdbe5552": "Quitar de este hilo",
@@ -12489,10 +12519,6 @@
     }
   ],
   "e9b38212eb281365": "Compactando…",
-  "e60ae0ad30ae9ddf": "Edit input",
-  "aee20054d93fdf53": "Unified diff",
-  "543ffe604e404b9a": ["Expand ", ["alt"]],
-  "5772a96c29d1b1e0": "Arguments",
   "ba400c7c3881af91": "a thread",
   "b9eddde08dc02dbe": "Copy input",
   "659daa565f6092db": "Copy output",
@@ -24971,6 +24997,7 @@
     },
     " more lines"
   ],
+  "543ffe604e404b9a": ["Expand ", ["alt"]],
   "84f46bbfb6d142e3": "Input",
   "dcdd052a4b37a041": "Output",
   "d3cefa3c951eb2b9": "Writing…",

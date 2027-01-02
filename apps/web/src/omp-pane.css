@@ -31,7 +31,8 @@
   .omp-pane-input > [data-bottom-stick-viewport],
   .omp-pane-input > * > [data-bottom-stick-viewport],
   .omp-pane-output-text,
-  .omp-pane-note {
+  .omp-pane-note,
+  .omp-pane-pictures {
     padding: 0.5rem 0.75rem;
   }
 

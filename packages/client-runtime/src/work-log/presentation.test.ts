@@ -25,7 +25,10 @@ import {
   workEntryDisplayIndicatesToolFailure,
   workEntryIndicatesToolFailure,
   workEntryIndicatesToolSuccess,
+  openedMediaNames,
+  workEntriesOpenedMedia,
   workEntriesViewedImages,
+  workEntryShownMedia,
   workLogEntryIsLocalCodeSearch,
 } from "./presentation.js";
 
@@ -218,6 +221,69 @@ describe("workEntriesViewedImages", () => {
       { _tag: "attachment", attachmentId: "replacement", fileName: "shot #1.png" },
       { _tag: "media-file", threadId, path },
     ]);
+  });
+
+  it("leaves a home folder path for the host to expand", () => {
+    const threadId = ThreadId.make("thread");
+    expect(resolveViewedImageAsset("~/shots/100%.png", { threadId })).toEqual({
+      resource: { _tag: "media-file", threadId, path: "~/shots/100%.png" },
+      alt: "100%.png",
+      srcFragment: "",
+    });
+  });
+
+  it("names a few images and counts the rest", () => {
+    const names = (...files: string[]) =>
+      openedMediaNames(files.map((path) => ({ kind: "image", path, pending: false })));
+    expect(names("/a/1.png", "/a/2.png", "~/b/3.png", "/a/4.png")).toBe(
+      "1.png, 2.png, 3.png, 4.png",
+    );
+    expect(names("/a/1.png", "/a/2.png", "/a/3.png", "/a/4.png", "/a/5.png")).toBeNull();
+    // The same name twice says nothing about which is which.
+    expect(names("/before/home.png", "/after/home.png")).toBeNull();
+    expect(names("/a/native-omp-01a2a9db-a3fb-73cb-settings-light.png", "/a/2.png")).toBe(
+      "native-omp-01…-light.png, 2.png",
+    );
+    expect(
+      names(
+        "/a/settings-panel-wide-light-1.png",
+        "/a/settings-panel-wide-light-2.png",
+        "/a/settings-panel-wide-light-3.png",
+      ),
+    ).toBeNull();
+    expect(names(`/a/${"🎞️".repeat(40)}.png`)).toMatch(/^[^\uFFFD]+….+\.png$/u);
+  });
+
+  it("lets the picture stand for a step only where it says everything", () => {
+    expect(workEntryShownMedia(read("done", "/repo/a.png", "completed"))).toBe("image");
+    expect(workEntryShownMedia(read("running", "/repo/a.png", "inProgress"))).toBe("image");
+    expect(workEntryShownMedia(read("failed", "/repo/a.png", "failed"))).toBeNull();
+    expect(workEntryShownMedia(read("source", "/repo/a.svg", "completed"))).toBeNull();
+  });
+
+  it("counts a clip once however many parts of it were watched, and leaves out a refused one", () => {
+    const watch = (
+      id: string,
+      path: string,
+      toolLifecycleStatus: "completed" | "failed",
+    ): WorkLogPresentationEntry => ({
+      id,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      label: "video_view",
+      tone: "tool",
+      itemType: "dynamic_tool",
+      toolLifecycleStatus,
+      structuredPayload: { type: "dynamic_tool", toolName: "video_view", input: { path } } as never,
+    });
+    const refused = watch("refused", "/outside/b.mov", "failed");
+    expect(workEntryShownMedia(refused)).toBeNull();
+    expect(
+      workEntriesOpenedMedia([
+        watch("whole", "/repo/a.mov", "completed"),
+        refused,
+        watch("part", "/repo/a.mov", "completed"),
+      ]),
+    ).toEqual([{ kind: "video", path: "/repo/a.mov", pending: false }]);
   });
 
   it("marks an image pending until a Read of it finishes", () => {

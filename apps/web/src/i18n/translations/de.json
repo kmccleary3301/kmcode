@@ -11569,6 +11569,37 @@
   ],
   "d951cb8c12ccd52e": "Öffnen in…",
   "88c91fd12cf0f7d7": "Editor wählen",
+  "9cf39f9ece21e855": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Bild"],
+        "other": [["count"], " Bilder"]
+      }
+    ]
+  ],
+  "43c17fd826941664": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Video"],
+        "other": [["count"], " Videos"]
+      }
+    ]
+  ],
+  "a4e3e9632d9bb97c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Audioclip"],
+        "other": [["count"], " Audioclips"]
+      }
+    ]
+  ],
+  "97979066245a093e": [["count"], " weitere anzeigen"],
   "cdda050d769e26c1": "Thread-Detailpanel umschalten",
   "635f510f4af6bde9": ["Thread-Details umschalten (", ["shortcut"], ")"],
   "5dbd0ec36daececc": "Thread-Details umschalten",
@@ -12317,7 +12348,6 @@
   "b4f7b1026cc9d789": "Repositorys werden geladen...",
   "649cf2b56d20bc6c": "Repositorys erscheinen hier, sobald dieser Thread sie ändert.",
   "712008dc3d24f18f": "Dieser Thread hat noch keine Repository-Worktrees.",
-  "97979066245a093e": [["count"], " weitere anzeigen"],
   "04abeda4a56d909d": "Weitere Repositorys...",
   "320889a026aa8c2a": ["Worktree von ", ["name"], " wird hinzugefügt..."],
   "e89974d6fdbe5552": "Aus diesem Thread entfernen",
@@ -12610,10 +12640,6 @@
     }
   ],
   "e9b38212eb281365": "Wird komprimiert…",
-  "e60ae0ad30ae9ddf": "Edit input",
-  "aee20054d93fdf53": "Unified diff",
-  "543ffe604e404b9a": ["Expand ", ["alt"]],
-  "5772a96c29d1b1e0": "Arguments",
   "ba400c7c3881af91": "a thread",
   "b9eddde08dc02dbe": "Copy input",
   "659daa565f6092db": "Copy output",
@@ -25045,6 +25071,7 @@
     },
     " more lines"
   ],
+  "543ffe604e404b9a": ["Expand ", ["alt"]],
   "84f46bbfb6d142e3": "Input",
   "dcdd052a4b37a041": "Output",
   "d3cefa3c951eb2b9": "Writing…",

@@ -515,12 +515,13 @@ function WorkspaceVideoPreview(props: {
   const latestUrl = assetUrl._tag === "Success" ? `${assetUrl.url}${revisionSuffix}` : null;
 
   return (
-    <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
+    <div className="flex min-h-40 flex-1 items-center justify-center overflow-hidden p-4 [container-type:size]">
       <MediaVideoPlayer
         src={latestUrl}
         sourceFailed={assetUrl._tag === "Failure"}
         label={props.name}
         revision={revision}
+        maxHeight="100cqh"
         className="flex h-full min-h-0 w-full max-w-5xl items-center justify-center"
         videoClassName="aspect-auto max-h-full w-auto max-w-full"
         onRetry={refreshAssetUrl}

@@ -1296,8 +1296,8 @@ describe("deriveMessagesTimelineRows", () => {
         supportsConversationRollback: false,
       });
       return rows.flatMap((row, index) =>
-        row.kind === "viewed-images"
-          ? [{ after: rows[index - 1]?.kind, paths: row.images.map(({ path }) => path) }]
+        row.kind === "opened-media"
+          ? [{ after: rows[index - 1]?.kind, paths: row.media.map(({ path }) => path) }]
           : [],
       );
     };
@@ -1357,6 +1357,53 @@ describe("deriveMessagesTimelineRows", () => {
       const failed = rowsOf([step("a", { toolLifecycleStatus: "failed" }), step("b")], true);
       expect(failed.map((row) => row.id)).toEqual(["a", "b", "live-activity-row"]);
       expect(failed.at(-1)).toMatchObject({ kind: "thinking", waits: true });
+    });
+
+    it("grows one gallery in place while images are read one after another", () => {
+      const image = (id: string, over: Partial<WorkLogEntry> = {}) =>
+        step(id, {
+          itemType: "dynamic_tool",
+          toolTitle: "Read",
+          requestKind: "file-read",
+          viewedImagePath: `/repo/${id}.png`,
+          ...over,
+        });
+      const running = { toolLifecycleStatus: "inProgress" } as const;
+      const shape = (steps: ReadonlyArray<ReturnType<typeof step>>, working = true) =>
+        rowsOf(steps, working).map((row) =>
+          row.kind === "opened-media"
+            ? `${row.id}${row.titled ? "" : " untitled"}: ${row.media.map(({ path, pending }) => path.slice(6, -4) + (pending ? "?" : "")).join(" ")}`
+            : row.id,
+        );
+      expect(shape([image("a", running)])).toEqual(["a: a?"]);
+      expect(shape([image("a"), image("b", running)])).toEqual(["a: a b?"]);
+      expect(shape([image("a"), image("b"), image("c", running)])).toEqual(["a: a b c?"]);
+      // Settling changes nothing: the same row stays, with no summary above it.
+      expect(shape([image("a"), image("b"), image("c")], false)).toEqual(["a: a b c"]);
+      expect(shape([image("a")], false)).toEqual(["a: a"]);
+
+      // A failure has something to say, so it keeps its own line and splits the run.
+      const failed = image("b", { toolLifecycleStatus: "failed" });
+      expect(shape([image("a"), failed, image("c", running)])).toEqual(["a: a", "b", "c: c?"]);
+      expect(shape([image("a"), failed, image("c")], false)).toEqual([
+        "work-toggle:a",
+        "a untitled: a c",
+      ]);
+
+      // What was viewed and what was watched read as two things, each with its own title.
+      const clip = step("v", {
+        itemType: "dynamic_tool",
+        structuredPayload: {
+          type: "dynamic_tool",
+          toolName: "video_view",
+          input: { path: "/repo/v.mov" },
+        } as never,
+      });
+      expect(shape([image("a"), image("b"), clip, image("c")], false)).toEqual([
+        "a: a b",
+        "v: v",
+        "c: c",
+      ]);
     });
 
     it("keeps a command and how it ended out of a group with the thought beside it", () => {

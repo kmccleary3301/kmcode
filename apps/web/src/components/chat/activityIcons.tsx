@@ -1,6 +1,7 @@
 import type { ThinkingIconStyle } from "@t3tools/contracts/settings";
 import { ACTIVITY_ICON_PATHS, activityIconStrokeWidth } from "@t3tools/shared/activityIcons";
-import { createLucideIcon, type LucideIcon, type LucideProps } from "lucide-react";
+import type { ToolMediaKind } from "@t3tools/shared/toolMedia";
+import { EarIcon, createLucideIcon, type LucideIcon, type LucideProps } from "lucide-react";
 import { msg } from "gt-react";
 import { useClientSettings } from "~/hooks/useSettings";
 
@@ -15,6 +16,12 @@ function activityIcon(id: keyof typeof ACTIVITY_ICON_PATHS, name = `thinker-${id
 
 export const StackedPhotosIcon = activityIcon("image", "stacked-photos");
 export const VideoViewerIcon = activityIcon("video", "video-viewer");
+
+export const MEDIA_STEP_ICONS: Record<ToolMediaKind, LucideIcon> = {
+  image: StackedPhotosIcon,
+  video: VideoViewerIcon,
+  audio: EarIcon,
+};
 
 export const THINKING_ICONS: Record<
   ThinkingIconStyle,

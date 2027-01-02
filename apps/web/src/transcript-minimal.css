@@ -173,6 +173,9 @@
   .omp-pane-divider {
     display: none;
   }
+  .omp-pane-pictures {
+    padding: 0;
+  }
   .omp-pane .omp-code-host {
     padding-block: 0.45rem;
   }

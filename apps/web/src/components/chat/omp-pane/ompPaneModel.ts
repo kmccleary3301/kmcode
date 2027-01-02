@@ -189,6 +189,10 @@ function text(value: unknown): string | null {
 const ANSI_PATTERN = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g;
 
 /** Tool output as printable text: content blocks joined, ANSI escapes removed. */
+function printsImages(blocks: ReadonlyArray<unknown>): boolean {
+  return blocks.some((block) => record(block)?.type === "image");
+}
+
 export function toolOutputText(output: unknown): string | null {
   if (output === undefined || output === null) return null;
   if (typeof output === "string")
@@ -199,10 +203,10 @@ export function toolOutputText(output: unknown): string | null {
       const entry = record(block);
       if (entry === null) return [];
       if (entry.type === "text" && typeof entry.text === "string") return [entry.text];
-      if (entry.type === "image") return ["[image]"];
       return [];
     });
     if (parts.length > 0) return parts.join("\n").replace(ANSI_PATTERN, "");
+    if (printsImages(blocks)) return null;
   }
   const summary = record(output);
   if (summary?.truncated === true && typeof summary.summary === "string") return summary.summary;
@@ -685,9 +689,7 @@ export function ompPaneModel(
         outputListing: listing.length > 0 ? listing : null,
         outputLanguage: readLanguage === "text" ? null : readLanguage,
         outputIsError: failed,
-        outputHasImages:
-          item.viewedImagePath !== undefined ||
-          (Array.isArray(blocks) && blocks.some((block) => record(block)?.type === "image")),
+        outputHasImages: Array.isArray(blocks) && printsImages(blocks),
       };
     }
     case "subagent":

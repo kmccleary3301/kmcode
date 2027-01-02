@@ -24,6 +24,8 @@ export function OmpToolPane(props: {
   readonly outputActions?: ReactNode;
   /** Replaces the output text (detail loading, load errors, rich results). */
   readonly outputOverride?: ReactNode;
+  /** What the tool printed besides text. */
+  readonly pictures?: ReactNode;
   /** OMP's collapsed output line budget; omitted outside terminal style. */
   readonly previewLines?: number | undefined;
   /** OMP's collapsed input line budget; omitted outside terminal style. */
@@ -65,7 +67,15 @@ export function OmpToolPane(props: {
     terminalOutputLines !== null && !outputExpanded
       ? terminalOutputLines.slice(0, previewLimit ?? 0).join("\n")
       : model.output;
-  if (model.input === null && !showOutput) return null;
+  if (model.input === null && !showOutput && !props.pictures) return null;
+  const divider =
+    model.input === null ? null : (
+      <div className="omp-pane-divider">
+        <span>
+          <T>Output</T>
+        </span>
+      </div>
+    );
   // A fieldset sets its legend into the border, rounded corners and state tint included.
   const Frame = props.legend === undefined ? "div" : "fieldset";
   return (
@@ -94,13 +104,7 @@ export function OmpToolPane(props: {
               : gt`File contents`
           }
         >
-          {model.input !== null ? (
-            <div className="omp-pane-divider">
-              <span>
-                <T>Output</T>
-              </span>
-            </div>
-          ) : null}
+          {divider}
           {props.outputActions ? (
             <div className="omp-pane-actions">{props.outputActions}</div>
           ) : null}
@@ -147,7 +151,10 @@ export function OmpToolPane(props: {
               ))}
           </BottomStickScrollArea>
         </section>
+      ) : props.pictures ? (
+        divider
       ) : null}
+      {props.pictures}
     </Frame>
   );
 }

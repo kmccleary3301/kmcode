@@ -44,9 +44,10 @@ import {
   workEntryCoalesceCategory,
   type ToolCoalesceCategory,
   contextCompactionTokenCounts,
-  workEntriesViewedImages,
+  workEntriesOpenedMedia,
+  workEntryShownMedia,
   type ToolGroupSummaryKind,
-  type ViewedImage,
+  type OpenedMedia,
   liveThoughtLine,
   workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
@@ -98,6 +99,7 @@ import {
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivityCopy";
 import { isHostPath } from "@t3tools/shared/path";
+import type { ToolMediaKind } from "@t3tools/shared/toolMedia";
 
 import {
   nativeTodoPlanTasks,
@@ -697,11 +699,17 @@ type MessagesTimelineRowContent =
       failedCount: number;
     }
   | {
-      /** Images the agent opened in the tool group above, kept visible while the group is collapsed. */
-      kind: "viewed-images";
+      /**
+       * Images, videos and audio the agent opened. Untitled, they belong to the tool group above
+       * and stay visible while it is collapsed. Titled, they stand for the steps that opened them
+       * and are all of one kind.
+       */
+      kind: "opened-media";
       id: string;
       createdAt: string;
-      images: ReadonlyArray<ViewedImage>;
+      runId: RunId | null;
+      media: ReadonlyArray<OpenedMedia>;
+      titled: boolean;
     }
   | {
       kind: "turn-fold";
@@ -887,9 +895,12 @@ interface KeptThought {
   readonly last: boolean;
 }
 
+type LiveStepRow = Extract<MessagesTimelineRow, { kind: "work" | "work-live" | "opened-media" }>;
+
 /**
  * An open live group is its steps: each keeps one row and one place from start to finish, and a
- * new one only ever lands below. The latest thinking shows its text under a heading.
+ * new one only ever lands below. The latest thinking shows its text under a heading. Images,
+ * videos or audio opened one after another share a gallery that grows in place.
  */
 function liveStepRows(
   groupId: string,
@@ -897,8 +908,12 @@ function liveStepRows(
   input: Parameters<typeof workGroupState>[2] & { readonly locale?: string | undefined },
   keptThought: KeptThought | undefined,
   resolve: MessageResolver,
-): Array<Extract<MessagesTimelineRow, { kind: "work" | "work-live" }>> {
-  return steps.flatMap(({ id, createdAt, entry }) => {
+): LiveStepRow[] {
+  const galleries = new Map(
+    mediaRuns(steps.map((step) => step.entry)).map((run) => [run[0]!, run] as const),
+  );
+  return steps.flatMap(({ id, createdAt, entry }): LiveStepRow | LiveStepRow[] => {
+    if (workEntryShownMedia(entry)) return openedMediaRows(galleries.get(entry) ?? [], true);
     const thoughtGroupId = workGroupId(id);
     const groupedEntries = [entry];
     const arriving = entry.toolLifecycleStatus === "inProgress";
@@ -940,15 +955,42 @@ function liveStepRows(
   });
 }
 
-function viewedImagesRows(
-  groupId: string,
-  createdAt: string,
-  groupedEntries: ReadonlyArray<WorkLogEntry>,
-): Array<Extract<MessagesTimelineRow, { kind: "viewed-images" }>> {
-  const images = workEntriesViewedImages(groupedEntries);
-  return images.length === 0
+/** Consecutive steps that opened media of one kind. */
+function mediaRuns(entries: ReadonlyArray<WorkLogEntry>): WorkLogEntry[][] {
+  const runs: WorkLogEntry[][] = [];
+  let last: ToolMediaKind | null = null;
+  for (const entry of entries) {
+    const kind = workEntryShownMedia(entry);
+    if (kind !== null && kind === last) runs.at(-1)!.push(entry);
+    else if (kind !== null) runs.push([entry]);
+    last = kind;
+  }
+  return runs;
+}
+
+/**
+ * The gallery takes the id of the first step it stands for, so it is one row from that step's
+ * start, through every file that joins it, to the strip its group leaves when it folds.
+ */
+function openedMediaRows(
+  entries: ReadonlyArray<WorkLogEntry>,
+  titled = false,
+): Array<Extract<MessagesTimelineRow, { kind: "opened-media" }>> {
+  const media = workEntriesOpenedMedia(entries);
+  const first = entries.find(workEntryShownMedia) ?? entries[0];
+  return media.length === 0 || first === undefined
     ? []
-    : [{ kind: "viewed-images", id: `${groupId}:viewed-images`, createdAt, images }];
+    : [
+        {
+          kind: "opened-media",
+          id: workEntryShownMedia(first) ? first.id : `${first.id}:opened-media`,
+          createdAt: first.createdAt,
+          historyEndOrdinal: entries.at(-1)?.projectedItem?.item.ordinal,
+          runId: first.runId ?? null,
+          media,
+          titled,
+        },
+      ];
 }
 
 export function resolveAssistantMessageCopyState({
@@ -1936,7 +1978,8 @@ function timelineRowRunId(
     return row.projectedItem.item.runId ?? entryRunId ?? null;
   }
   if (row.kind === "work-live") return row.entry.runId ?? entryRunId ?? null;
-  if (row.kind === "work-toggle") return row.runId ?? entryRunId ?? null;
+  if (row.kind === "work-toggle" || row.kind === "opened-media")
+    return row.runId ?? entryRunId ?? null;
   if (row.kind === "work") {
     return row.groupedEntries.find((entry) => entry.runId != null)?.runId ?? entryRunId ?? null;
   }
@@ -2214,6 +2257,12 @@ function attachTrailingToolGroupsToAssistant(
       if (candidate.kind === "work-toggle" && candidate.runId === runId) {
         hasTrailingToolGroup = true;
         lastTrailingWorkIndex = index;
+        continue;
+      }
+      if (candidate.kind === "opened-media" && candidate.runId === runId) {
+        hasTrailingToolGroup ||=
+          candidate.titled && !candidate.media.some(({ pending }) => pending);
+        if (hasTrailingToolGroup) lastTrailingWorkIndex = index;
         continue;
       }
       if (
@@ -3227,7 +3276,7 @@ export function deriveMessagesTimelineRows(
       );
       nextRows.push(
         ...steps,
-        ...viewedImagesRows(activeGroupId, activeWorkAnchor.createdAt, activeGroupEntries),
+        ...openedMediaRows(activeGroupEntries.filter((entry) => !workEntryShownMedia(entry))),
       );
       hasActivityRow ||=
         latestRunningToolEntry !== undefined ||
@@ -3235,6 +3284,13 @@ export function deriveMessagesTimelineRows(
       return;
     }
     if (activeWorkRow === null) return;
+    if (activeWorkRow.groupedEntries.every(workEntryShownMedia)) {
+      nextRows.push(
+        ...mediaRuns(activeWorkRow.groupedEntries).flatMap((run) => openedMediaRows(run, true)),
+      );
+      hasActivityRow ||= activeWorkRow.active;
+      return;
+    }
     nextRows.push(activeWorkRow);
     hasActivityRow ||= activeWorkRow.active;
     if (activeWorkRow.expanded) {
@@ -3246,13 +3302,7 @@ export function deriveMessagesTimelineRows(
         ),
       );
     }
-    nextRows.push(
-      ...viewedImagesRows(
-        activeWorkRow.groupId,
-        activeWorkRow.createdAt,
-        activeWorkRow.groupedEntries,
-      ),
-    );
+    nextRows.push(...openedMediaRows(activeWorkRow.groupedEntries));
   };
 
   let skipNativeNoticeThrough = -1;
@@ -3505,6 +3555,16 @@ export function deriveMessagesTimelineRows(
             (groupState === "open" &&
               loneEntry.runId != null &&
               runIdIsActiveResponse(loneEntry.runId)));
+        if (visibleGroupedEntries.every(workEntryShownMedia)) {
+          nextRows.push(
+            ...mediaRuns(visibleGroupedEntries).flatMap((run) => openedMediaRows(run, true)),
+          );
+          hasActivityRow ||= activeInProgressToolEntries.length > 0;
+          index = cursor - 1;
+          continue;
+        }
+        const showsSteps =
+          groupState === "live" && (activeInProgressToolEntries.length > 0 || loneEntry === null);
         if (activeInProgressToolEntries.length > 0 && groupState === "live") {
           nextRows.push(...liveStepRows(groupId, visibleGroupSteps, input, keptThought, resolve));
           hasActivityRow = true;
@@ -3597,7 +3657,13 @@ export function deriveMessagesTimelineRows(
             );
           }
         }
-        nextRows.push(...viewedImagesRows(groupId, timelineEntry.createdAt, visibleGroupedEntries));
+        nextRows.push(
+          ...openedMediaRows(
+            showsSteps
+              ? visibleGroupedEntries.filter((entry) => !workEntryShownMedia(entry))
+              : visibleGroupedEntries,
+          ),
+        );
       }
       index = cursor - 1;
       continue;
@@ -3853,7 +3919,7 @@ export function deriveMessagesTimelineRows(
       if (expanded) {
         nextRows.push(expandedWorkGroupRow(activeGroupId, createdAt, activeGroupEntries));
       }
-      nextRows.push(...viewedImagesRows(activeGroupId, createdAt, activeGroupEntries));
+      nextRows.push(...openedMediaRows(activeGroupEntries));
     } else {
       const waitingOn =
         unsettledRunId === null
@@ -3866,6 +3932,7 @@ export function deriveMessagesTimelineRows(
       const previous = nextRows.at(-1);
       const waits =
         previous?.kind === "work" ||
+        (previous?.kind === "opened-media" && previous.titled) ||
         (previous?.kind === "message" && previous.message.role === "assistant");
       nextRows.push({
         kind: "thinking",
@@ -3962,6 +4029,7 @@ function timelineRowIsWorkLog(row: MessagesTimelineRow | undefined): boolean {
       row.kind === "work-toggle" ||
       row.kind === "work-live" ||
       row.kind === "thinking" ||
+      (row.kind === "opened-media" && row.titled) ||
       (row.kind === "event" &&
         (row.projectedItem.item.type === "run_interrupt_result" ||
           row.projectedItem.item.type === "subagent")))
@@ -4363,15 +4431,19 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
     case "proposed-plan":
       return a.proposedPlan === (b as typeof a).proposedPlan;
 
-    case "viewed-images": {
+    case "opened-media": {
       const bv = b as typeof a;
       return (
         a.createdAt === bv.createdAt &&
-        a.images.length === bv.images.length &&
-        a.images.every(
-          (image, index) =>
-            image.path === bv.images[index]?.path && image.pending === bv.images[index]?.pending,
-        )
+        a.runId === bv.runId &&
+        a.titled === bv.titled &&
+        a.media.length === bv.media.length &&
+        a.media.every((file, index) => {
+          const other = bv.media[index]!;
+          return (
+            file.kind === other.kind && file.path === other.path && file.pending === other.pending
+          );
+        })
       );
     }
 

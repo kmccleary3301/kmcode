@@ -189,6 +189,31 @@ export function useAssetUrls(
   return urls;
 }
 
+/** Width over height of each image, where the host could read its size. */
+export function useAssetImageRatios(
+  environmentId: EnvironmentId,
+  resources: ReadonlyArray<AssetResource>,
+): ReadonlyArray<number | null> {
+  const { canReadFiles } = useFilesystemReadAccess(environmentId);
+  const allowed = canReadFiles
+    ? resources
+    : resources.filter((resource) => !isFileResource(resource));
+  const results = useAtomValue(assetEnvironment.createUrls({ environmentId, resources: allowed }));
+  const ratios: Array<number | null> = [];
+  let resultIndex = 0;
+  for (const resource of resources) {
+    if (!canReadFiles && isFileResource(resource)) {
+      ratios.push(null);
+      continue;
+    }
+    const result = results[resultIndex];
+    resultIndex += 1;
+    const size = result && AsyncResult.isSuccess(result) ? result.value.imageDimensions : undefined;
+    ratios.push(size && size.width > 0 && size.height > 0 ? size.width / size.height : null);
+  }
+  return ratios;
+}
+
 function isFileResource(resource: AssetResource): boolean {
   return (
     resource._tag === "workspace-file" ||

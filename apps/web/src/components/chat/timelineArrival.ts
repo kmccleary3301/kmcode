@@ -497,7 +497,8 @@ export function createTimelineArrivals() {
               ((row.kind === "message" && row.message.role === "assistant") ||
                 (row.kind === "work" && !row.isExpandedToolGroup) ||
                 row.kind === "work-live" ||
-                row.kind === "work-toggle") &&
+                row.kind === "work-toggle" ||
+                (row.kind === "opened-media" && row.titled)) &&
               visibleWait &&
               waitShown > LEAST_SEEN &&
               !continues &&

@@ -11,8 +11,8 @@ export interface ToolMedia {
 }
 
 const FILE_READING_TOOLS = new Set(["read", "readfile", "readmediafile", "view", "viewfile"]);
-/** Line ranges and modes a harness lets an agent append to a path: `clip.mp4:raw`. */
-const PATH_SELECTOR = /(?<=\.[a-z0-9]+)(?::(?:raw|conflicts|[-+\d,]+))+$/iu;
+/** Ranges and modes a harness lets an agent append to a path: `clip.mp4:raw`, `clip.mp4:0-2.5`. */
+const PATH_SELECTOR = /(?<=\.[a-z0-9]+)(?::(?:raw|conflicts|[-+\d.,]+))+$/iu;
 
 function onlyAudio(input: Record<string, unknown> | undefined): boolean {
   const modalities = input?.modalities;

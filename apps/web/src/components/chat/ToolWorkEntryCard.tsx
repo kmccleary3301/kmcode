@@ -10,12 +10,15 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { subagentDisplayName } from "@t3tools/client-runtime/state/subagent-display";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import {
+  workEntryShownMedia,
+  workEntryViewedImagePath,
+} from "@t3tools/client-runtime/work-log/presentation";
+import {
   formatActivityDetailValue,
   parseActivityDetail,
   type ParsedActivityDetail,
 } from "@t3tools/client-runtime/activity-details";
 import { fileDisplayName } from "@t3tools/shared/path";
-import type { ToolMediaKind } from "@t3tools/shared/toolMedia";
 import * as DateTime from "effect/DateTime";
 import { T, useGT } from "gt-react";
 import {
@@ -24,7 +27,6 @@ import {
   CheckIcon,
   ClockIcon,
   CopyIcon,
-  EarIcon,
   FileTextIcon,
   GlobeIcon,
   ListTodoIcon,
@@ -51,14 +53,15 @@ import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ShimmerLayers } from "../ui/shimmer";
-import { WatchedVideo } from "./WatchedVideo";
+import { ToolMediaBody } from "./ToolMediaBody";
+import { OmpPanePictures } from "./omp-pane/OmpPanePictures";
 import { OmpToolPane } from "./omp-pane/OmpToolPane";
 import { CommandOutputPanel, commandOutputAtom } from "./CommandOutputPanel";
 import { GlyphSwap } from "./GlyphSwap";
 import { ompPaneModel, type OmpPaneModel } from "./omp-pane/ompPaneModel";
-import { StackedPhotosIcon, VideoViewerIcon } from "./activityIcons";
+import { MEDIA_STEP_ICONS } from "./activityIcons";
 import { ComputerTraceThumbnail } from "../preview/ComputerUsePreview";
-import { ToolActivityPresenter } from "./ToolActivityPresenter";
+import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import type { TurnItemSource } from "./timelineRowContext";
 import { NativeTodoPane } from "./NativeTodoPane";
 import { readNativeTodoPlan } from "./todoPlan";
@@ -84,12 +87,6 @@ import { LiveViewPausedNote, useSubagentLiveContent } from "../../hooks/useSubag
 import { fileReadNotFoundText } from "./V2ItemInspector.logic";
 
 type ActivityDetailCacheKey = "all" | "input" | "result";
-const MEDIA_STEP_ICONS: Record<ToolMediaKind, LucideIcon> = {
-  image: StackedPhotosIcon,
-  video: VideoViewerIcon,
-  audio: EarIcon,
-};
-
 const TOOL_STEP_ICON_BY_KIND: Record<string, LucideIcon> = {
   ast_edit: PencilIcon,
   bash: TerminalIcon,
@@ -240,27 +237,12 @@ function parseCachedActivityDetail(
   cachedBySide[cacheKey] = parsed;
   return parsed;
 }
-function hasParsedActivityInput(detail: ParsedActivityDetail): boolean {
-  return detail.sections.some(
-    (section) =>
-      section.title === "Input" &&
-      (Boolean(section.description?.trim()) ||
-        section.blocks.some((block) => formatActivityDetailValue(block).trim().length > 0)),
-  );
-}
-
 export type ToolWorkEntryCardEntry = WorkLogEntry;
 
-export type ToolWorkEntryDetailSource =
-  | {
-      readonly kind: "projected";
-      readonly projectedItem: OrchestrationV2ProjectedTurnItem;
-      readonly environmentId: EnvironmentId;
-    }
-  | {
-      readonly kind: "parsed";
-      readonly detail: ParsedActivityDetail;
-    };
+interface ToolWorkEntryDetailSource {
+  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+  readonly environmentId: EnvironmentId;
+}
 
 export function streamPreviewText(
   workEntry: Pick<ToolWorkEntryCardEntry, "structuredPayload" | "command" | "detail">,
@@ -291,7 +273,6 @@ export function streamPreviewText(
 
 function toolResultCopyText(
   entry: ToolWorkEntryCardEntry,
-  source: ToolWorkEntryDetailSource | null | undefined,
   item: OrchestrationV2TurnItem | undefined,
 ): string | null {
   if (item !== undefined) {
@@ -300,12 +281,7 @@ function toolResultCopyText(
     });
     if (streamedText !== null) return streamedText;
   }
-  const detail =
-    item !== undefined
-      ? parseCachedActivityDetail(item, "result")
-      : source?.kind === "parsed"
-        ? source.detail
-        : null;
+  const detail = item !== undefined ? parseCachedActivityDetail(item, "result") : null;
   const text =
     detail?.sections
       .filter((section) => section.title === "Result")
@@ -441,54 +417,6 @@ function hasSummarizedToolInput(item: OrchestrationV2TurnItem | undefined): bool
   return input?.truncated === true && typeof input.summary === "string";
 }
 
-export function ToolTurnItemActivityDetail(props: {
-  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
-  readonly side: "input" | "result";
-  readonly headerIntent?: string | undefined;
-  readonly headerSummary?: string | undefined;
-  readonly onImageExpand?: ((source: string, alt: string) => void) | undefined;
-}) {
-  const item = props.projectedItem.item;
-  const detail = parseCachedActivityDetail(item, props.side);
-  return (
-    <ToolActivityPresenter
-      detail={detail}
-      side={props.side}
-      headerIntent={props.headerIntent}
-      headerSummary={props.headerSummary}
-      onImageExpand={props.onImageExpand}
-    />
-  );
-}
-function ToolDetailBody(props: {
-  readonly source: ToolWorkEntryDetailSource;
-  readonly side: "input" | "result";
-  readonly headerIntent?: string | undefined;
-  readonly headerSummary?: string | undefined;
-  readonly onImageExpand?: ((source: string, alt: string) => void) | undefined;
-}) {
-  if (props.source.kind === "projected") {
-    return (
-      <ToolTurnItemActivityDetail
-        projectedItem={props.source.projectedItem}
-        side={props.side}
-        headerIntent={props.headerIntent}
-        headerSummary={props.headerSummary}
-        onImageExpand={props.onImageExpand}
-      />
-    );
-  }
-  return (
-    <ToolActivityPresenter
-      detail={props.source.detail}
-      side={props.side}
-      headerIntent={props.headerIntent}
-      headerSummary={props.headerSummary}
-      onImageExpand={props.onImageExpand}
-    />
-  );
-}
-
 export function ToolWorkEntryCard(props: {
   readonly entry: ToolWorkEntryCardEntry;
   readonly environmentId?: EnvironmentId | null | undefined;
@@ -498,7 +426,7 @@ export function ToolWorkEntryCard(props: {
   readonly icon: ReactNode;
   readonly detailSource?: ToolWorkEntryDetailSource | null | undefined;
   readonly turnItemSource?: TurnItemSource | undefined;
-  readonly onImageExpand?: ((source: string, alt: string) => void) | undefined;
+  readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
   readonly disclosureCache?: Set<string> | undefined;
   readonly lifecycleItems?: ReadonlyArray<OrchestrationV2TurnItem> | undefined;
   readonly autoExpanded?: boolean | undefined;
@@ -523,7 +451,7 @@ export function ToolWorkEntryCard(props: {
   const targetThreadIdValue =
     typeof threadInput?.threadId === "string" ? threadInput.threadId.trim() : "";
   const targetThreadId = targetThreadIdValue.length > 0 ? ThreadId.make(targetThreadIdValue) : null;
-  const projectedSource = props.detailSource?.kind === "projected" ? props.detailSource : null;
+  const projectedSource = props.detailSource ?? null;
   const targetEnvironmentId = projectedSource?.environmentId ?? props.environmentId;
   const serverConfigs = useServerConfigs();
   const environmentStreamsCommandOutput =
@@ -622,12 +550,17 @@ export function ToolWorkEntryCard(props: {
     threadTargetTitle,
     subagentLiveContent: overlaySubagentLiveContent,
   });
-  // Frame blocks can be large even before the tool finishes. Keep failures
-  // readable, but never hydrate or stringify frames for the preview.
-  const hideVideoFrames = summaryData.media === "video" && !summaryData.failed;
-  const watchedVideo = hideVideoFrames && nativeItem?.status === "completed";
+  // Frames and samples can be large even before the tool finishes. Keep failures
+  // readable, but never hydrate or stringify what the file itself can show.
+  const mediaKind =
+    workEntryShownMedia(entry) === "image"
+      ? "image"
+      : summaryData.media === "image" || summaryData.failed
+        ? undefined
+        : summaryData.media;
+  const showsMedia = mediaKind !== undefined && nativeItem?.status === "completed";
   const compactReadPath =
-    !isTerminal && !watchedVideo
+    !isTerminal && !showsMedia
       ? compactDirectFileReadPath(
           summaryData.family === "read",
           nativeItem,
@@ -659,7 +592,7 @@ export function ToolWorkEntryCard(props: {
     });
   }
   const needsInputDetail = hasSummarizedToolInput(detailWireItem);
-  const needsOutputDetail = !hideVideoFrames && hasOmittedToolOutput(detailWireItem);
+  const needsOutputDetail = mediaKind === undefined && hasOmittedToolOutput(detailWireItem);
   // The wire drops edit and write bodies; an open pane reads them (live, as
   // each streamed revision lands).
   const needsFileBody =
@@ -712,22 +645,7 @@ export function ToolWorkEntryCard(props: {
   const hasCurrentFetchedItem = currentFetchedItem !== undefined;
   const hasInputCopyError = inputCopyErrorId === canonicalId && !hasCurrentFetchedItem;
   const hasOutputCopyError = outputCopyErrorId === canonicalId && !hasCurrentFetchedItem;
-  const parsedNativeInputDetail =
-    hideVideoFrames || compactDirectRead || props.detailSource != null || nativeItem === undefined
-      ? null
-      : parseCachedActivityDetail(nativeItem);
-  const nativeInputDetail =
-    parsedNativeInputDetail !== null && hasParsedActivityInput(parsedNativeInputDetail)
-      ? { kind: "parsed" as const, detail: parsedNativeInputDetail }
-      : null;
   const resolvedItem = currentFetchedItem ?? detailWireItem;
-  const resolvedDetailSource =
-    projectedSource !== null && resolvedItem !== undefined
-      ? {
-          ...projectedSource,
-          projectedItem: { ...projectedSource.projectedItem, item: resolvedItem },
-        }
-      : (props.detailSource ?? nativeInputDetail);
   const lastDetailRefreshKey = useRef<string | null>(null);
   const { copyToClipboard: copyInputToClipboard, isCopied: isInputCopied } = useCopyToClipboard({
     target: TOOL_INPUT_CLIPBOARD_TARGET,
@@ -833,7 +751,7 @@ export function ToolWorkEntryCard(props: {
       }
       if (hasCurrentFetchedItem && resolvedItem !== undefined) {
         outputCopyRefreshingRef.current = false;
-        const text = toolResultCopyText(entry, props.detailSource, resolvedItem);
+        const text = toolResultCopyText(entry, resolvedItem);
         if (text !== null) {
           copyOutputToClipboard(text);
           // oxlint-disable-next-line react/set-state-in-effect -- Updates copy status after the requested detail query provides the clipboard payload.
@@ -854,7 +772,7 @@ export function ToolWorkEntryCard(props: {
     }
 
     if (hasCurrentFetchedItem && resolvedItem !== undefined) {
-      const text = toolResultCopyText(entry, props.detailSource, resolvedItem);
+      const text = toolResultCopyText(entry, resolvedItem);
       if (text !== null) {
         copyOutputToClipboard(text);
         setOutputCopyErrorId(null);
@@ -876,12 +794,11 @@ export function ToolWorkEntryCard(props: {
     entry,
     hasCurrentFetchedItem,
     outputCopyRequested,
-    props.detailSource,
     resolvedItem,
   ]);
 
-  const { failed, target: headerSummary, subagentLiveContent } = summaryData;
-  const presentation = summaryData;
+  const { failed, subagentLiveContent } = summaryData;
+  const { onImageExpand } = props;
   const cardId = useId();
   const cardBodyId = `tool-${cardId}-body`;
   const detailItem = resolvedItem ?? nativeItem;
@@ -906,7 +823,7 @@ export function ToolWorkEntryCard(props: {
   const pathInTitle = !isTerminal || !summaryData.intent;
   const basePaneModel: OmpPaneModel =
     paneItem !== undefined
-      ? ompPaneModel(paneItem, { pathInTitle, hideOutput: hideVideoFrames })
+      ? ompPaneModel(paneItem, { pathInTitle, hideOutput: mediaKind !== undefined })
       : {
           input: hasWorkEntryCallContent(entry)
             ? { kind: "prose", text: buildToolCallInputText(entry, props.workspaceRoot) }
@@ -1066,7 +983,7 @@ export function ToolWorkEntryCard(props: {
                   if (isRetry) outputCopyRetryPendingRef.current = true;
                   return;
                 }
-                const outputText = toolResultCopyText(entry, props.detailSource, detailItem);
+                const outputText = toolResultCopyText(entry, detailItem);
                 if (outputText !== null) copyOutputToClipboard(outputText);
               }}
             >
@@ -1093,15 +1010,27 @@ export function ToolWorkEntryCard(props: {
       </Tooltip>
     </>
   );
-  const outputOverride =
-    watchedVideo && targetEnvironmentId && parentThreadId ? (
-      <WatchedVideo
+  const mediaView =
+    showsMedia && targetEnvironmentId && parentThreadId ? (
+      <ToolMediaBody
+        kind={mediaKind}
         environmentId={targetEnvironmentId}
         threadId={parentThreadId}
         ordinal={nativeItem.ordinal}
         workspaceRoot={props.cwd ?? props.workspaceRoot}
-        path={summaryData.objectIsPath ? summaryData.object : undefined}
+        path={
+          mediaKind === "image"
+            ? (workEntryViewedImagePath(entry) ?? undefined)
+            : summaryData.objectIsPath
+              ? summaryData.object
+              : undefined
+        }
+        onImageExpand={onImageExpand}
       />
+    ) : null;
+  const outputOverride =
+    mediaView !== null ? (
+      mediaView
     ) : streamsCommandOutput && cardBodyOpen && projectedSource !== null ? (
       <div className="omp-pane-output-text empty:hidden">
         <CommandOutputPanel
@@ -1112,14 +1041,6 @@ export function ToolWorkEntryCard(props: {
           source={props.turnItemSource?.commandOutput}
         />
       </div>
-    ) : paneModel.outputHasImages && resolvedDetailSource ? (
-      <ToolDetailBody
-        source={resolvedDetailSource}
-        side="result"
-        headerIntent={presentation.intent ?? undefined}
-        headerSummary={headerSummary ?? undefined}
-        onImageExpand={props.onImageExpand}
-      />
     ) : paneModel.output !== null ? null : outputDetailLoading ? (
       <p role="status" className="omp-pane-note" data-waits>
         <T>Loading output…</T>
@@ -1161,7 +1082,7 @@ export function ToolWorkEntryCard(props: {
             ? 12
             : undefined;
   const liveOutputText =
-    summaryData.isRunning && !hideVideoFrames ? streamPreviewText(entry) : null;
+    summaryData.isRunning && mediaKind === undefined ? streamPreviewText(entry) : null;
   const liveOutputLines = liveOutputText ? liveOutputText.trimEnd().split(/\r?\n/) : [];
   const maxLiveLines = isBash ? 10 : 3;
   const liveOmittedCount =
@@ -1449,6 +1370,8 @@ export function ToolWorkEntryCard(props: {
         />
       </div>
     );
+  } else if (mediaView !== null && !isTerminal) {
+    bodyContent = mediaView;
   } else {
     bodyContent = (
       <OmpToolPane
@@ -1458,6 +1381,14 @@ export function ToolWorkEntryCard(props: {
         inputActions={inputCopyAction}
         outputActions={canCopyOutput ? outputCopyAction : null}
         outputOverride={outputOverride}
+        pictures={
+          paneModel.outputHasImages && paneItem !== undefined ? (
+            <OmpPanePictures
+              detail={parseCachedActivityDetail(paneItem, "result")}
+              onImageExpand={onImageExpand}
+            />
+          ) : null
+        }
         previewLines={terminalPreviewLines}
         inputPreviewLines={terminalInputPreviewLines}
         legend={
@@ -1524,13 +1455,11 @@ export function ToolWorkEntryCard(props: {
           >
             {headerContent}
           </button>
-          {entry.toolSurface === "computer" &&
-          props.detailSource?.kind === "projected" &&
-          props.onImageExpand ? (
+          {entry.toolSurface === "computer" && props.detailSource && onImageExpand ? (
             <ComputerTraceThumbnail
               row={props.detailSource.projectedItem}
               environmentId={props.detailSource.environmentId}
-              open={props.onImageExpand}
+              open={(src, name) => onImageExpand({ images: [{ src, name }], index: 0 })}
             />
           ) : null}
           {props.threadReadTitle === undefined ? null : (

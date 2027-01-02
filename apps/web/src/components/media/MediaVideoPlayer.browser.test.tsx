@@ -4,6 +4,7 @@ import { cdp } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { MediaVideoPlayer } from "./MediaVideoPlayer";
+import "../../index.css";
 
 describe("MediaVideoPlayer", () => {
   it("downloads only after Play, keeps the active signed URL, and cancels on close", async () => {
@@ -29,6 +30,7 @@ describe("MediaVideoPlayer", () => {
           <MediaVideoPlayer
             src="/api/assets/signed/pending-video.mp4"
             label="clip"
+            className="w-full"
             revision="file-1"
           />
         </StrictMode>,
@@ -44,7 +46,12 @@ describe("MediaVideoPlayer", () => {
       expect(requestId).toBeDefined();
       await screen.rerender(
         <StrictMode>
-          <MediaVideoPlayer src="/renewed-video.mp4" label="clip" revision="file-1" />
+          <MediaVideoPlayer
+            src="/renewed-video.mp4"
+            label="clip"
+            className="w-full"
+            revision="file-1"
+          />
         </StrictMode>,
       );
       await expect
@@ -62,12 +69,43 @@ describe("MediaVideoPlayer", () => {
     }
   });
 
+  it("takes a phone video's own shape, up to the tallest it may be", async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 270;
+    canvas.height = 580;
+    const poster = canvas.toDataURL("image/jpeg");
+    using _preview = vi
+      .spyOn(window, "fetch")
+      .mockImplementation(() => Promise.resolve(Response.json({ duration: 5, poster })));
+    await using screen = await render(
+      <div style={{ width: 600 }}>
+        <MediaVideoPlayer src="/api/assets/signed/phone.mov" label="phone" maxHeight="290px" />
+      </div>,
+    );
+    const size = () => {
+      const { width, height } = screen.container.querySelector("button")!.getBoundingClientRect();
+      return [Math.round(width), Math.round(height)];
+    };
+    await vi.waitFor(() => expect(size()).toEqual([135, 290]));
+    await screen.rerender(
+      <div style={{ width: 100 }}>
+        <MediaVideoPlayer src="/api/assets/signed/phone.mov" label="phone" maxHeight="290px" />
+      </div>,
+    );
+    expect(size()).toEqual([100, 215]);
+  });
+
   it("does not fetch changed file contents until the user plays the new revision", async () => {
     const session = cdp();
     await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/asset/*/clip.mp4" }] });
     try {
       const player = (id: string, revision: string) => (
-        <MediaVideoPlayer src={`/asset/${id}/clip.mp4`} label="clip" revision={revision} />
+        <MediaVideoPlayer
+          src={`/asset/${id}/clip.mp4`}
+          label="clip"
+          className="w-full"
+          revision={revision}
+        />
       );
       await using screen = await render(player("first", "file-1"));
       await screen.rerender(player("renewed", "file-1"));

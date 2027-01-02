@@ -170,7 +170,7 @@ import {
   LiveWorkEntryTimelineRow,
   WorkGroupToggleTimelineRow,
 } from "./TimelineWorkGroupRows";
-import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
+import { OpenedMediaTimelineRow } from "./OpenedMediaGallery";
 import { UserMessageRow } from "./TimelineUserMessageRow";
 import {
   AssistantTimelineRow,
@@ -2528,7 +2528,8 @@ const TimelineRowContent = memo(function TimelineRowContent({
     row.kind === "work" ||
     row.kind === "work-live" ||
     row.kind === "work-toggle" ||
-    row.kind === "thinking";
+    row.kind === "thinking" ||
+    (row.kind === "opened-media" && row.titled);
   const isExpandedToolGroupHeader =
     (row.kind === "work-toggle" || row.kind === "work-live" || row.kind === "thinking") &&
     row.expanded === true;
@@ -2611,7 +2612,7 @@ const TimelineRowContent = memo(function TimelineRowContent({
                 row.kind === "sent-message" ||
                 row.kind === "mcp-app" ||
                 row.kind === "aperture-embed" ||
-                row.kind === "viewed-images"
+                (row.kind === "opened-media" && !row.titled)
               ? "close"
               : undefined
         }
@@ -2663,6 +2664,7 @@ const TimelineRowContent = memo(function TimelineRowContent({
               <WorkGroupToggleTimelineRow row={row} settled={first?.settled} />
             ) : null}
             {row.kind === "thinking" ? <ThinkingTimelineRow row={row} /> : null}
+            {row.kind === "opened-media" ? <OpenedMediaTimelineRow row={row} /> : null}
           </WorkLogBlock>
         ) : null}
         {row.kind === "turn-fold" ? <TurnFoldTimelineRow key={row.id} row={row} /> : null}
@@ -2679,7 +2681,7 @@ const TimelineRowContent = memo(function TimelineRowContent({
         {row.kind === "proposed-plan" ? <ProposedPlanTimelineRow row={row} /> : null}
         {row.kind === "html-render" ? <HtmlRenderTimelineRow row={row} /> : null}
         {row.kind === "sent-message" ? <SentMessageTimelineRow row={row} /> : null}
-        {row.kind === "viewed-images" ? <ViewedImagesTimelineRow row={row} /> : null}
+        {row.kind === "opened-media" && !row.titled ? <OpenedMediaTimelineRow row={row} /> : null}
         {row.kind === "mcp-app" ? <McpAppTimelineRow row={row} /> : null}
         {row.kind === "aperture-embed" ? <ApertureEmbedTimelineRow row={row} /> : null}
         {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}

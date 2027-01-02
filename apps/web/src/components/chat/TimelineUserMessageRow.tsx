@@ -266,10 +266,13 @@ function UserFileCards({
 function UserVideoAttachment({
   file,
   standalone = false,
+  alone = false,
   cornerClassName,
 }: {
   readonly file: ChatFileAttachment;
   readonly standalone?: boolean;
+  /** The only media in its message, so it keeps its own shape. */
+  readonly alone?: boolean;
   readonly cornerClassName?: string | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
@@ -292,7 +295,7 @@ function UserVideoAttachment({
         className={cn(
           "flex aspect-[4/3] w-full items-center justify-center bg-black px-2 py-3 text-center text-2xs text-white/70",
           standalone
-            ? cn(MEDIA_EDGE_CLASS_NAME, "rounded-2xl", cornerClassName)
+            ? cn(MEDIA_EDGE_CLASS_NAME, "rounded-2xl", alone && cornerClassName)
             : "rounded-lg border border-border/80",
         )}
       >
@@ -301,7 +304,7 @@ function UserVideoAttachment({
     );
   }
 
-  const player = (
+  return (
     <MediaVideoPlayer
       src={src}
       sourceFailed={
@@ -312,25 +315,23 @@ function UserVideoAttachment({
         const preview = buildAttachmentVideoPreview(ctx.activeThreadEnvironmentId, file);
         if (preview) ctx.onImageExpand(preview);
       }}
-      className="block aspect-[4/3] w-full"
+      maxHeight={alone ? "15rem" : undefined}
+      className={cn(
+        "block aspect-[4/3] w-full",
+        standalone &&
+          cn(MEDIA_EDGE_CLASS_NAME, "overflow-hidden rounded-2xl", alone && cornerClassName),
+      )}
       videoClassName={cn(
         "aspect-auto size-full",
         !standalone && "rounded-lg border border-border/80",
       )}
       stateClassName={cn(
-        "aspect-auto min-h-full bg-black text-white",
+        "aspect-auto min-h-full",
         !standalone && "rounded-lg border border-border/80",
       )}
       onRetry={asset ? refreshAssetUrl : undefined}
       actionsSource={asset ? { kind: "video", name: file.name, src, asset } : undefined}
     />
-  );
-  return standalone ? (
-    <div className={cn(MEDIA_EDGE_CLASS_NAME, "overflow-hidden rounded-2xl", cornerClassName)}>
-      {player}
-    </div>
-  ) : (
-    player
   );
 }
 
@@ -888,7 +889,7 @@ function UserTimelineRow({
                         : "auto-rows-[6rem] grid-cols-2",
                   )
                 : regularImages.length + userVideos.length === 1
-                  ? "w-80 max-w-full"
+                  ? "w-80 max-w-full justify-items-end"
                   : "w-80 max-w-full grid-cols-2 gap-2",
         )}
       >
@@ -992,9 +993,8 @@ function UserTimelineRow({
             key={file.id}
             file={file}
             standalone={standaloneMedia}
-            cornerClassName={
-              regularImages.length + userVideos.length === 1 ? mediaCornerClassName : undefined
-            }
+            alone={standaloneMedia && regularImages.length + userVideos.length === 1}
+            cornerClassName={mediaCornerClassName}
           />
         ))}
       </div>

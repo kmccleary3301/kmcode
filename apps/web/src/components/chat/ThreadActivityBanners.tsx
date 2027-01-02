@@ -23,6 +23,7 @@ import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-lab
 import * as DateTime from "effect/DateTime";
 import { msg, T, Var } from "gt-react";
 import {
+  ChevronRightIcon,
   CircleDashedIcon,
   CircleStopIcon,
   GitBranchIcon,
@@ -52,7 +53,7 @@ export function extensionStatusBannerItem(
   return {
     id: "pi-extension-status",
     variant: "default",
-    icon: <span>▸</span>,
+    icon: <ChevronRightIcon aria-hidden />,
     title: <output>{`Pi · ${statuses.map((status) => status.text).join(" · ")}`}</output>,
   };
 }

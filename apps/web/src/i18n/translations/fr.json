@@ -11553,6 +11553,37 @@
   ],
   "d951cb8c12ccd52e": "Ouvrir dans…",
   "88c91fd12cf0f7d7": "Choisir un éditeur",
+  "9cf39f9ece21e855": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " image"],
+        "other": [["count"], " images"]
+      }
+    ]
+  ],
+  "43c17fd826941664": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vidéo"],
+        "other": [["count"], " vidéos"]
+      }
+    ]
+  ],
+  "a4e3e9632d9bb97c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " extrait audio"],
+        "other": [["count"], " extraits audio"]
+      }
+    ]
+  ],
+  "97979066245a093e": ["Afficher ", ["count"], " de plus"],
   "cdda050d769e26c1": "Afficher/masquer le panneau des détails du fil",
   "635f510f4af6bde9": ["Afficher/masquer les détails du fil (", ["shortcut"], ")"],
   "5dbd0ec36daececc": "Afficher/masquer les détails du fil",
@@ -12263,7 +12294,6 @@
   "b4f7b1026cc9d789": "Chargement des dépôts...",
   "649cf2b56d20bc6c": "Les dépôts apparaissent ici dès que ce fil les modifie.",
   "712008dc3d24f18f": "Ce fil n’a pas encore de worktrees de dépôt.",
-  "97979066245a093e": ["Afficher ", ["count"], " de plus"],
   "04abeda4a56d909d": "Autres dépôts...",
   "320889a026aa8c2a": ["Ajout d’un worktree de ", ["name"], "..."],
   "e89974d6fdbe5552": "Retirer de ce fil",
@@ -12556,10 +12586,6 @@
     }
   ],
   "e9b38212eb281365": "Compactage…",
-  "e60ae0ad30ae9ddf": "Edit input",
-  "aee20054d93fdf53": "Unified diff",
-  "543ffe604e404b9a": ["Expand ", ["alt"]],
-  "5772a96c29d1b1e0": "Arguments",
   "ba400c7c3881af91": "a thread",
   "b9eddde08dc02dbe": "Copy input",
   "659daa565f6092db": "Copy output",
@@ -25079,6 +25105,7 @@
     },
     " more lines"
   ],
+  "543ffe604e404b9a": ["Expand ", ["alt"]],
   "84f46bbfb6d142e3": "Input",
   "dcdd052a4b37a041": "Output",
   "d3cefa3c951eb2b9": "Writing…",

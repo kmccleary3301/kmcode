@@ -37,7 +37,8 @@ export class MediaPreview extends Context.Service<
 // One sample per visible column even at 3× in the expanded player.
 const BARS = 288;
 const SAMPLE_RATE = 24000;
-const MAX_OUTPUT_BYTES = 128 * 1024;
+// Clients refuse a poster past 512 KiB, and base64 adds a third.
+const MAX_OUTPUT_BYTES = 352 * 1024;
 
 // Only inherited stdin is readable, even when a container references other files.
 // Restrict demuxers too, so a playlist or device is never an input.
@@ -129,7 +130,7 @@ function videoOptions(duration: number) {
     "-frames:v",
     "1",
     "-vf",
-    "scale=480:320:force_original_aspect_ratio=decrease:force_divisible_by=2",
+    "scale=960:640:force_original_aspect_ratio=decrease:force_divisible_by=2",
     "-threads",
     "1",
     "-c:v",
@@ -145,7 +146,8 @@ function videoOptions(duration: number) {
 const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const bin = platform === "darwin" ? "/opt/homebrew/bin/" : "";
-  const pending = yield* Semaphore.make(24);
+  // A row of watched videos asks for up to 30 posters at once.
+  const pending = yield* Semaphore.make(48);
   const workers = yield* Semaphore.make(2);
   const cache = new Map<string, Preview>();
 

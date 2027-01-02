@@ -1216,6 +1216,91 @@ function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
     : path;
 }
 
+/** A file the agent looked at, watched or listened to. */
+export interface OpenedMedia {
+  readonly kind: ToolMediaKind;
+  readonly path: string;
+  /** Only running steps opened it. An image may not exist yet; show a placeholder, not a request. */
+  readonly pending: boolean;
+  /** When it was opened: a bare name can mean the last upload before this. */
+  readonly ordinal?: number | undefined;
+}
+
+function openedMediaOf(entry: WorkLogPresentationEntry) {
+  const image = viewedImagePathOf(entry);
+  if (image !== null) return { kind: "image", path: image } as const;
+  const media = workEntryMedia(entry);
+  return media?.path !== undefined && media.kind !== "image"
+    ? { kind: media.kind, path: media.path }
+    : null;
+}
+
+/**
+ * The media that says all there is to say about a step, so a gallery can stand for it. An SVG is
+ * read as its source, and a failed step has an error to show.
+ */
+export function workEntryShownMedia(entry: WorkLogPresentationEntry): ToolMediaKind | null {
+  const opened = openedMediaOf(entry);
+  return opened === null ||
+    /\.svg$/iu.test(opened.path) ||
+    workEntryDisplayIndicatesToolFailure(entry)
+    ? null
+    : opened.kind;
+}
+
+/** Distinct media the agent opened across steps, in order. */
+export function workEntriesOpenedMedia(
+  entries: ReadonlyArray<WorkLogPresentationEntry>,
+): OpenedMedia[] {
+  const media = new Map<string, OpenedMedia>();
+  for (const entry of entries) {
+    if (workEntryDisplayIndicatesToolFailure(entry)) continue;
+    const opened = openedMediaOf(entry);
+    if (opened === null) continue;
+    const key = `${opened.kind}:${opened.path}`;
+    const known = media.get(key);
+    const pending = entry.toolLifecycleStatus === "inProgress";
+    media.set(key, {
+      ...opened,
+      pending: (known?.pending ?? true) && pending,
+      ordinal: known?.ordinal ?? entry.structuredPayload?.ordinal,
+    });
+  }
+  return [...media.values()];
+}
+
+const OPENED_MEDIA_NAMES = 4;
+const OPENED_MEDIA_NAMES_LENGTH = 64;
+const OPENED_MEDIA_NAME_LENGTH = 24;
+const LONE_MEDIA_NAME_LENGTH = 48;
+
+/** Cuts a long name in its middle: the start says what it is, the end tells it from its siblings. */
+function shortenedFileName(name: string, length: number): string {
+  const characters = Array.from(name);
+  if (characters.length <= length) return name;
+  const extension = /\.[a-z0-9]{1,5}$/iu.exec(name)?.[0] ?? "";
+  const tail = Math.floor(length / 4);
+  const end = characters.length - extension.length;
+  return `${characters.slice(0, length - extension.length - tail - 1).join("")}…${characters
+    .slice(end - tail, end)
+    .join("")}${extension}`;
+}
+
+/** What a gallery calls its files: their names, or null when only a count reads well. */
+export function openedMediaNames(media: ReadonlyArray<OpenedMedia>): string | null {
+  if (media.length > OPENED_MEDIA_NAMES) return null;
+  const names = media.map(({ path }) =>
+    shortenedFileName(
+      fileDisplayName(path),
+      media.length === 1 ? LONE_MEDIA_NAME_LENGTH : OPENED_MEDIA_NAME_LENGTH,
+    ),
+  );
+  const list = names.join(", ");
+  return new Set(names).size < names.length || Array.from(list).length > OPENED_MEDIA_NAMES_LENGTH
+    ? null
+    : list;
+}
+
 /** Distinct images the agent opened across a tool group, in viewing order. */
 export function workEntriesViewedImagePaths(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
@@ -1259,6 +1344,14 @@ export function viewedImageMarkdownSource(href: string): string {
   return /^file:/i.test(path) ? path : path.replace(/[%#?]/g, encodeURIComponent);
 }
 
+/**
+ * The host expands `~` in a path a tool reported. Markdown blocks it: a link the model writes
+ * never means the home folder of the machine that shows it.
+ */
+export function homeMediaResource(path: string, threadId: ThreadId) {
+  return /^~[/\\]/u.test(path) ? ({ _tag: "media-file", threadId, path } as const) : null;
+}
+
 export function resolveViewedImageAsset(
   path: string,
   input: {
@@ -1266,6 +1359,8 @@ export function resolveViewedImageAsset(
     readonly workspaceRoot?: string | null | undefined;
   },
 ): ViewedImageAsset | null {
+  const home = homeMediaResource(path, input.threadId);
+  if (home) return { resource: home, alt: fileDisplayName(path), srcFragment: "" };
   const source = viewedImageMarkdownSource(path);
   const attachmentId = VIEWED_IMAGE_ATTACHMENT.exec(path)?.[1];
   if (attachmentId) {

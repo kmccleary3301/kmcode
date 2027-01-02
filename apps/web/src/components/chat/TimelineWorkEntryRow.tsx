@@ -666,7 +666,6 @@ function TimelineToolWorkEntryCardRow(props: {
   const detailSource =
     workEntry.projectedItem && ctx.replaySpeed === undefined
       ? {
-          kind: "projected" as const,
           projectedItem: workEntry.projectedItem,
           environmentId: ctx.activeThreadEnvironmentId,
         }
@@ -689,8 +688,7 @@ function TimelineToolWorkEntryCardRow(props: {
     disclosureCache: ctx.workGroupViewState.expandedEntries,
     autoExpanded: props.autoExpanded ?? ctx.autoExpandedEntryIds.has(workEntry.id),
     onToggleEntry,
-    onImageExpand: (source: string, alt: string) =>
-      ctx.onImageExpand({ images: [{ src: source, name: alt }], index: 0 }),
+    onImageExpand: ctx.onImageExpand,
     threadReadTitle:
       threadLabel === null || ctx.threadRef === null ? undefined : (
         <ThreadReadLabel label={threadLabel} linked titleOnly />
@@ -804,38 +802,6 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
   }
   return <WorkEntryLogRow {...props} />;
 });
-
-export function ViewedImagesTimelineRow({
-  row,
-}: {
-  row: Extract<TimelineRow, { kind: "viewed-images" }>;
-}) {
-  const { threadRef, workspaceRoot, onImageExpand } = use(TimelineRowCtx);
-  if (!threadRef) return null;
-  return (
-    <div className="flex flex-wrap items-start gap-2 px-0.5" data-image-gallery>
-      {row.images.map(({ path, pending }) => {
-        const image = resolveViewedImageAsset(path, {
-          threadId: threadRef.threadId,
-          workspaceRoot,
-        });
-        return image ? (
-          <ChatMarkdownAssetImage
-            key={path}
-            environmentId={threadRef.environmentId}
-            resource={image.resource}
-            pending={pending}
-            alt={image.alt}
-            srcFragment={image.srcFragment}
-            workspaceRoot={workspaceRoot}
-            maxHeightRem={10}
-            onImageExpand={onImageExpand}
-          />
-        ) : null;
-      })}
-    </div>
-  );
-}
 
 function WorkEntryLogRow(props: WorkEntryRowProps) {
   const { workEntry, workspaceRoot, displayLabel, groupAnchorKey } = props;

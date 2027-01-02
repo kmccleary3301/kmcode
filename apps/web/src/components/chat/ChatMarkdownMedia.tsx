@@ -169,7 +169,7 @@ function expandableMarkdownImageProps(
   };
 }
 
-function ChatMarkdownMediaUnavailableLabel(props: {
+export function ChatMarkdownMediaUnavailableLabel(props: {
   readonly alt: string;
   readonly kind?: "image" | "video" | "audio" | undefined;
   readonly detail?: string | undefined;
@@ -184,7 +184,9 @@ function ChatMarkdownMediaUnavailableLabel(props: {
   return (
     <span data-thread-find-ignore className="inline-flex items-center gap-1.5">
       <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
-      {[label, props.alt, props.detail].filter(Boolean).join(" · ")}
+      <span className="min-w-0 @max-[8rem]:sr-only">
+        {[label, props.alt, props.detail].filter(Boolean).join(" · ")}
+      </span>
     </span>
   );
 }
@@ -371,6 +373,7 @@ export function ChatMarkdownVideo(props: {
       label={props.alt}
       originalUrl={props.originalUrl}
       style={props.style}
+      maxHeight="30rem"
       copyMarkdown={props.copyMarkdown}
       className={cn(
         CHAT_MARKDOWN_MEDIA_LAYOUT_CLASS_NAME,

@@ -38,6 +38,9 @@ export const MOBILE_DEFAULT_THEME_ID = "t3-code";
 
 export const MOBILE_THEME_IDS = [MOBILE_DEFAULT_THEME_ID, ...BUILT_IN_THEME_IDS] as const;
 
+/** Every theme web and desktop ship with, the stock one first. */
+export const APP_THEME_IDS: ReadonlyArray<string> = [...MOBILE_THEME_IDS, ...WORKBENCH_THEME_IDS];
+
 /** Reserve appearance keywords, built-ins, and legacy aliases so custom themes cannot capture stored preferences. */
 export const RESERVED_THEME_IDS: ReadonlySet<string> = new Set([
   "system",

@@ -5,7 +5,7 @@ import {
   sidebarRowLayoutProblem,
 } from "@t3tools/shared/sidebarRowLayout";
 import { THEME_GUIDE } from "@t3tools/shared/themeCss";
-import { MOBILE_THEME_IDS } from "@t3tools/shared/themePalettes";
+import { APP_THEME_IDS } from "@t3tools/shared/themePalettes";
 import * as Effect from "effect/Effect";
 import * as Struct from "effect/Struct";
 import * as EnvironmentTheme from "../../../environmentTheme.ts";
@@ -41,7 +41,7 @@ export const layer = McpToolAccess.toLayer(ThemeToolkit, {
           Object.keys(sidebarRowLayout).length > 0
             ? sidebarRowLayout
             : DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
-        builtIn: MOBILE_THEME_IDS,
+        builtIn: APP_THEME_IDS,
         published: published.map(({ id, name, css, background }) => ({
           id,
           name,

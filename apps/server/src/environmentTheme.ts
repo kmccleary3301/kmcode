@@ -16,8 +16,8 @@ import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 import type { StoredSidebarRowLayout } from "@t3tools/shared/sidebarRowLayout";
 import { themeCssLoadsRemoteFiles } from "@t3tools/shared/themeCss";
 import {
+  APP_THEME_IDS,
   MOBILE_DEFAULT_THEME_ID,
-  MOBILE_THEME_IDS,
   UNPUBLISHABLE_THEME_IDS,
 } from "@t3tools/shared/themePalettes";
 import * as Cause from "effect/Cause";
@@ -528,7 +528,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         if (themeId === undefined) return yield* select;
         if (theme === undefined) {
-          const known = [...MOBILE_THEME_IDS, ...(yield* refresh).themes.map(({ id }) => id)];
+          const known = [...APP_THEME_IDS, ...(yield* refresh).themes.map(({ id }) => id)];
           if (!known.includes(themeId)) {
             return yield* new EnvironmentThemeRefusedError({
               themeId,

@@ -10,6 +10,8 @@ import {
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { observeResize } from "../../lib/observeResize";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { useOwnerWindow } from "../../lib/ownerWindow";
+import { LaneGlide } from "../PaneGlide";
 
 function panelWidthTransitions(element: HTMLElement) {
   const panels = element
@@ -66,6 +68,7 @@ export function ChatCanvas({
   composerOverlayElement: HTMLElement | null;
   detailsCardTopInset?: number;
 }) {
+  const { document: ownerDocument } = useOwnerWindow();
   const elementRef = useRef<HTMLDivElement | null>(null);
   const widthProbeRef = useRef<HTMLDivElement | null>(null);
   const htmlPreviewWidthProbeRef = useRef<HTMLDivElement | null>(null);
@@ -219,6 +222,7 @@ export function ChatCanvas({
           className="pointer-events-none invisible absolute h-0 w-(--thread-details-panel-width)"
         />
         <ChatCanvasTimelineContext value={timelineContext}>{children}</ChatCanvasTimelineContext>
+        <LaneGlide view={ownerDocument} thread={threadRef?.threadId ?? null} preview={preview} />
       </div>
     </ChatCanvasContext>
   );

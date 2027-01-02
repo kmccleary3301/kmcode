@@ -10,12 +10,14 @@ import {
   type ReactNode,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { T, useGT } from "gt-react";
 
 import { useChatCanvas } from "../chat/ChatCanvasContext";
+import { glideFrom } from "../PaneGlide";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
 import {
   findActiveBrowserRecordingRuntimeTabId,
@@ -69,7 +71,6 @@ import {
   miniPlayerDeviceViewId,
   streamedSourceKey,
   useBrowserMiniPlayerSource,
-  useHeldSourceSize,
   useStreamedSourceSize,
 } from "./threadPreviewMiniPlayerState";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
@@ -185,6 +186,7 @@ function BrowserMiniPlayer({
       miniPlayer={miniPlayer}
       sourceSize={sourceSize}
       label={gt`Floating browser preview`}
+      glides={serverTab}
       recording={recording}
       onOpenInPanel={foreign ? undefined : openInPanel}
       pillActions={
@@ -347,6 +349,7 @@ function MiniPlayerShell({
   label,
   onOpenInPanel,
   pillActions,
+  glides = true,
   recording = false,
   cornerRadius = frameCornerRadius,
   children,
@@ -358,6 +361,8 @@ function MiniPlayerShell({
   /** Absent for another thread's browser, which the host's panel cannot hold. */
   readonly onOpenInPanel: (() => void) | undefined;
   readonly pillActions?: ReactNode;
+  /** False for a native view, which follows the player's layout but not its animations. */
+  readonly glides?: boolean;
   readonly recording?: boolean;
   readonly cornerRadius?: (frame: PreviewMiniPlayerSize) => number;
   readonly children: (frame: PreviewMiniPlayerFrame) => ReactNode;
@@ -366,6 +371,11 @@ function MiniPlayerShell({
   const canvas = useChatCanvas();
   const gestureRef = useRef<PreviewMiniPlayerGesture | null>(null);
   const captureRef = useRef<HTMLElement | null>(null);
+  const playerRef = useRef<HTMLElement | null>(null);
+  // While it is held, the frame is the player's own: the chat makes room once, on release.
+  const [heldFrame, setHeldFrame] = useState<PreviewMiniPlayerFrame | null>(null);
+  const heldFrameRef = useRef<PreviewMiniPlayerFrame | null>(null);
+  const droppedFrameRef = useRef<PreviewMiniPlayerFrame | null>(null);
   // Touch toggles the pill after the tap's click so that click cannot land on the newly opened pill.
   const [pillOpen, setPillOpen] = useState(false);
   const handleTappedRef = useRef(false);
@@ -384,8 +394,18 @@ function MiniPlayerShell({
   }, [pillOpen, view]);
   const container = canvas?.container ?? null;
   const sourceKey = previewMiniPlayerSourceKey(miniPlayer.source);
-  const heldSourceKey = streamedSourceKey(threadRef, sourceKey);
-  const frame = canvas?.previewKey === sourceKey ? canvas.layout.frame : null;
+  const placedFrame = canvas?.previewKey === sourceKey ? canvas.layout.frame : null;
+  const frame = placedFrame && (heldFrame ?? placedFrame);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a dropped player travels to the place the layout gave it, known once that layout is in the page
+  useLayoutEffect(() => {
+    const dropped = droppedFrameRef.current;
+    if (heldFrame || !dropped || !placedFrame || !playerRef.current) return;
+    droppedFrameRef.current = null;
+    if (glides) {
+      glideFrom(playerRef.current, dropped.x - placedFrame.x, dropped.y - placedFrame.y);
+    }
+  }, [glides, heldFrame, placedFrame]);
 
   const radius = frame ? cornerRadius(frame) : PREVIEW_MINI_PLAYER_CORNER_RADIUS;
   const pillInset = Math.max(8, Math.round(radius * 0.55));
@@ -405,36 +425,40 @@ function MiniPlayerShell({
     if (handle?.hasPointerCapture(gesture.pointerId)) {
       handle.releasePointerCapture(gesture.pointerId);
     }
-    if (gesture.direction === null) return gesture;
-    useHeldSourceSize.setState((state) => (state?.key === heldSourceKey ? null : state), true);
-    const settled =
-      frame && container
-        ? settlePreviewMiniPlayerResize({
-            frame,
-            direction: gesture.direction,
-            held: gesture.source,
-            source: sourceSize,
-            container,
-          })
-        : null;
-    if (settled) {
-      usePreviewMiniPlayerStore
-        .getState()
-        .resize(threadRef, sourceKey, settled.width, { x: settled.x, y: settled.y });
+    const dropped = heldFrameRef.current;
+    if (!dropped) return gesture;
+    heldFrameRef.current = null;
+    droppedFrameRef.current = dropped;
+    setHeldFrame(null);
+    const store = usePreviewMiniPlayerStore.getState();
+    if (gesture.direction === null) {
+      store.move(threadRef, sourceKey, { x: dropped.x, y: dropped.y });
+      return gesture;
     }
+    const { x, y, width } =
+      (container &&
+        settlePreviewMiniPlayerResize({
+          frame: dropped,
+          direction: gesture.direction,
+          held: gesture.source,
+          source: sourceSize,
+          container,
+        })) ??
+      dropped;
+    store.resize(threadRef, sourceKey, width, { x, y });
     return gesture;
   };
   const endInterruptedGesture = useEffectEvent(() => {
     finishGesture();
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window blur ends a gesture whose release went to another window, and unmount ends one in progress
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window blur ends a gesture whose release went to another window, and unmount keeps the place of one in progress
   useEffect(() => {
     view.addEventListener("blur", endInterruptedGesture);
     return () => {
       view.removeEventListener("blur", endInterruptedGesture);
-      useHeldSourceSize.setState((state) => (state?.key === heldSourceKey ? null : state), true);
+      endInterruptedGesture();
     };
-  }, [heldSourceKey, view]);
+  }, [view]);
 
   const beginGesture = (
     event: ReactPointerEvent<HTMLElement>,
@@ -453,9 +477,6 @@ function MiniPlayerShell({
       moved: false,
     };
     captureRef.current = event.currentTarget;
-    if (direction !== null) {
-      useHeldSourceSize.setState({ key: heldSourceKey, source: sourceSize }, true);
-    }
     event.currentTarget.setPointerCapture(event.pointerId);
     event.preventDefault();
     event.stopPropagation();
@@ -471,12 +492,9 @@ function MiniPlayerShell({
       return;
     }
     if (!gesture.moved) gestureRef.current = { ...gesture, moved: true };
-    const store = usePreviewMiniPlayerStore.getState();
-    if (step.kind === "move") {
-      store.move(threadRef, sourceKey, step.position);
-      return;
-    }
-    store.resize(threadRef, sourceKey, step.frame.width, { x: step.frame.x, y: step.frame.y });
+    heldFrameRef.current =
+      step.kind === "move" ? { ...gesture.frame, ...step.position } : step.frame;
+    setHeldFrame(heldFrameRef.current);
   };
 
   const endGesture = (event: ReactPointerEvent<HTMLElement>) => {
@@ -503,6 +521,7 @@ function MiniPlayerShell({
     <div className="pointer-events-none absolute inset-0">
       {frame ? (
         <section
+          ref={playerRef}
           aria-label={label}
           data-preview-mini-player={sourceKey}
           className="pointer-events-none absolute select-none"

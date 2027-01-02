@@ -36,13 +36,6 @@ export const useStreamedSourceSize = create<{
   readonly viewport: PreviewStreamViewport;
 } | null>(() => null);
 
-// The source size a resize in progress lays the frame out from, so a source that changes shape
-// under a held handle cannot resize the player by itself. Same single slot as above.
-export const useHeldSourceSize = create<{
-  readonly key: string;
-  readonly source: PreviewMiniPlayerSize;
-} | null>(() => null);
-
 const NO_DEVICE_SCREEN_ATOM = Atom.make<DeviceScreenSize | null>(null).pipe(
   Atom.withLabel("device-stream-screen:none"),
 );
@@ -114,11 +107,6 @@ export function useThreadPreviewCanvasSource(
       ? deviceStreamScreenAtom(miniPlayerDeviceViewId(threadRef, source))
       : NO_DEVICE_SCREEN_ATOM,
   );
-  const heldSource = useHeldSourceSize((state) =>
-    threadRef && sourceKey !== null && state?.key === streamedSourceKey(threadRef, sourceKey)
-      ? state.source
-      : null,
-  );
   if (!miniPlayer || !source || sourceKey === null) return null;
   if (source.kind === "browser" && !browser.snapshot) return null;
   return {
@@ -126,9 +114,8 @@ export function useThreadPreviewCanvasSource(
     width: miniPlayer.width,
     position: miniPlayer.position,
     source:
-      heldSource ??
-      (source.kind === "browser"
+      source.kind === "browser"
         ? browser.sourceSize
-        : resolveDeviceMiniPlayerSourceSize(source.platform, screen)),
+        : resolveDeviceMiniPlayerSourceSize(source.platform, screen),
   };
 }

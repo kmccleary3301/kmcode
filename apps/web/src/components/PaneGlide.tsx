@@ -2,6 +2,7 @@ import { Component } from "react";
 import { GLIDE_EASING, carryFrom, motionPreference } from "~/lib/motion";
 import { observeResize } from "~/lib/observeResize";
 import { captureGhost } from "~/lib/pageGhost";
+import type { ChatCanvasPreview } from "./chat/chatCanvasLayout";
 
 /** What a chat holds that finds a new place when a panel beside or under it opens or closes. */
 const PARTS = [
@@ -54,17 +55,33 @@ function copyRowsAbove(list: HTMLElement, y: number) {
   return copy && { node: copy.node, height };
 }
 
+/** One clock for everything that travels with a panel. */
+const glideTiming = (shell: HTMLElement): KeyframeAnimationOptions => ({
+  id: "pane-glide",
+  duration: Number.parseFloat(
+    getComputedStyle(shell).getPropertyValue("--panel-animation-duration"),
+  ),
+  easing: GLIDE_EASING,
+});
+
+/** Carries what the user let go of to where the layout put it, in step with the chat beside it. */
+export function glideFrom(part: HTMLElement, x: number, y: number) {
+  if (Math.abs(x) < 1 && Math.abs(y) < 1) return;
+  const shell = part.closest<HTMLElement>('[data-panel-animations="true"]');
+  if (!shell || motionPreference(shell) !== "full") return;
+  carryFrom(part, { translate: `${x}px ${y}px` }, { translate: "0px 0px" }, glideTiming(shell));
+}
+
 let stopWaiting: (() => void) | undefined;
 let latest: symbol | undefined;
 let rowsAbove: HTMLElement | undefined;
 
-/** Call the result once the new layout is there: every part travels from where it was painted. */
-function capturePane(doc: Document) {
+/** Call `play` once the new layout is there: every part travels from where it was painted. */
+function captureParts(doc: Document) {
   stopWaiting?.();
   const shell = doc.querySelector<HTMLElement>('[data-panel-animations="true"]');
   const pane = shell && find(shell, "[data-chat-canvas]");
   if (!shell || !pane || motionPreference(shell) !== "full") return null;
-  const before = pane.getBoundingClientRect();
   const parts = PARTS.flatMap((selector) => {
     const part = find(shell, selector);
     if (!part) return [];
@@ -91,9 +108,7 @@ function capturePane(doc: Document) {
     const list = moves.find(({ part }) => part.matches(".messages-timeline-scroll"));
     const above = list && copyRowsAbove(list.part, list.y);
     rowsAbove = above?.node;
-    const duration = Number.parseFloat(
-      getComputedStyle(shell).getPropertyValue("--panel-animation-duration"),
-    );
+    const timing = glideTiming(shell);
     const run = Symbol("pane-glide");
     latest = run;
     shell.dataset.paneGliding = "";
@@ -103,15 +118,19 @@ function capturePane(doc: Document) {
     };
     if (above) moves.push({ part: above.node, x: list?.x ?? 0, y: above.height });
     const travels = moves.map(({ part, x, y }) =>
-      carryFrom(
-        part,
-        { translate: `${x}px ${y}px` },
-        { translate: "0px 0px" },
-        { id: "pane-glide", duration, easing: GLIDE_EASING },
-      ),
+      carryFrom(part, { translate: `${x}px ${y}px` }, { translate: "0px 0px" }, timing),
     );
     void Promise.allSettled(travels.map((travel) => travel.finished)).then(done);
   };
+  return { pane, play };
+}
+
+/** Plays as soon as the pane has changed size, which a panel that loads first does later. */
+function capturePane(doc: Document) {
+  const captured = captureParts(doc);
+  if (!captured) return null;
+  const { pane, play } = captured;
+  const before = pane.getBoundingClientRect();
   const changed = () => {
     const now = pane.getBoundingClientRect();
     return (["left", "top", "width", "height"] as const).some(
@@ -161,6 +180,38 @@ export class PaneGlide extends Component<PaneGlideProps> {
   }
   override componentWillUnmount() {
     stopWaiting?.();
+  }
+  override render() {
+    return null;
+  }
+}
+
+interface LaneGlideProps {
+  readonly view: Document;
+  readonly thread: string | null;
+  /** The preview that floats over the chat and where the user put it. */
+  readonly preview: ChatCanvasPreview | null;
+}
+
+/** Moves the chat to its new lane once, when the user lets go of the preview beside it. */
+export class LaneGlide extends Component<LaneGlideProps> {
+  override getSnapshotBeforeUpdate({ thread, preview: before }: LaneGlideProps) {
+    const { preview, view } = this.props;
+    const dropped =
+      thread === this.props.thread &&
+      before !== null &&
+      before.key === preview?.key &&
+      (before.width !== preview.width ||
+        before.position?.x !== preview.position?.x ||
+        before.position?.y !== preview.position?.y);
+    return dropped ? captureParts(view) : null;
+  }
+  override componentDidUpdate(
+    _props: unknown,
+    _state: unknown,
+    captured: ReturnType<typeof captureParts>,
+  ) {
+    captured?.play();
   }
   override render() {
     return null;

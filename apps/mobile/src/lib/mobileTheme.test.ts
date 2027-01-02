@@ -197,6 +197,14 @@ describe("mobile themes", () => {
     }
   });
 
+  it("starts in Parchment, and keeps the stock theme for someone who picked it", () => {
+    expect(resolveMobileThemeIds({})).toEqual({ light: "parchment", dark: "parchment" });
+    expect(resolveMobileThemeIds({ themeId: DEFAULT_MOBILE_THEME_ID })).toEqual({
+      light: DEFAULT_MOBILE_THEME_ID,
+      dark: DEFAULT_MOBILE_THEME_ID,
+    });
+  });
+
   it("migrates one theme choice to both appearances and preserves independent choices", () => {
     expect(resolveMobileThemeIds({ themeId: "grove" })).toEqual({
       light: "grove",

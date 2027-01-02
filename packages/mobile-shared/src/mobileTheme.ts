@@ -35,6 +35,8 @@ export const PROJECT_ICON_COLORS: Record<ProjectIconColor, string> = {
 };
 
 export const DEFAULT_MOBILE_THEME_ID = MOBILE_DEFAULT_THEME_ID;
+/** What the app wears until a theme is picked. The stock theme above is a pick like any other. */
+const INITIAL_MOBILE_THEME_ID = "parchment" satisfies SharedMobileThemeId;
 export const MOBILE_THEME_IDS = [...SHARED_MOBILE_THEME_IDS, "material-you"] as const;
 export type MobileThemeId = SharedMobileThemeId | "material-you";
 export type MobileThemeAppearance = ThemeAppearance;
@@ -68,7 +70,10 @@ export function resolveMobileThemeIds(preferences: {
   readonly lightThemeId?: unknown;
   readonly darkThemeId?: unknown;
 }): MobileThemeIds {
-  const legacyThemeId = normalizeMobileThemeId(preferences.themeId);
+  const legacyThemeId =
+    preferences.themeId === undefined
+      ? INITIAL_MOBILE_THEME_ID
+      : normalizeMobileThemeId(preferences.themeId);
   return {
     light:
       preferences.lightThemeId === undefined

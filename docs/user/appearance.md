@@ -1,6 +1,6 @@
 # Appearance and themes
 
-Customize T3 Code's theme, light/dark appearance, math rendering, motion, and custom CSS. Appearance settings are saved per device or browser. Web and desktop use **Parchment**, in the system's light or dark, until you pick a theme.
+Customize T3 Code's theme, light/dark appearance, math rendering, motion, and custom CSS. Appearance settings are saved per device or browser. Every app uses **Parchment**, in the system's light or dark, until you pick a theme.
 
 ## Switch themes and appearance
 

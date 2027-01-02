@@ -51,7 +51,11 @@ function Elapsed(props: { readonly position: SharedValue<number>; readonly lengt
       <AppText aria-hidden className="text-sm tabular-nums opacity-0">
         {clockTime(props.length)}
       </AppText>
-      <AppText className="absolute right-0 text-sm text-white tabular-nums">
+      {/* Digits differ a little in width, so it may reach past that rather than wrap. */}
+      <AppText
+        numberOfLines={1}
+        className="absolute -left-4 right-0 text-right text-sm text-white tabular-nums"
+      >
         {clockTime(Math.min(second, props.length))}
       </AppText>
     </View>

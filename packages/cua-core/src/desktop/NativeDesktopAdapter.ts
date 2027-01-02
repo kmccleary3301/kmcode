@@ -600,6 +600,7 @@ export interface DesktopWindowObservation {
   readonly rootId: string;
   readonly appName?: string | undefined;
   readonly windowTitle?: string | undefined;
+  readonly isFrontmost?: boolean | undefined;
   readonly elements: ReadonlyArray<DesktopObservedElement>;
   readonly coordinateSpace?: CuaCoordinateSpace | undefined;
   /** Why the observation may not match what the window would show now. */
@@ -1256,6 +1257,12 @@ export class NativeDesktopAdapter {
         ? mergeCaptureFilters(this.defaultCaptureFilter, options?.captureFilter)
         : undefined;
     const asyncOpts = options?.signal !== undefined ? { signal: options.signal } : undefined;
+    const appsPromise: Promise<CuaDriverListAppsOutput | undefined> =
+      typeof this.driver.listApps === "function"
+        ? this.driver
+            .listApps(this.session !== undefined ? { session: this.session } : {}, asyncOpts)
+            .catch(() => undefined)
+        : Promise.resolve(undefined);
     let raw: CuaDriverWindowStateOutput;
     try {
       raw =
@@ -1267,6 +1274,11 @@ export class NativeDesktopAdapter {
       if (mapped !== undefined) return mapped;
       throw error;
     }
+    const appsOutput = await appsPromise;
+    const isFrontmost =
+      appsOutput !== undefined && appsOutput.apps.some((app) => app.active === true)
+        ? appsOutput.apps.some((app) => app.pid === pid && app.active === true)
+        : undefined;
 
     const forbidden = checkForbiddenWindowTarget({
       appName: raw.appName,
@@ -1366,6 +1378,7 @@ export class NativeDesktopAdapter {
         rootId,
         appName: raw.appName,
         windowTitle: raw.windowTitle,
+        ...(isFrontmost !== undefined ? { isFrontmost } : {}),
         elements,
         ...(coordinateSpace !== undefined ? { coordinateSpace } : {}),
         evidence: {

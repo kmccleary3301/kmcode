@@ -1836,6 +1836,29 @@ describe("NativeDesktopAdapter (Stage 1 Native Desktop)", () => {
     });
   });
 
+  it("reports real isFrontmost state from active app membership during observeWindow", async () => {
+    const baseDriver = createMockCuaDriverForFixture(createInitialFixtureState());
+    let activePid = 9999;
+    const adapter = new NativeDesktopAdapter({
+      driver: {
+        ...baseDriver,
+        listApps: async () => ({
+          apps: [
+            { pid: 4242, name: "TargetApp", running: true, active: activePid === 4242 },
+            { pid: 9999, name: "KM Code", running: true, active: activePid === 9999 },
+          ],
+        }),
+      },
+    });
+
+    const bgObserved = await adapter.observeWindow(4242, 9001n);
+    expect(bgObserved.status === "delivered" && bgObserved.data?.isFrontmost).toBe(false);
+
+    activePid = 4242;
+    const fgObserved = await adapter.observeWindow(4242, 9001n);
+    expect(fgObserved.status === "delivered" && fgObserved.data?.isFrontmost).toBe(true);
+  });
+
   it("sends keyboard input to the element a ref names, and refuses one it has not seen", async () => {
     const state = createInitialFixtureState();
     const baseDriver = createMockCuaDriverForFixture(state);

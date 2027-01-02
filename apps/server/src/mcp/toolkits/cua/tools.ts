@@ -89,8 +89,12 @@ export const CuaBatchStepInput = Schema.Struct({
   toX: Schema.optional(Schema.Number),
   toY: Schema.optional(Schema.Number),
   pointUnit: Schema.optional(CuaCoordinateUnitSchema),
-  deltaX: Schema.optional(Schema.Number),
-  deltaY: Schema.optional(Schema.Number),
+  deltaX: Schema.optional(Schema.Number).annotate({
+    description: "Pixels right (+ right, - left).",
+  }),
+  deltaY: Schema.optional(Schema.Number).annotate({
+    description: "Pixels down (+ down, - up).",
+  }),
   path: Schema.optional(Schema.Array(Schema.String)),
   values: Schema.optional(Schema.Array(Schema.String)),
   waitForText: Schema.optional(Schema.String),
@@ -196,8 +200,12 @@ export const CuaDesktopTool = Tool.make("cua_desktop", {
     key: Schema.optional(Schema.String),
     modifiers: Schema.optional(Schema.Array(Schema.String)),
     path: Schema.optional(Schema.Array(Schema.String)),
-    deltaX: Schema.optional(Schema.Number),
-    deltaY: Schema.optional(Schema.Number),
+    deltaX: Schema.optional(Schema.Number).annotate({
+      description: "Pixels right (+ right, - left).",
+    }),
+    deltaY: Schema.optional(Schema.Number).annotate({
+      description: "Pixels down (+ down, - up).",
+    }),
     name: Schema.optional(Schema.String),
     bundleId: Schema.optional(Schema.String),
     urls: Schema.optional(Schema.Array(Schema.String)),

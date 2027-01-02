@@ -142,6 +142,7 @@ interface WireDesktopWindowObservation {
   readonly rootId: string;
   readonly appName?: string | undefined;
   readonly windowTitle?: string | undefined;
+  readonly isFrontmost?: boolean | undefined;
   readonly elements: ReadonlyArray<WireDesktopObservedElement>;
   readonly coordinateSpace?: CuaCoordinateSpace | undefined;
   readonly warning?: string | undefined;
@@ -153,6 +154,7 @@ export interface DesktopCuaPreflightSurfaceStatus {
   readonly available: boolean;
   readonly hostId: string;
   readonly permissions?: DesktopPermissionPreflight | undefined;
+  readonly pausedForHumanTakeover?: boolean | undefined;
   readonly detail?: string | undefined;
 }
 
@@ -395,6 +397,7 @@ function deserializeWindowObservation(
     rootId: wire.rootId,
     ...(wire.appName !== undefined ? { appName: wire.appName } : {}),
     ...(wire.windowTitle !== undefined ? { windowTitle: wire.windowTitle } : {}),
+    ...(wire.isFrontmost !== undefined ? { isFrontmost: wire.isFrontmost } : {}),
     elements: wire.elements.map(deserializeObservedElement),
     ...(wire.coordinateSpace !== undefined ? { coordinateSpace: wire.coordinateSpace } : {}),
     ...(wire.warning !== undefined ? { warning: wire.warning } : {}),
@@ -835,6 +838,11 @@ export function createDesktopCuaBridgeClient(
   const preflight = async (signal?: AbortSignal): Promise<DesktopCuaBridgePreflightResult> => {
     const result = await rpc<DesktopCuaBridgePreflightResult>("preflight", {}, signal);
     syncControlGeneration(result.controlGeneration);
+    if (result.pausedForHumanTakeover) {
+      egressGate.enterSensitive("human_takeover");
+    } else {
+      egressGate.exitSensitive("human_takeover");
+    }
     return result;
   };
 
@@ -931,6 +939,7 @@ export function createDesktopCuaBridgeClient(
           available: mappedStatus === "ready" && result.available,
           hostId: remoteHostId,
           permissions,
+          ...(result.pausedForHumanTakeover ? { pausedForHumanTakeover: true } : {}),
           ...(detail !== undefined ? { detail } : {}),
         };
       } catch (error) {

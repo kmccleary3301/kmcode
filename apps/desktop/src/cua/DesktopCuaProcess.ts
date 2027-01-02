@@ -73,6 +73,7 @@ export interface DesktopCuaWindowObservation {
   readonly rootId: string;
   readonly appName?: string | undefined;
   readonly windowTitle?: string | undefined;
+  readonly isFrontmost?: boolean | undefined;
   readonly elements: ReadonlyArray<DesktopCuaObservedElement>;
   readonly coordinateSpace?: CuaCoordinateSpace | undefined;
   /** Why the observation may not match what the window would show now. */

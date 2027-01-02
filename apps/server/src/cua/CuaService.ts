@@ -100,6 +100,7 @@ export interface CuaDesktopSurfaceStatus {
   readonly available: boolean;
   readonly hostId: string;
   readonly permissions?: DesktopPermissionPreflight | undefined;
+  readonly pausedForHumanTakeover?: boolean | undefined;
   readonly detail?: string | undefined;
 }
 
@@ -955,7 +956,7 @@ function desktopWindowToAxSnapshot(obs: DesktopWindowObservation): AxTreeSnapsho
     targetId: obs.targetRef.targetId,
     rootId: obs.rootId,
     revision: obs.targetRef.observationRevision,
-    isFrontmost: true,
+    isFrontmost: obs.isFrontmost ?? true,
     nodes,
   };
 }
@@ -1015,7 +1016,7 @@ function extractAxSnapshotFromUnknown(
       targetId,
       rootId: typeof data.rootId === "string" ? data.rootId : rootId,
       revision: typeof data.revision === "number" ? data.revision : revision,
-      isFrontmost: true,
+      isFrontmost: typeof data.isFrontmost === "boolean" ? data.isFrontmost : true,
       nodes: data.axNodes as ReadonlyArray<AxNode>,
     };
   }
@@ -1047,7 +1048,7 @@ function extractAxSnapshotFromUnknown(
       targetId,
       rootId: typeof data.rootId === "string" ? data.rootId : rootId,
       revision,
-      isFrontmost: true,
+      isFrontmost: typeof data.isFrontmost === "boolean" ? data.isFrontmost : true,
       nodes,
     };
   }

@@ -2316,4 +2316,78 @@ describe("CuaService", () => {
         expect(endLeaseReasons).toEqual(["released"]);
       }),
   );
+
+  it.effect(
+    "propagates real isFrontmost into axDiff headers and surfaces host human_takeover in status",
+    () =>
+      Effect.gen(function* () {
+        let targetActive = false;
+        let hostPaused = true;
+        const fake = makeFakeDesktopDriver();
+        const baseAdapter = new NativeDesktopAdapter({
+          driver: {
+            ...fake.driver,
+            listApps: async () => ({
+              apps: [
+                { pid: 101, name: "FakeNotes", running: true, active: targetActive },
+                { pid: 999, name: "KM Code", running: true, active: !targetActive },
+              ],
+            }),
+          },
+          hostId: "local",
+        });
+        const adapter: DesktopCuaAdapterLike = Object.assign(
+          Object.create(Object.getPrototypeOf(baseAdapter)) as NativeDesktopAdapter,
+          baseAdapter,
+          {
+            preflightStatus: async () => {
+              if (hostPaused) {
+                baseAdapter.egressGate.enterSensitive("human_takeover");
+              } else {
+                baseAdapter.egressGate.exitSensitive("human_takeover");
+              }
+              return {
+                status: "ready" as const,
+                available: true,
+                hostId: "local",
+                ...(hostPaused ? { pausedForHumanTakeover: true } : {}),
+              };
+            },
+          },
+        );
+
+        const cua = yield* CuaService.makeCuaService({ desktopAdapter: adapter });
+
+        const pausedStatus = yield* cua.status();
+        expect(pausedStatus.surfaces.desktop.pausedForHumanTakeover).toBe(true);
+        expect(pausedStatus.egress.sensitiveReasons).toContain("human_takeover");
+        expect(pausedStatus.egress.recordingSuppressed).toBe(true);
+
+        hostPaused = false;
+        const resumedStatus = yield* cua.status();
+        expect(resumedStatus.surfaces.desktop.pausedForHumanTakeover).toBeUndefined();
+        expect(resumedStatus.egress.sensitiveReasons).toEqual([]);
+
+        const bgObs = yield* cua.desktopAction({
+          action: "observe",
+          sessionId: "sess-frontmost",
+          observerId: "obs-frontmost",
+          pid: 101,
+          windowId: "77",
+        });
+        expect(bgObs.outcome.status).toBe("delivered");
+        expect(bgObs.axDiff?.text).toContain("frontmost=false");
+
+        targetActive = true;
+        const fgObs = yield* cua.desktopAction({
+          action: "observe",
+          sessionId: "sess-frontmost",
+          observerId: "obs-frontmost",
+          pid: 101,
+          windowId: "77",
+        });
+        expect(fgObs.outcome.status).toBe("delivered");
+        expect(fgObs.axDiff?.text).toContain("frontmost=true");
+      }),
+  );
 });
